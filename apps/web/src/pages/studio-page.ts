@@ -48,6 +48,8 @@ export class StudioPage extends LitElement {
 
   private store!: DashboardStore;
   private hydration!: HydrationController;
+  /** A checkpoint-scoped controller for previewing history (read-only). */
+  @state() private historyHydration: HydrationController | null = null;
   private unsubEvents?: () => void;
 
   private get canEdit(): boolean {
@@ -373,6 +375,20 @@ export class StudioPage extends LitElement {
     await this.loadComments();
   }
 
+  /** Preview a historical checkpoint (or null for latest), hydrating THAT
+   * checkpoint's manifest so its widgets show real data, not a skeleton. */
+  private viewCheckpoint(ckpt: CheckpointDetail | null): void {
+    this.store.viewingCheckpoint.set(ckpt);
+    this.historyHydration = ckpt
+      ? new HydrationController(
+          (req) => client.hydrate(req),
+          this.dashboardId,
+          this.guestShareToken || undefined,
+          ckpt.id
+        )
+      : null;
+  }
+
   render() {
     if (this.notFound) return html`<div class="missing">Dashboard not found, or you don't have access.</div>`;
     const viewing = this.store?.viewingCheckpoint.get() ?? null;
@@ -429,12 +445,12 @@ export class StudioPage extends LitElement {
                 Viewing v${viewing.seq} of ${checkpoints.length - 1} — read-only
                 ${this.canEdit ? html`<button @click=${() => this.restore(viewing)}>Restore this version</button>` : nothing}
                 <button @click=${() => this.fork(viewing)}>Fork from here</button>
-                <button @click=${() => this.store.viewingCheckpoint.set(null)}>Back to latest</button>
+                <button @click=${() => this.viewCheckpoint(null)}>Back to latest</button>
               </div>`
             : nothing}
           <canvas-grid
             .layout=${layout}
-            .hydration=${viewing ? null : this.hydration}
+            .hydration=${viewing ? this.historyHydration : this.hydration}
             .frozenData=${null}
             .editMode=${this.mode === "edit" && !viewing && this.canEdit}
             .bindings=${this.bindings}
@@ -451,7 +467,7 @@ export class StudioPage extends LitElement {
                 .checkpoints=${checkpoints}
                 .viewing=${viewing}
                 @select-checkpoint=${(e: CustomEvent<CheckpointDetail | null>) =>
-                  this.store.viewingCheckpoint.set(e.detail)}
+                  this.viewCheckpoint(e.detail)}
               ></history-drawer>`
             : nothing}
         </div>
@@ -521,7 +537,7 @@ export class StudioPage extends LitElement {
 
   private async restore(ckpt: CheckpointDetail): Promise<void> {
     const res = await client.restoreCheckpoint(this.dashboardId, ckpt.id);
-    this.store.viewingCheckpoint.set(null);
+    this.viewCheckpoint(null);
     this.store.layout.set(res.layout);
     this.hydration.invalidateAll();
     await this.store.refreshCheckpoints(this.dashboardId);

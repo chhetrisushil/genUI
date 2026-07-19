@@ -39,7 +39,9 @@ export class HydrationController {
   constructor(
     private readonly transport: HydrateTransport,
     private dashboardId: string,
-    private shareToken?: string
+    private shareToken?: string,
+    /** When set, hydrate this specific (historical) checkpoint, not the head. */
+    private checkpointId?: string
   ) {}
 
   /** Reset for a different dashboard/share context. */
@@ -114,6 +116,7 @@ export class HydrationController {
       const res = await this.transport({
         dashboardId: this.dashboardId,
         ...(this.shareToken !== undefined && { shareToken: this.shareToken }),
+        ...(this.checkpointId !== undefined && { checkpointId: this.checkpointId }),
         batchId,
         requests: batch.map((r) => ({
           componentId: r.componentId,

@@ -158,15 +158,25 @@ export async function refineDashboard(
 export async function hydrate(req: HydrateRequest, viewerId: string): Promise<HydrationResponse> {
   let checkpoint: store.CheckpointRecord | undefined;
   let dashboardOwner: string | undefined;
+  // Repairs only ever advance the LIVE head, never a historical preview.
+  let isHead = false;
 
   if (req.shareToken !== undefined) {
     const share = await getShare(req.shareToken);
     if (!share || share.mode !== "live") throw new UserFacingError("share link not found", 404);
     checkpoint = await store.getCheckpoint(share.checkpointId);
+  } else if (req.checkpointId !== undefined) {
+    // Historical checkpoint preview from the history scrubber.
+    checkpoint = await store.getCheckpoint(req.checkpointId);
+    if (checkpoint && checkpoint.dashboardId !== req.dashboardId) checkpoint = undefined;
+    const dash = await store.getDashboard(req.dashboardId);
+    dashboardOwner = dash?.ownerId;
+    isHead = dash?.currentCheckpointId === req.checkpointId;
   } else {
     checkpoint = await store.getHead(req.dashboardId);
     const dash = await store.getDashboard(req.dashboardId);
     dashboardOwner = dash?.ownerId;
+    isHead = true;
   }
   if (!checkpoint) throw new UserFacingError("dashboard not found", 404);
 
@@ -234,8 +244,9 @@ export async function hydrate(req: HydrateRequest, viewerId: string): Promise<Hy
   }
 
   // Persist repairs as a checkpoint on the OWNER's dashboard (live-share
-  // viewers heal the blueprint for everyone) + notify.
-  if (repaired && req.shareToken === undefined) {
+  // viewers heal the blueprint for everyone) + notify. Never when previewing a
+  // historical checkpoint — that would fork history from a read-only view.
+  if (repaired && req.shareToken === undefined && isHead) {
     const tools = [...new Set([...out.inputDrift, ...out.reshapeDrift].map((d) => d.tool))];
     const ckpt = await store.saveCheckpoint({
       dashboardId: checkpoint.dashboardId,

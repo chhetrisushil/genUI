@@ -82,6 +82,8 @@ export interface HydrateRequest {
   dashboardId: string;
   /** Share-token hydration for live shared views. */
   shareToken?: string;
+  /** Hydrate a specific (historical) checkpoint instead of the head. */
+  checkpointId?: string;
   batchId: string;
   requests: { componentId: string; opaqueHandle: string; priority: HydrationPriority }[];
 }
