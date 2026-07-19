@@ -13,12 +13,26 @@ const EXAMPLE_PROMPTS = [
 
 const GENERATION_STAGES = ["Understanding intent", "Composing layout", "Wiring data sources"];
 
+const SAMPLE_PRD = `# PRD: Regional Sales War Room
+
+## Goal
+Give regional sales leads a single screen to run their weekly business review.
+
+## Requirements
+- Headline gross revenue for the last 7 days, with the % change vs the prior week.
+- The daily revenue trend over the last 4 weeks.
+- Revenue split by region so leads can see where growth is coming from.
+- A ranked table of the top-selling products this week.
+- A callout when any top seller is at risk of stocking out.`;
+
 @customElement("home-page")
 export class HomePage extends LitElement {
   @state() private dashboards: DashboardSummary[] = [];
   @state() private generating = false;
   @state() private stage = "";
   @state() private prompt = "";
+  @state() private mode: "prompt" | "prd" = "prompt";
+  @state() private document = "";
 
   static styles = css`
     :host {
@@ -57,6 +71,44 @@ export class HomePage extends LitElement {
     .promptbox:focus-within {
       border-color: var(--gx-accent);
       box-shadow: 0 0 0 3px var(--gx-accent-soft);
+    }
+    .promptbox.prd {
+      flex-direction: column;
+    }
+    textarea.doc {
+      min-height: 160px;
+      font-family: ui-monospace, "SF Mono", Menlo, monospace;
+      font-size: 12.5px;
+      line-height: 1.5;
+    }
+    .modes {
+      display: flex;
+      gap: 6px;
+      justify-content: center;
+      margin-bottom: 12px;
+    }
+    .modes button {
+      background: none;
+      border: 1px solid var(--gx-border);
+      color: var(--gx-text-dim);
+      border-radius: 999px;
+      padding: 5px 14px;
+      font: inherit;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .modes button.on {
+      color: var(--gx-text);
+      border-color: var(--gx-accent);
+      background: var(--gx-accent-soft);
+    }
+    .badge.published {
+      background: rgba(56, 189, 248, 0.14);
+      color: #38bdf8;
+    }
+    .badge.changes {
+      background: rgba(251, 191, 36, 0.14);
+      color: #fbbf24;
     }
     textarea {
       flex: 1;
@@ -235,30 +287,51 @@ export class HomePage extends LitElement {
           Describe it — the agent parses your intent, wires live data through MCP tools, and
           renders a dashboard you can refine, share, and fork.
         </div>
-        <div class="promptbox">
-          <textarea
-            placeholder="e.g. Show me sales trends vs inventory levels over the last week"
-            .value=${this.prompt}
-            ?disabled=${this.generating}
-            @input=${(e: Event) => (this.prompt = (e.target as HTMLTextAreaElement).value)}
-            @keydown=${(e: KeyboardEvent) => {
-              if (e.key === "Enter" && !e.shiftKey) {
-                e.preventDefault();
-                void this.generate();
-              }
-            }}
-          ></textarea>
-          <button class="gen-btn" ?disabled=${this.generating || this.prompt.trim().length === 0} @click=${() => this.generate()}>
-            ${this.generating ? "Generating…" : "Generate"}
-          </button>
+        <div class="modes">
+          <button class=${this.mode === "prompt" ? "on" : ""} @click=${() => (this.mode = "prompt")}>Prompt</button>
+          <button class=${this.mode === "prd" ? "on" : ""} @click=${() => (this.mode = "prd")}>From a PRD</button>
         </div>
+        ${this.mode === "prompt"
+          ? html`<div class="promptbox">
+              <textarea
+                placeholder="e.g. Show me sales trends vs inventory levels over the last week"
+                .value=${this.prompt}
+                ?disabled=${this.generating}
+                @input=${(e: Event) => (this.prompt = (e.target as HTMLTextAreaElement).value)}
+                @keydown=${(e: KeyboardEvent) => {
+                  if (e.key === "Enter" && !e.shiftKey) {
+                    e.preventDefault();
+                    void this.generate();
+                  }
+                }}
+              ></textarea>
+              <button class="gen-btn" ?disabled=${this.generating || this.prompt.trim().length === 0} @click=${() => this.generate()}>
+                ${this.generating ? "Generating…" : "Generate"}
+              </button>
+            </div>`
+          : html`<div class="promptbox prd">
+              <textarea
+                class="doc"
+                placeholder="Paste a product requirements document, or drop a .md/.txt file here. The agent grounds the dashboard in the requirements it describes."
+                .value=${this.document}
+                ?disabled=${this.generating}
+                @input=${(e: Event) => (this.document = (e.target as HTMLTextAreaElement).value)}
+                @dragover=${(e: DragEvent) => e.preventDefault()}
+                @drop=${(e: DragEvent) => this.onDropFile(e)}
+              ></textarea>
+              <button class="gen-btn" ?disabled=${this.generating || this.document.trim().length < 20} @click=${() => this.generate()}>
+                ${this.generating ? "Generating…" : "Generate from PRD"}
+              </button>
+            </div>`}
         ${this.generating
           ? html`<div class="stage"><span class="dot"></span>${this.stage || GENERATION_STAGES[0]}…</div>`
-          : html`<div class="chips">
-              ${EXAMPLE_PROMPTS.map(
-                (p) => html`<span class="chip" @click=${() => { this.prompt = p; void this.generate(); }}>${p}</span>`
-              )}
-            </div>`}
+          : this.mode === "prompt"
+            ? html`<div class="chips">
+                ${EXAMPLE_PROMPTS.map(
+                  (p) => html`<span class="chip" @click=${() => { this.prompt = p; void this.generate(); }}>${p}</span>`
+                )}
+              </div>`
+            : html`<div class="chips"><span class="chip" @click=${() => (this.document = SAMPLE_PRD)}>Load a sample PRD</span></div>`}
       </div>
 
       <div class="gallery">
@@ -271,7 +344,10 @@ export class HomePage extends LitElement {
                   <div class="card" @click=${() => go(`/d/${d.id}`)}>
                     <div class="title">${d.title}</div>
                     <div class="meta">
-                      <span class="badge ${d.status}">${d.status === "saved" ? "Saved" : "Draft"}</span>
+                      ${d.published
+                        ? html`<span class="badge published">Published</span>
+                            ${d.hasUnpublishedChanges ? html`<span class="badge changes">unpublished edits</span>` : nothing}`
+                        : html`<span class="badge draft">Draft</span>`}
                       <span>v${d.checkpointCount}</span>
                       <span>${new Date(d.updatedAt).toLocaleDateString()}</span>
                     </div>
@@ -293,18 +369,27 @@ export class HomePage extends LitElement {
     `;
   }
 
+  private onDropFile(e: DragEvent): void {
+    e.preventDefault();
+    const file = e.dataTransfer?.files[0];
+    if (!file) return;
+    void file.text().then((t) => (this.document = t));
+  }
+
   private async generate(): Promise<void> {
-    const prompt = this.prompt.trim();
-    if (prompt.length === 0 || this.generating) return;
+    const isPrd = this.mode === "prd";
+    const prompt = isPrd ? "Build the dashboard this PRD describes." : this.prompt.trim();
+    const document = isPrd ? this.document.trim() : undefined;
+    if ((isPrd ? (document?.length ?? 0) < 20 : prompt.length === 0) || this.generating) return;
     this.generating = true;
     this.stage = GENERATION_STAGES[0];
     try {
       const requestId = `req_${Date.now()}`;
-      const res = await client.generate(prompt, requestId);
+      const res = await client.generate(prompt, requestId, document);
       // Hand the seed data to the studio via sessionStorage (survives the route hop).
       sessionStorage.setItem(`genui.seed.${res.dashboardId}`, JSON.stringify(res.data ?? {}));
       sessionStorage.setItem(`genui.summary.${res.dashboardId}`, res.agentSummary);
-      sessionStorage.setItem(`genui.prompt.${res.dashboardId}`, prompt);
+      sessionStorage.setItem(`genui.prompt.${res.dashboardId}`, isPrd ? "📄 Generated from a PRD" : prompt);
       go(`/d/${res.dashboardId}`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), true);

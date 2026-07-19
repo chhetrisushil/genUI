@@ -1,11 +1,14 @@
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, state } from "lit/decorators.js";
+import { keyed } from "lit/directives/keyed.js";
 import { watch } from "./lib/signal-controller.js";
 import { route } from "./router.js";
 import { client, loginAs, restoreSession, session, showToast, toast } from "./state.js";
 import "./pages/home-page.js";
 import "./pages/studio-page.js";
 import "./pages/shared-page.js";
+import "./pages/changelists-page.js";
+import "./pages/experiment-page.js";
 
 @customElement("genui-app")
 export class GenuiApp extends LitElement {
@@ -62,6 +65,14 @@ export class GenuiApp extends LitElement {
     .rbac {
       font-size: 11px;
       color: var(--gx-text-dim);
+    }
+    .navlink {
+      font-size: 12px;
+      color: var(--gx-text-dim);
+      cursor: pointer;
+    }
+    .navlink:hover {
+      color: var(--gx-text);
     }
     .toast {
       position: fixed;
@@ -161,7 +172,7 @@ export class GenuiApp extends LitElement {
         <span class="brand" @click=${() => (location.hash = "")}>
           <span class="spark">✦</span> GenUI
         </span>
-        <span class="rbac">Workspaces that come to you</span>
+        <span class="navlink" @click=${() => (location.hash = "/changelists")}>Changelists</span>
         <span class="spacer"></span>
         <span class="rbac">
           viewing as
@@ -178,8 +189,19 @@ export class GenuiApp extends LitElement {
         ${r.page === "home"
           ? html`<home-page></home-page>`
           : r.page === "studio"
-            ? html`<studio-page .dashboardId=${r.dashboardId} .autofocusRefine=${r.autofocusRefine ?? false}></studio-page>`
-            : html`<shared-page .token=${r.token}></shared-page>`}
+            ? keyed(
+                `${r.dashboardId}:${r.shareToken ?? ""}`,
+                html`<studio-page
+                  .dashboardId=${r.dashboardId}
+                  .autofocusRefine=${r.autofocusRefine ?? false}
+                  .guestShareToken=${r.shareToken ?? ""}
+                ></studio-page>`
+              )
+            : r.page === "shared"
+              ? keyed(r.token, html`<shared-page .token=${r.token}></shared-page>`)
+              : r.page === "changelists"
+                ? html`<changelists-page></changelists-page>`
+                : html`<experiment-page .experimentId=${r.experimentId}></experiment-page>`}
       </main>
       ${toast.get()
         ? html`<div class="toast ${toast.get()?.error ? "error" : ""}">${toast.get()?.text}</div>`

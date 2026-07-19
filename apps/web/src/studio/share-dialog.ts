@@ -1,6 +1,6 @@
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
-import type { ShareMode } from "@genui/shared";
+import type { ShareAccess, ShareMode } from "@genui/shared";
 import { client, showToast } from "../state.js";
 
 // Share dialog: Live (viewers re-execute with their own permissions) vs
@@ -10,6 +10,7 @@ import { client, showToast } from "../state.js";
 export class ShareDialog extends LitElement {
   @property() dashboardId = "";
   @state() private mode: ShareMode = "live";
+  @state() private accessLevel: ShareAccess = "review";
   @state() private url: string | null = null;
   @state() private working = false;
 
@@ -133,6 +134,21 @@ export class ShareDialog extends LitElement {
               </label>
             `
           )}
+          ${this.mode === "live"
+            ? html`<div style="margin-top:6px">
+                <div style="font-size:11px;color:var(--gx-text-dim);margin-bottom:6px">Recipient can</div>
+                <div style="display:flex;gap:8px">
+                  <label class="option ${this.accessLevel === "review" ? "active" : ""}" style="flex:1;margin:0" @click=${() => (this.accessLevel = "review")}>
+                    <input type="radio" name="acc" .checked=${this.accessLevel === "review"} />
+                    <span><div class="name">Review</div><div class="desc">Live preview + drop pin-comments.</div></span>
+                  </label>
+                  <label class="option ${this.accessLevel === "edit" ? "active" : ""}" style="flex:1;margin:0" @click=${() => (this.accessLevel = "edit")}>
+                    <input type="radio" name="acc" .checked=${this.accessLevel === "edit"} />
+                    <span><div class="name">Co-edit</div><div class="desc">Edit layout, refine, remap data.</div></span>
+                  </label>
+                </div>
+              </div>`
+            : nothing}
           ${this.url
             ? html`<div class="link">
                 <input readonly .value=${location.origin + "/#" + this.url} />
@@ -153,7 +169,7 @@ export class ShareDialog extends LitElement {
   private async create(): Promise<void> {
     this.working = true;
     try {
-      const res = await client.share(this.dashboardId, this.mode);
+      const res = await client.share(this.dashboardId, this.mode, this.mode === "live" ? this.accessLevel : "review");
       this.url = res.url;
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), true);

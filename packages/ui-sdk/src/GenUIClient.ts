@@ -1,7 +1,15 @@
 import type {
+  AuthoringView,
+  ChangelistInfo,
   CheckpointDetail,
+  CodegenResult,
+  CodegenTarget,
+  CommentInfo,
+  CreateExperimentRequest,
   DashboardDetail,
   DashboardSummary,
+  ExperimentResults,
+  ExperimentSummary,
   ForkResponse,
   GenerateResponse,
   HydrateRequest,
@@ -9,9 +17,14 @@ import type {
   LoginResponse,
   NotificationInfo,
   PatchLayoutRequest,
+  PublishResponse,
   PublicLayoutSchema,
   RefineResponse,
+  RemapRequest,
+  RemapResponse,
+  ServeVariantResponse,
   ServerEvent,
+  ShareAccess,
   ShareMode,
   ShareResponse,
   SharedViewResponse,
@@ -31,6 +44,9 @@ export class GenUIClient {
   private events: EventSource | undefined;
   private readonly eventListeners = new Set<(event: ServerEvent) => void>();
 
+  /** When set, all dashboard requests carry this guest-access share token. */
+  shareToken?: string;
+
   constructor(private readonly baseUrl: string = "") {}
 
   get authToken(): string | undefined {
@@ -43,6 +59,7 @@ export class GenUIClient {
       headers: {
         ...(body !== undefined && { "content-type": "application/json" }),
         ...(this.token !== undefined && { authorization: `Bearer ${this.token}` }),
+        ...(this.shareToken !== undefined && { "x-share-token": this.shareToken }),
       },
       ...(body !== undefined && { body: JSON.stringify(body) }),
     });
@@ -79,8 +96,12 @@ export class GenUIClient {
     return this.request("PATCH", `/api/dashboards/${id}/title`, { title });
   }
 
-  generate(prompt: string, requestId: string): Promise<GenerateResponse & CanonicalResults> {
-    return this.request("POST", "/api/generate", { prompt, requestId });
+  generate(
+    prompt: string,
+    requestId: string,
+    document?: string
+  ): Promise<GenerateResponse & CanonicalResults> {
+    return this.request("POST", "/api/generate", { prompt, requestId, document });
   }
 
   refine(
@@ -111,8 +132,64 @@ export class GenUIClient {
     return this.request("POST", `/api/dashboards/${dashboardId}/checkpoints/${checkpointId}/fork`);
   }
 
-  share(dashboardId: string, mode: ShareMode): Promise<ShareResponse> {
-    return this.request("POST", `/api/dashboards/${dashboardId}/share`, { mode });
+  share(dashboardId: string, mode: ShareMode, access?: ShareAccess): Promise<ShareResponse> {
+    return this.request("POST", `/api/dashboards/${dashboardId}/share`, { mode, access });
+  }
+
+  // ── Flow 2: developer authoring ─────────────────────────────────────────────
+  publish(dashboardId: string): Promise<PublishResponse> {
+    return this.request("POST", `/api/dashboards/${dashboardId}/publish`);
+  }
+  unpublish(dashboardId: string): Promise<PublishResponse> {
+    return this.request("POST", `/api/dashboards/${dashboardId}/unpublish`);
+  }
+  authoring(dashboardId: string): Promise<AuthoringView> {
+    return this.request("GET", `/api/dashboards/${dashboardId}/authoring`);
+  }
+  remap(dashboardId: string, componentId: string, body: RemapRequest): Promise<RemapResponse> {
+    return this.request("POST", `/api/dashboards/${dashboardId}/components/${componentId}/remap`, body);
+  }
+  listComments(dashboardId: string): Promise<{ comments: CommentInfo[] }> {
+    return this.request("GET", `/api/dashboards/${dashboardId}/comments`);
+  }
+  addComment(dashboardId: string, componentId: string | null, body: string): Promise<CommentInfo> {
+    return this.request("POST", `/api/dashboards/${dashboardId}/comments`, { componentId, body });
+  }
+  resolveComment(dashboardId: string, commentId: string, resolved: boolean): Promise<{ ok: boolean }> {
+    return this.request("POST", `/api/dashboards/${dashboardId}/comments/${commentId}/${resolved ? "resolve" : "reopen"}`);
+  }
+  deleteComment(dashboardId: string, commentId: string): Promise<{ ok: boolean }> {
+    return this.request("DELETE", `/api/dashboards/${dashboardId}/comments/${commentId}`);
+  }
+  listExperiments(dashboardId: string): Promise<{ experiments: ExperimentSummary[] }> {
+    return this.request("GET", `/api/dashboards/${dashboardId}/experiments`);
+  }
+  createExperiment(dashboardId: string, body: CreateExperimentRequest): Promise<ExperimentSummary> {
+    return this.request("POST", `/api/dashboards/${dashboardId}/experiments`, body);
+  }
+  experimentResults(experimentId: string): Promise<ExperimentResults> {
+    return this.request("GET", `/api/experiments/${experimentId}/results`);
+  }
+  serveVariant(experimentId: string, userKey: string): Promise<ServeVariantResponse> {
+    return this.request("GET", `/api/experiments/${experimentId}/serve?user=${encodeURIComponent(userKey)}`);
+  }
+  convertExperiment(experimentId: string, userKey: string): Promise<{ ok: boolean }> {
+    return this.request("POST", `/api/experiments/${experimentId}/convert`, { user: userKey });
+  }
+  setExperimentStatus(experimentId: string, status: "running" | "stopped"): Promise<{ ok: boolean }> {
+    return this.request("POST", `/api/experiments/${experimentId}/status`, { status });
+  }
+  codegen(dashboardId: string, target: CodegenTarget): Promise<CodegenResult> {
+    return this.request("POST", `/api/dashboards/${dashboardId}/codegen`, { target });
+  }
+  createChangelist(dashboardId: string, target: CodegenTarget, team: string): Promise<ChangelistInfo> {
+    return this.request("POST", `/api/dashboards/${dashboardId}/changelists`, { target, team });
+  }
+  listChangelists(): Promise<{ changelists: ChangelistInfo[] }> {
+    return this.request("GET", "/api/changelists");
+  }
+  mergeChangelist(id: string): Promise<{ ok: boolean }> {
+    return this.request("POST", `/api/changelists/${id}/merge`);
   }
 
   getShared(token: string): Promise<SharedViewResponse> {

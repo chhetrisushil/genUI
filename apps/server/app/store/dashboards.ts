@@ -20,6 +20,7 @@ export interface CheckpointRecord {
 }
 
 function toSummary(r: Record<string, unknown>): DashboardSummary {
+  const published = r.published_checkpoint_id != null;
   return {
     id: r.id as string,
     title: r.title as string,
@@ -27,6 +28,10 @@ function toSummary(r: Record<string, unknown>): DashboardSummary {
     ownerId: r.owner_id as string,
     updatedAt: new Date(r.updated_at as string).toISOString(),
     checkpointCount: Number(r.checkpoint_count ?? 0),
+    published,
+    hasUnpublishedChanges:
+      published && r.published_checkpoint_id !== r.current_checkpoint_id,
+    ...(r.published_at != null && { publishedAt: new Date(r.published_at as string).toISOString() }),
   };
 }
 
@@ -76,6 +81,24 @@ export async function renameDashboard(id: string, title: string): Promise<void> 
     id,
     title,
   ]);
+}
+
+/** Publish: pin the checkpoint end-users see (or unpublish when checkpointId is null). */
+export async function setPublished(
+  id: string,
+  checkpointId: string | null
+): Promise<{ publishedAt?: string }> {
+  const { rows } = await appDb.query(
+    `UPDATE app.dashboards
+        SET published_checkpoint_id = $2::text,
+            published_at = CASE WHEN $2::text IS NULL THEN NULL ELSE now() END,
+            updated_at = now()
+      WHERE id = $1
+      RETURNING published_at`,
+    [id, checkpointId]
+  );
+  const at = rows[0]?.published_at;
+  return at != null ? { publishedAt: new Date(at).toISOString() } : {};
 }
 
 export async function deleteDashboard(id: string): Promise<void> {

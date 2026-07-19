@@ -25,6 +25,8 @@ import { formatToolDocs } from "../../wiring";
 export interface GenerateInput {
   userId: string;
   prompt: string;
+  /** Flow 2: a full PRD / requirements document to ground the UI in. */
+  document?: string;
   blueprintId: string;
   nowIso: string;
   tools: ToolInfo[];
@@ -41,14 +43,21 @@ export interface GenerateOutput {
 }
 
 const runner: FlowRunner<GenerateInput, GenerateOutput> = async (ctx, input) => {
+  // A PRD/document is folded into the intent prompt so the WHAT/WHY split is
+  // grounded in the stated requirements (Flow 2 §3.1).
+  const effectivePrompt =
+    input.document !== undefined && input.document.trim().length > 0
+      ? `${input.prompt}\n\nPRODUCT REQUIREMENTS DOCUMENT (build a dashboard realizing the data/observability needs it describes):\n${input.document.slice(0, 12000)}`
+      : input.prompt;
+
   // 1. Intent parse (one retry with the zod error appended).
   let intentRes = (await ctx.run(llmStep$<IntentInput>("intent", LLM_INTENT), {
-    prompt: input.prompt,
+    prompt: effectivePrompt,
     nowIso: input.nowIso,
   })) as LlmParsed<IntentSpec>;
   if (!intentRes.ok) {
     intentRes = (await ctx.run(llmStep$<IntentInput>("intent#retry", LLM_INTENT), {
-      prompt: input.prompt,
+      prompt: effectivePrompt,
       nowIso: input.nowIso,
       previousError: { error: intentRes.error, raw: intentRes.raw },
     })) as LlmParsed<IntentSpec>;

@@ -13,7 +13,13 @@ import {
   RepairOutputSchema,
   parseWith,
 } from "../compose/validate";
-import { COMPOSE_SYSTEM, INTENT_SYSTEM, REFINE_SYSTEM, REPAIR_SYSTEM } from "./prompts";
+import {
+  COMPOSE_SYSTEM,
+  INTENT_SYSTEM,
+  REFINE_SYSTEM,
+  REPAIR_SYSTEM,
+  RESHAPE_SYSTEM,
+} from "./prompts";
 import { GeminiJsonProvider } from "./provider";
 
 // The four recorded LLM effects. Each returns LlmParsed<T> instead of throwing
@@ -24,6 +30,7 @@ export const LLM_INTENT = "llm.intent";
 export const LLM_COMPOSE = "llm.compose";
 export const LLM_REFINE = "llm.refine";
 export const LLM_REPAIR = "llm.repair";
+export const LLM_RESHAPE = "llm.reshape";
 
 interface Retryable {
   previousError?: { error: string; raw: string };
@@ -54,6 +61,11 @@ export interface RefineInput extends Retryable {
 export interface RepairInput extends Retryable {
   tool: string;
   oldScript: string;
+  contract: string;
+  rawSampleJson: string;
+}
+export interface ReshapeInput extends Retryable {
+  tool: string;
   contract: string;
   rawSampleJson: string;
 }
@@ -122,6 +134,29 @@ export function registerLlmEffects(fx: EffectRuntime, provider: GeminiJsonProvid
         temperature: 0.2,
       }),
       parseResponse: (res) => parseWith(ComposePlanSchema, res.content),
+    })
+  );
+
+  fx.register(
+    LLM_RESHAPE,
+    createLlmEffect<ReshapeInput, LlmParsed<RepairOutput>>({
+      provider,
+      buildRequest: (input) => ({
+        system: RESHAPE_SYSTEM,
+        messages: [
+          {
+            role: "user",
+            content: [
+              `TARGET TOOL: ${input.tool}`,
+              `REQUIRED CANONICAL SHAPE:\n${input.contract}`,
+              `LIVE RAW OUTPUT SAMPLE:\n${input.rawSampleJson}`,
+              `Write the reshape script now.${retryNote(input)}`,
+            ].join("\n\n"),
+          },
+        ],
+        temperature: 0.2,
+      }),
+      parseResponse: (res) => parseWith(RepairOutputSchema, res.content),
     })
   );
 

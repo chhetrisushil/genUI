@@ -47,6 +47,30 @@ Two options — pick one and set `DATABASE_URL_LOOM` / `DATABASE_URL_DOMAIN` in
 Demo users: **Alice** (all regions) and **Bob** (EMEA only) — used to
 demonstrate RBAC-aware live blueprint sharing.
 
+## Two workflows
+
+**Flow 1 — Customer self-service.** Natural-language prompt → generated
+dashboard → refine (prompt + visual editor) → LLM-free reload → live/snapshot
+sharing (RBAC-aware) → fork & remix → proactive MCP tool discovery →
+schema-drift auto-repair.
+
+**Flow 2 — Developer authoring platform.**
+- **PRD-to-UI**: paste/drop a requirements doc; the agent grounds the dashboard
+  in it plus UX principles.
+- **Draft → Publish** lifecycle with a published-version pointer and
+  "unpublished edits" tracking.
+- **Multiplayer drafts**: secure share links with dual-mode access — reviewers
+  get Live Preview, co-authors get an Editor (guest studio via `?share=` token).
+- **No-code data remapping**: repoint a widget to a different MCP tool from its
+  ⚙ → Data source; the agent writes & sandbox-validates the reshape.
+- **Schema-driven pin-comments**: keyed to the component, so they follow the
+  widget when the layout changes.
+- **Native A/B testing**: two checkpoints as variants A/B, sticky bucketing,
+  conversion results with lift; a live serve view at `#/x/:id`.
+- **Legacy code generation**: compile a blueprint to a self-contained HTML file
+  or a React+TS component tree (data snapshot embedded), packaged as a
+  changelist routed to an owning team (`#/changelists`).
+
 ## Workspace
 
 | Package | Purpose |

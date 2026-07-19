@@ -1,6 +1,14 @@
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
-import type { CanonicalDataShape, CheckpointDetail, LayoutOp } from "@genui/shared";
+import type {
+  AccessLevel,
+  AuthoringBinding,
+  CanonicalDataShape,
+  CheckpointDetail,
+  CommentInfo,
+  LayoutOp,
+  ToolCatalogEntry,
+} from "@genui/shared";
 import { DashboardStore, HydrationController } from "@genui/ui-sdk";
 import { watch } from "../lib/signal-controller.js";
 import { go } from "../router.js";
@@ -9,6 +17,9 @@ import "../studio/canvas-grid.js";
 import "../studio/chat-panel.js";
 import "../studio/history-drawer.js";
 import "../studio/share-dialog.js";
+import "../studio/comments-panel.js";
+import "../studio/codegen-dialog.js";
+import "../studio/experiment-dialog.js";
 
 type Mode = "preview" | "edit";
 
@@ -16,15 +27,35 @@ type Mode = "preview" | "edit";
 export class StudioPage extends LitElement {
   @property() dashboardId = "";
   @property({ type: Boolean }) autofocusRefine = false;
+  /** Set when opened via an editor share (guest co-author). */
+  @property() guestShareToken = "";
   @state() private mode: Mode = "preview";
   @state() private dashTitle = "";
+  @state() private accessLevel: AccessLevel = "owner";
   @state() private shareOpen = false;
   @state() private historyOpen = true;
   @state() private notFound = false;
+  @state() private published = false;
+  @state() private unpublishedChanges = false;
+  @state() private menuOpen = false;
+  @state() private commentsOpen = false;
+  @state() private focusedComponent: string | null = null;
+  @state() private comments: CommentInfo[] = [];
+  @state() private bindings = new Map<string, AuthoringBinding>();
+  @state() private catalog: ToolCatalogEntry[] = [];
+  @state() private codegenOpen = false;
+  @state() private experimentsOpen = false;
 
   private store!: DashboardStore;
   private hydration!: HydrationController;
   private unsubEvents?: () => void;
+
+  private get canEdit(): boolean {
+    return this.accessLevel === "owner" || this.accessLevel === "edit";
+  }
+  private get isOwner(): boolean {
+    return this.accessLevel === "owner";
+  }
 
   static styles = css`
     :host {
@@ -102,6 +133,60 @@ export class StudioPage extends LitElement {
       color: white;
       font-weight: 600;
     }
+    .btn.on {
+      border-color: var(--gx-accent);
+      color: var(--gx-text);
+    }
+    .btn.published {
+      border-color: #38bdf8;
+      color: #38bdf8;
+    }
+    .guest {
+      font-size: 11px;
+      color: #34d399;
+      background: rgba(52, 211, 153, 0.12);
+      border-radius: 6px;
+      padding: 3px 8px;
+    }
+    .menu {
+      position: relative;
+    }
+    .dropdown {
+      position: absolute;
+      top: 38px;
+      right: 0;
+      z-index: 40;
+      background: var(--gx-panel-2);
+      border: 1px solid var(--gx-border);
+      border-radius: 10px;
+      padding: 6px;
+      width: 240px;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+    }
+    .dropdown button {
+      display: block;
+      width: 100%;
+      text-align: left;
+      background: none;
+      border: none;
+      color: var(--gx-text);
+      font: inherit;
+      font-size: 12.5px;
+      padding: 8px;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+    .dropdown button:hover {
+      background: var(--gx-panel);
+    }
+    .dropdown .hint {
+      font-size: 11px;
+      color: var(--gx-text-dim);
+      padding: 6px 8px 8px;
+      line-height: 1.4;
+      border-bottom: 1px solid var(--gx-border);
+      margin-bottom: 4px;
+    }
     .body {
       flex: 1;
       display: flex;
@@ -146,7 +231,13 @@ export class StudioPage extends LitElement {
 
   connectedCallback(): void {
     super.connectedCallback();
-    this.hydration = new HydrationController((req) => client.hydrate(req), this.dashboardId);
+    // Guest co-authors carry a share token on every dashboard request.
+    if (this.guestShareToken) client.shareToken = this.guestShareToken;
+    this.hydration = new HydrationController(
+      (req) => client.hydrate(req),
+      this.dashboardId,
+      this.guestShareToken || undefined
+    );
     this.store = new DashboardStore(client, this.hydration);
     watch(
       this,
@@ -157,12 +248,16 @@ export class StudioPage extends LitElement {
       this.store.viewingCheckpoint,
       session
     );
-    this.unsubEvents = client.onEvent((e) => this.store.handleServerEvent(e));
+    this.unsubEvents = client.onEvent((e) => {
+      this.store.handleServerEvent(e);
+      if (e.kind === "comment_added" && e.dashboardId === this.dashboardId) void this.loadComments();
+    });
     void this.load();
   }
 
   disconnectedCallback(): void {
     this.unsubEvents?.();
+    if (this.guestShareToken) client.shareToken = undefined;
     super.disconnectedCallback();
   }
 
@@ -170,8 +265,13 @@ export class StudioPage extends LitElement {
     try {
       const res = await client.getDashboard(this.dashboardId);
       this.dashTitle = res.meta.title;
+      this.accessLevel = res.access;
+      this.published = res.meta.published;
+      this.unpublishedChanges = res.meta.hasUnpublishedChanges;
       this.store.layout.set(res.layout);
       await this.store.refreshCheckpoints(this.dashboardId);
+      void this.loadComments();
+      if (this.canEdit) void this.loadAuthoring();
 
       // Seed data + summary handed over from the generation hop, if any.
       const seedRaw = sessionStorage.getItem(`genui.seed.${this.dashboardId}`);
@@ -199,32 +299,122 @@ export class StudioPage extends LitElement {
     }
   }
 
+  private async loadComments(): Promise<void> {
+    try {
+      const { comments } = await client.listComments(this.dashboardId);
+      this.comments = comments;
+    } catch {
+      /* no access */
+    }
+  }
+
+  private async loadAuthoring(): Promise<void> {
+    try {
+      const view = await client.authoring(this.dashboardId);
+      this.bindings = new Map(view.components.map((b) => [b.componentId, b]));
+      this.catalog = view.catalog;
+    } catch {
+      /* not editable */
+    }
+  }
+
+  private commentCounts(): Map<string, number> {
+    const m = new Map<string, number>();
+    for (const c of this.comments) {
+      if (c.componentId && !c.resolved) m.set(c.componentId, (m.get(c.componentId) ?? 0) + 1);
+    }
+    return m;
+  }
+
+  private async publishToggle(): Promise<void> {
+    try {
+      if (this.published) {
+        await client.unpublish(this.dashboardId);
+        this.published = false;
+        showToast("Unpublished");
+      } else {
+        await client.publish(this.dashboardId);
+        this.published = true;
+        this.unpublishedChanges = false;
+        showToast("Published — this version is now live for end-users");
+      }
+      await this.store.refreshCheckpoints(this.dashboardId);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), true);
+    }
+  }
+
+  private async onRemap(e: CustomEvent<{ componentId: string; tool: string; params: Record<string, unknown>; done: () => void }>): Promise<void> {
+    const { componentId, tool, params, done } = e.detail;
+    try {
+      const res = await client.remap(this.dashboardId, componentId, { tool, params });
+      this.store.layout.set(res.layout);
+      this.hydration.invalidateAll();
+      this.hydration.seed(res.data as Record<string, CanonicalDataShape>);
+      await Promise.all([this.store.refreshCheckpoints(this.dashboardId), this.loadAuthoring()]);
+      showToast(`Repointed to ${tool}`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      done();
+    }
+  }
+
+  private async onAddComment(e: CustomEvent<{ componentId: string | null; body: string }>): Promise<void> {
+    await client.addComment(this.dashboardId, e.detail.componentId, e.detail.body);
+    await this.loadComments();
+  }
+  private async onResolveComment(e: CustomEvent<{ id: string; resolved: boolean }>): Promise<void> {
+    await client.resolveComment(this.dashboardId, e.detail.id, e.detail.resolved);
+    await this.loadComments();
+  }
+  private async onDeleteComment(e: CustomEvent<string>): Promise<void> {
+    await client.deleteComment(this.dashboardId, e.detail);
+    await this.loadComments();
+  }
+
   render() {
-    if (this.notFound) return html`<div class="missing">Dashboard not found.</div>`;
+    if (this.notFound) return html`<div class="missing">Dashboard not found, or you don't have access.</div>`;
     const viewing = this.store?.viewingCheckpoint.get() ?? null;
     const layout = viewing?.layout ?? this.store?.layout.get() ?? null;
     const checkpoints = this.store?.checkpoints.get() ?? [];
 
     return html`
       <div class="topbar">
+        ${this.guestShareToken ? html`<span class="guest">co-authoring a shared draft</span>` : nothing}
         <input
           class="title-input"
           .value=${this.dashTitle}
+          ?disabled=${!this.canEdit}
           @change=${(e: Event) => this.rename((e.target as HTMLInputElement).value)}
         />
         <div class="seg">
-          <button class=${this.mode === "preview" ? "active" : ""} @click=${() => (this.mode = "preview")}>
-            Preview
-          </button>
-          <button class=${this.mode === "edit" ? "active" : ""} @click=${() => (this.mode = "edit")}>
-            Edit
-          </button>
+          <button class=${this.mode === "preview" ? "active" : ""} @click=${() => (this.mode = "preview")}>Preview</button>
+          ${this.canEdit ? html`<button class=${this.mode === "edit" ? "active" : ""} @click=${() => (this.mode = "edit")}>Edit</button>` : nothing}
         </div>
         <span class="spacer"></span>
-        <button class="btn" @click=${() => (this.historyOpen = !this.historyOpen)}>
-          ⏱ History
+        <button class="btn ${this.commentsOpen ? "on" : ""}" @click=${() => (this.commentsOpen = !this.commentsOpen)}>
+          💬 ${this.comments.filter((c) => !c.resolved).length || ""}
         </button>
-        <button class="btn primary" @click=${() => (this.shareOpen = true)}>Share</button>
+        <button class="btn" @click=${() => (this.historyOpen = !this.historyOpen)}>⏱ History</button>
+        ${this.canEdit
+          ? html`<div class="menu">
+              <button class="btn" @click=${() => (this.menuOpen = !this.menuOpen)}>Author ▾</button>
+              ${this.menuOpen
+                ? html`<div class="dropdown" @click=${() => (this.menuOpen = false)}>
+                    <div class="hint">Edit mode → click a widget's ⚙ → Data source to repoint it (no code).</div>
+                    <button @click=${() => (this.experimentsOpen = true)}>A/B test this dashboard</button>
+                    <button @click=${() => (this.codegenOpen = true)}>Generate frontend code…</button>
+                  </div>`
+                : nothing}
+            </div>`
+          : nothing}
+        ${this.isOwner
+          ? html`<button class="btn ${this.published ? "published" : ""}" @click=${() => this.publishToggle()}>
+                ${this.published ? (this.unpublishedChanges ? "Publish changes" : "Published ✓") : "Publish"}
+              </button>
+              <button class="btn primary" @click=${() => (this.shareOpen = true)}>Share</button>`
+          : nothing}
       </div>
       <div class="body">
         <chat-panel
@@ -237,7 +427,7 @@ export class StudioPage extends LitElement {
           ${viewing
             ? html`<div class="banner">
                 Viewing v${viewing.seq} of ${checkpoints.length - 1} — read-only
-                <button @click=${() => this.restore(viewing)}>Restore this version</button>
+                ${this.canEdit ? html`<button @click=${() => this.restore(viewing)}>Restore this version</button>` : nothing}
                 <button @click=${() => this.fork(viewing)}>Fork from here</button>
                 <button @click=${() => this.store.viewingCheckpoint.set(null)}>Back to latest</button>
               </div>`
@@ -246,8 +436,15 @@ export class StudioPage extends LitElement {
             .layout=${layout}
             .hydration=${viewing ? null : this.hydration}
             .frozenData=${null}
-            .editMode=${this.mode === "edit" && !viewing}
+            .editMode=${this.mode === "edit" && !viewing && this.canEdit}
+            .bindings=${this.bindings}
+            .catalog=${this.catalog}
+            .commentCounts=${this.commentCounts()}
+            .commentsMode=${this.commentsOpen}
             @layout-op=${(e: CustomEvent<LayoutOp>) => this.applyOp(e.detail)}
+            @remap=${(e: CustomEvent<{ componentId: string; tool: string; params: Record<string, unknown>; done: () => void }>) => this.onRemap(e)}
+            @remap-error=${(e: CustomEvent<string>) => showToast(e.detail, true)}
+            @open-comments=${(e: CustomEvent<string>) => { this.commentsOpen = true; this.focusedComponent = e.detail; }}
           ></canvas-grid>
           ${this.historyOpen
             ? html`<history-drawer
@@ -258,9 +455,27 @@ export class StudioPage extends LitElement {
               ></history-drawer>`
             : nothing}
         </div>
+        ${this.commentsOpen
+          ? html`<comments-panel
+              .comments=${this.comments}
+              .components=${layout?.components ?? []}
+              .focusedComponent=${this.focusedComponent}
+              @add-comment=${(e: CustomEvent<{ componentId: string | null; body: string }>) => this.onAddComment(e)}
+              @resolve-comment=${(e: CustomEvent<{ id: string; resolved: boolean }>) => this.onResolveComment(e)}
+              @delete-comment=${(e: CustomEvent<string>) => this.onDeleteComment(e)}
+              @focus-widget=${(e: CustomEvent<string | null>) => (this.focusedComponent = e.detail)}
+              @close=${() => (this.commentsOpen = false)}
+            ></comments-panel>`
+          : nothing}
       </div>
       ${this.shareOpen
         ? html`<share-dialog .dashboardId=${this.dashboardId} @close=${() => (this.shareOpen = false)}></share-dialog>`
+        : nothing}
+      ${this.codegenOpen
+        ? html`<codegen-dialog .dashboardId=${this.dashboardId} @close=${() => (this.codegenOpen = false)}></codegen-dialog>`
+        : nothing}
+      ${this.experimentsOpen
+        ? html`<experiment-dialog .dashboardId=${this.dashboardId} .checkpoints=${checkpoints} @close=${() => (this.experimentsOpen = false)}></experiment-dialog>`
         : nothing}
     `;
   }

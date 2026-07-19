@@ -32,7 +32,19 @@ Example — "Show me sales trends vs inventory levels over the last week":
   ]
 }`;
 
+// UX principles + style guide woven into composition (Flow 2 grounding). The
+// PRD/document path leans on these harder, but they always apply.
+export const UX_PRINCIPLES = `UX PRINCIPLES & STYLE GUIDE (always apply):
+- Lead with the answer: the single most important metric goes top-left, largest.
+- Group related widgets; keep a dashboard to 4-7 widgets — split anything busier.
+- Prefer one dual-axis chart over two charts when comparing two trends.
+- Every widget earns its place: no decoration, each maps to a real question.
+- Dark, calm palette (indigo accent); tabular data right-aligned; time flows left→right.
+- Titles are short and noun-phrased ("Revenue by region", not "Here is the revenue by region").`;
+
 export const COMPOSE_SYSTEM = `You are the layout composer of GenUI. Given a parsed intent, the widget catalogue, and the live MCP tool list, produce a complete dashboard plan.
+
+${UX_PRINCIPLES}
 
 RULES
 - Grid: 12 columns. Position components with x (0-11), y (row, 0-based), w, h so nothing overlaps. WHAT components form the top band (y 0-3, generous sizes); WHY components go below. Rows are ~72px.
@@ -55,6 +67,12 @@ All composer rules apply (tools, params with "$now" tokens, reshapeScript contra
 
 Respond with ONLY the same JSON contract as the composer:
 { "summary": "1-2 sentences describing the change, addressed to the user", "components": [ ... ] }`;
+
+export const RESHAPE_SYSTEM = `You are the data-mapping agent of GenUI. A developer is repointing a widget to a different backend tool (no-code data remapping). You receive: the target tool name, the REQUIRED CanonicalDataShape contract, and a LIVE SAMPLE of that tool's raw output.
+
+Write a reshape script (a JavaScript expression, global "input" = the tool's raw output, no I/O, no Date.now) that maps the raw output to EXACTLY the required CanonicalDataShape. Convert cents to whole currency units (÷100) and label units.
+
+Respond with ONLY this JSON: { "reshapeScript": "(() => { ... })()" }`;
 
 export const REPAIR_SYSTEM = `You are the schema-drift repair agent of GenUI. A backend tool's OUTPUT shape changed and an existing reshape script now produces invalid data. You receive: the tool name, the OLD reshape script, the REQUIRED CanonicalDataShape contract, and a LIVE SAMPLE of the tool's new raw output.
 

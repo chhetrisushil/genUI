@@ -2,15 +2,28 @@ import { createSignal } from "@genui/ui-sdk";
 
 export type Route =
   | { page: "home" }
-  | { page: "studio"; dashboardId: string; autofocusRefine?: boolean }
-  | { page: "shared"; token: string };
+  | { page: "studio"; dashboardId: string; autofocusRefine?: boolean; shareToken?: string }
+  | { page: "shared"; token: string }
+  | { page: "changelists" }
+  | { page: "experiment"; experimentId: string };
 
 function parse(): Route {
   const hash = location.hash.replace(/^#/, "");
-  const studio = /^\/d\/([^/?]+)/.exec(hash);
-  if (studio) return { page: "studio", dashboardId: studio[1], autofocusRefine: hash.includes("refine") };
-  const shared = /^\/s\/([^/?]+)/.exec(hash);
+  const [pathPart, queryPart] = hash.split("?");
+  const query = new URLSearchParams(queryPart ?? "");
+  const studio = /^\/d\/([^/?]+)/.exec(pathPart);
+  if (studio)
+    return {
+      page: "studio",
+      dashboardId: studio[1],
+      autofocusRefine: query.has("refine"),
+      ...(query.get("share") && { shareToken: query.get("share") as string }),
+    };
+  const shared = /^\/s\/([^/?]+)/.exec(pathPart);
   if (shared) return { page: "shared", token: shared[1] };
+  const exp = /^\/x\/([^/?]+)/.exec(pathPart);
+  if (exp) return { page: "experiment", experimentId: exp[1] };
+  if (pathPart === "/changelists") return { page: "changelists" };
   return { page: "home" };
 }
 

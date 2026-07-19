@@ -7,6 +7,7 @@ import type {
   LayoutOp,
   PublicLayoutSchema,
   RefineResponse,
+  ShareAccess,
   ShareMode,
 } from "@genui/shared";
 import type { LoomApp } from "@loom/app";
@@ -18,7 +19,11 @@ import type { RefineFlowInput, RefineFlowOutput } from "../flows/refine-dashboar
 import { RefineDashboardFlow } from "../flows/refine-dashboard/flow";
 import type { RepairFlowInput, RepairFlowOutput } from "../flows/repair-manifest/flow";
 import { RepairManifestFlow } from "../flows/repair-manifest/flow";
+import type { RemapInput, RemapOutput } from "../flows/remap-component/flow";
+import { RemapComponentFlow } from "../flows/remap-component/flow";
 import type { PrivateExecutionManifest } from "../compose/manifest";
+import { resolveParams } from "../compose/manifest";
+import { SHAPE_FOR_TYPE } from "../compose/catalogue";
 import { planFromCheckpoint } from "../compose/publicLayout";
 import * as store from "../store/dashboards";
 import { addNotification } from "../store/notifications";
@@ -57,7 +62,8 @@ function notifyCheckpoint(userId: string, dashboardId: string, ckpt: CheckpointI
 export async function generateDashboard(
   userId: string,
   prompt: string,
-  requestId: string
+  requestId: string,
+  document?: string
 ): Promise<GenerateResponse & { data: Record<string, CanonicalDataShape> }> {
   const dashboardId = newId("dash");
   const tools = await listToolInfo();
@@ -66,7 +72,14 @@ export async function generateDashboard(
   try {
     const out = await runFlow<GenerateInput, GenerateOutput>(
       GenerateDashboardFlow,
-      { userId, prompt, blueprintId: dashboardId, nowIso: new Date().toISOString(), tools },
+      {
+        userId,
+        prompt,
+        ...(document !== undefined && { document }),
+        blueprintId: dashboardId,
+        nowIso: new Date().toISOString(),
+        tools,
+      },
       executionId
     );
     if (!out.ok || !out.layout || !out.manifest) {
@@ -389,17 +402,149 @@ export async function forkDashboard(input: {
 export async function shareDashboard(
   dashboardId: string,
   userId: string,
-  mode: ShareMode
+  mode: ShareMode,
+  access: ShareAccess = "review"
 ): Promise<string> {
   const head = await store.getHead(dashboardId);
   if (!head) throw new UserFacingError("dashboard not found", 404);
   if (mode === "live") {
-    return createShare({ dashboardId, mode, checkpointId: head.id, createdBy: userId });
+    // Snapshot is always review-only; live can grant review or edit (co-author).
+    return createShare({ dashboardId, mode, access, checkpointId: head.id, createdBy: userId });
   }
   // Snapshot: freeze the sharer's data into the link.
   const data = await hydrateAll(head, userId);
   const snapshotId = await store.saveSnapshot({ dashboardId, checkpointId: head.id, data });
-  return createShare({ dashboardId, mode, checkpointId: head.id, snapshotId, createdBy: userId });
+  return createShare({
+    dashboardId,
+    mode,
+    access: "review",
+    checkpointId: head.id,
+    snapshotId,
+    createdBy: userId,
+  });
+}
+
+// ── Draft → Publish lifecycle (Flow 2 §3.2) ──────────────────────────────────
+
+export async function publishDashboard(
+  dashboardId: string,
+  userId: string
+): Promise<{ published: boolean; publishedCheckpointId?: string; publishedAt?: string }> {
+  const head = await store.getHead(dashboardId);
+  if (!head) throw new UserFacingError("dashboard not found", 404);
+  // A publish is itself a checkpoint, so history records when it went live.
+  const ckpt = await store.saveCheckpoint({
+    dashboardId,
+    kind: "publish",
+    label: "Published",
+    layout: head.layout,
+    manifest: head.manifest,
+    parentCheckpointId: head.id,
+  });
+  const { publishedAt } = await store.setPublished(dashboardId, ckpt.id);
+  notifyCheckpoint(userId, dashboardId, ckpt);
+  return { published: true, publishedCheckpointId: ckpt.id, ...(publishedAt && { publishedAt }) };
+}
+
+export async function unpublishDashboard(dashboardId: string): Promise<{ published: boolean }> {
+  await store.setPublished(dashboardId, null);
+  return { published: false };
+}
+
+// ── No-code data-source remapping (Flow 2 §3.1) ──────────────────────────────
+
+export async function authoringView(dashboardId: string): Promise<import("@genui/shared").AuthoringView> {
+  const head = await store.getHead(dashboardId);
+  if (!head) throw new UserFacingError("dashboard not found", 404);
+  const nodeByComponent = new Map(head.manifest.nodes.map((n) => [n.componentId, n]));
+  const components = head.layout.components.map((c) => {
+    const node = nodeByComponent.get(c.id);
+    return {
+      componentId: c.id,
+      title: c.title ?? c.id,
+      type: c.type,
+      requiredShape: SHAPE_FOR_TYPE[c.type] ?? "unknown",
+      tool: node?.tool ?? "",
+      params: node?.params ?? {},
+      dependsOn: node?.dependsOn ?? [],
+      reshapeScript: node?.reshape.script ?? "",
+    };
+  });
+  const tools = await listToolInfo();
+  return {
+    components,
+    catalog: tools.map((t) => ({
+      name: t.name,
+      description: t.description,
+      inputSchema: t.inputSchema,
+    })),
+  };
+}
+
+export async function remapComponent(
+  dashboardId: string,
+  userId: string,
+  componentId: string,
+  tool: string,
+  params: Record<string, unknown>
+): Promise<import("@genui/shared").RemapResponse> {
+  const head = await store.getHead(dashboardId);
+  if (!head) throw new UserFacingError("dashboard not found", 404);
+  const component = head.layout.components.find((c) => c.id === componentId);
+  const node = head.manifest.nodes.find((n) => n.componentId === componentId);
+  if (!component || !node) throw new UserFacingError("component not found", 404);
+
+  const tools = await listToolInfo();
+  const toolInfo = tools.find((t) => t.name === tool);
+  if (!toolInfo) throw new UserFacingError(`unknown tool "${tool}"`, 400);
+
+  const now = new Date();
+  const args = resolveParams(
+    { ...node, tool, params, dependsOn: [] },
+    new Map(),
+    userId,
+    now
+  );
+
+  const out = await runFlow<RemapInput, RemapOutput>(
+    RemapComponentFlow,
+    { tool, componentType: component.type, expectedSchemaHash: toolInfo.schemaHash, args },
+    `remap-${newId("x")}`
+  );
+  if (!out.ok || out.reshapeScript === undefined || out.data === undefined) {
+    throw new UserFacingError(out.error ?? "remap failed");
+  }
+
+  // Rebuild just this node; the rest of the manifest and layout are unchanged.
+  const manifest = {
+    nodes: head.manifest.nodes.map((n) =>
+      n.componentId === componentId
+        ? {
+            ...n,
+            tool,
+            params,
+            dependsOn: [],
+            expectedSchemaHash: toolInfo.schemaHash,
+            reshape: { script: out.reshapeScript as string },
+          }
+        : n
+    ),
+  };
+  const ckpt = await store.saveCheckpoint({
+    dashboardId,
+    kind: "remap",
+    label: `Repointed "${component.title ?? componentId}" to ${tool}`,
+    layout: head.layout,
+    manifest,
+    parentCheckpointId: head.id,
+  });
+  notifyCheckpoint(userId, dashboardId, ckpt);
+  return {
+    checkpointId: ckpt.id,
+    layout: head.layout,
+    data: node.outputHandle ? { [node.outputHandle]: out.data } : {},
+    reshapeScript: out.reshapeScript,
+  };
 }
 
 export class UserFacingError extends Error {

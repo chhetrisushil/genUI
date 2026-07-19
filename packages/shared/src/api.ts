@@ -25,6 +25,11 @@ export interface DashboardSummary {
   ownerId: string;
   updatedAt: string;
   checkpointCount: number;
+  /** Draft→Publish lifecycle (Flow 2). */
+  published: boolean;
+  /** True when the head has advanced past the published checkpoint. */
+  hasUnpublishedChanges: boolean;
+  publishedAt?: string;
 }
 
 export interface DashboardDetail {
@@ -33,10 +38,14 @@ export interface DashboardDetail {
     currentCheckpointId: string;
     forkedFrom?: string;
   };
+  /** How the requester reached this dashboard (Flow 2 access control). */
+  access: AccessLevel;
 }
 
 export interface GenerateRequest {
   prompt: string;
+  /** Flow 2: a full PRD / requirements document to ground the UI in. */
+  document?: string;
 }
 export interface GenerateResponse {
   dashboardId: string;
@@ -83,7 +92,9 @@ export type CheckpointKind =
   | "visual"
   | "repair"
   | "fork"
-  | "restore";
+  | "restore"
+  | "remap"
+  | "publish";
 
 export interface CheckpointInfo {
   id: string;
@@ -99,18 +110,29 @@ export interface CheckpointDetail extends CheckpointInfo {
 
 export type ShareMode = "live" | "snapshot";
 
+/** Access a share grants (Flow 2 dual-mode). Snapshot shares are always review. */
+export type ShareAccess = "review" | "edit";
+
+/** What the current requester may do with a dashboard. */
+export type AccessLevel = "owner" | "edit" | "review" | "none";
+
 export interface ShareRequest {
   mode: ShareMode;
+  access?: ShareAccess;
 }
 export interface ShareResponse {
   token: string;
   url: string;
   mode: ShareMode;
+  access: ShareAccess;
 }
 
 export interface SharedViewResponse {
+  dashboardId: string;
   layout: PublicLayoutSchema;
   mode: ShareMode;
+  access: ShareAccess;
+  title: string;
   sharedBy: string;
   sharedAt: string;
   /** Present for snapshot shares: frozen handle → shape payloads. */
@@ -121,11 +143,128 @@ export interface ForkResponse {
   dashboardId: string;
 }
 
+// ── Flow 2: developer authoring ──────────────────────────────────────────────
+
+/** Developer-facing view behind the opaque boundary (owner/editor only). */
+export interface AuthoringView {
+  components: AuthoringBinding[];
+  catalog: ToolCatalogEntry[];
+}
+export interface AuthoringBinding {
+  componentId: string;
+  title: string;
+  type: string;
+  /** The canonical shape this widget requires (e.g. "timeseries"). */
+  requiredShape: string;
+  tool: string;
+  params: Record<string, unknown>;
+  dependsOn: string[];
+  reshapeScript: string;
+}
+export interface ToolCatalogEntry {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+}
+
+export interface RemapRequest {
+  tool: string;
+  params: Record<string, unknown>;
+}
+export interface RemapResponse {
+  checkpointId: string;
+  layout: PublicLayoutSchema;
+  /** The remapped handle's fresh data (first paint). */
+  data: Record<string, CanonicalDataShape>;
+  reshapeScript: string;
+}
+
+export interface CommentInfo {
+  id: string;
+  componentId: string | null;
+  authorId: string;
+  authorName: string;
+  body: string;
+  resolved: boolean;
+  createdAt: string;
+}
+
+export interface PublishResponse {
+  published: boolean;
+  publishedCheckpointId?: string;
+  publishedAt?: string;
+}
+
+// A/B testing
+export interface ExperimentSummary {
+  id: string;
+  name: string;
+  dashboardId: string;
+  goal: string;
+  split: number;
+  status: "running" | "stopped";
+  createdAt: string;
+}
+export interface VariantResult {
+  variant: "A" | "B";
+  checkpointId: string;
+  exposures: number;
+  conversions: number;
+  rate: number;
+}
+export interface ExperimentResults {
+  experiment: ExperimentSummary;
+  variants: VariantResult[];
+  /** Relative lift of B over A in conversion rate (%), null if A has no data. */
+  liftPct: number | null;
+  leader: "A" | "B" | "tie" | null;
+}
+export interface CreateExperimentRequest {
+  name: string;
+  goal: string;
+  split: number;
+  variantACheckpointId: string;
+  variantBCheckpointId: string;
+}
+export interface ServeVariantResponse {
+  experimentId: string;
+  variant: "A" | "B";
+  dashboardId: string;
+  layout: PublicLayoutSchema;
+  goal: string;
+}
+
+// Code generation / changelists
+export type CodegenTarget = "html" | "react";
+export interface CodegenFile {
+  path: string;
+  language: string;
+  contents: string;
+}
+export interface CodegenResult {
+  target: CodegenTarget;
+  files: CodegenFile[];
+  summary: string;
+}
+export interface ChangelistInfo {
+  id: string;
+  dashboardId: string;
+  title: string;
+  target: CodegenTarget;
+  team: string;
+  status: "open" | "merged";
+  summary: string;
+  files: CodegenFile[];
+  createdBy: string;
+  createdAt: string;
+}
+
 export type NotificationType =
   | "tool_discovered"
   | "tool_changed"
   | "tool_removed"
-  | "drift_repaired";
+  | "drift_repaired"
+  | "comment_added";
 
 export interface NotificationInfo {
   id: string;
@@ -139,4 +278,5 @@ export interface NotificationInfo {
 export type ServerEvent =
   | { kind: "notification"; notification: NotificationInfo }
   | { kind: "checkpoint_created"; dashboardId: string; checkpoint: CheckpointInfo }
-  | { kind: "generation_progress"; requestId: string; stage: string };
+  | { kind: "generation_progress"; requestId: string; stage: string }
+  | { kind: "comment_added"; dashboardId: string; comment: CommentInfo };

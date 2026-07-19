@@ -62,6 +62,11 @@ export class SharedPage extends LitElement {
       font-weight: 600;
       cursor: pointer;
     }
+    .fork.alt {
+      background: var(--gx-panel-2);
+      color: var(--gx-text);
+      border: 1px solid var(--gx-border);
+    }
     .dim {
       color: var(--gx-text-dim);
     }
@@ -105,11 +110,16 @@ export class SharedPage extends LitElement {
         <span class="dim">shared by ${v.sharedBy}</span>
         <span class="mode ${v.mode}">
           ${v.mode === "live"
-            ? "LIVE — executed with your permissions"
+            ? v.access === "edit"
+              ? "LIVE · CO-AUTHOR — edit with your permissions"
+              : "LIVE · REVIEW — executed with your permissions"
             : `SNAPSHOT — frozen ${new Date(v.sharedAt).toLocaleString()}`}
         </span>
         <span class="spacer"></span>
-        <button class="fork" @click=${() => this.fork()}>⑂ Fork & Remix</button>
+        ${v.access === "edit"
+          ? html`<button class="fork" @click=${() => go(`/d/${v.dashboardId}?share=${this.token}`)}>✎ Open co-author editor</button>`
+          : nothing}
+        <button class="fork alt" @click=${() => this.fork()}>⑂ Fork & Remix</button>
       </div>
       <canvas-grid
         .layout=${v.layout}

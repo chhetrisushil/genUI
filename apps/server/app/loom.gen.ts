@@ -3,10 +3,11 @@
 import * as _f0 from "./flows/generate-dashboard/flow";
 import * as _f1 from "./flows/hydrate-blueprint/flow";
 import * as _f2 from "./flows/refine-dashboard/flow";
-import * as _f3 from "./flows/repair-manifest/flow";
-import * as _f4 from "./flows/tool-watch/flow";
+import * as _f3 from "./flows/remap-component/flow";
+import * as _f4 from "./flows/repair-manifest/flow";
+import * as _f5 from "./flows/tool-watch/flow";
 
-export const flowModules = [_f0, _f1, _f2, _f3, _f4];
+export const flowModules = [_f0, _f1, _f2, _f3, _f4, _f5];
 
 
 export const agentModules = [];

@@ -14,6 +14,8 @@ import { MCP_PORT, gemini, mcpClient } from "./wiring";
 async function main(): Promise<void> {
   const migrationPool = new Pool({ connectionString: LOOM_DB_URL, max: 1 });
   await migratePostgresStores(migrationPool);
+  const { migrateAppTables } = await import("./store/migrate");
+  await migrateAppTables(migrationPool);
   await migrationPool.end();
 
   try {

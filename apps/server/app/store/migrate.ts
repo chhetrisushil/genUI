@@ -1,0 +1,82 @@
+import type { Pool } from "pg";
+
+// Idempotent app-schema migration run at boot (after loom's store migration).
+// Keeps existing databases current without a full `pnpm db:setup` — every
+// statement is IF NOT EXISTS / additive. Base tables come from
+// scripts/app-tables.sql on fresh setups; Flow 2 additions live here.
+
+export async function migrateAppTables(pool: Pool): Promise<void> {
+  await pool.query(`
+    CREATE SCHEMA IF NOT EXISTS app;
+
+    -- Draft → Publish lifecycle: a dashboard is "published" when it points at
+    -- the checkpoint end-users see; head may advance ahead of it (draft changes).
+    ALTER TABLE app.dashboards ADD COLUMN IF NOT EXISTS published_checkpoint_id text;
+    ALTER TABLE app.dashboards ADD COLUMN IF NOT EXISTS published_at timestamptz;
+
+    -- Checkpoint kinds grew (remap, publish) — drop the closed CHECK so kinds
+    -- stay open-ended (the app is the source of truth for valid kinds now).
+    ALTER TABLE app.checkpoints DROP CONSTRAINT IF EXISTS checkpoints_kind_check;
+
+    -- Dual-mode sharing: a draft link grants 'review' (preview + comment) or
+    -- 'edit' (co-author) access, orthogonal to live/snapshot mode.
+    ALTER TABLE app.share_links ADD COLUMN IF NOT EXISTS access text NOT NULL DEFAULT 'review';
+
+    -- Schema-driven comments: keyed by component_id, so a pin follows its widget
+    -- when the layout is rearranged (component_id is null for board-level notes).
+    CREATE TABLE IF NOT EXISTS app.comments (
+      id           text PRIMARY KEY,
+      dashboard_id text NOT NULL REFERENCES app.dashboards(id) ON DELETE CASCADE,
+      component_id text,
+      author_id    text NOT NULL REFERENCES app.users(id),
+      body         text NOT NULL,
+      resolved     boolean NOT NULL DEFAULT false,
+      created_at   timestamptz NOT NULL DEFAULT now(),
+      resolved_at  timestamptz
+    );
+    CREATE INDEX IF NOT EXISTS idx_comments_dash ON app.comments (dashboard_id);
+
+    -- Native A/B testing: two checkpoints of a dashboard as variants A/B.
+    CREATE TABLE IF NOT EXISTS app.experiments (
+      id                   text PRIMARY KEY,
+      name                 text NOT NULL,
+      dashboard_id         text NOT NULL REFERENCES app.dashboards(id) ON DELETE CASCADE,
+      variant_a_checkpoint text NOT NULL,
+      variant_b_checkpoint text NOT NULL,
+      goal                 text NOT NULL DEFAULT 'Primary action',
+      split                int  NOT NULL DEFAULT 50,
+      status               text NOT NULL DEFAULT 'running',
+      created_by           text NOT NULL REFERENCES app.users(id),
+      created_at           timestamptz NOT NULL DEFAULT now()
+    );
+    CREATE TABLE IF NOT EXISTS app.experiment_exposures (
+      experiment_id text NOT NULL REFERENCES app.experiments(id) ON DELETE CASCADE,
+      user_key      text NOT NULL,
+      variant       text NOT NULL,
+      exposed_at    timestamptz NOT NULL DEFAULT now(),
+      PRIMARY KEY (experiment_id, user_key)
+    );
+    CREATE TABLE IF NOT EXISTS app.experiment_conversions (
+      id            text PRIMARY KEY,
+      experiment_id text NOT NULL REFERENCES app.experiments(id) ON DELETE CASCADE,
+      variant       text NOT NULL,
+      user_key      text NOT NULL,
+      created_at    timestamptz NOT NULL DEFAULT now()
+    );
+
+    -- Legacy code generation: a compiled blueprint packaged as a changelist
+    -- routed to an owning team (files stored inline).
+    CREATE TABLE IF NOT EXISTS app.changelists (
+      id           text PRIMARY KEY,
+      dashboard_id text NOT NULL REFERENCES app.dashboards(id) ON DELETE CASCADE,
+      title        text NOT NULL,
+      target       text NOT NULL,
+      team         text NOT NULL DEFAULT 'web-platform',
+      status       text NOT NULL DEFAULT 'open',
+      summary      text NOT NULL DEFAULT '',
+      files        jsonb NOT NULL,
+      created_by   text NOT NULL REFERENCES app.users(id),
+      created_at   timestamptz NOT NULL DEFAULT now()
+    );
+  `);
+}

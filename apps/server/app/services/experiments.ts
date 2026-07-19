@@ -1,0 +1,108 @@
+import type {
+  CreateExperimentRequest,
+  ExperimentResults,
+  ExperimentSummary,
+  ServeVariantResponse,
+} from "@genui/shared";
+import { createHash } from "node:crypto";
+import * as expStore from "../store/experiments";
+import { getCheckpoint } from "../store/dashboards";
+import { UserFacingError } from "./dashboards";
+
+// Native A/B testing (Flow 2 §3.2): two checkpoints of a dashboard as variants
+// A and B, deterministic sticky bucketing by user key, exposure + conversion
+// counters, and a computed results view.
+
+function toSummary(r: expStore.ExperimentRecord): ExperimentSummary {
+  return {
+    id: r.id,
+    name: r.name,
+    dashboardId: r.dashboardId,
+    goal: r.goal,
+    split: r.split,
+    status: r.status,
+    createdAt: r.createdAt,
+  };
+}
+
+export async function createExperiment(
+  dashboardId: string,
+  userId: string,
+  req: CreateExperimentRequest
+): Promise<ExperimentSummary> {
+  for (const cid of [req.variantACheckpointId, req.variantBCheckpointId]) {
+    const ckpt = await getCheckpoint(cid);
+    if (!ckpt || ckpt.dashboardId !== dashboardId) {
+      throw new UserFacingError(`checkpoint ${cid} is not part of this dashboard`, 400);
+    }
+  }
+  const split = Math.max(0, Math.min(100, Math.round(req.split)));
+  const rec = await expStore.createExperiment({
+    name: req.name,
+    dashboardId,
+    goal: req.goal,
+    split,
+    variantACheckpoint: req.variantACheckpointId,
+    variantBCheckpoint: req.variantBCheckpointId,
+    createdBy: userId,
+  });
+  return toSummary(rec);
+}
+
+export async function listExperiments(dashboardId: string): Promise<ExperimentSummary[]> {
+  return (await expStore.listExperiments(dashboardId)).map(toSummary);
+}
+
+/** Deterministic bucket in [0,100) from the user key — stable across calls. */
+function bucketOf(experimentId: string, userKey: string): number {
+  const hex = createHash("sha256").update(`${experimentId}:${userKey}`).digest("hex").slice(0, 8);
+  return Number.parseInt(hex, 16) % 100;
+}
+
+export async function serveVariant(
+  experimentId: string,
+  userKey: string
+): Promise<ServeVariantResponse> {
+  const exp = await expStore.getExperiment(experimentId);
+  if (!exp) throw new UserFacingError("experiment not found", 404);
+  // split = % of traffic to B.
+  const assigned: "A" | "B" = bucketOf(experimentId, userKey) < exp.split ? "B" : "A";
+  const variant = await expStore.assignVariant(experimentId, userKey, assigned);
+  const checkpointId = variant === "A" ? exp.variantACheckpoint : exp.variantBCheckpoint;
+  const ckpt = await getCheckpoint(checkpointId);
+  if (!ckpt) throw new UserFacingError("variant checkpoint missing", 404);
+  return {
+    experimentId,
+    variant,
+    dashboardId: exp.dashboardId,
+    layout: ckpt.layout,
+    goal: exp.goal,
+  };
+}
+
+export async function convert(experimentId: string, userKey: string): Promise<void> {
+  const exp = await expStore.getExperiment(experimentId);
+  if (!exp) throw new UserFacingError("experiment not found", 404);
+  // Only count a conversion for a user who was actually exposed.
+  const variant = await serveVariant(experimentId, userKey); // sticky, no new bucket
+  await expStore.recordConversion(experimentId, userKey, variant.variant);
+}
+
+export async function results(experimentId: string): Promise<ExperimentResults> {
+  const exp = await expStore.getExperiment(experimentId);
+  if (!exp) throw new UserFacingError("experiment not found", 404);
+  const variants = await expStore.variantResults(experimentId);
+  const a = variants.find((v) => v.variant === "A");
+  const b = variants.find((v) => v.variant === "B");
+  const liftPct =
+    a && b && a.rate > 0 ? Math.round(((b.rate - a.rate) / a.rate) * 1000) / 10 : null;
+  let leader: ExperimentResults["leader"] = null;
+  if (a && b && (a.exposures > 0 || b.exposures > 0)) {
+    leader = b.rate > a.rate ? "B" : a.rate > b.rate ? "A" : "tie";
+  }
+  return { experiment: toSummary(exp), variants, liftPct, leader };
+}
+
+export async function setStatus(id: string, status: "running" | "stopped"): Promise<void> {
+  await expStore.setExperimentStatus(id, status);
+}

@@ -1,0 +1,104 @@
+import type { CanonicalDataShape } from "@genui/shared";
+import { TypedFailure, flow$ } from "@loom/core";
+import { mcpInvoke$ } from "@loom/plugin-mcp";
+import { sandboxEval$ } from "@loom/plugin-sandbox";
+import type { FlowRunner, RegisteredFlow } from "@loom/workflow-runtime";
+import { z } from "zod";
+import { CATALOGUE, SHAPE_FOR_TYPE } from "../../compose/catalogue";
+import {
+  CanonicalDataShapeSchema,
+  type LlmParsed,
+  type RepairOutput,
+} from "../../compose/validate";
+import { LLM_RESHAPE, type ReshapeInput, llmStep$ } from "../../llm/effects";
+import { ensureScript } from "../../wiring";
+
+// ── remap-component — no-code data-source remapping (Flow 2 §3.1) ────────────
+// A developer repoints a widget to a different MCP tool + params. The LLM writes
+// ONLY the reshape (raw tool output → the widget's fixed canonical shape); it is
+// proven in the sandbox against the canonical gate before we accept it. No full
+// dashboard regeneration — a single node changes.
+
+export interface RemapInput {
+  tool: string;
+  componentType: string;
+  expectedSchemaHash: string;
+  /** Already-resolved args (time tokens expanded, __user injected). */
+  args: Record<string, unknown>;
+}
+
+export interface RemapOutput {
+  ok: boolean;
+  error?: string;
+  reshapeScript?: string;
+  data?: CanonicalDataShape;
+}
+
+const runner: FlowRunner<RemapInput, RemapOutput> = async (ctx, input) => {
+  const shapeName = SHAPE_FOR_TYPE[input.componentType];
+  const contract =
+    CATALOGUE.find((e) => e.type === input.componentType)?.shape ??
+    `a CanonicalDataShape with "type": "${shapeName}"`;
+
+  // 1. Sample the new tool once (recorded; schema pin verified).
+  let rawSample: unknown;
+  try {
+    rawSample = await ctx.run(mcpInvoke$("remap-sample"), {
+      toolName: input.tool,
+      args: input.args,
+      expectedSchemaHash: input.expectedSchemaHash,
+    });
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof TypedFailure ? `${err.channel}: ${JSON.stringify(err.payload)}` : String(err),
+    };
+  }
+
+  // 2. LLM writes the reshape; 3. prove it in the sandbox against the gate.
+  let lastError = "";
+  for (const attempt of [0, 1]) {
+    const res = (await ctx.run(llmStep$<ReshapeInput>(`reshape@a${attempt}`, LLM_RESHAPE), {
+      tool: input.tool,
+      contract,
+      rawSampleJson: JSON.stringify(rawSample).slice(0, 6000),
+      ...(attempt === 1 && { previousError: { error: lastError, raw: "" } }),
+    })) as LlmParsed<RepairOutput>;
+    if (!res.ok) {
+      lastError = res.error;
+      continue;
+    }
+    try {
+      const shaped = await ctx.run(sandboxEval$(`remap-prove@a${attempt}`), {
+        scriptRef: await ensureScript(res.value.reshapeScript),
+        input: rawSample,
+      });
+      const parsed = CanonicalDataShapeSchema.safeParse(shaped);
+      if (!parsed.success) {
+        lastError = `output failed the canonical gate: ${JSON.stringify(parsed.error.issues).slice(0, 500)}`;
+        continue;
+      }
+      if (shapeName !== undefined && parsed.data.type !== shapeName) {
+        lastError = `script returned "${parsed.data.type}" but the widget needs "${shapeName}"`;
+        continue;
+      }
+      return { ok: true, reshapeScript: res.value.reshapeScript, data: parsed.data };
+    } catch (err) {
+      lastError =
+        err instanceof TypedFailure ? `sandbox: ${err.channel} ${JSON.stringify(err.payload)}` : String(err);
+    }
+  }
+  return { ok: false, error: `couldn't map ${input.tool} to this widget: ${lastError.slice(0, 300)}` };
+};
+
+export const RemapComponentFlow: RegisteredFlow = {
+  definition: flow$({
+    id: "remap-component",
+    name: "Remap a widget's data source",
+    version: "1.0.0",
+    inputSchema: z.object({}).passthrough() as unknown as z.ZodType<RemapInput>,
+    outputSchema: z.object({}).passthrough() as unknown as z.ZodType<RemapOutput>,
+    steps: [],
+  }),
+  runner: runner as FlowRunner<unknown, unknown>,
+};

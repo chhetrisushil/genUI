@@ -2,9 +2,11 @@ import { LitElement, css, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { repeat } from "lit/directives/repeat.js";
 import type {
+  AuthoringBinding,
   CanonicalDataShape,
   GridPosition,
   PublicLayoutSchema,
+  ToolCatalogEntry,
   UIComponent,
 } from "@genui/shared";
 import type { HydrationController, HydrationState } from "@genui/ui-sdk";
@@ -25,6 +27,11 @@ export class CanvasGrid extends LitElement {
   @property({ attribute: false }) hydration: HydrationController | null = null;
   @property({ attribute: false }) frozenData: Record<string, CanonicalDataShape> | null = null;
   @property({ type: Boolean }) editMode = false;
+  /** Flow 2: developer bindings + tool catalog for no-code remap, comment counts. */
+  @property({ attribute: false }) bindings: Map<string, AuthoringBinding> = new Map();
+  @property({ attribute: false }) catalog: ToolCatalogEntry[] = [];
+  @property({ attribute: false }) commentCounts: Map<string, number> = new Map();
+  @property({ type: Boolean }) commentsMode = false;
   @state() private ghost: (GridPosition & { forId: string }) | null = null;
   @state() private cell: CellMetrics = { colWidth: 80, rowHeight: ROW_HEIGHT, gap: GAP };
 
@@ -175,6 +182,10 @@ export class CanvasGrid extends LitElement {
               .hydration=${this.stateFor(c)}
               .editMode=${this.editMode}
               .cell=${this.cell}
+              .binding=${this.bindings.get(c.id)}
+              .catalog=${this.catalog}
+              .commentCount=${this.commentCounts.get(c.id) ?? 0}
+              .commentsMode=${this.commentsMode}
             ></widget-frame>
           `
         )}

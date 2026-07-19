@@ -1,6 +1,12 @@
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
-import type { GridPosition, HydrationPriority, UIComponent } from "@genui/shared";
+import type {
+  AuthoringBinding,
+  GridPosition,
+  HydrationPriority,
+  ToolCatalogEntry,
+  UIComponent,
+} from "@genui/shared";
 import type { HydrationState } from "@genui/ui-sdk";
 
 // The widget chrome: title bar, WHAT/priority tags, loading/error states, and
@@ -22,8 +28,16 @@ export class WidgetFrame extends LitElement {
   @property({ attribute: false }) hydration: HydrationState = { status: "idle" };
   @property({ type: Boolean }) editMode = false;
   @property({ attribute: false }) cell: CellMetrics = { colWidth: 80, rowHeight: 72, gap: 12 };
-  @state() private dragging = false;
+  /** Flow 2: developer data-binding for this widget (owner/editor only). */
+  @property({ attribute: false }) binding?: AuthoringBinding;
+  @property({ attribute: false }) catalog: ToolCatalogEntry[] = [];
+  @property({ type: Number }) commentCount = 0;
+  @property({ type: Boolean }) commentsMode = false;
   @state() private configOpen = false;
+  @state() private configTab: "widget" | "data" = "widget";
+  @state() private remapTool = "";
+  @state() private remapParams = "";
+  @state() private remapping = false;
 
   static styles = css`
     :host {
@@ -168,7 +182,8 @@ export class WidgetFrame extends LitElement {
       font-size: 11px;
     }
     .popover input,
-    .popover select {
+    .popover select,
+    .popover textarea {
       width: 100%;
       background: var(--gx-panel);
       border: 1px solid var(--gx-border);
@@ -177,6 +192,48 @@ export class WidgetFrame extends LitElement {
       padding: 5px 8px;
       font: inherit;
       font-size: 12px;
+      box-sizing: border-box;
+    }
+    .popover textarea.params {
+      font-family: ui-monospace, Menlo, monospace;
+      min-height: 68px;
+      resize: vertical;
+    }
+    .tabs {
+      display: flex;
+      gap: 4px;
+      margin-bottom: 8px;
+    }
+    .tabs button {
+      flex: 1;
+      background: var(--gx-panel);
+      border: 1px solid var(--gx-border);
+      color: var(--gx-text-dim);
+      border-radius: 6px;
+      padding: 5px;
+      font: inherit;
+      font-size: 11px;
+      cursor: pointer;
+    }
+    .tabs button.on {
+      background: var(--gx-accent-soft);
+      color: var(--gx-text);
+      border-color: var(--gx-accent);
+    }
+    .pin {
+      background: none;
+      border: none;
+      color: var(--gx-text-dim);
+      cursor: pointer;
+      font-size: 11px;
+      border-radius: 5px;
+      padding: 2px 5px;
+    }
+    .pin.has {
+      color: var(--gx-accent);
+    }
+    .pin:hover {
+      background: var(--gx-panel-2);
     }
   `;
 
@@ -193,6 +250,14 @@ export class WidgetFrame extends LitElement {
           ? html`<span class="tag repaired" title="The data mapping was auto-repaired after a backend change">REPAIRED</span>`
           : nothing}
         <span class="spacer"></span>
+        ${this.commentsMode || this.commentCount > 0
+          ? html`<button
+              class="pin ${this.commentCount > 0 ? "has" : ""}"
+              title="Comment on this widget"
+              @pointerdown=${(e: Event) => e.stopPropagation()}
+              @click=${(e: Event) => { e.stopPropagation(); this.dispatchEvent(new CustomEvent("open-comments", { detail: c.id, bubbles: true, composed: true })); }}
+            >💬${this.commentCount > 0 ? html` ${this.commentCount}` : ""}</button>`
+          : nothing}
         ${this.editMode
           ? html`<span class="actions">
               <button title="Configure" @click=${(e: Event) => { e.stopPropagation(); this.configOpen = !this.configOpen; }} @pointerdown=${(e: Event) => e.stopPropagation()}>⚙</button>
@@ -233,6 +298,71 @@ export class WidgetFrame extends LitElement {
     const c = this.component;
     return html`
       <div class="popover" @pointerdown=${(e: Event) => e.stopPropagation()}>
+        ${this.binding
+          ? html`<div class="tabs">
+              <button class=${this.configTab === "widget" ? "on" : ""} @click=${() => (this.configTab = "widget")}>Widget</button>
+              <button class=${this.configTab === "data" ? "on" : ""} @click=${() => this.openDataTab()}>Data source</button>
+            </div>`
+          : nothing}
+        ${this.binding && this.configTab === "data" ? this.renderDataTab() : this.renderWidgetTab(c)}
+      </div>
+    `;
+  }
+
+  private openDataTab(): void {
+    this.configTab = "data";
+    if (this.binding && this.remapTool === "") {
+      this.remapTool = this.binding.tool;
+      this.remapParams = JSON.stringify(this.binding.params, null, 2);
+    }
+  }
+
+  private renderDataTab() {
+    const b = this.binding!;
+    return html`
+      <label>Backing tool (repoint — no code)</label>
+      <select .value=${this.remapTool} @change=${(e: Event) => (this.remapTool = (e.target as HTMLSelectElement).value)}>
+        ${this.catalog.map((t) => html`<option value=${t.name} ?selected=${t.name === this.remapTool}>${t.name}</option>`)}
+      </select>
+      <label>Parameters (JSON; use $now-7d style tokens)</label>
+      <textarea
+        class="params"
+        .value=${this.remapParams}
+        @input=${(e: Event) => (this.remapParams = (e.target as HTMLTextAreaElement).value)}
+      ></textarea>
+      <div style="font-size:10px;color:var(--gx-text-dim);margin:4px 0">
+        Requires shape <b>${b.requiredShape}</b>. The agent writes & validates the reshape automatically.
+      </div>
+      <button
+        style="width:100%;background:var(--gx-accent);color:#fff;border:none;border-radius:6px;padding:6px;cursor:pointer;font:inherit;font-weight:600"
+        ?disabled=${this.remapping}
+        @click=${() => this.doRemap()}
+      >
+        ${this.remapping ? "Remapping…" : "Remap data source"}
+      </button>
+    `;
+  }
+
+  private doRemap(): void {
+    let params: Record<string, unknown>;
+    try {
+      params = this.remapParams.trim().length > 0 ? JSON.parse(this.remapParams) : {};
+    } catch {
+      this.dispatchEvent(new CustomEvent("remap-error", { detail: "Parameters must be valid JSON", bubbles: true, composed: true }));
+      return;
+    }
+    this.remapping = true;
+    this.dispatchEvent(
+      new CustomEvent("remap", {
+        detail: { componentId: this.component.id, tool: this.remapTool, params, done: () => { this.remapping = false; this.configOpen = false; } },
+        bubbles: true,
+        composed: true,
+      })
+    );
+  }
+
+  private renderWidgetTab(c: UIComponent) {
+    return html`
         <label>Title</label>
         <input
           .value=${c.title ?? ""}
@@ -267,7 +397,6 @@ export class WidgetFrame extends LitElement {
             Done
           </button>
         </label>
-      </div>
     `;
   }
 
@@ -280,7 +409,6 @@ export class WidgetFrame extends LitElement {
     const orig = { ...this.component.position };
     const { colWidth, rowHeight, gap } = this.cell;
     let last: GridPosition = { ...orig };
-    this.dragging = true;
     this.setAttribute("data-dragging", "");
 
     const onMove = (ev: PointerEvent) => {
@@ -308,7 +436,6 @@ export class WidgetFrame extends LitElement {
     const onUp = () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
-      this.dragging = false;
       this.removeAttribute("data-dragging");
       this.dispatchEvent(
         new CustomEvent("drag-preview", { detail: null, bubbles: true, composed: true })
