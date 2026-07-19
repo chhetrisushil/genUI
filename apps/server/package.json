@@ -1,0 +1,40 @@
+{
+  "name": "@genui/server",
+  "private": true,
+  "version": "0.0.1",
+  "scripts": {
+    "dev": "tsx watch app/main.ts",
+    "start": "tsx app/main.ts",
+    "test": "vitest run --passWithNoTests",
+    "gen": "loom gen --dir app",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@loom/app": "link:../../../loom/packages/app",
+    "@loom/core": "link:../../../loom/packages/core",
+    "@loom/middleware": "link:../../../loom/packages/middleware",
+    "@loom/workflow-runtime": "link:../../../loom/packages/workflow-runtime",
+    "@loom/blueprint-runtime": "link:../../../loom/packages/blueprint-runtime",
+    "@loom/effect-runtime": "link:../../../loom/packages/effect-runtime",
+    "@loom/event-runtime": "link:../../../loom/packages/event-runtime",
+    "@loom/snapshot-runtime": "link:../../../loom/packages/snapshot-runtime",
+    "@loom/projection-runtime": "link:../../../loom/packages/projection-runtime",
+    "@loom/orchestration": "link:../../../loom/packages/orchestration",
+    "@loom/llm": "link:../../../loom/packages/llm",
+    "@loom/plugin-mcp": "link:../../../loom/plugins/mcp",
+    "@loom/plugin-sandbox": "link:../../../loom/plugins/sandbox",
+    "@loom/plugin-content": "link:../../../loom/plugins/content",
+    "@loom/plugin-postgres": "link:../../../loom/plugins/postgres",
+    "@genui/shared": "workspace:*",
+    "pg": "^8.13.1",
+    "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "@loom/cli": "link:../../../loom/tools/cli",
+    "@types/node": "^22.0.0",
+    "@types/pg": "^8.11.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.6.3",
+    "vitest": "^2.1.8"
+  }
+}

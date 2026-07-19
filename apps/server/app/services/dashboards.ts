@@ -1,0 +1,412 @@
+import type {
+  CanonicalDataShape,
+  CheckpointInfo,
+  GenerateResponse,
+  HydrateRequest,
+  HydrationResponse,
+  LayoutOp,
+  PublicLayoutSchema,
+  RefineResponse,
+  ShareMode,
+} from "@genui/shared";
+import type { LoomApp } from "@loom/app";
+import type { HydrateInput, HydrateOutput } from "../flows/hydrate-blueprint/flow";
+import { HydrateBlueprintFlow } from "../flows/hydrate-blueprint/flow";
+import type { GenerateInput, GenerateOutput } from "../flows/generate-dashboard/flow";
+import { GenerateDashboardFlow } from "../flows/generate-dashboard/flow";
+import type { RefineFlowInput, RefineFlowOutput } from "../flows/refine-dashboard/flow";
+import { RefineDashboardFlow } from "../flows/refine-dashboard/flow";
+import type { RepairFlowInput, RepairFlowOutput } from "../flows/repair-manifest/flow";
+import { RepairManifestFlow } from "../flows/repair-manifest/flow";
+import type { PrivateExecutionManifest } from "../compose/manifest";
+import { planFromCheckpoint } from "../compose/publicLayout";
+import * as store from "../store/dashboards";
+import { addNotification } from "../store/notifications";
+import { createShare, getShare } from "../store/shares";
+import { newId } from "../store/db";
+import { pushEvent } from "../http/sse";
+import { trackExecution, untrackExecution } from "../http/progress";
+import { listToolInfo } from "../wiring";
+
+// The orchestration seam between HTTP and the durable flows: start executions,
+// persist checkpoints, run the drift-repair loop, fan out SSE events.
+
+let app: LoomApp;
+export function bindApp(a: LoomApp): void {
+  app = a;
+}
+
+async function runFlow<TIn, TOut>(
+  flow: { definition: { id: string } },
+  input: TIn,
+  executionId: string
+): Promise<TOut> {
+  const handle = await app.runtime.start(
+    flow as Parameters<LoomApp["runtime"]["start"]>[0],
+    input,
+    { executionId }
+  );
+  const state = await handle.waitForCompletion();
+  return state.variables._output as TOut;
+}
+
+function notifyCheckpoint(userId: string, dashboardId: string, ckpt: CheckpointInfo): void {
+  pushEvent(userId, { kind: "checkpoint_created", dashboardId, checkpoint: ckpt });
+}
+
+export async function generateDashboard(
+  userId: string,
+  prompt: string,
+  requestId: string
+): Promise<GenerateResponse & { data: Record<string, CanonicalDataShape> }> {
+  const dashboardId = newId("dash");
+  const tools = await listToolInfo();
+  const executionId = `gen-${dashboardId}`;
+  trackExecution(executionId, userId, requestId);
+  try {
+    const out = await runFlow<GenerateInput, GenerateOutput>(
+      GenerateDashboardFlow,
+      { userId, prompt, blueprintId: dashboardId, nowIso: new Date().toISOString(), tools },
+      executionId
+    );
+    if (!out.ok || !out.layout || !out.manifest) {
+      throw new UserFacingError(out.error ?? "generation failed");
+    }
+    await store.createDashboard({ id: dashboardId, ownerId: userId, title: out.layout.title });
+    const ckpt = await store.saveCheckpoint({
+      dashboardId,
+      kind: "generate",
+      label: prompt,
+      layout: out.layout,
+      manifest: out.manifest,
+    });
+    notifyCheckpoint(userId, dashboardId, ckpt);
+    return {
+      dashboardId,
+      layout: out.layout,
+      agentSummary: out.summary ?? "Dashboard generated.",
+      data: out.data ?? {},
+    };
+  } finally {
+    untrackExecution(executionId);
+  }
+}
+
+export async function refineDashboard(
+  dashboardId: string,
+  userId: string,
+  instruction: string,
+  requestId: string
+): Promise<RefineResponse & { data: Record<string, CanonicalDataShape> }> {
+  const head = await store.getHead(dashboardId);
+  if (!head) throw new UserFacingError("dashboard not found", 404);
+  const tools = await listToolInfo();
+  const executionId = `refine-${dashboardId}-${head.seq + 1}-${newId("x")}`;
+  trackExecution(executionId, userId, requestId);
+  try {
+    const out = await runFlow<RefineFlowInput, RefineFlowOutput>(
+      RefineDashboardFlow,
+      {
+        userId,
+        blueprintId: dashboardId,
+        title: head.layout.title,
+        instruction,
+        currentPlanJson: JSON.stringify(planFromCheckpoint(head)),
+        nowIso: new Date().toISOString(),
+        tools,
+      },
+      executionId
+    );
+    if (!out.ok || !out.layout || !out.manifest) {
+      throw new UserFacingError(out.error ?? "refine failed");
+    }
+    const ckpt = await store.saveCheckpoint({
+      dashboardId,
+      kind: "prompt",
+      label: instruction,
+      layout: out.layout,
+      manifest: out.manifest,
+      parentCheckpointId: head.id,
+    });
+    notifyCheckpoint(userId, dashboardId, ckpt);
+    return {
+      layout: out.layout,
+      checkpointId: ckpt.id,
+      agentSummary: out.summary ?? "Updated.",
+      data: out.data ?? {},
+    };
+  } finally {
+    untrackExecution(executionId);
+  }
+}
+
+// ── Hydration + the drift-repair loop ────────────────────────────────────────
+
+export async function hydrate(req: HydrateRequest, viewerId: string): Promise<HydrationResponse> {
+  let checkpoint: store.CheckpointRecord | undefined;
+  let dashboardOwner: string | undefined;
+
+  if (req.shareToken !== undefined) {
+    const share = await getShare(req.shareToken);
+    if (!share || share.mode !== "live") throw new UserFacingError("share link not found", 404);
+    checkpoint = await store.getCheckpoint(share.checkpointId);
+  } else {
+    checkpoint = await store.getHead(req.dashboardId);
+    const dash = await store.getDashboard(req.dashboardId);
+    dashboardOwner = dash?.ownerId;
+  }
+  if (!checkpoint) throw new UserFacingError("dashboard not found", 404);
+
+  const wanted = new Set(req.requests.map((r) => r.opaqueHandle));
+  const nodes = checkpoint.manifest.nodes.filter((n) => wanted.has(n.outputHandle));
+
+  const out = await runFlow<HydrateInput, HydrateOutput>(
+    HydrateBlueprintFlow,
+    { userId: viewerId, nowIso: new Date().toISOString(), nodes },
+    `hyd-${newId("x")}`
+  );
+
+  const results = new Map(out.results.map((r) => [r.handle, r]));
+  let manifest = checkpoint.manifest;
+  let repaired = false;
+  const repairedHandles = new Set<string>();
+
+  // INPUT-schema drift: accept the observed pin (args still valid).
+  for (const drift of out.inputDrift) {
+    manifest = {
+      nodes: manifest.nodes.map((n) =>
+        n.id === drift.nodeId ? { ...n, expectedSchemaHash: drift.observedHash } : n
+      ),
+    };
+    repaired = true;
+  }
+
+  // OUTPUT drift: awaken the repair agent per broken node.
+  for (const drift of out.reshapeDrift) {
+    const component = checkpoint.layout.components.find((c) => c.id === drift.nodeId);
+    const repair = await runFlow<RepairFlowInput, RepairFlowOutput>(
+      RepairManifestFlow,
+      {
+        tool: drift.tool,
+        componentType: component?.type ?? "data_table",
+        oldScript: drift.oldScript,
+        rawSample: drift.rawSample,
+        nowIso: new Date().toISOString(),
+      },
+      `rep-${newId("x")}`
+    );
+    const node = manifest.nodes.find((n) => n.id === drift.nodeId);
+    if (repair.ok && repair.reshapeScript !== undefined && node) {
+      manifest = {
+        nodes: manifest.nodes.map((n) =>
+          n.id === drift.nodeId ? { ...n, reshape: { script: repair.reshapeScript as string } } : n
+        ),
+      };
+      repaired = true;
+      repairedHandles.add(node.outputHandle);
+      results.set(node.outputHandle, {
+        nodeId: drift.nodeId,
+        handle: node.outputHandle,
+        status: "SUCCESS",
+        data: repair.shaped as CanonicalDataShape,
+      });
+    } else if (node) {
+      results.set(node.outputHandle, {
+        nodeId: drift.nodeId,
+        handle: node.outputHandle,
+        status: "ERROR",
+        error: repair.error ?? "data mapping broken and repair failed",
+      });
+    }
+  }
+
+  // Persist repairs as a checkpoint on the OWNER's dashboard (live-share
+  // viewers heal the blueprint for everyone) + notify.
+  if (repaired && req.shareToken === undefined) {
+    const tools = [...new Set([...out.inputDrift, ...out.reshapeDrift].map((d) => d.tool))];
+    const ckpt = await store.saveCheckpoint({
+      dashboardId: checkpoint.dashboardId,
+      kind: "repair",
+      label: `Auto-repaired data mapping (${tools.join(", ")})`,
+      layout: checkpoint.layout,
+      manifest,
+      parentCheckpointId: checkpoint.id,
+    });
+    const notification = await addNotification({
+      userId: dashboardOwner,
+      type: "drift_repaired",
+      payload: { dashboardId: checkpoint.dashboardId, tools, checkpointId: ckpt.id },
+    });
+    pushEvent(dashboardOwner ?? null, { kind: "notification", notification });
+    if (dashboardOwner !== undefined) notifyCheckpoint(dashboardOwner, checkpoint.dashboardId, ckpt);
+  }
+
+  return {
+    batchId: req.batchId,
+    results: req.requests.map((r) => {
+      const res = results.get(r.opaqueHandle);
+      if (!res) {
+        return {
+          componentId: r.componentId,
+          opaqueHandle: r.opaqueHandle,
+          status: "ERROR" as const,
+          error: "unknown handle",
+        };
+      }
+      return {
+        componentId: r.componentId,
+        opaqueHandle: r.opaqueHandle,
+        status: res.status === "SUCCESS" ? (repairedHandles.has(r.opaqueHandle) ? ("REPAIRED" as const) : ("SUCCESS" as const)) : ("ERROR" as const),
+        ...(res.data !== undefined && { data: res.data }),
+        ...(res.error !== undefined && { error: res.error }),
+      };
+    }),
+  };
+}
+
+/** Hydrate every handle of a checkpoint as `userId` (snapshot shares). */
+export async function hydrateAll(
+  checkpoint: store.CheckpointRecord,
+  userId: string
+): Promise<Record<string, CanonicalDataShape>> {
+  const out = await runFlow<HydrateInput, HydrateOutput>(
+    HydrateBlueprintFlow,
+    { userId, nowIso: new Date().toISOString(), nodes: checkpoint.manifest.nodes },
+    `hyd-${newId("x")}`
+  );
+  const data: Record<string, CanonicalDataShape> = {};
+  for (const r of out.results) {
+    if (r.status === "SUCCESS" && r.data !== undefined) data[r.handle] = r.data;
+  }
+  return data;
+}
+
+// ── Visual edits (LLM-free) ──────────────────────────────────────────────────
+
+export async function applyLayoutOps(
+  dashboardId: string,
+  userId: string,
+  ops: LayoutOp[],
+  label: string
+): Promise<{ layout: PublicLayoutSchema; checkpointId: string }> {
+  const head = await store.getHead(dashboardId);
+  if (!head) throw new UserFacingError("dashboard not found", 404);
+
+  let components = [...head.layout.components];
+  let nodes: PrivateExecutionManifest["nodes"] = [...head.manifest.nodes];
+
+  for (const op of ops) {
+    if (op.op === "remove") {
+      const victim = components.find((c) => c.id === op.componentId);
+      components = components.filter((c) => c.id !== op.componentId);
+      // Drop the node only if nothing else depends on it.
+      const stillNeeded = nodes.some(
+        (n) => n.componentId !== op.componentId && n.dependsOn.includes(op.componentId)
+      );
+      if (!stillNeeded && victim) nodes = nodes.filter((n) => n.componentId !== op.componentId);
+      continue;
+    }
+    components = components.map((c) => {
+      if (c.id !== op.componentId) return c;
+      if (op.op === "move") return { ...c, position: { ...c.position, x: op.x, y: op.y } };
+      if (op.op === "resize") return { ...c, position: { x: op.x, y: op.y, w: op.w, h: op.h } };
+      return {
+        ...c,
+        config: { ...c.config, ...op.config },
+        ...(op.title !== undefined && { title: op.title }),
+        ...(op.priority !== undefined && { priority: op.priority }),
+      };
+    });
+    if (op.op === "configure" && op.priority !== undefined) {
+      nodes = nodes.map((n) =>
+        n.componentId === op.componentId ? { ...n, priority: op.priority as typeof n.priority } : n
+      );
+    }
+  }
+
+  const layout = { ...head.layout, components };
+  const ckpt = await store.saveCheckpoint({
+    dashboardId,
+    kind: "visual",
+    label,
+    layout,
+    manifest: { nodes },
+    parentCheckpointId: head.id,
+  });
+  notifyCheckpoint(userId, dashboardId, ckpt);
+  return { layout, checkpointId: ckpt.id };
+}
+
+// ── History: restore + fork ──────────────────────────────────────────────────
+
+export async function restoreCheckpoint(
+  dashboardId: string,
+  checkpointId: string,
+  userId: string
+): Promise<{ layout: PublicLayoutSchema; checkpointId: string }> {
+  const source = await store.getCheckpoint(checkpointId);
+  if (!source || source.dashboardId !== dashboardId) {
+    throw new UserFacingError("checkpoint not found", 404);
+  }
+  const ckpt = await store.saveCheckpoint({
+    dashboardId,
+    kind: "restore",
+    label: `Restored v${source.seq}`,
+    layout: source.layout,
+    manifest: source.manifest,
+    parentCheckpointId: source.id,
+  });
+  notifyCheckpoint(userId, dashboardId, ckpt);
+  return { layout: source.layout, checkpointId: ckpt.id };
+}
+
+export async function forkDashboard(input: {
+  sourceCheckpoint: store.CheckpointRecord;
+  newOwner: string;
+  titleSuffix?: string;
+}): Promise<string> {
+  const src = input.sourceCheckpoint;
+  const newDashboardId = newId("dash");
+  const title = `${src.layout.title}${input.titleSuffix ?? " (fork)"}`;
+  await store.createDashboard({
+    id: newDashboardId,
+    ownerId: input.newOwner,
+    title,
+    forkedFrom: src.dashboardId,
+  });
+  await store.saveCheckpoint({
+    dashboardId: newDashboardId,
+    kind: "fork",
+    label: `Forked from ${src.dashboardId} v${src.seq}`,
+    layout: { ...src.layout, blueprintId: newDashboardId, title },
+    manifest: src.manifest,
+  });
+  return newDashboardId;
+}
+
+// ── Sharing ──────────────────────────────────────────────────────────────────
+
+export async function shareDashboard(
+  dashboardId: string,
+  userId: string,
+  mode: ShareMode
+): Promise<string> {
+  const head = await store.getHead(dashboardId);
+  if (!head) throw new UserFacingError("dashboard not found", 404);
+  if (mode === "live") {
+    return createShare({ dashboardId, mode, checkpointId: head.id, createdBy: userId });
+  }
+  // Snapshot: freeze the sharer's data into the link.
+  const data = await hydrateAll(head, userId);
+  const snapshotId = await store.saveSnapshot({ dashboardId, checkpointId: head.id, data });
+  return createShare({ dashboardId, mode, checkpointId: head.id, snapshotId, createdBy: userId });
+}
+
+export class UserFacingError extends Error {
+  constructor(
+    message: string,
+    readonly status = 400
+  ) {
+    super(message);
+  }
+}

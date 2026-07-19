@@ -1,0 +1,95 @@
+import { LitElement, css, html, nothing, svg } from "lit";
+import { customElement, property, state } from "lit/decorators.js";
+import type { CanonicalDataShape } from "@genui/shared";
+import { SERIES_COLORS, formatValue, linearScale, niceTicks } from "./charts/svg.js";
+
+const M = { top: 10, right: 12, bottom: 24, left: 46 };
+
+@customElement("gx-bar-chart")
+export class GxBarChart extends LitElement {
+  @property({ attribute: false }) data?: CanonicalDataShape;
+  @state() private width = 320;
+  @state() private height = 200;
+  @state() private hover: number | null = null;
+
+  private ro?: ResizeObserver;
+
+  static styles = css`
+    :host {
+      display: block;
+      height: 100%;
+      min-height: 0;
+    }
+    text {
+      fill: var(--gx-text-dim, #8b949e);
+      font-size: 10px;
+      font-family: inherit;
+    }
+    .grid line {
+      stroke: var(--gx-grid, rgba(139, 148, 158, 0.15));
+    }
+    .val {
+      fill: var(--gx-text, #e6edf3);
+      font-size: 10px;
+    }
+  `;
+
+  connectedCallback(): void {
+    super.connectedCallback();
+    this.ro = new ResizeObserver((entries) => {
+      const rect = entries[0]?.contentRect;
+      if (rect && rect.width > 0) {
+        this.width = rect.width;
+        this.height = Math.max(rect.height, 110);
+      }
+    });
+    this.ro.observe(this);
+  }
+
+  disconnectedCallback(): void {
+    this.ro?.disconnect();
+    super.disconnectedCallback();
+  }
+
+  render() {
+    if (this.data?.type !== "bars" || this.data.bars.length === 0) return nothing;
+    const bars = this.data.bars;
+    const w = this.width;
+    const h = this.height;
+    const innerW = w - M.left - M.right;
+    const innerH = h - M.top - M.bottom;
+    const maxV = Math.max(...bars.map((b) => b.value), 0);
+    const sy = linearScale([0, maxV * 1.08 || 1], [M.top + innerH, M.top]);
+    const ticks = niceTicks(0, maxV * 1.08 || 1, 4);
+    const band = innerW / bars.length;
+    const barW = Math.min(band * 0.62, 64);
+
+    return html`
+      <svg width=${w} height=${h} @pointerleave=${() => (this.hover = null)}>
+        <g class="grid">
+          ${ticks.map((t) => svg`<line x1=${M.left} x2=${M.left + innerW} y1=${sy(t)} y2=${sy(t)} />`)}
+        </g>
+        ${ticks.map(
+          (t) => svg`<text x=${M.left - 6} y=${sy(t) + 3} text-anchor="end">${formatValue(t)}</text>`
+        )}
+        ${bars.map((b, i) => {
+          const x = M.left + band * i + (band - barW) / 2;
+          const y = sy(b.value);
+          return svg`
+            <rect x=${x} y=${y} width=${barW} height=${Math.max(M.top + innerH - y, 0)}
+              rx="3" fill=${SERIES_COLORS[i % SERIES_COLORS.length]}
+              opacity=${this.hover === null || this.hover === i ? 0.95 : 0.45}
+              @pointerenter=${() => (this.hover = i)} />
+            ${this.hover === i ? svg`<text class="val" x=${x + barW / 2} y=${y - 4} text-anchor="middle">${formatValue(b.value)}${this.data?.type === "bars" && this.data.unit ? ` ${this.data.unit}` : ""}</text>` : nothing}
+            <text x=${x + barW / 2} y=${M.top + innerH + 14} text-anchor="middle">${b.label.slice(0, Math.max(4, Math.floor(band / 7)))}</text>`;
+        })}
+      </svg>
+    `;
+  }
+}
+
+declare global {
+  interface HTMLElementTagNameMap {
+    "gx-bar-chart": GxBarChart;
+  }
+}

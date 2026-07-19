@@ -1,0 +1,119 @@
+import { z } from "zod";
+
+// ── Zod gates for every LLM output ───────────────────────────────────────────
+// Gemini's JSON is disciplined (responseMimeType) but never trusted: each
+// effect's parseResponse runs these schemas and the flows retry once with the
+// zod error appended before failing typed.
+
+export const IntentSpecSchema = z.object({
+  title: z.string().min(1).max(120),
+  timerange: z.object({
+    from: z.string(),
+    to: z.string(),
+    granularity: z.enum(["hour", "day", "week"]),
+  }),
+  filters: z
+    .object({
+      region: z.enum(["NA", "EMEA", "APAC", "LATAM"]).optional(),
+      category: z.string().optional(),
+    })
+    .default({}),
+  what: z.array(z.object({ metric: z.string(), description: z.string() })).min(1),
+  why: z.array(z.object({ metric: z.string(), description: z.string() })),
+});
+export type IntentSpec = z.infer<typeof IntentSpecSchema>;
+
+const PositionSchema = z.object({
+  x: z.number().int().min(0).max(11),
+  y: z.number().int().min(0).max(60),
+  w: z.number().int().min(2).max(12),
+  h: z.number().int().min(2).max(10),
+});
+
+export const PlannedComponentSchema = z.object({
+  id: z.string().regex(/^[a-z][a-z0-9_-]{0,30}$/),
+  type: z.enum(["timeseries_chart", "bar_chart", "metric_card", "data_table", "status_card"]),
+  title: z.string().min(1).max(80),
+  role: z.enum(["what", "why"]),
+  position: PositionSchema,
+  priority: z.enum(["P0", "P1", "P2"]),
+  config: z.record(z.unknown()).default({}),
+  dataPlan: z.object({
+    tool: z.string(),
+    params: z.record(z.unknown()).default({}),
+    dependsOn: z.array(z.string()).default([]),
+    reshapeScript: z.string().min(1),
+  }),
+});
+export type PlannedComponent = z.infer<typeof PlannedComponentSchema>;
+
+export const ComposePlanSchema = z.object({
+  summary: z.string().min(1).max(600),
+  components: z.array(PlannedComponentSchema).min(1).max(10),
+});
+export type ComposePlan = z.infer<typeof ComposePlanSchema>;
+
+export const RepairOutputSchema = z.object({
+  reshapeScript: z.string().min(1),
+});
+export type RepairOutput = z.infer<typeof RepairOutputSchema>;
+
+/** Runtime validator for what a reshape script must produce. */
+export const CanonicalDataShapeSchema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("timeseries"),
+    series: z
+      .array(
+        z.object({
+          label: z.string(),
+          unit: z.string().optional(),
+          axis: z.enum(["left", "right"]).optional(),
+          points: z.array(z.object({ timestamp: z.string(), value: z.number() })),
+        })
+      )
+      .min(1),
+  }),
+  z.object({
+    type: z.literal("table"),
+    columns: z.array(z.string()).min(1),
+    rows: z.array(z.array(z.union([z.string(), z.number(), z.null()]))),
+  }),
+  z.object({
+    type: z.literal("metric"),
+    value: z.number(),
+    unit: z.string().optional(),
+    label: z.string().optional(),
+    deltaPct: z.number().nullable().optional(),
+  }),
+  z.object({
+    type: z.literal("bars"),
+    unit: z.string().optional(),
+    bars: z.array(z.object({ label: z.string(), value: z.number() })),
+  }),
+  z.object({
+    type: z.literal("status"),
+    level: z.enum(["ok", "warning", "critical"]),
+    headline: z.string(),
+    detail: z.string().optional(),
+  }),
+]);
+
+/** LLM step results carry success or a parse failure the flow can retry on. */
+export type LlmParsed<T> =
+  | { ok: true; value: T }
+  | { ok: false; error: string; raw: string };
+
+export function parseWith<S extends z.ZodTypeAny>(schema: S, raw: string): LlmParsed<z.output<S>> {
+  const stripped = raw
+    .trim()
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/, "");
+  try {
+    const parsed = JSON.parse(stripped) as unknown;
+    const result = schema.safeParse(parsed);
+    if (result.success) return { ok: true, value: result.data };
+    return { ok: false, error: JSON.stringify(result.error.issues).slice(0, 2000), raw: stripped.slice(0, 4000) };
+  } catch (err) {
+    return { ok: false, error: `invalid JSON: ${String(err)}`, raw: stripped.slice(0, 4000) };
+  }
+}

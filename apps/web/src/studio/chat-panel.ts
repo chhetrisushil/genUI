@@ -1,0 +1,220 @@
+import { LitElement, css, html, nothing } from "lit";
+import { customElement, property } from "lit/decorators.js";
+import type { ChatEntry } from "@genui/ui-sdk";
+
+// The conversation panel: user prompts, agent change-summaries, system cards
+// (tool discovery / drift repair), staged progress, and the refine input.
+// Emits `refine` {prompt} when the user submits.
+
+@customElement("chat-panel")
+export class ChatPanel extends LitElement {
+  @property({ attribute: false }) entries: ChatEntry[] = [];
+  @property({ type: Boolean }) busy = false;
+  @property({ type: Boolean }) autofocusInput = false;
+  @property() placeholder = "Refine this dashboard…";
+
+  static styles = css`
+    :host {
+      display: flex;
+      flex-direction: column;
+      width: 320px;
+      flex: none;
+      border-right: 1px solid var(--gx-border);
+      background: var(--gx-panel);
+      min-height: 0;
+    }
+    .feed {
+      flex: 1;
+      overflow-y: auto;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .msg {
+      border-radius: 10px;
+      padding: 9px 12px;
+      font-size: 12.5px;
+      line-height: 1.5;
+      max-width: 95%;
+    }
+    .user {
+      align-self: flex-end;
+      background: var(--gx-accent);
+      color: white;
+    }
+    .agent {
+      align-self: flex-start;
+      background: var(--gx-panel-2);
+      border: 1px solid var(--gx-border);
+    }
+    .system {
+      align-self: stretch;
+      background: transparent;
+      border: 1px dashed var(--gx-border);
+      color: var(--gx-text-dim);
+      font-size: 12px;
+    }
+    .system.tool_discovered {
+      border-color: rgba(99, 102, 241, 0.5);
+      color: var(--gx-text);
+    }
+    .system.drift_repaired {
+      border-color: rgba(251, 191, 36, 0.5);
+      color: var(--gx-text);
+    }
+    .system.error {
+      border-color: rgba(248, 113, 113, 0.6);
+      color: #f87171;
+    }
+    .system.progress {
+      border: none;
+      color: var(--gx-accent);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 4px 12px;
+    }
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--gx-accent);
+      animation: pulse 1s ease-in-out infinite;
+      flex: none;
+    }
+    @keyframes pulse {
+      50% {
+        opacity: 0.25;
+      }
+    }
+    .action {
+      margin-top: 7px;
+    }
+    .action button {
+      background: var(--gx-accent-soft);
+      color: var(--gx-accent);
+      border: none;
+      border-radius: 7px;
+      padding: 5px 10px;
+      font: inherit;
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .composer {
+      flex: none;
+      padding: 12px;
+      border-top: 1px solid var(--gx-border);
+      display: flex;
+      gap: 8px;
+    }
+    textarea {
+      flex: 1;
+      background: var(--gx-panel-2);
+      border: 1px solid var(--gx-border);
+      border-radius: 10px;
+      color: var(--gx-text);
+      font: inherit;
+      font-size: 12.5px;
+      padding: 9px 10px;
+      resize: none;
+      min-height: 38px;
+      max-height: 120px;
+      outline: none;
+    }
+    textarea:focus {
+      border-color: var(--gx-accent);
+    }
+    .send {
+      align-self: flex-end;
+      background: var(--gx-accent);
+      border: none;
+      color: white;
+      border-radius: 9px;
+      width: 34px;
+      height: 34px;
+      cursor: pointer;
+      font-size: 14px;
+    }
+    .send:disabled {
+      opacity: 0.5;
+      cursor: default;
+    }
+    .hint {
+      padding: 0 14px 10px;
+      font-size: 10.5px;
+      color: var(--gx-text-dim);
+    }
+  `;
+
+  protected updated(): void {
+    const feed = this.shadowRoot?.querySelector(".feed");
+    if (feed) feed.scrollTop = feed.scrollHeight;
+    if (this.autofocusInput) {
+      (this.shadowRoot?.querySelector("textarea") as HTMLTextAreaElement | null)?.focus();
+      this.autofocusInput = false;
+    }
+  }
+
+  render() {
+    return html`
+      <div class="feed">
+        ${this.entries.map((e) => this.renderEntry(e))}
+      </div>
+      <div class="composer">
+        <textarea
+          placeholder=${this.placeholder}
+          ?disabled=${this.busy}
+          @keydown=${(ev: KeyboardEvent) => {
+            if (ev.key === "Enter" && !ev.shiftKey) {
+              ev.preventDefault();
+              this.submit();
+            }
+          }}
+        ></textarea>
+        <button class="send" ?disabled=${this.busy} title="Send" @click=${() => this.submit()}>➤</button>
+      </div>
+      <div class="hint">⏎ to send · the agent edits the dashboard in place</div>
+    `;
+  }
+
+  private renderEntry(e: ChatEntry) {
+    if (e.author === "user") return html`<div class="msg user">${e.text}</div>`;
+    if (e.author === "agent") return html`<div class="msg agent">${e.text}</div>`;
+    if (e.kind === "progress") {
+      return html`<div class="msg system progress"><span class="dot"></span>${e.text}…</div>`;
+    }
+    return html`
+      <div class="msg system ${e.kind ?? ""}">
+        ${e.text}
+        ${e.action
+          ? html`<div class="action">
+              <button
+                @click=${() =>
+                  this.dispatchEvent(
+                    new CustomEvent("refine", { detail: { prompt: e.action?.prompt }, bubbles: true, composed: true })
+                  )}
+              >
+                ${e.action.label}
+              </button>
+            </div>`
+          : nothing}
+      </div>
+    `;
+  }
+
+  private submit(): void {
+    const ta = this.shadowRoot?.querySelector("textarea") as HTMLTextAreaElement | null;
+    const prompt = ta?.value.trim() ?? "";
+    if (prompt.length === 0 || this.busy) return;
+    if (ta) ta.value = "";
+    this.dispatchEvent(new CustomEvent("refine", { detail: { prompt }, bubbles: true, composed: true }));
+  }
+}
+
+declare global {
+  interface HTMLElementTagNameMap {
+    "chat-panel": ChatPanel;
+  }
+}

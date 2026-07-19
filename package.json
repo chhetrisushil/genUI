@@ -1,0 +1,19 @@
+{
+  "name": "genui",
+  "private": true,
+  "version": "0.0.1",
+  "description": "GenUI — Generative UI platform built on loom",
+  "scripts": {
+    "db:local:start": "bash scripts/pg-local.sh start",
+    "db:local:stop": "bash scripts/pg-local.sh stop",
+    "db:setup": "bash scripts/db-setup.sh",
+    "dev": "pnpm --parallel --filter @genui/server --filter @genui/web dev",
+    "dev:server": "pnpm --filter @genui/server dev",
+    "dev:web": "pnpm --filter @genui/web dev",
+    "build": "pnpm -r build",
+    "test": "pnpm -r test",
+    "typecheck": "pnpm -r typecheck",
+    "gen": "pnpm --filter @genui/server gen"
+  },
+  "packageManager": "pnpm@10.10.0"
+}

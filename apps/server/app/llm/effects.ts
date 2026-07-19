@@ -1,0 +1,162 @@
+import { step$ } from "@loom/core";
+import type { StepDefinition } from "@loom/core";
+import type { EffectRuntime } from "@loom/effect-runtime";
+import { createLlmEffect } from "@loom/llm";
+import { z } from "zod";
+import {
+  type ComposePlan,
+  ComposePlanSchema,
+  type IntentSpec,
+  IntentSpecSchema,
+  type LlmParsed,
+  type RepairOutput,
+  RepairOutputSchema,
+  parseWith,
+} from "../compose/validate";
+import { COMPOSE_SYSTEM, INTENT_SYSTEM, REFINE_SYSTEM, REPAIR_SYSTEM } from "./prompts";
+import { GeminiJsonProvider } from "./provider";
+
+// The four recorded LLM effects. Each returns LlmParsed<T> instead of throwing
+// on malformed output, so flows can mint an explicit retry step carrying the
+// zod error back to the model (a deliberate retry is a NEW step identity).
+
+export const LLM_INTENT = "llm.intent";
+export const LLM_COMPOSE = "llm.compose";
+export const LLM_REFINE = "llm.refine";
+export const LLM_REPAIR = "llm.repair";
+
+interface Retryable {
+  previousError?: { error: string; raw: string };
+}
+
+function retryNote(input: Retryable): string {
+  if (!input.previousError) return "";
+  return `\n\nYour previous reply was invalid. Zod/parse error: ${input.previousError.error}\nYour previous reply began: ${input.previousError.raw.slice(0, 1500)}\nFix the problem and reply again with ONLY valid JSON per the contract.`;
+}
+
+export interface IntentInput extends Retryable {
+  prompt: string;
+  nowIso: string;
+}
+export interface ComposeInput extends Retryable {
+  intentJson: string;
+  catalogue: string;
+  toolDocs: string;
+  nowIso: string;
+}
+export interface RefineInput extends Retryable {
+  currentPlanJson: string;
+  instruction: string;
+  catalogue: string;
+  toolDocs: string;
+  nowIso: string;
+}
+export interface RepairInput extends Retryable {
+  tool: string;
+  oldScript: string;
+  contract: string;
+  rawSampleJson: string;
+}
+
+export function registerLlmEffects(fx: EffectRuntime, provider: GeminiJsonProvider): void {
+  fx.register(
+    LLM_INTENT,
+    createLlmEffect<IntentInput, LlmParsed<IntentSpec>>({
+      provider,
+      buildRequest: (input) => ({
+        system: INTENT_SYSTEM,
+        messages: [
+          {
+            role: "user",
+            content: `Current time: ${input.nowIso}\nUser request: ${input.prompt}${retryNote(input)}`,
+          },
+        ],
+        temperature: 0.2,
+      }),
+      parseResponse: (res) => parseWith(IntentSpecSchema, res.content),
+    })
+  );
+
+  fx.register(
+    LLM_COMPOSE,
+    createLlmEffect<ComposeInput, LlmParsed<ComposePlan>>({
+      provider,
+      buildRequest: (input) => ({
+        system: COMPOSE_SYSTEM,
+        messages: [
+          {
+            role: "user",
+            content: [
+              `Current time: ${input.nowIso}`,
+              `PARSED INTENT:\n${input.intentJson}`,
+              `WIDGET CATALOGUE:\n${input.catalogue}`,
+              `AVAILABLE MCP TOOLS:\n${input.toolDocs}`,
+              `Compose the dashboard plan now.${retryNote(input)}`,
+            ].join("\n\n"),
+          },
+        ],
+        temperature: 0.2,
+      }),
+      parseResponse: (res) => parseWith(ComposePlanSchema, res.content),
+    })
+  );
+
+  fx.register(
+    LLM_REFINE,
+    createLlmEffect<RefineInput, LlmParsed<ComposePlan>>({
+      provider,
+      buildRequest: (input) => ({
+        system: REFINE_SYSTEM,
+        messages: [
+          {
+            role: "user",
+            content: [
+              `Current time: ${input.nowIso}`,
+              `CURRENT DASHBOARD PLAN:\n${input.currentPlanJson}`,
+              `WIDGET CATALOGUE:\n${input.catalogue}`,
+              `AVAILABLE MCP TOOLS:\n${input.toolDocs}`,
+              `USER INSTRUCTION: ${input.instruction}${retryNote(input)}`,
+            ].join("\n\n"),
+          },
+        ],
+        temperature: 0.2,
+      }),
+      parseResponse: (res) => parseWith(ComposePlanSchema, res.content),
+    })
+  );
+
+  fx.register(
+    LLM_REPAIR,
+    createLlmEffect<RepairInput, LlmParsed<RepairOutput>>({
+      provider,
+      buildRequest: (input) => ({
+        system: REPAIR_SYSTEM,
+        messages: [
+          {
+            role: "user",
+            content: [
+              `TOOL: ${input.tool}`,
+              `OLD RESHAPE SCRIPT:\n${input.oldScript}`,
+              `REQUIRED CANONICAL SHAPE:\n${input.contract}`,
+              `LIVE RAW OUTPUT SAMPLE (the NEW shape):\n${input.rawSampleJson}`,
+              `Write the new reshape script now.${retryNote(input)}`,
+            ].join("\n\n"),
+          },
+        ],
+        temperature: 0.2,
+      }),
+      parseResponse: (res) => parseWith(RepairOutputSchema, res.content),
+    })
+  );
+}
+
+/** Mint an LLM step (ids follow the ADR 0061 identity rule for retries). */
+export function llmStep$<TIn>(id: string, toolId: string): StepDefinition<TIn, unknown> {
+  return step$<TIn, unknown>({
+    id,
+    name: id,
+    toolId,
+    inputSchema: z.unknown() as z.ZodType<TIn>,
+    outputSchema: z.unknown(),
+  });
+}

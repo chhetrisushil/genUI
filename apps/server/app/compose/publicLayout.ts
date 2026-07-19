@@ -1,0 +1,107 @@
+import type { PublicLayoutSchema, UIComponent } from "@genui/shared";
+import type { CheckpointRecord } from "../store/dashboards";
+import type { ManifestNode, PrivateExecutionManifest } from "./manifest";
+import type { ComposePlan, PlannedComponent } from "./validate";
+
+// Projection of an LLM ComposePlan into the two persisted artifacts:
+//  - PublicLayoutSchema (client-facing, opaque handles only)
+//  - PrivateExecutionManifest (server-only DAG)
+// …and the reverse (plan reconstruction) for the refine loop, so the stored
+// checkpoint remains the single source of truth.
+
+/** Greedy top-down normalization: preserve order, push overlapping widgets down. */
+export function normalizePositions(components: PlannedComponent[]): PlannedComponent[] {
+  const placed: { x: number; y: number; w: number; h: number }[] = [];
+  const overlaps = (a: { x: number; y: number; w: number; h: number }) =>
+    placed.some(
+      (b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+    );
+  return [...components]
+    .sort((a, b) => a.position.y - b.position.y || a.position.x - b.position.x)
+    .map((c) => {
+      const pos = {
+        ...c.position,
+        x: Math.min(c.position.x, 12 - Math.min(c.position.w, 12)),
+        w: Math.min(c.position.w, 12),
+      };
+      while (overlaps(pos)) pos.y += 1;
+      placed.push(pos);
+      return { ...c, position: pos };
+    });
+}
+
+export interface ComposedArtifacts {
+  layout: PublicLayoutSchema;
+  manifest: PrivateExecutionManifest;
+}
+
+/**
+ * Mint opaque handles and split the plan. `pins` maps tool name → input-schema
+ * hash captured from listTools at compose time.
+ */
+export function planToArtifacts(
+  plan: ComposePlan,
+  blueprintId: string,
+  title: string,
+  pins: Map<string, string>
+): ComposedArtifacts {
+  const components = normalizePositions(plan.components);
+  const uiComponents: UIComponent[] = [];
+  const nodes: ManifestNode[] = [];
+
+  components.forEach((c, i) => {
+    const handle = `OPQ_${String(i + 1).padStart(3, "0")}`;
+    uiComponents.push({
+      id: c.id,
+      type: c.type,
+      title: c.title,
+      role: c.role,
+      position: c.position,
+      opaqueHandle: handle,
+      priority: c.priority,
+      config: c.config,
+    });
+    nodes.push({
+      id: c.id,
+      componentId: c.id,
+      outputHandle: handle,
+      tool: c.dataPlan.tool,
+      params: c.dataPlan.params,
+      dependsOn: c.dataPlan.dependsOn,
+      expectedSchemaHash: pins.get(c.dataPlan.tool) ?? "",
+      reshape: { script: c.dataPlan.reshapeScript },
+      priority: c.priority,
+    });
+  });
+
+  return {
+    layout: { blueprintId, title, components: uiComponents },
+    manifest: { nodes },
+  };
+}
+
+/** Rebuild the composer-contract plan from a stored checkpoint (for refine). */
+export function planFromCheckpoint(ckpt: CheckpointRecord): ComposePlan {
+  const nodeByComponent = new Map(ckpt.manifest.nodes.map((n) => [n.componentId, n]));
+  return {
+    summary: ckpt.label,
+    components: ckpt.layout.components.map((c) => {
+      const node = nodeByComponent.get(c.id);
+      return {
+        id: c.id,
+        type: c.type,
+        title: c.title ?? c.id,
+        role: c.role ?? "why",
+        position: c.position,
+        priority: c.priority,
+        config: (c.config ?? {}) as Record<string, unknown>,
+        dataPlan: {
+          tool: node?.tool ?? "",
+          params: node?.params ?? {},
+          dependsOn: node?.dependsOn ?? [],
+          reshapeScript: node?.reshape.script ?? "",
+        },
+      };
+    }),
+  };
+}

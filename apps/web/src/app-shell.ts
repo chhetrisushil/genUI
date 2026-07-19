@@ -1,0 +1,219 @@
+import { LitElement, css, html, nothing } from "lit";
+import { customElement, state } from "lit/decorators.js";
+import { watch } from "./lib/signal-controller.js";
+import { route } from "./router.js";
+import { client, loginAs, restoreSession, session, showToast, toast } from "./state.js";
+import "./pages/home-page.js";
+import "./pages/studio-page.js";
+import "./pages/shared-page.js";
+
+@customElement("genui-app")
+export class GenuiApp extends LitElement {
+  @state() private ready = false;
+  @state() private users: { id: string; name: string; allowedRegions: string[] }[] = [];
+
+  static styles = css`
+    :host {
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding: 0 18px;
+      height: 52px;
+      border-bottom: 1px solid var(--gx-border);
+      background: var(--gx-panel);
+      flex: none;
+    }
+    .brand {
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 15px;
+    }
+    .brand .spark {
+      color: var(--gx-accent);
+      font-size: 17px;
+    }
+    .spacer {
+      flex: 1;
+    }
+    main {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+    }
+    select {
+      background: var(--gx-panel-2);
+      color: var(--gx-text);
+      border: 1px solid var(--gx-border);
+      border-radius: 8px;
+      padding: 6px 10px;
+      font: inherit;
+      cursor: pointer;
+    }
+    .rbac {
+      font-size: 11px;
+      color: var(--gx-text-dim);
+    }
+    .toast {
+      position: fixed;
+      bottom: 22px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: var(--gx-panel-2);
+      border: 1px solid var(--gx-border);
+      border-left: 3px solid var(--gx-accent);
+      color: var(--gx-text);
+      border-radius: 8px;
+      padding: 10px 16px;
+      font-size: 13px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+      z-index: 100;
+      max-width: 60vw;
+    }
+    .toast.error {
+      border-left-color: #f87171;
+    }
+    /* Login screen */
+    .login {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .login-card {
+      background: var(--gx-panel);
+      border: 1px solid var(--gx-border);
+      border-radius: 14px;
+      padding: 36px 42px;
+      text-align: center;
+      max-width: 420px;
+    }
+    .login-card h1 {
+      font-size: 22px;
+      margin-bottom: 6px;
+    }
+    .login-card p {
+      color: var(--gx-text-dim);
+      font-size: 13px;
+      margin-bottom: 22px;
+      line-height: 1.5;
+    }
+    .login-card button {
+      display: block;
+      width: 100%;
+      margin-bottom: 10px;
+      background: var(--gx-panel-2);
+      border: 1px solid var(--gx-border);
+      color: var(--gx-text);
+      border-radius: 10px;
+      padding: 12px;
+      font: inherit;
+      cursor: pointer;
+      transition: border-color 0.15s;
+    }
+    .login-card button:hover {
+      border-color: var(--gx-accent);
+    }
+    .login-card .who {
+      font-weight: 600;
+    }
+    .login-card .scope {
+      font-size: 11px;
+      color: var(--gx-text-dim);
+      margin-top: 2px;
+    }
+  `;
+
+  constructor() {
+    super();
+    watch(this, route, session, toast);
+  }
+
+  connectedCallback(): void {
+    super.connectedCallback();
+    void (async () => {
+      try {
+        const [{ users }] = await Promise.all([client.listUsers(), restoreSession()]);
+        this.users = users;
+      } catch {
+        showToast("Server unreachable — is `pnpm dev:server` running?", true);
+      }
+      this.ready = true;
+    })();
+  }
+
+  render() {
+    if (!this.ready) return nothing;
+    const user = session.get();
+    if (!user) return this.renderLogin();
+    const r = route.get();
+    return html`
+      <header>
+        <span class="brand" @click=${() => (location.hash = "")}>
+          <span class="spark">✦</span> GenUI
+        </span>
+        <span class="rbac">Workspaces that come to you</span>
+        <span class="spacer"></span>
+        <span class="rbac">
+          viewing as
+          <select
+            .value=${user.id}
+            @change=${(e: Event) => this.switchUser((e.target as HTMLSelectElement).value)}
+          >
+            ${this.users.map((u) => html`<option value=${u.id} ?selected=${u.id === user.id}>${u.name}</option>`)}
+          </select>
+          ${user.allowedRegions.length === 4 ? "all regions" : user.allowedRegions.join(", ")}
+        </span>
+      </header>
+      <main>
+        ${r.page === "home"
+          ? html`<home-page></home-page>`
+          : r.page === "studio"
+            ? html`<studio-page .dashboardId=${r.dashboardId} .autofocusRefine=${r.autofocusRefine ?? false}></studio-page>`
+            : html`<shared-page .token=${r.token}></shared-page>`}
+      </main>
+      ${toast.get()
+        ? html`<div class="toast ${toast.get()?.error ? "error" : ""}">${toast.get()?.text}</div>`
+        : nothing}
+    `;
+  }
+
+  private renderLogin() {
+    return html`
+      <div class="login">
+        <div class="login-card">
+          <h1><span style="color:var(--gx-accent)">✦</span> GenUI</h1>
+          <p>
+            Describe the dashboard you need and the agent builds it live — wired to real data,
+            saved as a deterministic blueprint. Pick a demo identity:
+          </p>
+          ${this.users.map(
+            (u) => html`
+              <button @click=${() => this.switchUser(u.id)}>
+                <div class="who">${u.name}</div>
+                <div class="scope">
+                  ${u.allowedRegions.length === 4 ? "Access: all regions" : `Access: ${u.allowedRegions.join(", ")} only`}
+                </div>
+              </button>
+            `
+          )}
+        </div>
+      </div>
+    `;
+  }
+
+  private switchUser(userId: string): void {
+    void loginAs(userId)
+      .then(() => showToast(`Now viewing as ${userId}`))
+      .catch(() => showToast("login failed", true));
+  }
+}

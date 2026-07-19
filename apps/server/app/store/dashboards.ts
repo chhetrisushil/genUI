@@ -1,0 +1,207 @@
+import type {
+  CanonicalDataShape,
+  CheckpointDetail,
+  CheckpointInfo,
+  CheckpointKind,
+  DashboardSummary,
+  PublicLayoutSchema,
+} from "@genui/shared";
+import type { PrivateExecutionManifest } from "../compose/manifest";
+import { appDb, newId } from "./db";
+
+export interface CheckpointRecord {
+  id: string;
+  dashboardId: string;
+  seq: number;
+  kind: CheckpointKind;
+  label: string;
+  layout: PublicLayoutSchema;
+  manifest: PrivateExecutionManifest;
+}
+
+function toSummary(r: Record<string, unknown>): DashboardSummary {
+  return {
+    id: r.id as string,
+    title: r.title as string,
+    status: r.status as DashboardSummary["status"],
+    ownerId: r.owner_id as string,
+    updatedAt: new Date(r.updated_at as string).toISOString(),
+    checkpointCount: Number(r.checkpoint_count ?? 0),
+  };
+}
+
+export async function listDashboards(ownerId: string): Promise<DashboardSummary[]> {
+  const { rows } = await appDb.query(
+    `SELECT d.*, (SELECT count(*) FROM app.checkpoints c WHERE c.dashboard_id = d.id) AS checkpoint_count
+       FROM app.dashboards d WHERE d.owner_id = $1 ORDER BY d.updated_at DESC`,
+    [ownerId]
+  );
+  return rows.map(toSummary);
+}
+
+export async function getDashboard(id: string): Promise<
+  | (DashboardSummary & { currentCheckpointId: string; forkedFrom?: string })
+  | undefined
+> {
+  const { rows } = await appDb.query(
+    `SELECT d.*, (SELECT count(*) FROM app.checkpoints c WHERE c.dashboard_id = d.id) AS checkpoint_count
+       FROM app.dashboards d WHERE d.id = $1`,
+    [id]
+  );
+  const r = rows[0];
+  if (!r) return undefined;
+  return {
+    ...toSummary(r),
+    currentCheckpointId: r.current_checkpoint_id,
+    ...(r.forked_from && { forkedFrom: r.forked_from }),
+  };
+}
+
+export async function createDashboard(input: {
+  id?: string;
+  ownerId: string;
+  title: string;
+  forkedFrom?: string;
+}): Promise<string> {
+  const id = input.id ?? newId("dash");
+  await appDb.query(
+    `INSERT INTO app.dashboards (id, owner_id, title, forked_from) VALUES ($1, $2, $3, $4)`,
+    [id, input.ownerId, input.title, input.forkedFrom ?? null]
+  );
+  return id;
+}
+
+export async function renameDashboard(id: string, title: string): Promise<void> {
+  await appDb.query(`UPDATE app.dashboards SET title = $2, updated_at = now() WHERE id = $1`, [
+    id,
+    title,
+  ]);
+}
+
+export async function deleteDashboard(id: string): Promise<void> {
+  await appDb.query(`DELETE FROM app.dashboards WHERE id = $1`, [id]);
+}
+
+/** Append a checkpoint and advance the dashboard head to it. */
+export async function saveCheckpoint(input: {
+  dashboardId: string;
+  kind: CheckpointKind;
+  label: string;
+  layout: PublicLayoutSchema;
+  manifest: PrivateExecutionManifest;
+  parentCheckpointId?: string;
+}): Promise<CheckpointInfo> {
+  const id = newId("ckpt");
+  const client = await appDb.connect();
+  try {
+    await client.query("BEGIN");
+    const { rows } = await client.query(
+      `SELECT coalesce(max(seq), -1) + 1 AS seq FROM app.checkpoints WHERE dashboard_id = $1`,
+      [input.dashboardId]
+    );
+    const seq = Number(rows[0].seq);
+    const { rows: created } = await client.query(
+      `INSERT INTO app.checkpoints (id, dashboard_id, seq, kind, label, public_layout, private_manifest, parent_checkpoint_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING created_at`,
+      [
+        id,
+        input.dashboardId,
+        seq,
+        input.kind,
+        input.label,
+        JSON.stringify(input.layout),
+        JSON.stringify(input.manifest),
+        input.parentCheckpointId ?? null,
+      ]
+    );
+    await client.query(
+      `UPDATE app.dashboards SET current_checkpoint_id = $2, status = 'saved', updated_at = now() WHERE id = $1`,
+      [input.dashboardId, id]
+    );
+    await client.query("COMMIT");
+    return {
+      id,
+      seq,
+      kind: input.kind,
+      label: input.label,
+      createdAt: new Date(created[0].created_at).toISOString(),
+    };
+  } catch (err) {
+    await client.query("ROLLBACK");
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+export async function getCheckpoint(id: string): Promise<CheckpointRecord | undefined> {
+  const { rows } = await appDb.query(`SELECT * FROM app.checkpoints WHERE id = $1`, [id]);
+  const r = rows[0];
+  if (!r) return undefined;
+  return {
+    id: r.id,
+    dashboardId: r.dashboard_id,
+    seq: r.seq,
+    kind: r.kind,
+    label: r.label,
+    layout: r.public_layout,
+    manifest: r.private_manifest,
+  };
+}
+
+/** The dashboard's current head checkpoint (layout + manifest). */
+export async function getHead(dashboardId: string): Promise<CheckpointRecord | undefined> {
+  const { rows } = await appDb.query(
+    `SELECT c.* FROM app.dashboards d JOIN app.checkpoints c ON c.id = d.current_checkpoint_id
+      WHERE d.id = $1`,
+    [dashboardId]
+  );
+  const r = rows[0];
+  if (!r) return undefined;
+  return {
+    id: r.id,
+    dashboardId: r.dashboard_id,
+    seq: r.seq,
+    kind: r.kind,
+    label: r.label,
+    layout: r.public_layout,
+    manifest: r.private_manifest,
+  };
+}
+
+export async function listCheckpoints(dashboardId: string): Promise<CheckpointDetail[]> {
+  const { rows } = await appDb.query(
+    `SELECT id, seq, kind, label, public_layout, created_at
+       FROM app.checkpoints WHERE dashboard_id = $1 ORDER BY seq`,
+    [dashboardId]
+  );
+  return rows.map((r) => ({
+    id: r.id,
+    seq: r.seq,
+    kind: r.kind,
+    label: r.label,
+    layout: r.public_layout,
+    createdAt: new Date(r.created_at).toISOString(),
+  }));
+}
+
+export async function saveSnapshot(input: {
+  dashboardId: string;
+  checkpointId: string;
+  data: Record<string, CanonicalDataShape>;
+}): Promise<string> {
+  const id = newId("snap");
+  await appDb.query(
+    `INSERT INTO app.snapshots (id, dashboard_id, checkpoint_id, data) VALUES ($1, $2, $3, $4)`,
+    [id, input.dashboardId, input.checkpointId, JSON.stringify(input.data)]
+  );
+  return id;
+}
+
+export async function getSnapshot(
+  id: string
+): Promise<{ data: Record<string, CanonicalDataShape>; createdAt: string } | undefined> {
+  const { rows } = await appDb.query(`SELECT data, created_at FROM app.snapshots WHERE id = $1`, [id]);
+  const r = rows[0];
+  return r ? { data: r.data, createdAt: new Date(r.created_at).toISOString() } : undefined;
+}

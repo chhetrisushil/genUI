@@ -1,0 +1,203 @@
+import { LitElement, css, html, nothing } from "lit";
+import { customElement, property, state } from "lit/decorators.js";
+import { repeat } from "lit/directives/repeat.js";
+import type {
+  CanonicalDataShape,
+  GridPosition,
+  PublicLayoutSchema,
+  UIComponent,
+} from "@genui/shared";
+import type { HydrationController, HydrationState } from "@genui/ui-sdk";
+import "./widget-frame.js";
+import type { CellMetrics } from "./widget-frame.js";
+
+const ROW_HEIGHT = 72;
+const GAP = 12;
+
+// The schema-driven canvas: a 12-column CSS grid rendering UIComponents at
+// their (x, y, w, h) coordinates. Live mode hydrates via the batching
+// controller (with an IntersectionObserver gating P2 widgets); frozen mode
+// (snapshot shares) renders a static handle→shape map with no network at all.
+
+@customElement("canvas-grid")
+export class CanvasGrid extends LitElement {
+  @property({ attribute: false }) layout: PublicLayoutSchema | null = null;
+  @property({ attribute: false }) hydration: HydrationController | null = null;
+  @property({ attribute: false }) frozenData: Record<string, CanonicalDataShape> | null = null;
+  @property({ type: Boolean }) editMode = false;
+  @state() private ghost: (GridPosition & { forId: string }) | null = null;
+  @state() private cell: CellMetrics = { colWidth: 80, rowHeight: ROW_HEIGHT, gap: GAP };
+
+  private unsubs: (() => void)[] = [];
+  private ro?: ResizeObserver;
+  private io?: IntersectionObserver;
+
+  static styles = css`
+    :host {
+      display: block;
+      padding: 18px;
+      overflow-y: auto;
+      flex: 1;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(12, 1fr);
+      grid-auto-rows: ${ROW_HEIGHT}px;
+      gap: ${GAP}px;
+      position: relative;
+      min-height: 100%;
+      align-content: start;
+    }
+    .grid.edit {
+      background-image:
+        repeating-linear-gradient(
+          to bottom,
+          transparent 0,
+          transparent ${ROW_HEIGHT}px,
+          var(--gx-grid) ${ROW_HEIGHT}px,
+          var(--gx-grid) ${ROW_HEIGHT + GAP}px
+        );
+    }
+    .ghost {
+      border: 2px dashed var(--gx-accent);
+      border-radius: var(--gx-radius);
+      background: var(--gx-accent-soft);
+      pointer-events: none;
+      z-index: 15;
+    }
+    .empty {
+      grid-column: 1 / -1;
+      color: var(--gx-text-dim);
+      text-align: center;
+      padding: 60px 0;
+    }
+  `;
+
+  connectedCallback(): void {
+    super.connectedCallback();
+    this.ro = new ResizeObserver(() => this.measure());
+    this.ro.observe(this);
+  }
+
+  disconnectedCallback(): void {
+    this.ro?.disconnect();
+    this.io?.disconnect();
+    for (const u of this.unsubs) u();
+    super.disconnectedCallback();
+  }
+
+  protected willUpdate(): void {
+    // (Re)subscribe to hydration state for every visible handle.
+    for (const u of this.unsubs) u();
+    this.unsubs = [];
+    if (this.hydration && this.layout) {
+      for (const c of this.layout.components) {
+        if (c.opaqueHandle !== undefined) {
+          this.unsubs.push(
+            this.hydration.stateFor(c.opaqueHandle).subscribe(() => this.requestUpdate())
+          );
+        }
+      }
+    }
+  }
+
+  protected updated(): void {
+    this.measure();
+    this.wireLazyObserver();
+    this.requestHydration();
+  }
+
+  private measure(): void {
+    const grid = this.shadowRoot?.querySelector(".grid");
+    if (!grid) return;
+    const width = grid.getBoundingClientRect().width;
+    const colWidth = (width - GAP * 11) / 12;
+    if (Math.abs(colWidth - this.cell.colWidth) > 0.5) {
+      this.cell = { colWidth, rowHeight: ROW_HEIGHT, gap: GAP };
+    }
+  }
+
+  private requestHydration(): void {
+    if (!this.hydration || !this.layout || this.frozenData) return;
+    for (const c of this.layout.components) {
+      if (c.opaqueHandle !== undefined) {
+        this.hydration.request(c.id, c.opaqueHandle, c.priority);
+      }
+    }
+  }
+
+  private wireLazyObserver(): void {
+    this.io?.disconnect();
+    if (!this.hydration || this.frozenData) return;
+    this.io = new IntersectionObserver(
+      (entries) => {
+        for (const e of entries) {
+          if (e.isIntersecting) {
+            const handle = (e.target as HTMLElement).dataset.handle;
+            if (handle !== undefined) this.hydration?.markVisible(handle);
+          }
+        }
+      },
+      { root: this, threshold: 0.05 }
+    );
+    for (const el of this.shadowRoot?.querySelectorAll("[data-handle]") ?? []) {
+      this.io.observe(el);
+    }
+  }
+
+  private stateFor(c: UIComponent): HydrationState {
+    if (this.frozenData) {
+      const data = c.opaqueHandle !== undefined ? this.frozenData[c.opaqueHandle] : undefined;
+      return data ? { status: "ready", data } : { status: "error", error: "not in snapshot" };
+    }
+    if (this.hydration && c.opaqueHandle !== undefined) {
+      return this.hydration.stateFor(c.opaqueHandle).get();
+    }
+    return { status: "idle" };
+  }
+
+  render() {
+    const layout = this.layout;
+    if (!layout) return nothing;
+    return html`
+      <div class="grid ${this.editMode ? "edit" : ""}" @drag-preview=${this.onDragPreview}>
+        ${layout.components.length === 0
+          ? html`<div class="empty">No widgets — ask the agent to add some.</div>`
+          : nothing}
+        ${repeat(
+          layout.components,
+          (c) => c.id,
+          (c) => html`
+            <widget-frame
+              data-handle=${c.opaqueHandle ?? ""}
+              style="grid-column: ${c.position.x + 1} / span ${Math.min(c.position.w, 12 - c.position.x)}; grid-row: ${c.position.y + 1} / span ${c.position.h};"
+              .component=${c}
+              .hydration=${this.stateFor(c)}
+              .editMode=${this.editMode}
+              .cell=${this.cell}
+            ></widget-frame>
+          `
+        )}
+        ${this.ghost
+          ? html`<div
+              class="ghost"
+              style="grid-column: ${this.ghost.x + 1} / span ${this.ghost.w}; grid-row: ${this.ghost.y + 1} / span ${this.ghost.h};"
+            ></div>`
+          : nothing}
+      </div>
+    `;
+  }
+
+  private onDragPreview = (e: Event): void => {
+    const detail = (e as CustomEvent<GridPosition | null>).detail;
+    const target = e.target as HTMLElement;
+    const forId = (target as { component?: UIComponent }).component?.id ?? "";
+    this.ghost = detail ? { ...detail, forId } : null;
+  };
+}
+
+declare global {
+  interface HTMLElementTagNameMap {
+    "canvas-grid": CanvasGrid;
+  }
+}

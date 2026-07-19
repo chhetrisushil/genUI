@@ -1,0 +1,122 @@
+import type {
+  CheckpointDetail,
+  LayoutOp,
+  NotificationInfo,
+  PublicLayoutSchema,
+  ServerEvent,
+  UIComponent,
+} from "@genui/shared";
+import type { GenUIClient } from "./GenUIClient.js";
+import type { HydrationController } from "./HydrationController.js";
+import { type Signal, createSignal } from "./signals.js";
+
+// Client-side state for one open dashboard: the layout signal (optimistic for
+// visual edits), checkpoint history, notifications, and the chat feed.
+
+export interface ChatEntry {
+  id: string;
+  author: "user" | "agent" | "system";
+  text: string;
+  kind?: "tool_discovered" | "drift_repaired" | "progress" | "error";
+  action?: { label: string; prompt: string };
+}
+
+export class DashboardStore {
+  readonly layout = createSignal<PublicLayoutSchema | null>(null);
+  readonly checkpoints = createSignal<CheckpointDetail[]>([]);
+  readonly notifications = createSignal<NotificationInfo[]>([]);
+  readonly chat = createSignal<ChatEntry[]>([]);
+  readonly busy = createSignal<boolean>(false);
+  /** Non-null while previewing a historical checkpoint (read-only banner). */
+  readonly viewingCheckpoint = createSignal<CheckpointDetail | null>(null);
+  private chatSeq = 0;
+
+  constructor(
+    private readonly client: GenUIClient,
+    readonly hydration: HydrationController
+  ) {}
+
+  get currentLayout(): Signal<PublicLayoutSchema | null> {
+    return this.layout;
+  }
+
+  addChat(entry: Omit<ChatEntry, "id">): void {
+    this.chat.update((c) => [...c, { ...entry, id: `m${++this.chatSeq}` }]);
+  }
+
+  replaceProgress(text: string): void {
+    this.chat.update((c) => {
+      const withoutProgress = c.filter((e) => e.kind !== "progress");
+      return [...withoutProgress, { id: `m${++this.chatSeq}`, author: "system" as const, kind: "progress" as const, text }];
+    });
+  }
+
+  clearProgress(): void {
+    this.chat.update((c) => c.filter((e) => e.kind !== "progress"));
+  }
+
+  /** Apply visual ops optimistically, then reconcile with the server. */
+  async applyOps(dashboardId: string, ops: LayoutOp[], label: string): Promise<void> {
+    const before = this.layout.get();
+    if (before) this.layout.set(applyOpsLocally(before, ops));
+    try {
+      const res = await this.client.patchLayout(dashboardId, { ops, label });
+      this.layout.set(res.layout);
+      await this.refreshCheckpoints(dashboardId);
+    } catch (err) {
+      this.layout.set(before);
+      throw err;
+    }
+  }
+
+  async refreshCheckpoints(dashboardId: string): Promise<void> {
+    const res = await this.client.listCheckpoints(dashboardId);
+    this.checkpoints.set(res.checkpoints);
+  }
+
+  handleServerEvent(event: ServerEvent): void {
+    if (event.kind === "notification") {
+      this.notifications.update((n) => [event.notification, ...n]);
+      const p = event.notification.payload as Record<string, unknown>;
+      if (event.notification.type === "tool_discovered") {
+        this.addChat({
+          author: "system",
+          kind: "tool_discovered",
+          text: `🧭 New capability available: ${String(p.tool)} — ${String(p.description ?? "")}`,
+          action: { label: "Use it", prompt: `Add a widget using the new ${String(p.tool)} capability` },
+        });
+      } else if (event.notification.type === "drift_repaired") {
+        this.addChat({
+          author: "system",
+          kind: "drift_repaired",
+          text: `🔧 A backend data source changed shape — I repaired the mapping automatically (${String((p.tools as string[] | undefined)?.join(", ") ?? "")}).`,
+        });
+      }
+    } else if (event.kind === "generation_progress") {
+      this.replaceProgress(event.stage);
+    }
+  }
+}
+
+/** Pure local mirror of the server's op semantics for optimistic updates. */
+export function applyOpsLocally(layout: PublicLayoutSchema, ops: LayoutOp[]): PublicLayoutSchema {
+  let components: UIComponent[] = [...layout.components];
+  for (const op of ops) {
+    if (op.op === "remove") {
+      components = components.filter((c) => c.id !== op.componentId);
+      continue;
+    }
+    components = components.map((c) => {
+      if (c.id !== op.componentId) return c;
+      if (op.op === "move") return { ...c, position: { ...c.position, x: op.x, y: op.y } };
+      if (op.op === "resize") return { ...c, position: { x: op.x, y: op.y, w: op.w, h: op.h } };
+      return {
+        ...c,
+        config: { ...c.config, ...op.config },
+        ...(op.title !== undefined && { title: op.title }),
+        ...(op.priority !== undefined && { priority: op.priority }),
+      };
+    });
+  }
+  return { ...layout, components };
+}

@@ -1,0 +1,92 @@
+import { describe, expect, it, vi } from "vitest";
+import type { HydrateRequest, HydrationResponse } from "@genui/shared";
+import { BATCH_WINDOW_MS, HydrationController } from "./HydrationController.js";
+
+function okTransport(calls: HydrateRequest[]) {
+  return async (req: HydrateRequest): Promise<HydrationResponse> => {
+    calls.push(req);
+    return {
+      batchId: req.batchId,
+      results: req.requests.map((r) => ({
+        componentId: r.componentId,
+        opaqueHandle: r.opaqueHandle,
+        status: "SUCCESS" as const,
+        data: { type: "metric" as const, value: 1 },
+      })),
+    };
+  };
+}
+
+describe("HydrationController priority batching", () => {
+  it("collects P1 requests inside the debounce window into ONE batch", async () => {
+    vi.useFakeTimers();
+    const calls: HydrateRequest[] = [];
+    const hc = new HydrationController(okTransport(calls), "dash1");
+
+    for (let i = 1; i <= 5; i++) hc.request(`c${i}`, `OPQ_00${i}`, "P1");
+    expect(calls).toHaveLength(0); // still inside the window
+
+    await vi.advanceTimersByTimeAsync(BATCH_WINDOW_MS + 5);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].requests).toHaveLength(5);
+    expect(hc.stateFor("OPQ_003").get().status).toBe("ready");
+    vi.useRealTimers();
+  });
+
+  it("bypasses the window for P0", async () => {
+    vi.useFakeTimers();
+    const calls: HydrateRequest[] = [];
+    const hc = new HydrationController(okTransport(calls), "dash1");
+
+    hc.request("hero", "OPQ_001", "P0");
+    hc.request("side", "OPQ_002", "P1");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls).toHaveLength(1); // P0 went immediately
+    expect(calls[0].requests[0].opaqueHandle).toBe("OPQ_001");
+
+    await vi.advanceTimersByTimeAsync(BATCH_WINDOW_MS + 5);
+    expect(calls).toHaveLength(2); // P1 batch followed after the window
+    vi.useRealTimers();
+  });
+
+  it("defers P2 until markVisible", async () => {
+    vi.useFakeTimers();
+    const calls: HydrateRequest[] = [];
+    const hc = new HydrationController(okTransport(calls), "dash1");
+
+    hc.request("lazy", "OPQ_009", "P2");
+    await vi.advanceTimersByTimeAsync(BATCH_WINDOW_MS * 3);
+    expect(calls).toHaveLength(0);
+    expect(hc.stateFor("OPQ_009").get().status).toBe("idle");
+
+    hc.markVisible("OPQ_009");
+    await vi.advanceTimersByTimeAsync(BATCH_WINDOW_MS + 5);
+    expect(calls).toHaveLength(1);
+    expect(hc.stateFor("OPQ_009").get().status).toBe("ready");
+    vi.useRealTimers();
+  });
+
+  it("does not re-request handles that are already ready", async () => {
+    vi.useFakeTimers();
+    const calls: HydrateRequest[] = [];
+    const hc = new HydrationController(okTransport(calls), "dash1");
+    hc.seed({ OPQ_001: { type: "metric", value: 42 } });
+
+    hc.request("c1", "OPQ_001", "P1");
+    await vi.advanceTimersByTimeAsync(BATCH_WINDOW_MS + 5);
+    expect(calls).toHaveLength(0);
+    vi.useRealTimers();
+  });
+
+  it("marks handles as error when the transport fails", async () => {
+    vi.useFakeTimers();
+    const hc = new HydrationController(async () => {
+      throw new Error("boom");
+    }, "dash1");
+    hc.request("c1", "OPQ_001", "P1");
+    await vi.advanceTimersByTimeAsync(BATCH_WINDOW_MS + 5);
+    const state = hc.stateFor("OPQ_001").get();
+    expect(state.status).toBe("error");
+    vi.useRealTimers();
+  });
+});

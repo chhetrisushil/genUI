@@ -1,0 +1,141 @@
+import type { CanonicalDataShape } from "@genui/shared";
+import { TypedFailure } from "@loom/core";
+import { mcpInvoke$ } from "@loom/plugin-mcp";
+import { sandboxEval$ } from "@loom/plugin-sandbox";
+import type { ExecutionContext } from "@loom/workflow-runtime";
+import { fanout$ } from "@loom/orchestration";
+import type { ToolInfo } from "../wiring";
+import { ensureScript } from "../wiring";
+import { type PrivateExecutionManifest, resolveParams, selectWaves } from "./manifest";
+import { planToArtifacts } from "./publicLayout";
+import { SHAPE_FOR_TYPE } from "./catalogue";
+import { CanonicalDataShapeSchema, type ComposePlan } from "./validate";
+
+// Shared generate/refine validation: execute every planned node once against
+// the live MCP tools (sample calls, recorded), run its reshape script in the
+// sandbox, and gate the result through the canonical-shape zod schema. The
+// output doubles as the dashboard's first data payload.
+
+export interface PlanValidationResult {
+  artifacts: ReturnType<typeof planToArtifacts>;
+  /** handle → canonical shape from the validation pass (free first hydration). */
+  data: Record<string, CanonicalDataShape>;
+  /** Human-readable failures, fed back to the LLM on the retry attempt. */
+  failures: string[];
+}
+
+export async function validatePlan(
+  ctx: ExecutionContext,
+  plan: ComposePlan,
+  tools: ToolInfo[],
+  blueprintId: string,
+  title: string,
+  userId: string,
+  nowIso: string,
+  attemptTag: string,
+  /**
+   * Component ids whose dataPlan is unchanged from the current checkpoint
+   * (refine only). Validation failures there are PRE-EXISTING breakage —
+   * e.g. backend drift the hydrate-time repair loop will heal — and must not
+   * block the user's unrelated change.
+   */
+  preexisting: Set<string> = new Set()
+): Promise<PlanValidationResult> {
+  const failures: string[] = [];
+  const toolByName = new Map(tools.map((t) => [t.name, t]));
+  const failuresFor = (componentId: string): string[] =>
+    preexisting.has(componentId) ? [] : failures;
+
+  // Cheap static gate first: unknown tools and unknown dependencies.
+  const ids = new Set(plan.components.map((c) => c.id));
+  for (const c of plan.components) {
+    if (!toolByName.has(c.dataPlan.tool)) {
+      failures.push(`component "${c.id}": tool "${c.dataPlan.tool}" does not exist`);
+    }
+    for (const dep of c.dataPlan.dependsOn) {
+      if (!ids.has(dep)) failures.push(`component "${c.id}": dependsOn unknown component "${dep}"`);
+    }
+  }
+  const pins = new Map(tools.map((t) => [t.name, t.schemaHash]));
+  const artifacts = planToArtifacts(plan, blueprintId, title, pins);
+  if (failures.length > 0) return { artifacts, data: {}, failures };
+
+  const { manifest } = artifacts;
+  const now = new Date(nowIso);
+  const raw = new Map<string, unknown>();
+  const waves = selectWaves(
+    manifest,
+    manifest.nodes.map((n) => n.outputHandle)
+  );
+
+  for (const [w, wave] of waves.entries()) {
+    const inputs = wave.map((node) => ({
+      toolName: node.tool,
+      args: resolveParams(node, raw, userId, now),
+      expectedSchemaHash: node.expectedSchemaHash,
+    }));
+    try {
+      const outs = await fanout$(ctx, mcpInvoke$(`sample${attemptTag}#w${w}`), inputs, { limit: 4 });
+      wave.forEach((node, i) => raw.set(node.id, outs[i]));
+    } catch (err) {
+      if (err instanceof TypedFailure) {
+        failures.push(`tool call failed (${err.channel}): ${JSON.stringify(err.payload)}`);
+        return { artifacts, data: {}, failures };
+      }
+      throw err;
+    }
+  }
+
+  const nodes = manifest.nodes;
+  const evalInputs = await Promise.all(
+    nodes.map(async (node) => ({
+      scriptRef: await ensureScript(node.reshape.script),
+      input: raw.get(node.id),
+    }))
+  );
+  let shaped: unknown[];
+  try {
+    shaped = await fanout$(ctx, sandboxEval$(`vshape${attemptTag}`), evalInputs, { limit: 4 });
+  } catch (err) {
+    if (!(err instanceof TypedFailure)) throw err;
+    // A script crashed — re-walk serially (recorded frames substitute) so one
+    // broken script doesn't abort validation of the others.
+    shaped = [];
+    for (const [i, node] of nodes.entries()) {
+      try {
+        shaped[i] = await ctx.run(sandboxEval$(`vshape${attemptTag}#${i}`), evalInputs[i]);
+      } catch (evalErr) {
+        shaped[i] = undefined;
+        failuresFor(node.componentId).push(
+          `component "${node.componentId}": reshape script crashed: ${evalErr instanceof TypedFailure ? `${evalErr.channel}: ${JSON.stringify(evalErr.payload)}` : String(evalErr)}`
+        );
+      }
+    }
+  }
+
+  const componentById = new Map(plan.components.map((c) => [c.id, c]));
+  const data: Record<string, CanonicalDataShape> = {};
+  nodes.forEach((node, i) => {
+    if (shaped[i] === undefined) return; // crash already recorded above
+    const parsed = CanonicalDataShapeSchema.safeParse(shaped[i]);
+    const component = componentById.get(node.componentId);
+    if (!parsed.success) {
+      failuresFor(node.componentId).push(
+        `component "${node.componentId}": reshape output is not a valid canonical shape: ${JSON.stringify(parsed.error.issues).slice(0, 500)}; raw tool output sample: ${JSON.stringify(raw.get(node.id)).slice(0, 500)}`
+      );
+      return;
+    }
+    const expected = component ? SHAPE_FOR_TYPE[component.type] : undefined;
+    if (expected !== undefined && parsed.data.type !== expected) {
+      failuresFor(node.componentId).push(
+        `component "${node.componentId}": widget type ${component?.type} needs shape "${expected}" but the script returned "${parsed.data.type}"`
+      );
+      return;
+    }
+    data[node.outputHandle] = parsed.data;
+  });
+
+  return { artifacts, data, failures };
+}
+
+export type { PrivateExecutionManifest };

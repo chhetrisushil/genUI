@@ -1,0 +1,9 @@
+export { GenUIClient, ApiError } from "./GenUIClient.js";
+export {
+  BATCH_WINDOW_MS,
+  HydrationController,
+  type HydrateTransport,
+  type HydrationState,
+} from "./HydrationController.js";
+export { DashboardStore, applyOpsLocally, type ChatEntry } from "./DashboardStore.js";
+export { createSignal, type Signal } from "./signals.js";

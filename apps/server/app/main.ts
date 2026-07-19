@@ -1,0 +1,62 @@
+import { Pool } from "pg";
+import { migratePostgresStores } from "@loom/plugin-postgres";
+import { startDomainMcpServer } from "./domain/mcpServer";
+import { DOMAIN_DB_URL, LOOM_DB_URL, appDb, domainDb } from "./store/db";
+import { allowedRegions } from "./store/users";
+import { MCP_PORT, gemini, mcpClient } from "./wiring";
+
+// Boot order matters:
+//   1. migrate loom's store tables (events/snapshots/refs/timers/…)
+//   2. sanity-check the app tables + domain seed (pnpm db:setup)
+//   3. start the in-process MCP server over genui_domain
+//   4. import the loom app (starts the TimerService → tool-watch schedule)
+//   5. baseline the current toolset, start HTTP
+async function main(): Promise<void> {
+  const migrationPool = new Pool({ connectionString: LOOM_DB_URL, max: 1 });
+  await migratePostgresStores(migrationPool);
+  await migrationPool.end();
+
+  try {
+    await appDb.query("SELECT 1 FROM app.users LIMIT 1");
+    const { rows } = await domainDb.query("SELECT count(*)::int AS n FROM orders");
+    console.log(`[genui] domain seed OK (${rows[0].n} orders in ${DOMAIN_DB_URL.split("@").pop()})`);
+  } catch (err) {
+    console.error(
+      `[genui] database not ready (${String(err instanceof Error ? err.message : err)}).\n` +
+        "        Run `pnpm db:setup` first (creates the genui role, databases, tables, and seed)."
+    );
+    process.exit(1);
+  }
+
+  const mcp = await startDomainMcpServer(domainDb, allowedRegions, MCP_PORT);
+  console.log(`[genui] MCP domain server on ${mcp.url}`);
+  await mcpClient.connect();
+
+  const { app } = await import("./config");
+  const { baselineInitialTools } = await import("./domain/toolWatch");
+  await baselineInitialTools();
+
+  const { bindApp } = await import("./services/dashboards");
+  bindApp(app);
+
+  const { startHttpServer } = await import("./http/server");
+  const server = startHttpServer({ mcp });
+
+  console.log(
+    `[genui] LLM: ${gemini.hasKey() ? `live Gemini (${gemini.modelName})` : "NO KEY — generation disabled, saved dashboards still hydrate"}`
+  );
+
+  const shutdown = (): void => {
+    console.log("[genui] shutting down");
+    server.close();
+    void mcp.close();
+    setTimeout(() => process.exit(0), 500).unref();
+  };
+  process.on("SIGINT", shutdown);
+  process.on("SIGTERM", shutdown);
+}
+
+void main().catch((err) => {
+  console.error("[genui] boot failed:", err);
+  process.exit(1);
+});
