@@ -20,7 +20,9 @@ on :5173). Open http://localhost:5173.
    **time-range picker** appears in the topbar, seeded to the dashboard's
    derived window (e.g. 7d); switching it (24h / 7d / 30d / 90d / 12m / Custom)
    re-fetches every time-bound widget for the new window — data-only, no LLM,
-   no checkpoint (verify the event log doesn't grow).
+   no checkpoint (verify the event log doesn't grow). Bucket size adapts to the
+   span (hourly for 24h, daily up to 90d, weekly beyond) so a 12-month view
+   isn't hundreds of daily points.
 3. **LLM-free reload** — stop the server, restart with `GEMINI_API_KEY` unset,
    reload the dashboard. It hydrates fresh live data purely from the saved
    execution manifest — no LLM in the render path.

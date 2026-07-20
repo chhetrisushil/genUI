@@ -118,6 +118,18 @@ export function resolvePath(obj: unknown, dotted: string): unknown {
 
 const PAST_TOKEN = /^\$now-\d+[hdw]$/;
 
+/** Bucket size that keeps a time-series readable for a given span, within the
+ * tools' granularity enum (hour|day|week) — matches the composer's own heuristic
+ * (hour ≤3d, day ≤90d, week beyond). Applied only when the picker overrode the
+ * window, so a 12-month view isn't 365 daily points and a 24h view gains hourly
+ * detail. */
+function adaptiveGranularity(fromIso: string, toIso: string): "hour" | "day" | "week" {
+  const spanDays = (Date.parse(toIso) - Date.parse(fromIso)) / 86_400_000;
+  if (spanDays <= 3) return "hour";
+  if (spanDays <= 90) return "day";
+  return "week";
+}
+
 /**
  * Resolve a node's params: time tokens against `now`, dependency templates
  * against completed nodes' raw outputs, and inject the viewer as `__user`.
@@ -151,5 +163,10 @@ export function resolveParams(
   };
   const out = resolveValue(node.params) as Record<string, unknown>;
   out.__user = userId;
+  // When the picker overrode the window, adapt the bucket size to the new span
+  // (only if this widget uses a granularity param — leave others untouched).
+  if (range !== undefined && typeof out.granularity === "string") {
+    out.granularity = adaptiveGranularity(range.fromIso, range.toIso);
+  }
   return out;
 }
