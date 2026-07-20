@@ -23,7 +23,7 @@ import { listNotifications, markNotificationsRead, addNotification } from "../st
 import * as comments from "../store/comments";
 import { getChat } from "../chat/surface";
 import { newId } from "../store/db";
-import { login, userIdFor, isAdmin, revoke, tokenOf, hashPassword } from "./auth";
+import { login, userIdFor, isAdmin, revoke, tokenOf, hashPassword, AUTH_MODE } from "./auth";
 import { addClient, removeClient, pushEvent } from "./sse";
 import type { DomainMcpServer } from "../domain/mcpServer";
 
@@ -122,6 +122,18 @@ export function createApiRouter(
         json(res, 200, { ok: true });
       });
     }
+    // The user directory backs the demo login picker, which must load BEFORE
+    // anyone is authenticated — so it's public in open (demo) mode. In password
+    // mode there's no picker (login is credential-based), so it requires auth to
+    // avoid enumerating users.
+    if (method === "GET" && path === "/api/users") {
+      return handle(async () => {
+        if (AUTH_MODE === "password" && userIdFor(req) === undefined) {
+          return json(res, 401, { error: "not authenticated" });
+        }
+        json(res, 200, { users: await listUsers() });
+      });
+    }
 
     // ── Everything below requires a user ────────────────────────────────────
     const userId = userIdFor(req);
@@ -131,12 +143,8 @@ export function createApiRouter(
     }
     const shareToken = shareTokenOf(req, url);
 
-    // The user directory and the ops/admin tool hooks require authentication;
-    // the tool hooks additionally require an admin (they mutate global MCP tool
+    // The ops/admin tool hooks require an admin (they mutate global MCP tool
     // state and fan out fleet-wide notifications).
-    if (method === "GET" && path === "/api/users") {
-      return handle(async () => json(res, 200, { users: await listUsers() }));
-    }
     if (method === "POST" && path === "/api/admin/tools/add-forecast") {
       return handle(async () => {
         if (!isAdmin(userId)) return json(res, 403, { error: "admin only" });

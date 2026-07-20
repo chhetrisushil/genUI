@@ -130,7 +130,7 @@ function verify(token: string): string | undefined {
 // userId (dev/demo). "password" mode verifies a scrypt-hashed password. A real
 // IdP integration replaces `verifyCredential` (verify the provider's assertion)
 // without touching token issuance or anything downstream.
-const AUTH_MODE = process.env.GENUI_AUTH_MODE === "password" ? "password" : "open";
+export const AUTH_MODE = process.env.GENUI_AUTH_MODE === "password" ? "password" : "open";
 
 /** Hash a password for storage: `scrypt$<saltHex>$<hashHex>`. */
 export function hashPassword(password: string): string {
