@@ -6,6 +6,7 @@ import {
   upsertBaseline,
 } from "../store/toolBaselines";
 import { pushEvent } from "../http/sse";
+import { appDb } from "../store/db";
 import { listToolInfo } from "../wiring";
 
 // Proactive MCP tool change detection (vision §10): poll list_tools, fingerprint
@@ -31,7 +32,24 @@ async function notifyAll(
   pushEvent(null, { kind: "notification", notification });
 }
 
+// Advisory-lock key so only ONE replica runs a given tick — otherwise every
+// replica's cron would double-count sightings and duplicate notifications.
+const TOOLWATCH_LOCK = 491900137;
+
 export async function scanTools(): Promise<ScanSummary> {
+  const empty: ScanSummary = { discovered: [], changed: [], removed: [] };
+  const client = await appDb.connect();
+  try {
+    const { rows } = await client.query(`SELECT pg_try_advisory_lock($1) AS locked`, [TOOLWATCH_LOCK]);
+    if (!rows[0].locked) return empty; // another replica is scanning this tick
+    return await runScan();
+  } finally {
+    await client.query(`SELECT pg_advisory_unlock($1)`, [TOOLWATCH_LOCK]).catch(() => {});
+    client.release();
+  }
+}
+
+async function runScan(): Promise<ScanSummary> {
   const [tools, baselines] = await Promise.all([listToolInfo(), listBaselines()]);
   const baselineByName = new Map(baselines.map((b) => [b.toolName, b]));
   const summary: ScanSummary = { discovered: [], changed: [], removed: [] };

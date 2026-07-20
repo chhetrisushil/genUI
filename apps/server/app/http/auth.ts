@@ -2,6 +2,8 @@ import type * as http from "node:http";
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import type { UserInfo } from "@genui/shared";
 import { getUser } from "../store/users";
+import { appDb } from "../store/db";
+import { publish } from "./bus";
 
 // Auth: stateless, signed, expiring bearer tokens (HMAC-SHA256 over a small
 // payload). Verification needs only the shared secret, so tokens survive a
@@ -32,8 +34,33 @@ const SECRET = (() => {
   return randomBytes(32).toString("hex");
 })();
 
-/** Revoked token ids (jti). Cleared entries would let a token live to its exp. */
-const revoked = new Set<string>();
+// Revoked token ids → their expiry (epoch seconds). Durable (app.revoked_tokens)
+// so revocations survive a restart, cached in memory for O(1) verify (no DB hit
+// per request), and — when clustered — synced across replicas over the bus.
+const revoked = new Map<string, number>();
+
+/** Load unexpired revocations into the cache and prune the table. Call at boot. */
+export async function initAuth(): Promise<void> {
+  try {
+    await appDb.query(`DELETE FROM app.revoked_tokens WHERE expires_at <= now()`);
+    const { rows } = await appDb.query(
+      `SELECT jti, extract(epoch FROM expires_at)::bigint AS exp FROM app.revoked_tokens`
+    );
+    for (const r of rows) revoked.set(r.jti as string, Number(r.exp));
+  } catch (err) {
+    console.error("[auth] failed to load revoked tokens:", err);
+  }
+}
+
+/** Apply a revocation received from another replica (bus). */
+export function applyRevocation(jti: string, exp: number): void {
+  revoked.set(jti, exp);
+}
+
+function pruneRevoked(): void {
+  const now = nowSec();
+  for (const [jti, exp] of revoked) if (exp <= now) revoked.delete(jti);
+}
 
 const b64url = (buf: Buffer): string => buf.toString("base64url");
 const nowSec = (): number => Math.floor(Date.now() / 1000);
@@ -82,18 +109,30 @@ export async function login(userId: string): Promise<{ token: string; user: User
   return { token: mint(userId), user };
 }
 
-/** Revoke the presented token (logout). No-op for a malformed token. */
-export function revoke(token: string): void {
+/** Revoke the presented token (logout): durable, cached, and — when clustered —
+ * broadcast so every replica drops it. No-op for a malformed token. */
+export async function revoke(token: string): Promise<void> {
   const dot = token.indexOf(".");
   if (dot <= 0) return;
+  let payload: TokenPayload;
   try {
-    const payload = JSON.parse(
-      Buffer.from(token.slice(0, dot), "base64url").toString("utf-8")
-    ) as TokenPayload;
-    if (typeof payload.jti === "string") revoked.add(payload.jti);
+    payload = JSON.parse(Buffer.from(token.slice(0, dot), "base64url").toString("utf-8")) as TokenPayload;
   } catch {
-    /* malformed — nothing to revoke */
+    return; // malformed — nothing to revoke
   }
+  if (typeof payload.jti !== "string" || typeof payload.exp !== "number") return;
+  revoked.set(payload.jti, payload.exp);
+  pruneRevoked();
+  try {
+    await appDb.query(
+      `INSERT INTO app.revoked_tokens (jti, expires_at) VALUES ($1, to_timestamp($2))
+       ON CONFLICT (jti) DO NOTHING`,
+      [payload.jti, payload.exp]
+    );
+  } catch (err) {
+    console.error("[auth] failed to persist revocation:", err);
+  }
+  void publish({ t: "revoke", jti: payload.jti, exp: payload.exp });
 }
 
 function bearerOf(req: http.IncomingMessage): string | undefined {
