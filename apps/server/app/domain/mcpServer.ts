@@ -108,8 +108,20 @@ export function startDomainMcpServer(
     });
   });
 
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    // Without this, a listen failure (e.g. EADDRINUSE) emits an unhandled
+    // 'error' event that crashes the process. Fail the boot cleanly instead
+    // (main() logs it and exits), mirroring the API server's handler.
+    server.on("error", (err) => {
+      console.error("[mcp] server error:", err);
+      if (!settled) {
+        settled = true;
+        reject(err);
+      }
+    });
     server.listen(port, () => {
+      settled = true;
       const addr = server.address();
       const actualPort = addr !== null && typeof addr === "object" ? addr.port : port;
       resolve({
