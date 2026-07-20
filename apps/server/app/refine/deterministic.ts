@@ -84,7 +84,10 @@ export function tryDeterministicRefine(
   const pick = (i: string): UIComponent | null => matchComponent(components, i) ?? preferred;
 
   // ── REMOVE ──────────────────────────────────────────────────────────────
-  if (/\b(remove|delete|drop|get rid of|take out|hide)\b/.test(instr)) {
+  // NB: "hide" is deliberately NOT here. Removing a widget also prunes its data
+  // binding (a destructive, irreversible op), and "hide" reads as reversible
+  // visibility. Route it to the LLM instead of silently deleting.
+  if (/\b(remove|delete|drop|get rid of|take out)\b/.test(instr)) {
     const target = pick(instr);
     if (!target) return null;
     return {

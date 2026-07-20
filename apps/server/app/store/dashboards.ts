@@ -8,6 +8,7 @@ import type {
 } from "@genui/shared";
 import type { PrivateExecutionManifest } from "../compose/manifest";
 import { appDb, newId } from "./db";
+import { UserFacingError } from "../errors";
 
 export interface CheckpointRecord {
   id: string;
@@ -106,7 +107,14 @@ export async function deleteDashboard(id: string): Promise<void> {
 }
 
 /** Append a checkpoint. Advances the dashboard head unless advanceHead=false
- * (detached checkpoints — e.g. A/B variants — that must not move the mainline). */
+ * (detached checkpoints — e.g. A/B variants — that must not move the mainline).
+ *
+ * Concurrency: the dashboard row is locked FOR UPDATE for the duration of the
+ * write, which serializes concurrent writers on the same dashboard (so seq
+ * allocation can't collide). For head-advancing writes, `expectedHeadId` is an
+ * optimistic-concurrency guard: the head must still be the checkpoint the caller
+ * read. If another writer moved it first, we throw a 409 instead of silently
+ * forking the checkpoint DAG and clobbering their update. */
 export async function saveCheckpoint(input: {
   dashboardId: string;
   kind: CheckpointKind;
@@ -115,11 +123,33 @@ export async function saveCheckpoint(input: {
   manifest: PrivateExecutionManifest;
   parentCheckpointId?: string;
   advanceHead?: boolean;
+  /** The head the caller based this checkpoint on (null = expected fresh/no head).
+   * Required for head-advancing writes; ignored when advanceHead === false. */
+  expectedHeadId?: string | null;
 }): Promise<CheckpointInfo> {
   const id = newId("ckpt");
   const client = await appDb.connect();
   try {
     await client.query("BEGIN");
+    // Lock the dashboard row: serializes concurrent checkpoint writers so seq
+    // allocation is race-free, and lets us compare-and-set the head atomically.
+    const { rows: dashRows } = await client.query(
+      `SELECT current_checkpoint_id FROM app.dashboards WHERE id = $1 FOR UPDATE`,
+      [input.dashboardId]
+    );
+    if (dashRows.length === 0) {
+      throw new UserFacingError("dashboard not found", 404);
+    }
+    if (input.advanceHead !== false) {
+      const current = (dashRows[0].current_checkpoint_id as string | null) ?? null;
+      const expected = input.expectedHeadId ?? null;
+      if (current !== expected) {
+        throw new UserFacingError(
+          "this dashboard was modified concurrently — please reload and retry",
+          409
+        );
+      }
+    }
     const { rows } = await client.query(
       `SELECT coalesce(max(seq), -1) + 1 AS seq FROM app.checkpoints WHERE dashboard_id = $1`,
       [input.dashboardId]

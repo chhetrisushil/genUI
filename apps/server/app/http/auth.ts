@@ -26,3 +26,18 @@ export function userIdFor(req: http.IncomingMessage): string | undefined {
   const qp = url.searchParams.get("token");
   return qp !== null ? tokens.get(qp) : undefined;
 }
+
+// Admin allowlist for operational endpoints (tool add/drift). Set
+// GENUI_ADMIN_USERS to a comma-separated list of user ids in production; the
+// dev default trusts only the seeded "alice" account so these endpoints are
+// never anonymously reachable.
+const adminUsers = new Set(
+  (process.env.GENUI_ADMIN_USERS ?? "alice")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean)
+);
+
+export function isAdmin(userId: string): boolean {
+  return adminUsers.has(userId);
+}

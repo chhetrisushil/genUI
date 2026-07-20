@@ -81,6 +81,13 @@ export async function listExperiments(dashboardId: string): Promise<ExperimentSu
   return (await expStore.listExperiments(dashboardId)).map(toSummary);
 }
 
+/** The dashboard an experiment belongs to — used by routes to gate access.
+ * Returns undefined when the experiment doesn't exist. */
+export async function experimentDashboard(experimentId: string): Promise<string | undefined> {
+  const exp = await expStore.getExperiment(experimentId);
+  return exp?.dashboardId;
+}
+
 /** Deterministic bucket in [0,100) from the user key — stable across calls. */
 function bucketOf(experimentId: string, userKey: string): number {
   const hex = createHash("sha256").update(`${experimentId}:${userKey}`).digest("hex").slice(0, 8);

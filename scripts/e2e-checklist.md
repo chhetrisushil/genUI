@@ -48,13 +48,17 @@ on :5173). Open http://localhost:5173.
     frozen payloads (banner shows the freeze time).
 12. **Fork & remix** — from the shared view click **Fork & Remix**, then prompt
     *“filter for EMEA only”* — the copy pivots, the original is untouched.
-13. **Tool discovery** — `curl -XPOST localhost:8787/api/admin/tools/add-forecast`.
+13. **Tool discovery** — the ops hooks require an **admin** bearer token now
+    (`GENUI_ADMIN_USERS`, default `alice`): grab one with
+    `TOKEN=$(curl -s localhost:8787/api/auth/login -d '{"userId":"alice"}' | jq -r .token)`,
+    then `curl -XPOST -H "Authorization: Bearer $TOKEN" localhost:8787/api/admin/tools/add-forecast`.
     Within ~2 min (poll + 2-sighting flap guard) the **🔔 bell** badge increments
     and the chat shows *“🧭 New capability available: sales.forecast”* with a
     quick-action. Discoveries that fired while you were on the home page are
     replayed into the chat when you next open a dashboard.
-14. **Drift repair** — `curl -XPOST localhost:8787/api/admin/tools/drift-summary`
-    (renames the backend’s output fields), then reload: the revenue card returns
+14. **Drift repair** — `curl -XPOST -H "Authorization: Bearer $TOKEN" localhost:8787/api/admin/tools/drift-summary`
+    (renames the backend’s output fields; reuse the admin `$TOKEN` from step 13),
+    then reload: the revenue card returns
     with a **REPAIRED** tag, the chat shows the 🔧 repair card, and a `repair`
     checkpoint holds the LLM-rewritten reshape script.
 15. **Audit trail** — `psql genui_loom -c "select event_type, count(*) from events
