@@ -14,22 +14,54 @@ import { startBus, stopBus } from "./http/bus";
 //   3. start the in-process MCP server over genui_domain
 //   4. import the loom app (starts the TimerService → tool-watch schedule)
 //   5. baseline the current toolset, start HTTP
-async function main(): Promise<void> {
-  const migrationPool = new Pool({ connectionString: LOOM_DB_URL, max: 1 });
-  await migratePostgresStores(migrationPool);
-  const { migrateAppTables } = await import("./store/migrate");
-  await migrateAppTables(migrationPool);
-  await migrationPool.end();
+/** ECONNREFUSED / DNS / connect-timeout — Postgres isn't reachable at all, as
+ * opposed to reachable-but-unmigrated. Node wraps a multi-address connect
+ * failure (IPv4 + IPv6) in an AggregateError, so unwrap it before matching. */
+function isUnreachable(err: unknown): boolean {
+  const codes = new Set(["ECONNREFUSED", "ENOTFOUND", "ETIMEDOUT", "EHOSTUNREACH", "ECONNRESET"]);
+  const seen = new Set<unknown>();
+  const walk = (e: unknown): boolean => {
+    if (!e || typeof e !== "object" || seen.has(e)) return false;
+    seen.add(e);
+    const code = (e as { code?: string }).code;
+    if (typeof code === "string" && codes.has(code)) return true;
+    const nested = (e as { errors?: unknown }).errors;
+    return Array.isArray(nested) && nested.some(walk);
+  };
+  return walk(err);
+}
 
+async function main(): Promise<void> {
   try {
+    const migrationPool = new Pool({ connectionString: LOOM_DB_URL, max: 1 });
+    await migratePostgresStores(migrationPool);
+    const { migrateAppTables } = await import("./store/migrate");
+    await migrateAppTables(migrationPool);
+    await migrationPool.end();
+
     await appDb.query("SELECT 1 FROM app.users LIMIT 1");
     const { rows } = await domainDb.query("SELECT count(*)::int AS n FROM orders");
     console.log(`[genui] domain seed OK (${rows[0].n} orders in ${DOMAIN_DB_URL.split("@").pop()})`);
   } catch (err) {
-    console.error(
-      `[genui] database not ready (${String(err instanceof Error ? err.message : err)}).\n` +
-        "        Run `pnpm db:setup` first (creates the genui role, databases, tables, and seed)."
-    );
+    // AggregateError carries an empty .message; surface the nested code instead.
+    const first = (err as { errors?: unknown[] })?.errors?.[0];
+    const detail =
+      (err instanceof Error && err.message) ||
+      (first instanceof Error && first.message) ||
+      String((err as { code?: string })?.code ?? err);
+    if (isUnreachable(err)) {
+      const target = LOOM_DB_URL.split("@").pop();
+      console.error(
+        `[genui] Postgres unreachable at ${target} (${detail}).\n` +
+          "        Start the local database: `pnpm db:local:start`\n" +
+          "        (or point DATABASE_URL_LOOM / DATABASE_URL_DOMAIN at a running instance)."
+      );
+    } else {
+      console.error(
+        `[genui] database not ready (${detail}).\n` +
+          "        Run `pnpm db:setup` first (creates the genui role, databases, tables, and seed)."
+      );
+    }
     process.exit(1);
   }
 
