@@ -4,8 +4,10 @@ Natural-language intent → LLM-composed dashboards over MCP tools → compiled
 deterministic blueprints (LLM-free reloads) → refine, share, fork.
 
 Built on the [loom](../loom) framework (unpublished; consumed via pnpm `link:`
-from the sibling checkout). Loom is treated as **frozen** at commit
-`767cebf0ae89cfed0db7bdf3035beabf7c7e53c6` — rebuilding loom with breaking
+from the sibling checkout). Loom is pinned at commit
+`49061c700b002a3bf9184f8eb271cb0a1f7b4999` — which adds the additive,
+non-breaking `ProjectionRuntime.subscribeSelector` (ADR 0068) that the SDK's
+hydration store and the terminal renderer consume. Rebuilding loom with breaking
 changes may break this app.
 
 ## Stack
@@ -16,7 +18,13 @@ changes may break this app.
 - **Databases**: local Postgres 17 — `genui_loom` (durable log + app tables),
   `genui_domain` (seeded sales + inventory demo data)
 - **Frontend**: Lit Web Components + Vite; headless vanilla-TS SDK with
-  priority-batched hydration (P0/P1/P2, 50 ms debounce-and-collect)
+  priority-batched hydration (P0/P1/P2, 50 ms debounce-and-collect). Per-widget
+  hydration state is a slice of one loom projection; widgets subscribe
+  slice-scoped via `subscribeSelector`, so one widget's data resolving re-renders
+  only that widget — shared identically by the web canvas and the terminal surface.
+- **Surfaces**: the Lit web app, and a live **terminal renderer**
+  (`packages/renderer-terminal`, `genui-terminal <dashboardId>`) built on the same
+  headless SDK
 
 ## Getting started
 
@@ -78,5 +86,6 @@ schema-drift auto-repair.
 | `apps/server` | The loom app: flows, MCP domain server, HTTP + SSE API |
 | `apps/web` | Lit + Vite frontend (never imports loom) |
 | `packages/shared` | Public UI schema contract (opaque-handle boundary) |
-| `packages/ui-sdk` | Headless client SDK: transport, hydration batching, state |
+| `packages/ui-sdk` | Headless client SDK: transport, projection-backed hydration (loom `subscribeSelector`), batching |
 | `packages/widgets-lit` | Lit widget library with hand-rolled SVG charts |
+| `packages/renderer-terminal` | Live terminal surface (`genui-terminal`) on the same headless SDK |
