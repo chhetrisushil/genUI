@@ -281,6 +281,7 @@ export class StudioPage extends LitElement {
       this.store.layout.set(res.layout);
       await this.store.refreshCheckpoints(this.dashboardId);
       void this.loadComments();
+      void this.replayNotifications();
       if (this.canEdit) void this.loadAuthoring();
 
       // Seed data + summary handed over from the generation hop, if any.
@@ -306,6 +307,20 @@ export class StudioPage extends LitElement {
       }
     } catch {
       this.notFound = true;
+    }
+  }
+
+  /** Surface unread capability/repair notifications into the chat — proactive
+   * discoveries that fired while you were elsewhere — then mark them read. */
+  private async replayNotifications(): Promise<void> {
+    try {
+      const { notifications } = await client.listNotifications();
+      const unread = notifications.filter((n) => !n.read);
+      if (unread.length === 0) return;
+      this.store.replayNotifications(unread);
+      await client.markNotificationsRead();
+    } catch {
+      /* ignore */
     }
   }
 
