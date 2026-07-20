@@ -19,6 +19,8 @@ export interface ChatEntry {
   text: string;
   kind?: "tool_discovered" | "drift_repaired" | "progress" | "error";
   action?: { label: string; prompt: string };
+  /** A widget this message was scoped to (title), shown as a chip. */
+  context?: string;
 }
 
 export class DashboardStore {

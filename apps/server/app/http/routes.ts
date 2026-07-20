@@ -312,7 +312,7 @@ export function createApiRouter(
           const body = (await parseBody(req)) as RefineRequest & { requestId?: string };
           const instruction = String(body.prompt ?? "").trim();
           if (instruction.length === 0) return json(res, 400, { error: "missing prompt" });
-          json(res, 200, await svc.refineDashboard(dashboardId, userId, instruction, body.requestId ?? newId("req")));
+          json(res, 200, await svc.refineDashboard(dashboardId, userId, instruction, body.requestId ?? newId("req"), body.componentId));
         });
       }
       if (method === "PATCH" && rest === "/layout") {

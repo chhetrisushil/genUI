@@ -108,9 +108,10 @@ export class GenUIClient {
   refine(
     dashboardId: string,
     prompt: string,
-    requestId: string
+    requestId: string,
+    componentId?: string
   ): Promise<RefineResponse & CanonicalResults> {
-    return this.request("POST", `/api/dashboards/${dashboardId}/refine`, { prompt, requestId });
+    return this.request("POST", `/api/dashboards/${dashboardId}/refine`, { prompt, requestId, componentId });
   }
 
   patchLayout(dashboardId: string, body: PatchLayoutRequest): Promise<{ layout: PublicLayoutSchema; checkpointId: string }> {

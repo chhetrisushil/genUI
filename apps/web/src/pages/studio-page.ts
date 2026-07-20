@@ -51,6 +51,8 @@ export class StudioPage extends LitElement {
   @state() private planOpen = false;
   @state() private authoringView: AuthoringView | null = null;
   @state() private abTestComponent: string | null = null;
+  /** A widget the user clicked to reference in the chat composer. */
+  @state() private refineContext: string | null = null;
 
   private store!: DashboardStore;
   private hydration!: HydrationController;
@@ -447,7 +449,9 @@ export class StudioPage extends LitElement {
           .entries=${this.store?.chat.get() ?? []}
           .busy=${this.store?.busy.get() ?? false}
           .autofocusInput=${this.autofocusRefine}
+          .contextTitle=${this.refineContext ? (layout?.components.find((c) => c.id === this.refineContext)?.title ?? null) : null}
           @refine=${(e: CustomEvent<{ prompt: string }>) => this.refine(e.detail.prompt)}
+          @clear-context=${() => (this.refineContext = null)}
         ></chat-panel>
         <div class="canvas-col">
           ${viewing
@@ -467,6 +471,8 @@ export class StudioPage extends LitElement {
             .catalog=${this.catalog}
             .commentCounts=${this.commentCounts()}
             .commentsMode=${this.commentsOpen}
+            .selectedComponent=${this.refineContext}
+            @select-widget=${(e: CustomEvent<string>) => (this.refineContext = e.detail)}
             @layout-op=${(e: CustomEvent<LayoutOp>) => this.applyOp(e.detail)}
             @remap=${(e: CustomEvent<{ componentId: string; tool: string; params: Record<string, unknown>; done: () => void }>) => this.onRemap(e)}
             @remap-error=${(e: CustomEvent<string>) => showToast(e.detail, true)}
@@ -529,11 +535,16 @@ export class StudioPage extends LitElement {
 
   private async refine(prompt: string): Promise<void> {
     if (this.store.busy.get()) return;
-    this.store.addChat({ author: "user", text: prompt });
+    const context = this.refineContext;
+    const contextTitle = context
+      ? (this.store.layout.get()?.components.find((c) => c.id === context)?.title ?? undefined)
+      : undefined;
+    this.store.addChat({ author: "user", text: prompt, ...(contextTitle && { context: contextTitle }) });
+    this.refineContext = null; // consumed
     this.store.busy.set(true);
     this.store.replaceProgress("Thinking");
     try {
-      const res = await client.refine(this.dashboardId, prompt, `req_${Date.now()}`);
+      const res = await client.refine(this.dashboardId, prompt, `req_${Date.now()}`, context ?? undefined);
       this.store.clearProgress();
       this.store.layout.set(res.layout);
       // Deterministic layout-only edits keep their data — skip the refetch.

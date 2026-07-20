@@ -32,6 +32,8 @@ export class CanvasGrid extends LitElement {
   @property({ attribute: false }) catalog: ToolCatalogEntry[] = [];
   @property({ attribute: false }) commentCounts: Map<string, number> = new Map();
   @property({ type: Boolean }) commentsMode = false;
+  /** Component currently referenced in the chat composer. */
+  @property() selectedComponent: string | null = null;
   @state() private ghost: (GridPosition & { forId: string }) | null = null;
   @state() private cell: CellMetrics = { colWidth: 80, rowHeight: ROW_HEIGHT, gap: GAP };
 
@@ -186,6 +188,7 @@ export class CanvasGrid extends LitElement {
               .catalog=${this.catalog}
               .commentCount=${this.commentCounts.get(c.id) ?? 0}
               .commentsMode=${this.commentsMode}
+              .selected=${c.id === this.selectedComponent}
             ></widget-frame>
           `
         )}
