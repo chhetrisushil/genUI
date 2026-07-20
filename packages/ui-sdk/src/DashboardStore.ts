@@ -17,7 +17,7 @@ export interface ChatEntry {
   id: string;
   author: "user" | "agent" | "system";
   text: string;
-  kind?: "tool_discovered" | "drift_repaired" | "progress" | "error";
+  kind?: "tool_discovered" | "tool_changed" | "tool_removed" | "drift_repaired" | "progress" | "error";
   action?: { label: string; prompt: string };
   /** A widget this message was scoped to (title), shown as a chip. */
   context?: string;
@@ -76,27 +76,57 @@ export class DashboardStore {
     this.checkpoints.set(res.checkpoints);
   }
 
+  /** Notifications already shown in this chat — prevents a live SSE event and
+   * the replay-on-open from double-posting the same discovery. */
+  private surfacedNotifIds = new Set<string>();
+
   handleServerEvent(event: ServerEvent): void {
     if (event.kind === "notification") {
       this.notifications.update((n) => [event.notification, ...n]);
-      const p = event.notification.payload as Record<string, unknown>;
-      if (event.notification.type === "tool_discovered") {
-        this.addChat({
-          author: "system",
-          kind: "tool_discovered",
-          text: `🧭 New capability available: ${String(p.tool)} — ${String(p.description ?? "")}`,
-          action: { label: "Use it", prompt: `Add a widget using the new ${String(p.tool)} capability` },
-        });
-      } else if (event.notification.type === "drift_repaired") {
-        this.addChat({
-          author: "system",
-          kind: "drift_repaired",
-          text: `🔧 A backend data source changed shape — I repaired the mapping automatically (${String((p.tools as string[] | undefined)?.join(", ") ?? "")}).`,
-        });
-      }
+      this.surfaceNotification(event.notification);
     } else if (event.kind === "generation_progress") {
       this.replaceProgress(event.stage);
     }
+  }
+
+  /** Post a notification into the chat as a proactive system card (idempotent). */
+  surfaceNotification(n: NotificationInfo): void {
+    if (this.surfacedNotifIds.has(n.id)) return;
+    this.surfacedNotifIds.add(n.id);
+    const p = n.payload as Record<string, unknown>;
+    const tool = String(p.tool ?? "");
+    if (n.type === "tool_discovered") {
+      this.addChat({
+        author: "system",
+        kind: "tool_discovered",
+        text: `🧭 New capability available: ${tool}${p.description ? ` — ${String(p.description)}` : ""}. Ask me to use it, or:`,
+        action: { label: `Add a ${tool} widget`, prompt: `Add a widget using the new ${tool} capability` },
+      });
+    } else if (n.type === "tool_changed") {
+      this.addChat({
+        author: "system",
+        kind: "tool_changed",
+        text: `🔀 The ${tool} capability changed on the backend — I'll auto-repair any widget that used it on next load.`,
+      });
+    } else if (n.type === "tool_removed") {
+      this.addChat({
+        author: "system",
+        kind: "tool_removed",
+        text: `⚠️ The ${tool} capability was removed from the backend.`,
+      });
+    } else if (n.type === "drift_repaired") {
+      this.addChat({
+        author: "system",
+        kind: "drift_repaired",
+        text: `🔧 A backend data source changed shape — I repaired the mapping automatically (${String((p.tools as string[] | undefined)?.join(", ") ?? "")}).`,
+      });
+    }
+  }
+
+  /** Replay recent notifications (e.g. discoveries fired while you were on the
+   * home page) into the chat, oldest first, when a dashboard opens. */
+  replayNotifications(list: NotificationInfo[]): void {
+    for (const n of [...list].reverse()) this.surfaceNotification(n);
   }
 }
 

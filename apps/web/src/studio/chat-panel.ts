@@ -61,8 +61,13 @@ export class ChatPanel extends LitElement {
       border-color: rgba(99, 102, 241, 0.5);
       color: var(--gx-text);
     }
-    .system.drift_repaired {
+    .system.drift_repaired,
+    .system.tool_changed {
       border-color: rgba(251, 191, 36, 0.5);
+      color: var(--gx-text);
+    }
+    .system.tool_removed {
+      border-color: rgba(248, 113, 113, 0.5);
       color: var(--gx-text);
     }
     .system.error {
