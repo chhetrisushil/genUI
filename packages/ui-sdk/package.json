@@ -20,7 +20,9 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@genui/shared": "workspace:*"
+    "@genui/shared": "workspace:*",
+    "@loom/core": "link:../../../loom/packages/core",
+    "@loom/projection-runtime": "link:../../../loom/packages/projection-runtime"
   },
   "devDependencies": {
     "typescript": "^5.6.3",

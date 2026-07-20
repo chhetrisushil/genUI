@@ -5,7 +5,7 @@ import type {
   HydrationResponse,
   TimeRange,
 } from "@genui/shared";
-import { type Signal, createSignal } from "./signals.js";
+import { HydrationProjection, type ReadableHydration } from "./hydrationProjection.js";
 
 // Priority batching (vision §6): a "Debounce & Collect" window groups
 // concurrent hydration requests into one HydrationManifest POST.
@@ -31,7 +31,9 @@ interface PendingRequest {
 }
 
 export class HydrationController {
-  private readonly states = new Map<string, Signal<HydrationState>>();
+  // Per-handle hydration state lives as slices of ONE loom projection; per-handle
+  // subscribers use subscribeSelector so a set to handle A never wakes handle B.
+  private readonly projection: HydrationProjection;
   private pending: PendingRequest[] = [];
   private lazy = new Map<string, PendingRequest>();
   private timer: ReturnType<typeof setTimeout> | undefined;
@@ -45,7 +47,9 @@ export class HydrationController {
     private shareToken?: string,
     /** When set, hydrate this specific (historical) checkpoint, not the head. */
     private checkpointId?: string
-  ) {}
+  ) {
+    this.projection = new HydrationProjection(dashboardId);
+  }
 
   /** Reset for a different dashboard/share context. */
   retarget(dashboardId: string, shareToken?: string): void {
@@ -53,7 +57,7 @@ export class HydrationController {
     this.shareToken = shareToken;
     this.pending = [];
     this.lazy.clear();
-    this.states.clear();
+    this.projection.retarget(dashboardId);
     this.timeRange = undefined;
     if (this.timer !== undefined) clearTimeout(this.timer);
     this.timer = undefined;
@@ -67,25 +71,21 @@ export class HydrationController {
     this.invalidateAll();
   }
 
-  /** Per-handle reactive state — widgets subscribe to exactly their handle. */
-  stateFor(handle: string): Signal<HydrationState> {
-    let sig = this.states.get(handle);
-    if (!sig) {
-      sig = createSignal<HydrationState>({ status: "idle" });
-      this.states.set(handle, sig);
-    }
-    return sig;
+  /** Per-handle reactive state — widgets subscribe to exactly their handle
+   * (slice-scoped via ProjectionRuntime.subscribeSelector). */
+  stateFor(handle: string): ReadableHydration {
+    return this.projection.view(handle);
   }
 
   /** Seed data already delivered out-of-band (generation returns first paint). */
   seed(data: Record<string, CanonicalDataShape>): void {
     for (const [handle, shape] of Object.entries(data)) {
-      this.stateFor(handle).set({ status: "ready", data: shape });
+      this.projection.set(handle, { status: "ready", data: shape });
     }
   }
 
   request(componentId: string, opaqueHandle: string, priority: HydrationPriority): void {
-    const state = this.stateFor(opaqueHandle).get();
+    const state = this.projection.get(opaqueHandle);
     if (state.status === "loading" || state.status === "ready") return;
     const req: PendingRequest = { componentId, opaqueHandle, priority };
 
@@ -93,7 +93,7 @@ export class HydrationController {
       this.lazy.set(opaqueHandle, req);
       return;
     }
-    this.stateFor(opaqueHandle).set({ status: "loading" });
+    this.projection.set(opaqueHandle, { status: "loading" });
     if (priority === "P0") {
       void this.flush([req]);
       return;
@@ -117,8 +117,9 @@ export class HydrationController {
 
   /** Force-refresh every known handle (e.g. after a refine). */
   invalidateAll(): void {
-    const known = [...this.states.keys()];
-    for (const handle of known) this.states.get(handle)?.set({ status: "idle" });
+    for (const handle of this.projection.handles()) {
+      this.projection.set(handle, { status: "idle" });
+    }
   }
 
   private async flush(batch: PendingRequest[]): Promise<void> {
@@ -138,16 +139,22 @@ export class HydrationController {
         })),
       });
       for (const result of res.results) {
-        const sig = this.stateFor(result.opaqueHandle);
         if ((result.status === "SUCCESS" || result.status === "REPAIRED") && result.data) {
-          sig.set({ status: "ready", data: result.data, repaired: result.status === "REPAIRED" });
+          this.projection.set(result.opaqueHandle, {
+            status: "ready",
+            data: result.data,
+            repaired: result.status === "REPAIRED",
+          });
         } else {
-          sig.set({ status: "error", error: result.error ?? "hydration failed" });
+          this.projection.set(result.opaqueHandle, {
+            status: "error",
+            error: result.error ?? "hydration failed",
+          });
         }
       }
     } catch (err) {
       for (const r of batch) {
-        this.stateFor(r.opaqueHandle).set({
+        this.projection.set(r.opaqueHandle, {
           status: "error",
           error: err instanceof Error ? err.message : String(err),
         });
