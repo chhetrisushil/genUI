@@ -5,6 +5,8 @@ import type { ComponentType, HydrationPriority, PublicLayoutSchema } from "./lay
 
 export interface LoginRequest {
   userId: string;
+  /** Required when the server runs in password auth mode (GENUI_AUTH_MODE=password). */
+  password?: string;
 }
 export interface LoginResponse {
   token: string;

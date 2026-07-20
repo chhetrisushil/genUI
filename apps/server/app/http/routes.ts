@@ -18,12 +18,12 @@ import * as experiments from "../services/experiments";
 import * as codegen from "../services/codegen";
 import * as store from "../store/dashboards";
 import { getShare, listShares, revokeShare } from "../store/shares";
-import { getUser, listUsers } from "../store/users";
+import { getUser, listUsers, setPasswordHash } from "../store/users";
 import { listNotifications, markNotificationsRead, addNotification } from "../store/notifications";
 import * as comments from "../store/comments";
 import { getChat } from "../chat/surface";
 import { newId } from "../store/db";
-import { login, userIdFor, isAdmin, revoke, tokenOf } from "./auth";
+import { login, userIdFor, isAdmin, revoke, tokenOf, hashPassword } from "./auth";
 import { addClient, removeClient, pushEvent } from "./sse";
 import type { DomainMcpServer } from "../domain/mcpServer";
 
@@ -106,8 +106,11 @@ export function createApiRouter(
     if (method === "POST" && path === "/api/auth/login") {
       return handle(async () => {
         const body = (await parseBody(req)) as LoginRequest;
-        const result = await login(String(body.userId ?? ""));
-        if (!result) return json(res, 401, { error: "unknown user" });
+        const result = await login(
+          String(body.userId ?? ""),
+          typeof body.password === "string" ? body.password : undefined
+        );
+        if (!result) return json(res, 401, { error: "invalid credentials" });
         json(res, 200, result);
       });
     }
@@ -144,6 +147,19 @@ export function createApiRouter(
       return handle(async () => {
         if (!isAdmin(userId)) return json(res, 403, { error: "admin only" });
         json(res, 200, { drifted: ctx.mcp.driftSummaryTool(), tool: "sales.summary" });
+      });
+    }
+    // Set a user's password (enables password auth for them). Admin only.
+    const setPwMatch = /^\/api\/admin\/users\/([^/]+)\/password$/.exec(path);
+    if (method === "POST" && setPwMatch) {
+      return handle(async () => {
+        if (!isAdmin(userId)) return json(res, 403, { error: "admin only" });
+        const body = (await parseBody(req)) as { password?: string };
+        const pw = String(body.password ?? "");
+        if (pw.length < 8) return json(res, 400, { error: "password must be at least 8 characters" });
+        const ok = await setPasswordHash(setPwMatch[1], hashPassword(pw));
+        if (!ok) return json(res, 404, { error: "user not found" });
+        json(res, 200, { ok: true });
       });
     }
 

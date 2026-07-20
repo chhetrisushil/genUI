@@ -21,3 +21,17 @@ export async function allowedRegions(userId: string | undefined): Promise<string
   const user = await getUser(userId);
   return user?.allowedRegions ?? [];
 }
+
+/** The stored password hash for a user, or undefined if none is set. */
+export async function getPasswordHash(userId: string): Promise<string | undefined> {
+  const { rows } = await appDb.query(`SELECT password_hash FROM app.users WHERE id = $1`, [userId]);
+  return rows[0]?.password_hash ?? undefined;
+}
+
+export async function setPasswordHash(userId: string, hash: string): Promise<boolean> {
+  const { rowCount } = await appDb.query(
+    `UPDATE app.users SET password_hash = $2 WHERE id = $1`,
+    [userId, hash]
+  );
+  return (rowCount ?? 0) > 0;
+}

@@ -1,7 +1,7 @@
 import type * as http from "node:http";
-import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes, randomUUID, scryptSync, timingSafeEqual } from "node:crypto";
 import type { UserInfo } from "@genui/shared";
-import { getUser } from "../store/users";
+import { getPasswordHash, getUser, setPasswordHash } from "../store/users";
 import { appDb } from "../store/db";
 import { publish } from "./bus";
 
@@ -49,6 +49,29 @@ export async function initAuth(): Promise<void> {
     for (const r of rows) revoked.set(r.jti as string, Number(r.exp));
   } catch (err) {
     console.error("[auth] failed to load revoked tokens:", err);
+  }
+  await bootstrapAdminPassword();
+}
+
+// Password mode has a cold-start problem: with no passwords set, nobody can log
+// in to set them. GENUI_BOOTSTRAP_ADMIN="userId:password" seeds one admin's
+// password at boot (only if that user has none yet), breaking the cycle.
+async function bootstrapAdminPassword(): Promise<void> {
+  if (AUTH_MODE !== "password") return;
+  const spec = process.env.GENUI_BOOTSTRAP_ADMIN;
+  if (!spec) return;
+  const idx = spec.indexOf(":");
+  if (idx <= 0) return;
+  const userId = spec.slice(0, idx);
+  const password = spec.slice(idx + 1);
+  if (password.length < 8) return;
+  try {
+    if ((await getPasswordHash(userId)) === undefined) {
+      await setPasswordHash(userId, hashPassword(password));
+      console.log(`[auth] bootstrapped password for admin user "${userId}"`);
+    }
+  } catch (err) {
+    console.error("[auth] bootstrap admin password failed:", err);
   }
 }
 
@@ -103,9 +126,41 @@ function verify(token: string): string | undefined {
   return payload.sub;
 }
 
-export async function login(userId: string): Promise<{ token: string; user: UserInfo } | undefined> {
+// Credential verification seam. Default "open" mode issues a token for any known
+// userId (dev/demo). "password" mode verifies a scrypt-hashed password. A real
+// IdP integration replaces `verifyCredential` (verify the provider's assertion)
+// without touching token issuance or anything downstream.
+const AUTH_MODE = process.env.GENUI_AUTH_MODE === "password" ? "password" : "open";
+
+/** Hash a password for storage: `scrypt$<saltHex>$<hashHex>`. */
+export function hashPassword(password: string): string {
+  const salt = randomBytes(16);
+  const hash = scryptSync(password, salt, 64);
+  return `scrypt$${salt.toString("hex")}$${hash.toString("hex")}`;
+}
+
+function verifyPassword(password: string, stored: string): boolean {
+  const [alg, saltHex, hashHex] = stored.split("$");
+  if (alg !== "scrypt" || !saltHex || !hashHex) return false;
+  const expected = Buffer.from(hashHex, "hex");
+  const actual = scryptSync(password, Buffer.from(saltHex, "hex"), expected.length);
+  return actual.length === expected.length && timingSafeEqual(actual, expected);
+}
+
+async function verifyCredential(userId: string, password: string | undefined): Promise<boolean> {
+  if (AUTH_MODE === "open") return true; // dev/demo: known userId is sufficient
+  if (password === undefined) return false;
+  const hash = await getPasswordHash(userId);
+  return hash !== undefined && verifyPassword(password, hash);
+}
+
+export async function login(
+  userId: string,
+  password?: string
+): Promise<{ token: string; user: UserInfo } | undefined> {
   const user = await getUser(userId);
   if (!user) return undefined;
+  if (!(await verifyCredential(userId, password))) return undefined;
   return { token: mint(userId), user };
 }
 
