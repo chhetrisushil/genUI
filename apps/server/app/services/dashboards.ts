@@ -11,8 +11,7 @@ import type {
   ShareMode,
 } from "@genui/shared";
 import type { LoomApp } from "@loom/app";
-import type { HydrateInput, HydrateOutput } from "../flows/hydrate-blueprint/flow";
-import { HydrateBlueprintFlow } from "../flows/hydrate-blueprint/flow";
+import { transientHydrate } from "../hydrate/transient";
 import type { GenerateInput, GenerateOutput } from "../flows/generate-dashboard/flow";
 import { GenerateDashboardFlow } from "../flows/generate-dashboard/flow";
 import type { RefineFlowInput, RefineFlowOutput } from "../flows/refine-dashboard/flow";
@@ -240,11 +239,9 @@ export async function hydrate(req: HydrateRequest, viewerId: string): Promise<Hy
   const wanted = new Set(req.requests.map((r) => r.opaqueHandle));
   const nodes = checkpoint.manifest.nodes.filter((n) => wanted.has(n.outputHandle));
 
-  const out = await runFlow<HydrateInput, HydrateOutput>(
-    HydrateBlueprintFlow,
-    { userId: viewerId, nowIso: new Date().toISOString(), nodes },
-    `hyd-${newId("x")}`
-  );
+  // Transient (non-durable) read: no event-log writes. Drift-repair below stays
+  // a durable run — the determinism boundary is crossed only when we persist.
+  const out = await transientHydrate({ userId: viewerId, nowIso: new Date().toISOString(), nodes });
 
   const results = new Map(out.results.map((r) => [r.handle, r]));
   let manifest = checkpoint.manifest;
@@ -377,11 +374,7 @@ export async function hydrateAll(
   checkpoint: store.CheckpointRecord,
   userId: string
 ): Promise<Record<string, CanonicalDataShape>> {
-  const out = await runFlow<HydrateInput, HydrateOutput>(
-    HydrateBlueprintFlow,
-    { userId, nowIso: new Date().toISOString(), nodes: checkpoint.manifest.nodes },
-    `hyd-${newId("x")}`
-  );
+  const out = await transientHydrate({ userId, nowIso: new Date().toISOString(), nodes: checkpoint.manifest.nodes });
   const data: Record<string, CanonicalDataShape> = {};
   for (const r of out.results) {
     if (r.status === "SUCCESS" && r.data !== undefined) data[r.handle] = r.data;
