@@ -331,4 +331,5 @@ export type ServerEvent =
   | { kind: "notification"; notification: NotificationInfo }
   | { kind: "checkpoint_created"; dashboardId: string; checkpoint: CheckpointInfo }
   | { kind: "generation_progress"; requestId: string; stage: string }
-  | { kind: "comment_added"; dashboardId: string; comment: CommentInfo };
+  | { kind: "comment_added"; dashboardId: string; comment: CommentInfo }
+  | { kind: "chat_message"; dashboardId: string; message: ChatMessage };

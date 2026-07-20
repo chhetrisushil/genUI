@@ -28,3 +28,13 @@ export function pushEvent(userId: string | null, event: ServerEvent): void {
       : [...(clientsByUser.get(userId) ?? [])];
   for (const res of targets) res.write(line);
 }
+
+/** Broadcast to every connected user EXCEPT one (the originator of an action,
+ * who already sees it locally) — for live multi-viewer sync. */
+export function pushEventExcept(exceptUserId: string, event: ServerEvent): void {
+  const line = `data: ${JSON.stringify(event)}\n\n`;
+  for (const [userId, set] of clientsByUser) {
+    if (userId === exceptUserId) continue;
+    for (const res of set) res.write(line);
+  }
+}

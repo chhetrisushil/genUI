@@ -261,6 +261,10 @@ export class StudioPage extends LitElement {
     this.unsubEvents = client.onEvent((e) => {
       this.store.handleServerEvent(e);
       if (e.kind === "comment_added" && e.dashboardId === this.dashboardId) void this.loadComments();
+      // Live multi-viewer chat sync: a co-author's exchange on this dashboard.
+      if (e.kind === "chat_message" && e.dashboardId === this.dashboardId) {
+        this.store.appendServerMessage(e.message);
+      }
     });
     void this.load();
   }

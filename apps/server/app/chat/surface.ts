@@ -1,5 +1,6 @@
 import type { ChatMessage } from "@genui/shared";
 import { appDb, newId } from "../store/db";
+import { pushEventExcept } from "../http/sse";
 import { type A2UIPatch, capturePatches, foldSurface } from "../surface/a2ui";
 
 // ── A2UI durable chat surface (per dashboard) ────────────────────────────────
@@ -16,10 +17,14 @@ interface ChatSurfaceState {
   messages?: ChatMessage[];
 }
 
-/** Append a message to a dashboard's chat surface (durable). */
+/** Append a message to a dashboard's chat surface (durable). When
+ * `broadcastExcept` is set, the message is also pushed live over SSE to every
+ * OTHER connected viewer of the dashboard (multi-viewer sync); the originator
+ * already sees it locally, so they're excluded. */
 export async function appendChatMessage(
   dashboardId: string,
-  message: Omit<ChatMessage, "id"> & { id?: string }
+  message: Omit<ChatMessage, "id"> & { id?: string },
+  opts: { broadcastExcept?: string } = {}
 ): Promise<ChatMessage> {
   const full: ChatMessage = { ...message, id: message.id ?? newId("msg") };
   const patches = capturePatches(SURFACE, (ui) => ui.append("messages", full));
@@ -28,6 +33,9 @@ export async function appendChatMessage(
       dashboardId,
       JSON.stringify(p),
     ]);
+  }
+  if (opts.broadcastExcept !== undefined) {
+    pushEventExcept(opts.broadcastExcept, { kind: "chat_message", dashboardId, message: full });
   }
   return full;
 }
