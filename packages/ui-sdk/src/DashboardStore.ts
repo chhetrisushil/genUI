@@ -65,13 +65,16 @@ export class DashboardStore {
   /** Apply visual ops optimistically, then reconcile with the server. */
   async applyOps(dashboardId: string, ops: LayoutOp[], label: string): Promise<void> {
     const before = this.layout.get();
-    if (before) this.layout.set(applyOpsLocally(before, ops));
+    const optimistic = before ? applyOpsLocally(before, ops) : before;
+    if (before) this.layout.set(optimistic);
     try {
       const res = await this.client.patchLayout(dashboardId, { ops, label });
       this.layout.set(res.layout);
       await this.refreshCheckpoints(dashboardId);
     } catch (err) {
-      this.layout.set(before);
+      // Only roll back if nothing newer replaced our optimistic value — else a
+      // failed edit would clobber a later edit that already succeeded.
+      if (this.layout.get() === optimistic) this.layout.set(before);
       throw err;
     }
   }
@@ -85,9 +88,19 @@ export class DashboardStore {
    * the replay-on-open from double-posting the same discovery. */
   private surfacedNotifIds = new Set<string>();
 
+  /** Cap the client-side notification list — the bell only shows recent ones,
+   * and the full history lives server-side. */
+  private static readonly MAX_NOTIFICATIONS = 100;
+
   handleServerEvent(event: ServerEvent): void {
     if (event.kind === "notification") {
-      this.notifications.update((n) => [event.notification, ...n]);
+      // Dedup by id: a notification can arrive both live via SSE and in the
+      // GET /notifications load — without this the bell double-counts.
+      this.notifications.update((n) =>
+        n.some((x) => x.id === event.notification.id)
+          ? n
+          : [event.notification, ...n].slice(0, DashboardStore.MAX_NOTIFICATIONS)
+      );
       this.surfaceNotification(event.notification);
     } else if (event.kind === "generation_progress") {
       this.replaceProgress(event.stage);
