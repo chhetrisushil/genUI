@@ -14,6 +14,11 @@ export async function migrateAppTables(pool: Pool): Promise<void> {
     ALTER TABLE app.dashboards ADD COLUMN IF NOT EXISTS published_checkpoint_id text;
     ALTER TABLE app.dashboards ADD COLUMN IF NOT EXISTS published_at timestamptz;
 
+    -- Region scope frozen into a snapshot: the regions the sharer's data was
+    -- scoped to at freeze time. A snapshot recipient may only open it if their
+    -- allowed regions cover this scope, so frozen data can't leak cross-region.
+    ALTER TABLE app.snapshots ADD COLUMN IF NOT EXISTS scope_regions text[];
+
     -- Checkpoint kinds grew (remap, publish) — drop the closed CHECK so kinds
     -- stay open-ended (the app is the source of truth for valid kinds now).
     ALTER TABLE app.checkpoints DROP CONSTRAINT IF EXISTS checkpoints_kind_check;

@@ -246,19 +246,29 @@ export async function saveSnapshot(input: {
   dashboardId: string;
   checkpointId: string;
   data: Record<string, CanonicalDataShape>;
+  /** The regions the sharer's frozen data was scoped to (RBAC guard on open). */
+  scopeRegions: string[];
 }): Promise<string> {
   const id = newId("snap");
   await appDb.query(
-    `INSERT INTO app.snapshots (id, dashboard_id, checkpoint_id, data) VALUES ($1, $2, $3, $4)`,
-    [id, input.dashboardId, input.checkpointId, JSON.stringify(input.data)]
+    `INSERT INTO app.snapshots (id, dashboard_id, checkpoint_id, data, scope_regions) VALUES ($1, $2, $3, $4, $5)`,
+    [id, input.dashboardId, input.checkpointId, JSON.stringify(input.data), input.scopeRegions]
   );
   return id;
 }
 
 export async function getSnapshot(
   id: string
-): Promise<{ data: Record<string, CanonicalDataShape>; createdAt: string } | undefined> {
-  const { rows } = await appDb.query(`SELECT data, created_at FROM app.snapshots WHERE id = $1`, [id]);
+): Promise<
+  | { data: Record<string, CanonicalDataShape>; createdAt: string; scopeRegions: string[] | null }
+  | undefined
+> {
+  const { rows } = await appDb.query(
+    `SELECT data, created_at, scope_regions FROM app.snapshots WHERE id = $1`,
+    [id]
+  );
   const r = rows[0];
-  return r ? { data: r.data, createdAt: new Date(r.created_at).toISOString() } : undefined;
+  return r
+    ? { data: r.data, createdAt: new Date(r.created_at).toISOString(), scopeRegions: r.scope_regions ?? null }
+    : undefined;
 }

@@ -44,8 +44,12 @@ on :5173). Open http://localhost:5173.
 10. **Live share (RBAC)** — Share → *Live blueprint* → copy link. Switch the user
     picker to **Bob** (EMEA only) and open the link: same dashboard, EMEA-only
     data — the blueprint re-executed under Bob’s permissions.
-11. **Snapshot share** — Share → *Frozen snapshot*: Alice and Bob see identical
-    frozen payloads (banner shows the freeze time).
+11. **Snapshot share (region-scoped)** — Share → *Frozen snapshot*. The frozen
+    data is tagged with the sharer's region scope: a recipient may open it only
+    if their allowed regions **cover** that scope. Alice (all regions) snapshot →
+    Bob (EMEA-only) is denied (403 — the snapshot spans regions Bob can't see);
+    a snapshot whose scope Bob covers opens identically for both (banner shows
+    the freeze time).
 12. **Fork & remix** — from the shared view click **Fork & Remix**, then prompt
     *“filter for EMEA only”* — the copy pivots, the original is untouched.
 13. **Tool discovery** — the ops hooks require an **admin** bearer token now
