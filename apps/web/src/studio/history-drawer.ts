@@ -131,7 +131,9 @@ export class HistoryDrawer extends LitElement {
               @click=${() =>
                 this.dispatchEvent(
                   new CustomEvent("select-checkpoint", {
-                    detail: c.id === head.id && !this.viewing ? null : c,
+                    // Clicking the latest checkpoint always returns to live
+                    // "latest" (null) — no read-only preview banner.
+                    detail: c.id === head.id ? null : c,
                     bubbles: true,
                     composed: true,
                   })
