@@ -218,11 +218,17 @@ export class GenUIClient {
     return this.request("POST", "/api/notifications/read");
   }
 
-  /** Open (or reuse) the SSE stream; returns an unsubscribe function. */
+  /** Open (or reuse) the SSE stream; returns an unsubscribe function.
+   *
+   * Framework-free: `EventSource` is a browser/global API. In a host that lacks it
+   * (e.g. an older Node without the global), the listener is still registered but no
+   * live stream is opened — the client degrades gracefully instead of throwing, so
+   * it stays "usable from a terminal". */
   onEvent(listener: (event: ServerEvent) => void): () => void {
     this.eventListeners.add(listener);
-    if (this.events === undefined && this.token !== undefined) {
-      this.events = new EventSource(`${this.baseUrl}/api/events?token=${this.token}`);
+    const ES = (globalThis as { EventSource?: typeof EventSource }).EventSource;
+    if (this.events === undefined && this.token !== undefined && ES !== undefined) {
+      this.events = new ES(`${this.baseUrl}/api/events?token=${this.token}`);
       this.events.onmessage = (msg) => {
         try {
           const event = JSON.parse(msg.data as string) as ServerEvent;

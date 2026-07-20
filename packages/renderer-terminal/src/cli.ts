@@ -62,6 +62,11 @@ async function main(): Promise<void> {
   process.on("SIGTERM", shutdown);
 
   renderer.start();
+
+  // Keep the process alive as a persistent live view. Without an SSE stream (no
+  // EventSource in this host) nothing else holds the event loop open once the
+  // initial hydration settles, so the dashboard stays on screen until Ctrl-C.
+  process.stdin.resume();
 }
 
 main().catch((err: unknown) => {
