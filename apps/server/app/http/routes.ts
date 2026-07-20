@@ -308,6 +308,20 @@ export function createApiRouter(
         if (share.mode === "snapshot" && share.snapshotId !== undefined) {
           const snap = await store.getSnapshot(share.snapshotId);
           if (snap) {
+            // Region RBAC: frozen data carries the sharer's region scope. A
+            // recipient may open it only if their allowed regions cover that
+            // scope — otherwise the snapshot would leak regions they can't see.
+            // (Owner is exempt; legacy snapshots without a scope are unrestricted.)
+            if (snap.scopeRegions !== null && share.createdBy !== userId) {
+              const me = await getUser(userId);
+              const mine = new Set(me?.allowedRegions ?? []);
+              const covered = snap.scopeRegions.every((r) => mine.has(r));
+              if (!covered) {
+                return json(res, 403, {
+                  error: "this snapshot contains regions outside your access",
+                });
+              }
+            }
             response.data = snap.data;
             response.sharedAt = snap.createdAt;
           }

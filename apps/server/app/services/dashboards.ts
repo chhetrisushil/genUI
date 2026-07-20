@@ -30,6 +30,7 @@ import { appendChatMessage } from "../chat/surface";
 import * as store from "../store/dashboards";
 import { addNotification } from "../store/notifications";
 import { createShare, getShare } from "../store/shares";
+import { getUser } from "../store/users";
 import { newId } from "../store/db";
 import { pushEvent } from "../http/sse";
 import { trackExecution, untrackExecution } from "../http/progress";
@@ -508,9 +509,16 @@ export async function shareDashboard(
     // Snapshot is always review-only; live can grant review or edit (co-author).
     return createShare({ dashboardId, mode, access, checkpointId: head.id, createdBy: userId });
   }
-  // Snapshot: freeze the sharer's data into the link.
+  // Snapshot: freeze the sharer's data into the link, tagged with the sharer's
+  // region scope so a recipient can only open it if their regions cover it.
   const data = await hydrateAll(head, userId);
-  const snapshotId = await store.saveSnapshot({ dashboardId, checkpointId: head.id, data });
+  const sharer = await getUser(userId);
+  const snapshotId = await store.saveSnapshot({
+    dashboardId,
+    checkpointId: head.id,
+    data,
+    scopeRegions: sharer?.allowedRegions ?? [],
+  });
   return createShare({
     dashboardId,
     mode,
