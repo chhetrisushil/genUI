@@ -118,6 +118,9 @@ export async function migrateAppTables(pool: Pool): Promise<void> {
       expires_at timestamptz NOT NULL
     );
 
+    -- Optional per-user password hash (scrypt), used when GENUI_AUTH_MODE=password.
+    ALTER TABLE app.users ADD COLUMN IF NOT EXISTS password_hash text;
+
     -- Legacy code generation: a compiled blueprint packaged as a changelist
     -- routed to an owning team (files stored inline).
     CREATE TABLE IF NOT EXISTS app.changelists (
