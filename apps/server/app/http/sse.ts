@@ -1,5 +1,6 @@
 import type * as http from "node:http";
 import type { ServerEvent } from "@genui/shared";
+import { type BusEnvelope, publish } from "./bus";
 
 // Per-user SSE fan-out. Flows and the tool watcher push ServerEvents here;
 // the /api/events route registers connections.
@@ -60,24 +61,39 @@ function writeTo(userId: string, res: http.ServerResponse, line: string): void {
   }
 }
 
-/** Push to one user, or broadcast when userId is null. */
-export function pushEvent(userId: string | null, event: ServerEvent): void {
+/** Deliver an event to this instance's local SSE connections. */
+function deliverLocal(mode: "user" | "broadcast" | "except", target: string | null, event: ServerEvent): void {
   const line = `data: ${JSON.stringify(event)}\n\n`;
-  if (userId === null) {
-    for (const [uid, set] of clientsByUser) for (const res of [...set]) writeTo(uid, res, line);
+  if (mode === "user") {
+    if (target === null) return;
+    for (const res of [...(clientsByUser.get(target) ?? [])]) writeTo(target, res, line);
     return;
   }
-  for (const res of [...(clientsByUser.get(userId) ?? [])]) writeTo(userId, res, line);
+  // broadcast (to all) or except (all but `target`)
+  for (const [uid, set] of clientsByUser) {
+    if (mode === "except" && uid === target) continue;
+    for (const res of [...set]) writeTo(uid, res, line);
+  }
+}
+
+/** Push to one user, or broadcast when userId is null. Delivered locally now and
+ * (when clustered) published so other replicas deliver to their own clients. */
+export function pushEvent(userId: string | null, event: ServerEvent): void {
+  const mode = userId === null ? "broadcast" : "user";
+  deliverLocal(mode, userId, event);
+  void publish({ t: "sse", mode, target: userId, event });
 }
 
 /** Broadcast to every connected user EXCEPT one (the originator of an action,
  * who already sees it locally) — for live multi-viewer sync. */
 export function pushEventExcept(exceptUserId: string, event: ServerEvent): void {
-  const line = `data: ${JSON.stringify(event)}\n\n`;
-  for (const [uid, set] of clientsByUser) {
-    if (uid === exceptUserId) continue;
-    for (const res of [...set]) writeTo(uid, res, line);
-  }
+  deliverLocal("except", exceptUserId, event);
+  void publish({ t: "sse", mode: "except", target: exceptUserId, event });
+}
+
+/** Deliver an SSE event that arrived from another replica over the bus. */
+export function applyRemoteSse(env: Extract<BusEnvelope, { t: "sse" }>): void {
+  deliverLocal(env.mode, env.target, env.event);
 }
 
 function ensureHeartbeat(): void {

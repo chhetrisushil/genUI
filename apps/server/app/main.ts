@@ -4,7 +4,9 @@ import { startDomainMcpServer } from "./domain/mcpServer";
 import { DOMAIN_DB_URL, LOOM_DB_URL, appDb, closePools, domainDb } from "./store/db";
 import { allowedRegions } from "./store/users";
 import { MCP_PORT, gemini, mcpClient } from "./wiring";
-import { closeAllClients } from "./http/sse";
+import { applyRemoteSse, closeAllClients } from "./http/sse";
+import { applyRevocation, initAuth } from "./http/auth";
+import { startBus, stopBus } from "./http/bus";
 
 // Boot order matters:
 //   1. migrate loom's store tables (events/snapshots/refs/timers/…)
@@ -42,6 +44,18 @@ async function main(): Promise<void> {
   const { bindApp } = await import("./services/dashboards");
   bindApp(app);
 
+  // Load durable token revocations; when clustered, subscribe to the cross-
+  // instance bus so SSE events, generation progress, and revocations reach the
+  // replica holding each user's connection.
+  await initAuth();
+  const clustered = process.env.GENUI_CLUSTER === "1";
+  if (clustered) {
+    await startBus(LOOM_DB_URL, (env) => {
+      if (env.t === "sse") applyRemoteSse(env);
+      else applyRevocation(env.jti, env.exp);
+    });
+  }
+
   const { startHttpServer } = await import("./http/server");
   const server = startHttpServer({ mcp });
 
@@ -66,7 +80,7 @@ async function main(): Promise<void> {
       server.close(() => resolve());
       setTimeout(resolve, 10_000).unref(); // hard cap on the drain
     });
-    await Promise.allSettled([mcp.close(), mcpClient.disconnect(), closePools()]);
+    await Promise.allSettled([stopBus(), mcp.close(), mcpClient.disconnect(), closePools()]);
     console.log("[genui] shutdown complete");
     process.exit(0);
   };

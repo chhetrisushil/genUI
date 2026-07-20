@@ -111,6 +111,13 @@ export async function migrateAppTables(pool: Pool): Promise<void> {
       read_at timestamptz NOT NULL DEFAULT now()
     );
 
+    -- Revoked bearer tokens (logout). Durable so revocations survive restarts;
+    -- loaded into an in-memory cache at boot and pruned once expired.
+    CREATE TABLE IF NOT EXISTS app.revoked_tokens (
+      jti        text PRIMARY KEY,
+      expires_at timestamptz NOT NULL
+    );
+
     -- Legacy code generation: a compiled blueprint packaged as a changelist
     -- routed to an owning team (files stored inline).
     CREATE TABLE IF NOT EXISTS app.changelists (

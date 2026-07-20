@@ -115,7 +115,7 @@ export function createApiRouter(
     if (method === "POST" && path === "/api/auth/logout") {
       return handle(async () => {
         const token = tokenOf(req);
-        if (token !== undefined) revoke(token);
+        if (token !== undefined) await revoke(token);
         json(res, 200, { ok: true });
       });
     }
