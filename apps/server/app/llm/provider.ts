@@ -20,6 +20,8 @@ export interface GeminiJsonProviderConfig {
   maxRetries?: number;
   /** Cap the total time spent waiting across retries (ms). Default 30_000. */
   maxTotalWaitMs?: number;
+  /** Per-attempt request deadline (ms) — bounds a stalled connection. Default 60_000. */
+  requestTimeoutMs?: number;
 }
 
 interface GeminiResponse {
@@ -37,6 +39,17 @@ export class LlmQuotaError extends Error {
   ) {
     super(message);
     this.name = "LlmQuotaError";
+  }
+}
+
+/** Thrown when a single Gemini request exceeds its deadline. noRetry so the
+ * middleware doesn't pile on and (via isQuotaError) the FallbackProvider degrades
+ * to offline — a hung upstream is exactly when the offline path should take over. */
+export class LlmTimeoutError extends Error {
+  readonly noRetry = true;
+  constructor(message: string) {
+    super(message);
+    this.name = "LlmTimeoutError";
   }
 }
 
@@ -71,6 +84,7 @@ export class GeminiJsonProvider implements LlmProvider {
   private readonly baseUrl: string;
   private readonly maxRetries: number;
   private readonly maxTotalWaitMs: number;
+  private readonly requestTimeoutMs: number;
 
   constructor(config: GeminiJsonProviderConfig = {}) {
     this.apiKey = config.apiKey ?? process.env.GEMINI_API_KEY ?? process.env.GOOGLE_API_KEY ?? "";
@@ -80,6 +94,7 @@ export class GeminiJsonProvider implements LlmProvider {
       config.baseUrl ?? process.env.GENUI_GEMINI_BASE_URL ?? "https://generativelanguage.googleapis.com";
     this.maxRetries = config.maxRetries ?? 3;
     this.maxTotalWaitMs = config.maxTotalWaitMs ?? 30_000;
+    this.requestTimeoutMs = config.requestTimeoutMs ?? Number(process.env.GENUI_LLM_TIMEOUT_MS ?? 60_000);
   }
 
   get modelName(): string {
@@ -119,12 +134,28 @@ export class GeminiJsonProvider implements LlmProvider {
 
     let waited = 0;
     for (let attempt = 0; ; attempt++) {
-      const resp = await fetch(`${this.baseUrl}/v1beta/models/${this.model}:generateContent`, {
-        method: "POST",
-        headers: { "content-type": "application/json", "x-goog-api-key": this.apiKey },
-        body: bodyJson,
-        ...(request.signal !== undefined && { signal: request.signal }),
-      });
+      // Per-attempt deadline: without it, a connection that's accepted then
+      // stalls hangs the flow (and its checked-out resources) indefinitely.
+      const timeout = AbortSignal.timeout(this.requestTimeoutMs);
+      const signal =
+        request.signal !== undefined ? AbortSignal.any([request.signal, timeout]) : timeout;
+      let resp: Response;
+      try {
+        resp = await fetch(`${this.baseUrl}/v1beta/models/${this.model}:generateContent`, {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-goog-api-key": this.apiKey },
+          body: bodyJson,
+          signal,
+        });
+      } catch (err) {
+        // Genuine caller cancellation propagates; our own timeout becomes a
+        // noRetry error so the FallbackProvider degrades to offline.
+        if (request.signal?.aborted) throw err;
+        if (timeout.aborted) {
+          throw new LlmTimeoutError(`Gemini request exceeded ${this.requestTimeoutMs}ms`);
+        }
+        throw err;
+      }
 
       if (resp.ok) {
         const data = (await resp.json()) as GeminiResponse;

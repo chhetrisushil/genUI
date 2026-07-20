@@ -63,6 +63,10 @@ export async function migrateAppTables(pool: Pool): Promise<void> {
       user_key      text NOT NULL,
       created_at    timestamptz NOT NULL DEFAULT now()
     );
+    -- Results roll-up filters+groups conversions by experiment; without this it
+    -- sequential-scans the whole table on every (polled) results read.
+    CREATE INDEX IF NOT EXISTS idx_exp_conversions_exp
+      ON app.experiment_conversions (experiment_id, variant);
 
     -- Widget-level A/B: an experiment can test one widget (scope 'widget') vs a
     -- whole dashboard (scope 'dashboard'); component_id names the tested widget.
@@ -92,6 +96,13 @@ export async function migrateAppTables(pool: Pool): Promise<void> {
     );
     CREATE INDEX IF NOT EXISTS idx_notification_patches_target ON app.notification_patches (target, id);
 
+    -- Per-user notification read pointer: a single mutable row (upsert), so
+    -- read-state doesn't grow the append log on every bell-open.
+    CREATE TABLE IF NOT EXISTS app.notification_reads (
+      user_id text PRIMARY KEY REFERENCES app.users(id) ON DELETE CASCADE,
+      read_at timestamptz NOT NULL DEFAULT now()
+    );
+
     -- Legacy code generation: a compiled blueprint packaged as a changelist
     -- routed to an owning team (files stored inline).
     CREATE TABLE IF NOT EXISTS app.changelists (
@@ -106,5 +117,8 @@ export async function migrateAppTables(pool: Pool): Promise<void> {
       created_by   text NOT NULL REFERENCES app.users(id),
       created_at   timestamptz NOT NULL DEFAULT now()
     );
+    -- The changelist list view filters by creator and sorts by recency.
+    CREATE INDEX IF NOT EXISTS idx_changelists_creator
+      ON app.changelists (created_by, created_at DESC);
   `);
 }

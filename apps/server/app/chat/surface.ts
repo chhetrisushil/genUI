@@ -40,11 +40,19 @@ export async function appendChatMessage(
   return full;
 }
 
-/** Fold the patch log into the current conversation for a dashboard. */
+/** Most recent messages returned to a client opening a dashboard. Each patch is
+ * one appended message, so bounding the patch scan bounds both the fold work and
+ * the payload — a long-lived conversation can't degrade every open to O(n). */
+const MAX_CHAT_MESSAGES = 200;
+
+/** Fold the patch log into the current conversation for a dashboard (most recent
+ * MAX_CHAT_MESSAGES, oldest-first). */
 export async function getChat(dashboardId: string): Promise<ChatMessage[]> {
   const { rows } = await appDb.query(
-    `SELECT patch FROM app.chat_patches WHERE dashboard_id = $1 ORDER BY id`,
-    [dashboardId]
+    `SELECT patch FROM (
+       SELECT id, patch FROM app.chat_patches WHERE dashboard_id = $1 ORDER BY id DESC LIMIT $2
+     ) recent ORDER BY id ASC`,
+    [dashboardId, MAX_CHAT_MESSAGES]
   );
   const state = foldSurface(rows.map((r) => r.patch as A2UIPatch)) as ChatSurfaceState;
   return state.messages ?? [];

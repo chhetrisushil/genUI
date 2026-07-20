@@ -19,6 +19,7 @@ export function trackExecution(executionId: string, userId: string, requestId: s
 
 export function untrackExecution(executionId: string): void {
   registry.delete(executionId);
+  lastStage.delete(executionId); // else this map grows one entry per execution
 }
 
 function stageFor(stepId: string): string | undefined {
