@@ -142,6 +142,8 @@ export type AccessLevel = "owner" | "edit" | "review" | "none";
 export interface ShareRequest {
   mode: ShareMode;
   access?: ShareAccess;
+  /** Optional link lifetime in seconds; omit for a link that never expires. */
+  expiresInSeconds?: number;
 }
 export interface ShareResponse {
   token: string;

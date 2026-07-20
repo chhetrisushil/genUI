@@ -27,6 +27,9 @@ export async function migrateAppTables(pool: Pool): Promise<void> {
     -- 'edit' (co-author) access, orthogonal to live/snapshot mode.
     ALTER TABLE app.share_links ADD COLUMN IF NOT EXISTS access text NOT NULL DEFAULT 'review';
 
+    -- Optional share-link expiry (null = never). Revocation deletes the row.
+    ALTER TABLE app.share_links ADD COLUMN IF NOT EXISTS expires_at timestamptz;
+
     -- Schema-driven comments: keyed by component_id, so a pin follows its widget
     -- when the layout is rearranged (component_id is null for board-level notes).
     CREATE TABLE IF NOT EXISTS app.comments (
