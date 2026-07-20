@@ -3,11 +3,33 @@ import { customElement, property, state } from "lit/decorators.js";
 import type { CanonicalDataShape } from "@genui/shared";
 import { formatValue } from "./charts/svg.js";
 
+/** Cap DOM rows so a tool returning tens of thousands of rows can't build
+ * hundreds of thousands of cells and jank the main thread. The full set is still
+ * sorted; only the DOM is windowed, extended on demand via "show more". */
+const INITIAL_ROWS = 200;
+const ROW_STEP = 200;
+
 @customElement("gx-data-table")
 export class GxDataTable extends LitElement {
   @property({ attribute: false }) data?: CanonicalDataShape;
   @state() private sortCol: number | null = null;
   @state() private sortDir: 1 | -1 = -1;
+  @state() private visibleRows = INITIAL_ROWS;
+
+  // Memoize the per-column numeric detection so it isn't recomputed (O(rows×cols))
+  // on every sort click — only when the underlying data reference changes.
+  private numericRef?: CanonicalDataShape;
+  private numericCache: boolean[] = [];
+
+  private numericColumns(data: Extract<CanonicalDataShape, { type: "table" }>): boolean[] {
+    if (this.numericRef !== data) {
+      this.numericCache = data.columns.map((_, ci) =>
+        data.rows.every((r) => typeof r[ci] === "number" || r[ci] === null)
+      );
+      this.numericRef = data;
+    }
+    return this.numericCache;
+  }
 
   static styles = css`
     :host {
@@ -56,17 +78,38 @@ export class GxDataTable extends LitElement {
     tr:hover td {
       background: rgba(99, 102, 241, 0.06);
     }
+    .more {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 10px;
+      color: var(--gx-text-dim, #8b949e);
+      font-size: 11px;
+    }
+    .more button {
+      background: rgba(99, 102, 241, 0.12);
+      color: var(--gx-text, #e6edf3);
+      border: 1px solid var(--gx-border, #30363d);
+      border-radius: 6px;
+      padding: 3px 8px;
+      cursor: pointer;
+      font-size: 11px;
+    }
+    .more button:hover {
+      background: rgba(99, 102, 241, 0.22);
+    }
   `;
 
   render() {
     if (this.data?.type !== "table") return nothing;
-    const { columns } = this.data;
-    let rows = [...this.data.rows];
-    const numeric = columns.map((_, ci) => rows.every((r) => typeof r[ci] === "number" || r[ci] === null));
+    const data = this.data;
+    const { columns } = data;
+    const numeric = this.numericColumns(data);
+    let rows = data.rows;
     if (this.sortCol !== null) {
       const c = this.sortCol;
       const dir = this.sortDir;
-      rows = rows.sort((a, b) => {
+      rows = [...rows].sort((a, b) => {
         const av = a[c];
         const bv = b[c];
         if (av === null) return 1;
@@ -74,6 +117,9 @@ export class GxDataTable extends LitElement {
         return (av < bv ? -1 : av > bv ? 1 : 0) * dir;
       });
     }
+    const total = rows.length;
+    const shown = Math.min(this.visibleRows, total);
+    const windowed = shown < total ? rows.slice(0, shown) : rows;
     return html`
       <table>
         <thead>
@@ -86,7 +132,7 @@ export class GxDataTable extends LitElement {
           </tr>
         </thead>
         <tbody>
-          ${rows.map(
+          ${windowed.map(
             (r) => html`<tr>
               ${r.map(
                 (cell, i) =>
@@ -98,8 +144,18 @@ export class GxDataTable extends LitElement {
           )}
         </tbody>
       </table>
+      ${shown < total
+        ? html`<div class="more">
+            Showing ${shown.toLocaleString()} of ${total.toLocaleString()} rows
+            <button @click=${this.showMore}>Show ${Math.min(ROW_STEP, total - shown)} more</button>
+          </div>`
+        : nothing}
     `;
   }
+
+  private showMore = (): void => {
+    this.visibleRows += ROW_STEP;
+  };
 
   private sortBy(col: number): void {
     if (this.sortCol === col) {
@@ -108,6 +164,7 @@ export class GxDataTable extends LitElement {
       this.sortCol = col;
       this.sortDir = -1;
     }
+    this.visibleRows = INITIAL_ROWS; // re-window from the top on a new sort
   }
 }
 
