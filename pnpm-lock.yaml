@@ -98,6 +98,9 @@ importers:
       '@genui/widgets-lit':
         specifier: workspace:*
         version: link:../../packages/widgets-lit
+      '@loom/projection-runtime':
+        specifier: link:../../../loom/packages/projection-runtime
+        version: link:../../../loom/packages/projection-runtime
       lit:
         specifier: ^3.2.1
         version: 3.3.3
