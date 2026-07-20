@@ -41,8 +41,22 @@ export interface UIComponent {
   actions?: Record<string, ActionToken>;
 }
 
+/** A named relative window the time-range picker offers. */
+export type TimeRangePreset = "24h" | "7d" | "30d" | "90d" | "12m";
+
+/** A dashboard-level time window. A `preset` is a relative window resolved
+ * against "now" at hydration; `from`/`to` are explicit ISO instants (custom). */
+export interface TimeRange {
+  preset?: TimeRangePreset;
+  from?: string;
+  to?: string;
+}
+
 export interface PublicLayoutSchema {
   blueprintId: string;
   title: string;
   components: UIComponent[];
+  /** Present when the dashboard has time-bound widgets: the default window the
+   * time-range picker seeds from (derived from the generated widgets). */
+  timeRange?: TimeRange;
 }

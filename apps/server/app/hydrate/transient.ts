@@ -43,7 +43,11 @@ async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T, i: number
   return results;
 }
 
-export async function transientHydrate(input: HydrateInput, signal?: AbortSignal): Promise<HydrateOutput> {
+export async function transientHydrate(
+  input: HydrateInput,
+  range?: { fromIso: string; toIso: string },
+  signal?: AbortSignal
+): Promise<HydrateOutput> {
   const runtime: EffectRuntime | undefined = effectRuntime;
   if (runtime === undefined) throw new Error("effect runtime not initialized");
   const opts = { label: "hydrate", ...(signal !== undefined && { signal }) };
@@ -65,7 +69,7 @@ export async function transientHydrate(input: HydrateInput, signal?: AbortSignal
     await mapLimit(wave, CONCURRENCY, async (node) => {
       const invokeInput = {
         toolName: node.tool,
-        args: resolveParams(node, raw, input.userId, now),
+        args: resolveParams(node, raw, input.userId, now, range),
         expectedSchemaHash: node.expectedSchemaHash,
       };
       try {

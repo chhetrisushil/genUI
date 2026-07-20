@@ -12,6 +12,7 @@ import type {
 } from "@genui/shared";
 import type { LoomApp } from "@loom/app";
 import { transientHydrate } from "../hydrate/transient";
+import { deriveDefaultRange, resolveRange } from "../compose/timeRange";
 import type { GenerateInput, GenerateOutput } from "../flows/generate-dashboard/flow";
 import { GenerateDashboardFlow } from "../flows/generate-dashboard/flow";
 import type { RefineFlowInput, RefineFlowOutput } from "../flows/refine-dashboard/flow";
@@ -64,6 +65,17 @@ function notifyCheckpoint(userId: string, dashboardId: string, ckpt: CheckpointI
   pushEvent(userId, { kind: "checkpoint_created", dashboardId, checkpoint: ckpt });
 }
 
+/** Stamp the default time-range window (derived from the manifest's time tokens)
+ * onto a freshly composed layout, so the client can seed the picker. Other
+ * checkpoint kinds preserve the existing layout.timeRange by spreading. */
+function withDefaultRange(
+  layout: PublicLayoutSchema,
+  manifest: PrivateExecutionManifest
+): PublicLayoutSchema {
+  const timeRange = deriveDefaultRange(manifest.nodes);
+  return timeRange ? { ...layout, timeRange } : layout;
+}
+
 export async function generateDashboard(
   userId: string,
   prompt: string,
@@ -90,12 +102,13 @@ export async function generateDashboard(
     if (!out.ok || !out.layout || !out.manifest) {
       throw new UserFacingError(out.error ?? "generation failed");
     }
-    await store.createDashboard({ id: dashboardId, ownerId: userId, title: out.layout.title });
+    const layout = withDefaultRange(out.layout, out.manifest);
+    await store.createDashboard({ id: dashboardId, ownerId: userId, title: layout.title });
     const ckpt = await store.saveCheckpoint({
       dashboardId,
       kind: "generate",
       label: prompt,
-      layout: out.layout,
+      layout,
       manifest: out.manifest,
       expectedHeadId: null, // freshly created dashboard — head is still null
     });
@@ -108,7 +121,7 @@ export async function generateDashboard(
     await appendChatMessage(dashboardId, { author: "agent", text: out.summary ?? "Dashboard generated." });
     return {
       dashboardId,
-      layout: out.layout,
+      layout,
       agentSummary: out.summary ?? "Dashboard generated.",
       data: out.data ?? {},
     };
@@ -187,11 +200,13 @@ export async function refineDashboard(
     if (!out.ok || !out.layout || !out.manifest) {
       throw new UserFacingError(out.error ?? "refine failed");
     }
+    // Re-derive the default window (a refine may have changed the widgets' spans).
+    const layout = withDefaultRange(out.layout, out.manifest);
     const ckpt = await store.saveCheckpoint({
       dashboardId,
       kind: "prompt",
       label: instruction,
-      layout: out.layout,
+      layout,
       manifest: out.manifest,
       parentCheckpointId: head.id,
       expectedHeadId: head.id,
@@ -199,7 +214,7 @@ export async function refineDashboard(
     notifyCheckpoint(userId, dashboardId, ckpt);
     await recordConversation(out.summary ?? "Updated.");
     return {
-      layout: out.layout,
+      layout,
       checkpointId: ckpt.id,
       agentSummary: out.summary ?? "Updated.",
       data: out.data ?? {},
@@ -241,7 +256,9 @@ export async function hydrate(req: HydrateRequest, viewerId: string): Promise<Hy
 
   // Transient (non-durable) read: no event-log writes. Drift-repair below stays
   // a durable run — the determinism boundary is crossed only when we persist.
-  const out = await transientHydrate({ userId: viewerId, nowIso: new Date().toISOString(), nodes });
+  const now = new Date();
+  const range = resolveRange(req.timeRange, now); // picker override (undefined ⇒ baked tokens)
+  const out = await transientHydrate({ userId: viewerId, nowIso: now.toISOString(), nodes }, range);
 
   const results = new Map(out.results.map((r) => [r.handle, r]));
   let manifest = checkpoint.manifest;

@@ -1,5 +1,5 @@
 import type { CanonicalDataShape } from "./data.js";
-import type { ComponentType, HydrationPriority, PublicLayoutSchema } from "./layout.js";
+import type { ComponentType, HydrationPriority, PublicLayoutSchema, TimeRange } from "./layout.js";
 
 /** Request/response contracts for every HTTP endpoint. */
 
@@ -107,6 +107,8 @@ export interface HydrateRequest {
   checkpointId?: string;
   batchId: string;
   requests: { componentId: string; opaqueHandle: string; priority: HydrationPriority }[];
+  /** Override the widgets' baked time tokens with this window (picker-driven). */
+  timeRange?: TimeRange;
 }
 
 export type CheckpointKind =

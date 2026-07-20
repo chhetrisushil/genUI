@@ -16,7 +16,11 @@ on :5173). Open http://localhost:5173.
 2. **Generate** — prompt: *“Show me sales trends vs inventory levels over the last
    week”*. Watch the staged progress, then the dashboard renders progressively:
    the P0 primary chart first, P1 widgets in one batched `/api/hydrate` call
-   (check the Network tab), P2 widgets only when scrolled into view.
+   (check the Network tab), P2 widgets only when scrolled into view. A
+   **time-range picker** appears in the topbar, seeded to the dashboard's
+   derived window (e.g. 7d); switching it (24h / 7d / 30d / 90d / 12m / Custom)
+   re-fetches every time-bound widget for the new window — data-only, no LLM,
+   no checkpoint (verify the event log doesn't grow).
 3. **LLM-free reload** — stop the server, restart with `GEMINI_API_KEY` unset,
    reload the dashboard. It hydrates fresh live data purely from the saved
    execution manifest — no LLM in the render path.
