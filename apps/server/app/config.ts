@@ -2,6 +2,7 @@ import { defineConfig } from "@loom/app";
 import { registerMcpInvoke } from "@loom/plugin-mcp";
 import { PostgresTimerStore, postgresStorage } from "@loom/plugin-postgres";
 import { registerSandboxEval } from "@loom/plugin-sandbox";
+import type { EffectRuntime } from "@loom/effect-runtime";
 import {
   agentModules,
   flowModules,
@@ -21,6 +22,12 @@ import { llm, mcpClient, scripts } from "./wiring";
 // families — MCP dynamic dispatch (schema-hash pinned), QuickJS sandbox for
 // reshape scripts, live Gemini, plus retry middleware.
 //
+// The registered EffectRuntime, captured so the read path (hydration) can invoke
+// mcp.invoke / sandbox.eval effects TRANSIENTLY — outside a durable execution,
+// with no event-log writes (loom's prescribed pattern for reads; see
+// hydrate/transient.ts). Set synchronously inside defineConfig's registerEffects.
+export let effectRuntime: EffectRuntime | undefined;
+
 // NOTE: main.ts runs migratePostgresStores BEFORE importing this module.
 export const app = defineConfig({
   storage: postgresStorage({ url: LOOM_DB_URL, branching: true }),
@@ -36,6 +43,7 @@ export const app = defineConfig({
     pollMs: 2000,
   },
   registerEffects: (fx) => {
+    effectRuntime = fx; // captured for the transient (non-durable) read path
     // toolsTtlMs 0: re-list per invoke batch so backend deploys are observed
     // immediately (single-flight dedupes the refresh inside a fan-out).
     registerMcpInvoke(mcpClient, fx, { server: "genui-domain", toolsTtlMs: 0 });
