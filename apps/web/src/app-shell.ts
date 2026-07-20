@@ -152,15 +152,34 @@ export class GenuiApp extends LitElement {
 
   connectedCallback(): void {
     super.connectedCallback();
-    void (async () => {
+    void this.bootstrap();
+  }
+
+  /** Resilient bootstrap: the user directory and the saved session load
+   * independently (one failing never blocks the other), and the directory
+   * retries over a transient blip — e.g. a dev-server restart gap — before
+   * giving up. Only warn when the app is genuinely unusable (no directory AND no
+   * restored session, so the login picker can't render). */
+  private async bootstrap(): Promise<void> {
+    const [usersRes] = await Promise.allSettled([this.loadUsers(), restoreSession()]);
+    if (usersRes.status === "rejected" && session.get() === null) {
+      showToast("Server unreachable — is `pnpm dev:server` running?", true);
+    }
+    this.ready = true;
+  }
+
+  private async loadUsers(): Promise<void> {
+    // Retries bridge a ~1–2s restart gap so a momentary blip self-heals.
+    const delays = [0, 600, 1400];
+    for (let i = 0; i < delays.length; i++) {
+      if (delays[i] > 0) await new Promise((r) => setTimeout(r, delays[i]));
       try {
-        const [{ users }] = await Promise.all([client.listUsers(), restoreSession()]);
-        this.users = users;
-      } catch {
-        showToast("Server unreachable — is `pnpm dev:server` running?", true);
+        this.users = (await client.listUsers()).users;
+        return;
+      } catch (err) {
+        if (i === delays.length - 1) throw err;
       }
-      this.ready = true;
-    })();
+    }
   }
 
   render() {
