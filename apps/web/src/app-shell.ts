@@ -186,22 +186,24 @@ export class GenuiApp extends LitElement {
         </span>
       </header>
       <main>
-        ${r.page === "home"
-          ? html`<home-page></home-page>`
-          : r.page === "studio"
-            ? keyed(
-                `${r.dashboardId}:${r.shareToken ?? ""}`,
-                html`<studio-page
+        ${keyed(
+          // Include the active user so switching identity remounts the page and
+          // reloads its data as that user (RBAC-aware).
+          `${user.id}|${r.page === "studio" ? `${r.dashboardId}:${r.shareToken ?? ""}` : r.page === "shared" ? r.token : r.page === "experiment" ? r.experimentId : r.page}`,
+          r.page === "home"
+            ? html`<home-page></home-page>`
+            : r.page === "studio"
+              ? html`<studio-page
                   .dashboardId=${r.dashboardId}
                   .autofocusRefine=${r.autofocusRefine ?? false}
                   .guestShareToken=${r.shareToken ?? ""}
                 ></studio-page>`
-              )
-            : r.page === "shared"
-              ? keyed(r.token, html`<shared-page .token=${r.token}></shared-page>`)
-              : r.page === "changelists"
-                ? html`<changelists-page></changelists-page>`
-                : html`<experiment-page .experimentId=${r.experimentId}></experiment-page>`}
+              : r.page === "shared"
+                ? html`<shared-page .token=${r.token}></shared-page>`
+                : r.page === "changelists"
+                  ? html`<changelists-page></changelists-page>`
+                  : html`<experiment-page .experimentId=${r.experimentId}></experiment-page>`
+        )}
       </main>
       ${toast.get()
         ? html`<div class="toast ${toast.get()?.error ? "error" : ""}">${toast.get()?.text}</div>`
