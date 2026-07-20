@@ -116,20 +116,31 @@ export function resolvePath(obj: unknown, dotted: string): unknown {
   return cur;
 }
 
+const PAST_TOKEN = /^\$now-\d+[hdw]$/;
+
 /**
  * Resolve a node's params: time tokens against `now`, dependency templates
  * against completed nodes' raw outputs, and inject the viewer as `__user`.
+ *
+ * When `range` is provided (the picker overrode the window), the "$now" anchor
+ * resolves to its `toIso` and any relative-past token ("$now-Nx") to its
+ * `fromIso` — so the whole dashboard re-fetches for the picked window.
  */
 export function resolveParams(
   node: ManifestNode,
   rawOutputs: Map<string, unknown>,
   userId: string,
-  now: Date
+  now: Date,
+  range?: { fromIso: string; toIso: string }
 ): Record<string, unknown> {
   const resolveValue = (v: unknown): unknown => {
     if (typeof v === "string") {
       const dep = DEP_TEMPLATE.exec(v);
       if (dep) return resolvePath(rawOutputs.get(dep[1]), dep[2]);
+      if (range !== undefined) {
+        if (v === "$now") return range.toIso;
+        if (PAST_TOKEN.test(v)) return range.fromIso;
+      }
       return resolveTimeToken(v, now);
     }
     if (Array.isArray(v)) return v.map(resolveValue);

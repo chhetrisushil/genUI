@@ -8,6 +8,7 @@ import type {
   CommentInfo,
   LayoutOp,
   ToolCatalogEntry,
+  TimeRange,
 } from "@genui/shared";
 import { DashboardStore, HydrationController } from "@genui/ui-sdk";
 import { watch } from "../lib/signal-controller.js";
@@ -53,6 +54,8 @@ export class StudioPage extends LitElement {
   @state() private abTestComponent: string | null = null;
   /** A widget the user clicked to reference in the chat composer. */
   @state() private refineContext: string | null = null;
+  /** Session-local picker selection; defaults to the layout's derived window. */
+  @state() private selectedRange?: TimeRange;
 
   private store!: DashboardStore;
   private hydration!: HydrationController;
@@ -431,6 +434,12 @@ export class StudioPage extends LitElement {
           <button class=${this.mode === "preview" ? "active" : ""} @click=${() => (this.mode = "preview")}>Preview</button>
           ${this.canEdit ? html`<button class=${this.mode === "edit" ? "active" : ""} @click=${() => (this.mode = "edit")}>Edit</button>` : nothing}
         </div>
+        ${layout?.timeRange && !viewing
+          ? html`<gx-time-range-picker
+              .value=${this.selectedRange ?? layout.timeRange}
+              @time-range-change=${(e: CustomEvent<TimeRange>) => this.onTimeRange(e.detail)}
+            ></gx-time-range-picker>`
+          : nothing}
         <span class="spacer"></span>
         <button class="btn ${this.commentsOpen ? "on" : ""}" @click=${() => (this.commentsOpen = !this.commentsOpen)}>
           💬 ${this.comments.filter((c) => !c.resolved).length || ""}
@@ -612,6 +621,14 @@ export class StudioPage extends LitElement {
   private async rename(title: string): Promise<void> {
     this.dashTitle = title;
     await client.renameDashboard(this.dashboardId, title);
+  }
+
+  /** Picker changed → set the window and re-hydrate every time-bound widget.
+   * Data-only: no LLM, no checkpoint. The canvas re-requests each handle and the
+   * controller sends the window as a token override. */
+  private onTimeRange(range: TimeRange): void {
+    this.selectedRange = range;
+    this.hydration.setTimeRange(range);
   }
 }
 

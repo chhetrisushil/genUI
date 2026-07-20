@@ -3,6 +3,7 @@ import type {
   HydrateRequest,
   HydrationPriority,
   HydrationResponse,
+  TimeRange,
 } from "@genui/shared";
 import { type Signal, createSignal } from "./signals.js";
 
@@ -35,6 +36,8 @@ export class HydrationController {
   private lazy = new Map<string, PendingRequest>();
   private timer: ReturnType<typeof setTimeout> | undefined;
   private batchSeq = 0;
+  /** Picker-driven window override; sent with every hydrate request when set. */
+  private timeRange?: TimeRange;
 
   constructor(
     private readonly transport: HydrateTransport,
@@ -51,8 +54,17 @@ export class HydrationController {
     this.pending = [];
     this.lazy.clear();
     this.states.clear();
+    this.timeRange = undefined;
     if (this.timer !== undefined) clearTimeout(this.timer);
     this.timer = undefined;
+  }
+
+  /** Set the dashboard time window and re-hydrate every widget for it. Pure data
+   * refresh — the canvas re-requests each idle handle, and each request now
+   * carries this window as the token override. */
+  setTimeRange(range: TimeRange | undefined): void {
+    this.timeRange = range;
+    this.invalidateAll();
   }
 
   /** Per-handle reactive state — widgets subscribe to exactly their handle. */
@@ -117,6 +129,7 @@ export class HydrationController {
         dashboardId: this.dashboardId,
         ...(this.shareToken !== undefined && { shareToken: this.shareToken }),
         ...(this.checkpointId !== undefined && { checkpointId: this.checkpointId }),
+        ...(this.timeRange !== undefined && { timeRange: this.timeRange }),
         batchId,
         requests: batch.map((r) => ({
           componentId: r.componentId,
