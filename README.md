@@ -24,7 +24,12 @@ changes may break this app.
   only that widget — shared identically by the web canvas and the terminal surface.
 - **Surfaces**: the Lit web app, and a live **terminal renderer**
   (`packages/renderer-terminal`, `genui-terminal <dashboardId>`) built on the same
-  headless SDK
+  headless SDK. Each widget's block re-renders independently as its data resolves
+  (slice-scoped). For live server push (SSE), Node needs a global `EventSource`:
+  run with `--experimental-eventsource` (e.g.
+  `NODE_OPTIONS=--experimental-eventsource genui-terminal <id> --user alice`, or
+  `pnpm --filter @genui/renderer-terminal start`). Without it the client degrades
+  gracefully to a one-shot render.
 
 ## Getting started
 
