@@ -9,6 +9,7 @@ import "./pages/studio-page.js";
 import "./pages/shared-page.js";
 import "./pages/changelists-page.js";
 import "./pages/experiment-page.js";
+import "./notifications-bell.js";
 
 @customElement("genui-app")
 export class GenuiApp extends LitElement {
@@ -174,6 +175,7 @@ export class GenuiApp extends LitElement {
         </span>
         <span class="navlink" @click=${() => (location.hash = "/changelists")}>Changelists</span>
         <span class="spacer"></span>
+        ${keyed(user.id, html`<notifications-bell></notifications-bell>`)}
         <span class="rbac">
           viewing as
           <select
