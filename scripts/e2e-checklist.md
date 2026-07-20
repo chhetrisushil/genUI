@@ -1,63 +1,103 @@
 # GenUI end-to-end demo checklist
 
-Prereqs: `.env` filled in (`GEMINI_API_KEY` set), `pnpm db:setup` run once, `pnpm dev`
-(server on :8787, Vite on :5173). Open http://localhost:5173.
+Prereqs: `.env` filled in, database up (`pnpm db:local:start` then `pnpm db:setup`,
+or point `DATABASE_URL_*` at your own Postgres), `pnpm dev` (server on :8787, Vite
+on :5173). Open http://localhost:5173.
+
+> **No Gemini key? Still works.** With `GEMINI_API_KEY` unset (or
+> `GENUI_LLM_OFFLINE=1`), generation falls back to a deterministic offline
+> provider — you get a standard sales-&-inventory dashboard (labelled as an
+> offline fallback) so every non-LLM feature below is demoable. A live key also
+> auto-falls-back on a 429/quota error.
+
+## Flow 1 — Customer self-service
 
 1. **Login** as **Alice** (all regions).
 2. **Generate** — prompt: *“Show me sales trends vs inventory levels over the last
-   week”*. Watch the staged progress (“Understanding intent → Composing layout →
-   Wiring data sources”), then the dashboard renders progressively: the P0 primary
-   chart first, P1 widgets in one batched `/api/hydrate` call (check the Network
-   tab), P2 widgets only when scrolled into view.
-3. **LLM-free reload** — stop the server, restart it with `GEMINI_API_KEY` unset,
+   week”*. Watch the staged progress, then the dashboard renders progressively:
+   the P0 primary chart first, P1 widgets in one batched `/api/hydrate` call
+   (check the Network tab), P2 widgets only when scrolled into view.
+3. **LLM-free reload** — stop the server, restart with `GEMINI_API_KEY` unset,
    reload the dashboard. It hydrates fresh live data purely from the saved
-   execution manifest (the chat notes it loaded “no LLM involved”).
-4. **Refine** — in the chat: *“add average order value”* → a new card appears, a
-   `prompt` checkpoint is added.
-5. **Edit mode** — toggle **Edit**: drag a widget by its header, resize via the
-   corner handle, open ⚙ to change its title or hydration priority, ✕ to remove.
-   Each edit is a `visual` checkpoint. Reload — everything persisted.
-6. **History** — open the History rail: scrub to an old version (read-only banner),
-   **Restore** it (new `restore` checkpoint) or **Fork from here**.
-7. **Live share (RBAC)** — Share → *Live blueprint* → copy link. Switch the user
-   picker to **Bob** (EMEA only) and open the link: same dashboard, but every
-   widget shows EMEA-only data — the blueprint re-executed under Bob’s
-   permissions.
-8. **Snapshot share** — Share → *Frozen snapshot*: both Alice and Bob see the
-   identical frozen payloads (banner shows the freeze time).
-9. **Fork & remix** — from the shared view click **Fork & Remix**, then prompt
-   *“filter for EMEA only”* — the copy pivots, the original is untouched.
-10. **Tool discovery** — `curl -XPOST localhost:8787/api/admin/tools/add-forecast`.
-    Within ~2 minutes (poll + 2-sighting flap guard) the chat shows “🧭 New
-    capability available: sales.forecast” with a quick-action that adds a
-    forecast widget.
-11. **Drift repair** — `curl -XPOST localhost:8787/api/admin/tools/drift-summary`
-    (renames the backend's output fields), then reload the dashboard: the revenue
-    card comes back with a REPAIRED tag, the chat shows the 🔧 repair card, and a
-    `repair` checkpoint holds the LLM-rewritten reshape script.
-12. **Audit trail** — `psql genui_loom -c "select event_type, count(*) from events
+   execution manifest — no LLM in the render path.
+4. **Refine (LLM)** — in the chat: *“add average order value”* → a new card
+   appears, a `prompt` checkpoint is added.
+5. **Refine (no-LLM fast path)** — *“make the revenue trend bigger”*,
+   *“remove the top products table”*, *“move the region bars to the top”* apply
+   **instantly with no LLM call** (mechanical layout edits). Only data/content
+   changes fall through to the model. (`psql` the durable log to confirm no
+   `refine`/`generate` step was emitted for these.)
+6. **Click a widget to reference it in chat** — click a widget’s title bar: it
+   gets an **IN CHAT** tag and the composer shows a *“↳ referencing …”* chip.
+   Now *“make it bigger”* / *“remove it”* resolve to that widget without naming
+   it. The sent message records the widget context.
+7. **Edit mode** — toggle **Edit**: drag a widget by its header, resize via the
+   corner handle, ⚙ to change title/priority/data source, ✕ to remove. Each edit
+   is a `visual` checkpoint. Reload — everything persisted.
+8. **History** — the History rail stays pinned at the bottom; scrub to an old
+   version (read-only banner, data renders), **Restore** it or **Fork from here**.
+   Click the newest dot to return to latest (banner clears).
+9. **Execution plan** — click **⚡ Plan**: a panel visualizes the deterministic
+   hydration DAG — nodes in topological **waves**, each showing its tool, opaque
+   handle, schema pin, reshape mode (**built-in** vs sandboxed **script**),
+   priority, and dependencies.
+10. **Live share (RBAC)** — Share → *Live blueprint* → copy link. Switch the user
+    picker to **Bob** (EMEA only) and open the link: same dashboard, EMEA-only
+    data — the blueprint re-executed under Bob’s permissions.
+11. **Snapshot share** — Share → *Frozen snapshot*: Alice and Bob see identical
+    frozen payloads (banner shows the freeze time).
+12. **Fork & remix** — from the shared view click **Fork & Remix**, then prompt
+    *“filter for EMEA only”* — the copy pivots, the original is untouched.
+13. **Tool discovery** — `curl -XPOST localhost:8787/api/admin/tools/add-forecast`.
+    Within ~2 min (poll + 2-sighting flap guard) the **🔔 bell** badge increments
+    and the chat shows *“🧭 New capability available: sales.forecast”* with a
+    quick-action. Discoveries that fired while you were on the home page are
+    replayed into the chat when you next open a dashboard.
+14. **Drift repair** — `curl -XPOST localhost:8787/api/admin/tools/drift-summary`
+    (renames the backend’s output fields), then reload: the revenue card returns
+    with a **REPAIRED** tag, the chat shows the 🔧 repair card, and a `repair`
+    checkpoint holds the LLM-rewritten reshape script.
+15. **Audit trail** — `psql genui_loom -c "select event_type, count(*) from events
     group by 1 order by 2 desc"` — every LLM call, MCP dispatch, and sandbox eval
-    is in loom's durable event log.
+    is in loom’s durable event log.
 
 ## Flow 2 — Developer authoring
 
-13. **PRD-to-UI** — Home → "From a PRD" → "Load a sample PRD" → Generate. The
-    dashboard reflects the document's stated requirements.
-14. **Publish** — In studio, click **Publish**. The gallery shows a Published
-    badge; make an edit and it shows "unpublished edits". Publish again to
-    advance the live version.
-15. **Dual-mode share** — Share → Live → **Co-edit** → copy link. As Bob, open
-    it: the shared view offers **Open co-author editor**, which loads the studio
-    in guest mode (edits attributed to Bob, gated by the share token).
-16. **No-code remap** — Edit mode → a widget's ⚙ → **Data source** tab → pick a
-    different tool + params → **Remap**. The agent writes and validates the
-    reshape; a `remap` checkpoint is recorded.
-17. **Pin-comments** — Click 💬, select a widget, comment. Rearrange the layout
-    (drag or a prompt) — the comment stays attached to the widget. The owner
-    gets a notification.
-18. **A/B test** — Author ▾ → **A/B test** → pick two checkpoints → Launch.
-    Open the live view (`#/x/:id`), click the goal button as several "visitors"
-    (New visitor), and watch conversion rates + lift update.
-19. **Code generation** — Author ▾ → **Generate frontend code** → compile HTML
-    or React → Download, or **Submit as changelist**. Review it under
-    **Changelists** and Approve & merge.
+16. **PRD-to-UI** — Home → *From a PRD* → *Load a sample PRD* → Generate. The
+    dashboard reflects the document’s stated requirements.
+17. **Publish** — click **Publish**. The gallery shows a *Published* badge; make
+    an edit → *unpublished edits*; publish again to advance the live version.
+18. **Dual-mode share** — Share → Live → **Co-edit** → copy link. As Bob, open it:
+    the shared view offers **Open co-author editor**, loading the studio in guest
+    mode (edits attributed to Bob, gated by the share token).
+19. **No-code remap** — Edit mode → a widget’s ⚙ → **Data source** tab → pick a
+    different tool + params → **Remap**. For a known tool→widget this is
+    **LLM-free** (built-in reshaper); otherwise the agent writes & validates a
+    reshape. A `remap` checkpoint is recorded.
+20. **Pin-comments** — click 💬, select a widget, comment. Rearrange the layout
+    (drag or a prompt) — the comment follows the widget. The owner is notified.
+21. **A/B test — dashboards** — Author ▾ → **A/B test** → pick two checkpoints →
+    Launch. Open the live view (`#/x/:id`), click the goal button as several
+    *New visitor*s, and watch conversion rates + lift update.
+22. **A/B test — widgets** — Edit mode → a widget’s ⚙ → **🧪 A/B test this
+    widget** → define variant B (widget type, data source, title) → Launch. The
+    serve view shows the same dashboard with just that one widget differing per
+    variant; results/lift track as with dashboard tests.
+23. **Code generation** — Author ▾ → **Generate frontend code** → compile HTML or
+    React → Download, or **Submit as changelist**. Review under **Changelists**
+    and Approve & merge.
+
+## Durability & live collaboration (A2UI)
+
+24. **Durable chat** — after generating/refining, **hard-reload** the studio: the
+    whole conversation is restored from the durable A2UI chat surface (it used to
+    be lost). Forks start with a fresh conversation.
+25. **Live multi-viewer sync** — open the same dashboard in two windows: Alice
+    (owner) and Bob (co-author via the editor share from step 18). Bob sends a
+    refine → **Alice sees Bob’s message and the agent reply appear live**, no
+    reload.
+26. **Notifications bell** — the header **🔔** shows an unread count and a
+    dropdown of recent capabilities / repairs / comments. Clicking a
+    dashboard-linked notification (a comment or a drift repair) opens that
+    dashboard. Read-state is **per user**: Alice marking a broadcast read does
+    **not** clear it for Bob.
