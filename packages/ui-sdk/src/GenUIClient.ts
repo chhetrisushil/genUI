@@ -6,6 +6,7 @@ import type {
   CodegenTarget,
   CommentInfo,
   CreateExperimentRequest,
+  CreateWidgetExperimentRequest,
   DashboardDetail,
   DashboardSummary,
   ExperimentResults,
@@ -166,6 +167,9 @@ export class GenUIClient {
   }
   createExperiment(dashboardId: string, body: CreateExperimentRequest): Promise<ExperimentSummary> {
     return this.request("POST", `/api/dashboards/${dashboardId}/experiments`, body);
+  }
+  createWidgetExperiment(dashboardId: string, body: CreateWidgetExperimentRequest): Promise<ExperimentSummary> {
+    return this.request("POST", `/api/dashboards/${dashboardId}/widget-experiments`, body);
   }
   experimentResults(experimentId: string): Promise<ExperimentResults> {
     return this.request("GET", `/api/experiments/${experimentId}/results`);

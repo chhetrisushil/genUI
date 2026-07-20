@@ -436,6 +436,13 @@ export function createApiRouter(
           json(res, 200, await experiments.createExperiment(dashboardId, userId, body));
         });
       }
+      if (method === "POST" && rest === "/widget-experiments") {
+        return handle(async () => {
+          access.requireAccess(access.canEdit(level));
+          const body = (await parseBody(req)) as import("@genui/shared").CreateWidgetExperimentRequest;
+          json(res, 200, await experiments.createWidgetExperiment(dashboardId, userId, body));
+        });
+      }
 
       // Code generation
       if (method === "POST" && rest === "/codegen") {

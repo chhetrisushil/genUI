@@ -21,6 +21,7 @@ import "../studio/comments-panel.js";
 import "../studio/codegen-dialog.js";
 import "../studio/experiment-dialog.js";
 import "../studio/execution-plan-panel.js";
+import "../studio/widget-experiment-dialog.js";
 import type { AuthoringView } from "@genui/shared";
 
 type Mode = "preview" | "edit";
@@ -49,6 +50,7 @@ export class StudioPage extends LitElement {
   @state() private experimentsOpen = false;
   @state() private planOpen = false;
   @state() private authoringView: AuthoringView | null = null;
+  @state() private abTestComponent: string | null = null;
 
   private store!: DashboardStore;
   private hydration!: HydrationController;
@@ -469,6 +471,7 @@ export class StudioPage extends LitElement {
             @remap=${(e: CustomEvent<{ componentId: string; tool: string; params: Record<string, unknown>; done: () => void }>) => this.onRemap(e)}
             @remap-error=${(e: CustomEvent<string>) => showToast(e.detail, true)}
             @open-comments=${(e: CustomEvent<string>) => { this.commentsOpen = true; this.focusedComponent = e.detail; }}
+            @ab-test-widget=${(e: CustomEvent<string>) => this.openAbTest(e.detail)}
           ></canvas-grid>
           ${this.historyOpen
             ? html`<history-drawer
@@ -504,7 +507,24 @@ export class StudioPage extends LitElement {
       ${this.planOpen
         ? html`<execution-plan-panel .view=${this.authoringView} @close=${() => (this.planOpen = false)}></execution-plan-panel>`
         : nothing}
+      ${this.abTestComponent && this.bindings.get(this.abTestComponent)
+        ? html`<widget-experiment-dialog
+            .dashboardId=${this.dashboardId}
+            .binding=${this.bindings.get(this.abTestComponent)}
+            .catalog=${this.catalog}
+            @close=${() => (this.abTestComponent = null)}
+          ></widget-experiment-dialog>`
+        : nothing}
     `;
+  }
+
+  private openAbTest(componentId: string): void {
+    // Ensure we have the developer binding for the widget before opening.
+    if (this.bindings.has(componentId)) {
+      this.abTestComponent = componentId;
+    } else {
+      void this.loadAuthoring().then(() => (this.abTestComponent = componentId));
+    }
   }
 
   private async refine(prompt: string): Promise<void> {

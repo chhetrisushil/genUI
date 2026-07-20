@@ -581,6 +581,81 @@ export async function remapComponent(
   };
 }
 
+// ── Widget-level A/B (Flow 2) ────────────────────────────────────────────────
+// Build the two variant checkpoints for a widget experiment: A = the current
+// head, B = a DETACHED checkpoint (off the mainline history) identical to A
+// except for the one tested widget. The rest of the A/B pipeline (serve/bucket/
+// convert/results) then works unchanged, because both variants are real
+// checkpoints.
+
+export async function buildWidgetVariantCheckpoint(
+  dashboardId: string,
+  userId: string,
+  componentId: string,
+  variant: import("@genui/shared").WidgetVariant
+): Promise<{ variantACheckpointId: string; variantBCheckpointId: string }> {
+  const head = await store.getHead(dashboardId);
+  if (!head) throw new UserFacingError("dashboard not found", 404);
+  const component = head.layout.components.find((c) => c.id === componentId);
+  const node = head.manifest.nodes.find((n) => n.componentId === componentId);
+  if (!component || !node) throw new UserFacingError("component not found", 404);
+
+  const targetType = variant.type ?? component.type;
+  const targetTool = variant.tool ?? node.tool;
+  const targetParams = variant.params ?? node.params;
+  const targetTitle = variant.title ?? component.title;
+  // A different tool or widget type changes the required shape → rebuild the
+  // node's data binding (built-in reshaper when available, else LLM).
+  const needsNewNode = targetTool !== node.tool || targetType !== component.type;
+
+  let newNode = node;
+  if (needsNewNode) {
+    const tools = await listToolInfo();
+    const toolInfo = tools.find((t) => t.name === targetTool);
+    if (!toolInfo) throw new UserFacingError(`unknown tool "${targetTool}"`, 400);
+    const args = resolveParams(
+      { ...node, tool: targetTool, params: targetParams, dependsOn: [] },
+      new Map(),
+      userId,
+      new Date()
+    );
+    const out = await runFlow<RemapInput, RemapOutput>(
+      RemapComponentFlow,
+      { tool: targetTool, componentType: targetType, expectedSchemaHash: toolInfo.schemaHash, args },
+      `variant-${newId("x")}`
+    );
+    if (!out.ok) throw new UserFacingError(out.error ?? "couldn't build the variant widget");
+    newNode = {
+      ...node,
+      componentType: targetType,
+      tool: targetTool,
+      params: targetParams,
+      dependsOn: [],
+      expectedSchemaHash: toolInfo.schemaHash,
+      reshape: out.reshapeScript ? { script: out.reshapeScript } : {},
+    };
+  }
+
+  const bComponent = { ...component, type: targetType, title: targetTitle };
+  const bLayout = {
+    ...head.layout,
+    components: head.layout.components.map((c) => (c.id === componentId ? bComponent : c)),
+  };
+  const bManifest = {
+    nodes: head.manifest.nodes.map((n) => (n.componentId === componentId ? newNode : n)),
+  };
+  const ckptB = await store.saveCheckpoint({
+    dashboardId,
+    kind: "variant",
+    label: `A/B variant B for "${component.title ?? componentId}"`,
+    layout: bLayout,
+    manifest: bManifest,
+    parentCheckpointId: head.id,
+    advanceHead: false, // detached — do not move the mainline head
+  });
+  return { variantACheckpointId: head.id, variantBCheckpointId: ckptB.id };
+}
+
 export class UserFacingError extends Error {
   constructor(
     message: string,

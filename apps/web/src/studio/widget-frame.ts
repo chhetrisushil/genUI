@@ -389,7 +389,15 @@ export class WidgetFrame extends LitElement {
           <option value="P1" ?selected=${c.priority === "P1"}>P1 — batched</option>
           <option value="P2" ?selected=${c.priority === "P2"}>P2 — lazy (on scroll)</option>
         </select>
-        <label style="margin-top:10px">
+        ${this.binding
+          ? html`<button
+              style="width:100%; margin-top:10px; background:rgba(52,211,153,.12); border:1px solid rgba(52,211,153,.4); color:#34d399; border-radius:6px; padding:6px; cursor:pointer; font:inherit; font-weight:600; font-size:12px"
+              @click=${() => { this.configOpen = false; this.dispatchEvent(new CustomEvent("ab-test-widget", { detail: this.component.id, bubbles: true, composed: true })); }}
+            >
+              🧪 A/B test this widget
+            </button>`
+          : nothing}
+        <label style="margin-top:8px">
           <button
             style="width:100%; background:var(--gx-panel); border:1px solid var(--gx-border); color:var(--gx-text); border-radius:6px; padding:5px; cursor:pointer"
             @click=${() => (this.configOpen = false)}
