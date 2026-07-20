@@ -23,7 +23,7 @@ import { listNotifications, markNotificationsRead, addNotification } from "../st
 import * as comments from "../store/comments";
 import { getChat } from "../chat/surface";
 import { newId } from "../store/db";
-import { login, userIdFor } from "./auth";
+import { login, userIdFor, isAdmin } from "./auth";
 import { addClient, removeClient, pushEvent } from "./sse";
 import type { DomainMcpServer } from "../domain/mcpServer";
 
@@ -38,16 +38,33 @@ function json(res: http.ServerResponse, status: number, body: unknown): void {
   res.end(JSON.stringify(body));
 }
 
+/** Max accepted request body. Bounds memory per request (a hostile or buggy
+ * client can't stream an unbounded body into memory). */
+const MAX_BODY_BYTES = 2 * 1024 * 1024; // 2 MB
+
 function parseBody(req: http.IncomingMessage): Promise<unknown> {
   return new Promise((resolve, reject) => {
     const chunks: Uint8Array[] = [];
-    req.on("data", (c: Uint8Array) => chunks.push(c));
+    let size = 0;
+    let aborted = false;
+    req.on("data", (c: Uint8Array) => {
+      if (aborted) return;
+      size += c.length;
+      if (size > MAX_BODY_BYTES) {
+        aborted = true;
+        reject(new UserFacingError("request body too large", 413));
+        req.destroy();
+        return;
+      }
+      chunks.push(c);
+    });
     req.on("end", () => {
+      if (aborted) return;
       try {
         const text = Buffer.concat(chunks).toString("utf-8");
         resolve(text.length > 0 ? (JSON.parse(text) as unknown) : {});
-      } catch (err) {
-        reject(err);
+      } catch {
+        reject(new UserFacingError("invalid JSON body", 400));
       }
     });
     req.on("error", reject);
@@ -77,8 +94,9 @@ export function createApiRouter(
         if (err instanceof UserFacingError) {
           json(res, err.status, { error: err.message });
         } else {
+          // Never leak internal error text (DB/constraint/LLM detail) to clients.
           console.error(`[api] ${method} ${path} failed:`, err);
-          json(res, 500, { error: String(err instanceof Error ? err.message : err) });
+          if (!res.headersSent) json(res, 500, { error: "internal error" });
         }
       }
       return true;
@@ -93,19 +111,6 @@ export function createApiRouter(
         json(res, 200, result);
       });
     }
-    if (method === "GET" && path === "/api/users") {
-      return handle(async () => json(res, 200, { users: await listUsers() }));
-    }
-    if (method === "POST" && path === "/api/admin/tools/add-forecast") {
-      return handle(async () =>
-        json(res, 200, { added: ctx.mcp.addForecastTool(), tool: "sales.forecast" })
-      );
-    }
-    if (method === "POST" && path === "/api/admin/tools/drift-summary") {
-      return handle(async () =>
-        json(res, 200, { drifted: ctx.mcp.driftSummaryTool(), tool: "sales.summary" })
-      );
-    }
 
     // ── Everything below requires a user ────────────────────────────────────
     const userId = userIdFor(req);
@@ -114,6 +119,25 @@ export function createApiRouter(
       return true;
     }
     const shareToken = shareTokenOf(req, url);
+
+    // The user directory and the ops/admin tool hooks require authentication;
+    // the tool hooks additionally require an admin (they mutate global MCP tool
+    // state and fan out fleet-wide notifications).
+    if (method === "GET" && path === "/api/users") {
+      return handle(async () => json(res, 200, { users: await listUsers() }));
+    }
+    if (method === "POST" && path === "/api/admin/tools/add-forecast") {
+      return handle(async () => {
+        if (!isAdmin(userId)) return json(res, 403, { error: "admin only" });
+        json(res, 200, { added: ctx.mcp.addForecastTool(), tool: "sales.forecast" });
+      });
+    }
+    if (method === "POST" && path === "/api/admin/tools/drift-summary") {
+      return handle(async () => {
+        if (!isAdmin(userId)) return json(res, 403, { error: "admin only" });
+        json(res, 200, { drifted: ctx.mcp.driftSummaryTool(), tool: "sales.summary" });
+      });
+    }
 
     if (method === "GET" && path === "/api/events") {
       res.writeHead(200, {
@@ -152,6 +176,10 @@ export function createApiRouter(
         if (prompt.length === 0 && (document === undefined || document.trim().length === 0)) {
           return json(res, 400, { error: "missing prompt or document" });
         }
+        if (prompt.length > 8_000) return json(res, 400, { error: "prompt too long" });
+        if (document !== undefined && document.length > 100_000) {
+          return json(res, 400, { error: "document too long" });
+        }
         const result = await svc.generateDashboard(
           userId,
           prompt.length > 0 ? prompt : "Build a dashboard from the attached requirements document.",
@@ -165,33 +193,60 @@ export function createApiRouter(
     if (method === "POST" && path === "/api/hydrate") {
       return handle(async () => {
         const body = (await parseBody(req)) as HydrateRequest;
+        // Access gate: the caller must own the dashboard or hold a valid share
+        // for it. Without this, any logged-in user could hydrate — and force
+        // drift-repair writes onto — a dashboard they don't own by guessing its id.
+        const level = await access.resolveAccess(userId, body.dashboardId, body.shareToken ?? shareToken);
+        access.requireAccess(access.canView(level), "dashboard not found");
         json(res, 200, await svc.hydrate(body, userId));
       });
     }
 
-    // ── Experiment serving/conversion (any logged-in user) ──────────────────
+    // ── Experiment serving/conversion (access-gated by the parent dashboard) ──
+    // Resolve the experiment's dashboard and the caller's access to it; throws
+    // 403 if the caller has no view rights (prevents IDOR read/mutate by id).
+    const experimentAccess = async (experimentId: string) => {
+      const dashId = await experiments.experimentDashboard(experimentId);
+      if (dashId === undefined) throw new UserFacingError("experiment not found", 404);
+      return access.resolveAccess(userId, dashId, shareToken);
+    };
     const expServeMatch = /^\/api\/experiments\/([^/]+)\/serve$/.exec(path);
     if (method === "GET" && expServeMatch) {
       return handle(async () => {
-        const key = url.searchParams.get("user") ?? userId;
+        const level = await experimentAccess(expServeMatch[1]);
+        access.requireAccess(access.canView(level), "experiment not found");
+        // Only owners/editors may bucket an arbitrary visitor key (to simulate
+        // traffic); everyone else is bucketed by their own identity so exposures
+        // and conversions can't be forged.
+        const explicit = url.searchParams.get("user");
+        const key = explicit && access.canEdit(level) ? explicit : userId;
         json(res, 200, await experiments.serveVariant(expServeMatch[1], key));
       });
     }
     const expConvertMatch = /^\/api\/experiments\/([^/]+)\/convert$/.exec(path);
     if (method === "POST" && expConvertMatch) {
       return handle(async () => {
+        const level = await experimentAccess(expConvertMatch[1]);
+        access.requireAccess(access.canView(level), "experiment not found");
         const body = (await parseBody(req)) as { user?: string };
-        await experiments.convert(expConvertMatch[1], body.user ?? userId);
+        const key = body.user && access.canEdit(level) ? body.user : userId;
+        await experiments.convert(expConvertMatch[1], key);
         json(res, 200, { ok: true });
       });
     }
     const expResultsMatch = /^\/api\/experiments\/([^/]+)\/results$/.exec(path);
     if (method === "GET" && expResultsMatch) {
-      return handle(async () => json(res, 200, await experiments.results(expResultsMatch[1])));
+      return handle(async () => {
+        const level = await experimentAccess(expResultsMatch[1]);
+        access.requireAccess(access.canView(level), "experiment not found");
+        json(res, 200, await experiments.results(expResultsMatch[1]));
+      });
     }
     const expStatusMatch = /^\/api\/experiments\/([^/]+)\/status$/.exec(path);
     if (method === "POST" && expStatusMatch) {
       return handle(async () => {
+        const level = await experimentAccess(expStatusMatch[1]);
+        access.requireAccess(access.canEdit(level));
         const body = (await parseBody(req)) as { status?: "running" | "stopped" };
         await experiments.setStatus(expStatusMatch[1], body.status === "stopped" ? "stopped" : "running");
         json(res, 200, { ok: true });
@@ -201,15 +256,25 @@ export function createApiRouter(
     // ── Changelists ─────────────────────────────────────────────────────────
     const clMatch = /^\/api\/changelists\/([^/]+)(\/merge)?$/.exec(path);
     if (clMatch) {
+      // A changelist embeds generated code + a hydrated data snapshot, so it's
+      // gated by edit access to its parent dashboard (not readable/mergeable by
+      // id alone).
+      const requireChangelistEdit = async () => {
+        const cl = await codegen.getChangelist(clMatch[1]);
+        if (!cl) throw new UserFacingError("changelist not found", 404);
+        const level = await access.resolveAccess(userId, cl.dashboardId, shareToken);
+        access.requireAccess(access.canEdit(level), "changelist not found");
+        return cl;
+      };
       if (method === "GET" && !clMatch[2]) {
         return handle(async () => {
-          const cl = await codegen.getChangelist(clMatch[1]);
-          if (!cl) return json(res, 404, { error: "changelist not found" });
+          const cl = await requireChangelistEdit();
           json(res, 200, cl);
         });
       }
       if (method === "POST" && clMatch[2] === "/merge") {
         return handle(async () => {
+          await requireChangelistEdit();
           await codegen.mergeChangelist(clMatch[1]);
           json(res, 200, { ok: true });
         });

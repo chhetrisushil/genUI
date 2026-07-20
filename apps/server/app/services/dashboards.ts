@@ -34,6 +34,9 @@ import { newId } from "../store/db";
 import { pushEvent } from "../http/sse";
 import { trackExecution, untrackExecution } from "../http/progress";
 import { listToolInfo } from "../wiring";
+import { UserFacingError } from "../errors";
+
+export { UserFacingError };
 
 // The orchestration seam between HTTP and the durable flows: start executions,
 // persist checkpoints, run the drift-repair loop, fan out SSE events.
@@ -94,6 +97,7 @@ export async function generateDashboard(
       label: prompt,
       layout: out.layout,
       manifest: out.manifest,
+      expectedHeadId: null, // freshly created dashboard — head is still null
     });
     notifyCheckpoint(userId, dashboardId, ckpt);
     // Record the opening conversation on the durable A2UI chat surface.
@@ -190,6 +194,7 @@ export async function refineDashboard(
       layout: out.layout,
       manifest: out.manifest,
       parentCheckpointId: head.id,
+      expectedHeadId: head.id,
     });
     notifyCheckpoint(userId, dashboardId, ckpt);
     await recordConversation(out.summary ?? "Updated.");
@@ -294,35 +299,7 @@ export async function hydrate(req: HydrateRequest, viewerId: string): Promise<Hy
     }
   }
 
-  // Persist repairs as a checkpoint on the OWNER's dashboard (live-share
-  // viewers heal the blueprint for everyone) + notify. Never when previewing a
-  // historical checkpoint — that would fork history from a read-only view.
-  if (repaired && req.shareToken === undefined && isHead) {
-    const tools = [...new Set([...out.inputDrift, ...out.reshapeDrift].map((d) => d.tool))];
-    const ckpt = await store.saveCheckpoint({
-      dashboardId: checkpoint.dashboardId,
-      kind: "repair",
-      label: `Auto-repaired data mapping (${tools.join(", ")})`,
-      layout: checkpoint.layout,
-      manifest,
-      parentCheckpointId: checkpoint.id,
-    });
-    const notification = await addNotification({
-      userId: dashboardOwner,
-      type: "drift_repaired",
-      payload: { dashboardId: checkpoint.dashboardId, tools, checkpointId: ckpt.id },
-    });
-    pushEvent(dashboardOwner ?? null, { kind: "notification", notification });
-    if (dashboardOwner !== undefined) notifyCheckpoint(dashboardOwner, checkpoint.dashboardId, ckpt);
-    // Persist the repair note on the durable chat surface so it survives reload.
-    await appendChatMessage(checkpoint.dashboardId, {
-      author: "system",
-      kind: "drift_repaired",
-      text: `🔧 A backend data source changed shape — I repaired the mapping automatically (${tools.join(", ")}).`,
-    });
-  }
-
-  return {
+  const buildHydrationResponse = (): HydrationResponse => ({
     batchId: req.batchId,
     results: req.requests.map((r) => {
       const res = results.get(r.opaqueHandle);
@@ -342,7 +319,49 @@ export async function hydrate(req: HydrateRequest, viewerId: string): Promise<Hy
         ...(res.error !== undefined && { error: res.error }),
       };
     }),
-  };
+  });
+
+  // Persist repairs as a checkpoint on the OWNER's dashboard (live-share
+  // viewers heal the blueprint for everyone) + notify. Never when previewing a
+  // historical checkpoint — that would fork history from a read-only view.
+  if (repaired && req.shareToken === undefined && isHead) {
+    const tools = [...new Set([...out.inputDrift, ...out.reshapeDrift].map((d) => d.tool))];
+    let ckpt: CheckpointInfo;
+    try {
+      ckpt = await store.saveCheckpoint({
+        dashboardId: checkpoint.dashboardId,
+        kind: "repair",
+        label: `Auto-repaired data mapping (${tools.join(", ")})`,
+        layout: checkpoint.layout,
+        manifest,
+        parentCheckpointId: checkpoint.id,
+        expectedHeadId: checkpoint.id, // only heal the live head; skip if it moved
+      });
+    } catch (err) {
+      // A concurrent viewer already advanced the head (e.g. another repair, or a
+      // refine). The repaired data is still returned below; we just don't persist
+      // a duplicate checkpoint or double-notify.
+      if (err instanceof UserFacingError && err.status === 409) {
+        return buildHydrationResponse();
+      }
+      throw err;
+    }
+    const notification = await addNotification({
+      userId: dashboardOwner,
+      type: "drift_repaired",
+      payload: { dashboardId: checkpoint.dashboardId, tools, checkpointId: ckpt.id },
+    });
+    pushEvent(dashboardOwner ?? null, { kind: "notification", notification });
+    if (dashboardOwner !== undefined) notifyCheckpoint(dashboardOwner, checkpoint.dashboardId, ckpt);
+    // Persist the repair note on the durable chat surface so it survives reload.
+    await appendChatMessage(checkpoint.dashboardId, {
+      author: "system",
+      kind: "drift_repaired",
+      text: `🔧 A backend data source changed shape — I repaired the mapping automatically (${tools.join(", ")}).`,
+    });
+  }
+
+  return buildHydrationResponse();
 }
 
 /** Hydrate every handle of a checkpoint as `userId` (snapshot shares). */
@@ -420,6 +439,7 @@ export async function applyLayoutOps(
     layout: next.layout,
     manifest: next.manifest,
     parentCheckpointId: head.id,
+    expectedHeadId: head.id,
   });
   notifyCheckpoint(userId, dashboardId, ckpt);
   return { layout: next.layout, checkpointId: ckpt.id };
@@ -436,6 +456,7 @@ export async function restoreCheckpoint(
   if (!source || source.dashboardId !== dashboardId) {
     throw new UserFacingError("checkpoint not found", 404);
   }
+  const dash = await store.getDashboard(dashboardId);
   const ckpt = await store.saveCheckpoint({
     dashboardId,
     kind: "restore",
@@ -443,6 +464,7 @@ export async function restoreCheckpoint(
     layout: source.layout,
     manifest: source.manifest,
     parentCheckpointId: source.id,
+    expectedHeadId: dash?.currentCheckpointId ?? null,
   });
   notifyCheckpoint(userId, dashboardId, ckpt);
   return { layout: source.layout, checkpointId: ckpt.id };
@@ -515,6 +537,7 @@ export async function publishDashboard(
     layout: head.layout,
     manifest: head.manifest,
     parentCheckpointId: head.id,
+    expectedHeadId: head.id,
   });
   const { publishedAt } = await store.setPublished(dashboardId, ckpt.id);
   notifyCheckpoint(userId, dashboardId, ckpt);
@@ -611,6 +634,7 @@ export async function remapComponent(
     layout: head.layout,
     manifest,
     parentCheckpointId: head.id,
+    expectedHeadId: head.id,
   });
   notifyCheckpoint(userId, dashboardId, ckpt);
   return {
@@ -696,11 +720,3 @@ export async function buildWidgetVariantCheckpoint(
   return { variantACheckpointId: head.id, variantBCheckpointId: ckptB.id };
 }
 
-export class UserFacingError extends Error {
-  constructor(
-    message: string,
-    readonly status = 400
-  ) {
-    super(message);
-  }
-}

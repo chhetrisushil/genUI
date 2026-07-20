@@ -61,9 +61,18 @@ describe("deterministic refine — falls back to the LLM", () => {
     "group revenue by region",
     "compare this month to last month",
     "why is revenue down",
+    // "hide" reads as reversible visibility, but a deterministic remove would
+    // permanently delete the widget and prune its data binding — defer to the LLM.
+    "hide the top products table",
   ]) {
     it(`defers "${instr}" to the LLM`, () => {
       expect(tryDeterministicRefine(layout, instr)).toBeNull();
     });
   }
+
+  it("never turns 'hide' into a destructive remove op", () => {
+    const r = tryDeterministicRefine(layout, "hide the revenue chart", "rev");
+    // Even with a clicked widget, hide must not deterministically remove it.
+    if (r) expect(r.ops.every((o) => o.op !== "remove")).toBe(true);
+  });
 });
