@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@loom/a2ui": "link:../../../loom/packages/a2ui",
     "@loom/app": "link:../../../loom/packages/app",
     "@loom/core": "link:../../../loom/packages/core",
     "@loom/middleware": "link:../../../loom/packages/middleware",

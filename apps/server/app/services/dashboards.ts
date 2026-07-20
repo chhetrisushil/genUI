@@ -26,6 +26,7 @@ import { resolveParams } from "../compose/manifest";
 import { SHAPE_FOR_TYPE } from "../compose/catalogue";
 import { planFromCheckpoint } from "../compose/publicLayout";
 import { tryDeterministicRefine } from "../refine/deterministic";
+import { appendChatMessage } from "../chat/surface";
 import * as store from "../store/dashboards";
 import { addNotification } from "../store/notifications";
 import { createShare, getShare } from "../store/shares";
@@ -95,6 +96,12 @@ export async function generateDashboard(
       manifest: out.manifest,
     });
     notifyCheckpoint(userId, dashboardId, ckpt);
+    // Record the opening conversation on the durable A2UI chat surface.
+    await appendChatMessage(dashboardId, {
+      author: "user",
+      text: document ? "📄 Generated from a PRD" : prompt,
+    });
+    await appendChatMessage(dashboardId, { author: "agent", text: out.summary ?? "Dashboard generated." });
     return {
       dashboardId,
       layout: out.layout,
@@ -120,11 +127,22 @@ export async function refineDashboard(
     ? head.layout.components.find((c) => c.id === targetComponentId)
     : undefined;
 
+  const contextTitle = targetComponent?.title ?? undefined;
+  const recordConversation = async (agentText: string): Promise<void> => {
+    await appendChatMessage(dashboardId, {
+      author: "user",
+      text: instruction,
+      ...(contextTitle && { context: contextTitle }),
+    });
+    await appendChatMessage(dashboardId, { author: "agent", text: agentText });
+  };
+
   // Fast path: mechanical tweaks (resize/move/remove/rename/priority) map to
   // layout ops and need NO LLM. A clicked widget resolves "this"/"it".
   const mechanical = tryDeterministicRefine(head.layout, instruction, targetComponentId);
   if (mechanical) {
     const applied = await applyLayoutOps(dashboardId, userId, mechanical.ops, instruction, "prompt");
+    await recordConversation(mechanical.summary);
     return {
       layout: applied.layout,
       checkpointId: applied.checkpointId,
@@ -168,6 +186,7 @@ export async function refineDashboard(
       parentCheckpointId: head.id,
     });
     notifyCheckpoint(userId, dashboardId, ckpt);
+    await recordConversation(out.summary ?? "Updated.");
     return {
       layout: out.layout,
       checkpointId: ckpt.id,
@@ -289,6 +308,12 @@ export async function hydrate(req: HydrateRequest, viewerId: string): Promise<Hy
     });
     pushEvent(dashboardOwner ?? null, { kind: "notification", notification });
     if (dashboardOwner !== undefined) notifyCheckpoint(dashboardOwner, checkpoint.dashboardId, ckpt);
+    // Persist the repair note on the durable chat surface so it survives reload.
+    await appendChatMessage(checkpoint.dashboardId, {
+      author: "system",
+      kind: "drift_repaired",
+      text: `🔧 A backend data source changed shape — I repaired the mapping automatically (${tools.join(", ")}).`,
+    });
   }
 
   return {

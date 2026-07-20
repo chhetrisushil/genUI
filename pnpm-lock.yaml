@@ -13,6 +13,9 @@ importers:
       '@genui/shared':
         specifier: workspace:*
         version: link:../../packages/shared
+      '@loom/a2ui':
+        specifier: link:../../../loom/packages/a2ui
+        version: link:../../../loom/packages/a2ui
       '@loom/app':
         specifier: link:../../../loom/packages/app
         version: link:../../../loom/packages/app

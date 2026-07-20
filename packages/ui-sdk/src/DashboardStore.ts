@@ -1,4 +1,5 @@
 import type {
+  ChatMessage,
   CheckpointDetail,
   LayoutOp,
   NotificationInfo,
@@ -13,15 +14,8 @@ import { type Signal, createSignal } from "./signals.js";
 // Client-side state for one open dashboard: the layout signal (optimistic for
 // visual edits), checkpoint history, notifications, and the chat feed.
 
-export interface ChatEntry {
-  id: string;
-  author: "user" | "agent" | "system";
-  text: string;
-  kind?: "tool_discovered" | "tool_changed" | "tool_removed" | "drift_repaired" | "progress" | "error";
-  action?: { label: string; prompt: string };
-  /** A widget this message was scoped to (title), shown as a chip. */
-  context?: string;
-}
+/** A chat entry mirrors the durable ChatMessage plus client-only kinds. */
+export type ChatEntry = ChatMessage;
 
 export class DashboardStore {
   readonly layout = createSignal<PublicLayoutSchema | null>(null);
@@ -44,6 +38,11 @@ export class DashboardStore {
 
   addChat(entry: Omit<ChatEntry, "id">): void {
     this.chat.update((c) => [...c, { ...entry, id: `m${++this.chatSeq}` }]);
+  }
+
+  /** Load the durable conversation (A2UI chat surface) as the chat baseline. */
+  seedChat(messages: ChatEntry[]): void {
+    this.chat.set([...messages]);
   }
 
   replaceProgress(text: string): void {

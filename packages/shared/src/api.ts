@@ -58,6 +58,20 @@ export interface RefineRequest {
   /** A widget the user clicked as context for this instruction (scopes it). */
   componentId?: string;
 }
+
+/** A durable conversation message (A2UI chat surface). */
+export interface ChatMessage {
+  id: string;
+  author: "user" | "agent" | "system";
+  text: string;
+  kind?: "tool_discovered" | "tool_changed" | "tool_removed" | "drift_repaired" | "progress" | "error";
+  action?: { label: string; prompt: string };
+  /** A widget this message was scoped to (title), shown as a chip. */
+  context?: string;
+}
+export interface ChatResponse {
+  messages: ChatMessage[];
+}
 export interface RefineResponse {
   layout: PublicLayoutSchema;
   checkpointId: string;

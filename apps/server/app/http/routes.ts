@@ -21,6 +21,7 @@ import { getShare } from "../store/shares";
 import { getUser, listUsers } from "../store/users";
 import { listNotifications, markNotificationsRead, addNotification } from "../store/notifications";
 import * as comments from "../store/comments";
+import { getChat } from "../chat/surface";
 import { newId } from "../store/db";
 import { login, userIdFor } from "./auth";
 import { addClient, removeClient, pushEvent } from "./sse";
@@ -326,6 +327,12 @@ export function createApiRouter(
         return handle(async () => {
           access.requireAccess(access.canView(level));
           json(res, 200, { checkpoints: await store.listCheckpoints(dashboardId) });
+        });
+      }
+      if (method === "GET" && rest === "/chat") {
+        return handle(async () => {
+          access.requireAccess(access.canView(level));
+          json(res, 200, { messages: await getChat(dashboardId) });
         });
       }
       const restoreMatch = /^\/checkpoints\/([^/]+)\/restore$/.exec(rest);
