@@ -80,6 +80,18 @@ export async function migrateAppTables(pool: Pool): Promise<void> {
     );
     CREATE INDEX IF NOT EXISTS idx_chat_patches_dash ON app.chat_patches (dashboard_id, id);
 
+    -- A2UI durable notifications surface. target is the recipient user id
+    -- (a per-user surface) or __broadcast for everyone. Read-state is an
+    -- event-sourced readAt pointer set per user (so one user marking a
+    -- broadcast read does not hide it for others, unlike a shared read flag).
+    CREATE TABLE IF NOT EXISTS app.notification_patches (
+      id         bigserial PRIMARY KEY,
+      target     text NOT NULL,
+      patch      jsonb NOT NULL,
+      created_at timestamptz NOT NULL DEFAULT now()
+    );
+    CREATE INDEX IF NOT EXISTS idx_notification_patches_target ON app.notification_patches (target, id);
+
     -- Legacy code generation: a compiled blueprint packaged as a changelist
     -- routed to an owning team (files stored inline).
     CREATE TABLE IF NOT EXISTS app.changelists (
