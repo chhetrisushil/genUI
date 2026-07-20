@@ -33,6 +33,25 @@ describe("deterministic refine — no-LLM layout edits", () => {
   }
 });
 
+describe("deterministic refine — clicked-widget context", () => {
+  it("resolves 'make it bigger' to the clicked widget", () => {
+    const r = tryDeterministicRefine(layout, "make it bigger", "reg");
+    expect(r).not.toBeNull();
+    expect(r!.ops[0]).toMatchObject({ op: "resize", componentId: "reg" });
+  });
+  it("resolves 'remove this' to the clicked widget", () => {
+    const r = tryDeterministicRefine(layout, "remove this", "top");
+    expect(r!.ops[0]).toMatchObject({ op: "remove", componentId: "top" });
+  });
+  it("still honors an explicitly named widget over the clicked one", () => {
+    const r = tryDeterministicRefine(layout, "make the top products table bigger", "reg");
+    expect(r!.ops[0].componentId).toBe("top");
+  });
+  it("without context, a pronoun-only instruction is ambiguous → LLM", () => {
+    expect(tryDeterministicRefine(layout, "make it bigger")).toBeNull();
+  });
+});
+
 describe("deterministic refine — falls back to the LLM", () => {
   for (const instr of [
     "add an average order value metric",

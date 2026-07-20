@@ -55,6 +55,8 @@ export interface GenerateResponse {
 
 export interface RefineRequest {
   prompt: string;
+  /** A widget the user clicked as context for this instruction (scopes it). */
+  componentId?: string;
 }
 export interface RefineResponse {
   layout: PublicLayoutSchema;

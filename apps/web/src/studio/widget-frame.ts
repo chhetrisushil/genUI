@@ -33,6 +33,8 @@ export class WidgetFrame extends LitElement {
   @property({ attribute: false }) catalog: ToolCatalogEntry[] = [];
   @property({ type: Number }) commentCount = 0;
   @property({ type: Boolean }) commentsMode = false;
+  /** Selected as the chat's refine context. */
+  @property({ type: Boolean, reflect: true }) selected = false;
   @state() private configOpen = false;
   @state() private configTab: "widget" | "data" = "widget";
   @state() private remapTool = "";
@@ -55,6 +57,23 @@ export class WidgetFrame extends LitElement {
       opacity: 0.75;
       z-index: 20;
       box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+    }
+    :host([selected]) {
+      border-color: var(--gx-accent);
+      box-shadow: 0 0 0 2px var(--gx-accent-soft);
+    }
+    .bar {
+      cursor: pointer;
+    }
+    .selected-tag {
+      font-size: 9px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      color: var(--gx-accent);
+      background: var(--gx-accent-soft);
+      border-radius: 4px;
+      padding: 1px 5px;
+      flex: none;
     }
     .bar {
       display: flex;
@@ -242,9 +261,12 @@ export class WidgetFrame extends LitElement {
     return html`
       <div
         class="bar ${this.editMode ? "editable" : ""}"
+        title="Click to reference this widget in chat"
         @pointerdown=${this.editMode ? (e: PointerEvent) => this.startDrag(e, "move") : nothing}
+        @click=${(e: MouseEvent) => this.onBarClick(e)}
       >
         ${c.role === "what" ? html`<span class="tag what">PRIMARY</span>` : nothing}
+        ${this.selected ? html`<span class="selected-tag">IN CHAT</span>` : nothing}
         <span class="title">${c.title ?? c.id}</span>
         ${this.hydration.status === "ready" && this.hydration.repaired
           ? html`<span class="tag repaired" title="The data mapping was auto-repaired after a backend change">REPAIRED</span>`
@@ -462,6 +484,14 @@ export class WidgetFrame extends LitElement {
 
   private emitOp(op: unknown): void {
     this.dispatchEvent(new CustomEvent("layout-op", { detail: op, bubbles: true, composed: true }));
+  }
+
+  /** Clicking the title bar references the widget in the chat composer. */
+  private onBarClick(e: MouseEvent): void {
+    if ((e.target as HTMLElement).closest("button")) return; // ignore action controls
+    this.dispatchEvent(
+      new CustomEvent("select-widget", { detail: this.component.id, bubbles: true, composed: true })
+    );
   }
 }
 

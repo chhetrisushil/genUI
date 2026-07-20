@@ -110,15 +110,19 @@ export async function refineDashboard(
   dashboardId: string,
   userId: string,
   instruction: string,
-  requestId: string
+  requestId: string,
+  /** A widget the user clicked as context — scopes the instruction to it. */
+  targetComponentId?: string
 ): Promise<RefineResponse & { data: Record<string, CanonicalDataShape> }> {
   const head = await store.getHead(dashboardId);
   if (!head) throw new UserFacingError("dashboard not found", 404);
+  const targetComponent = targetComponentId
+    ? head.layout.components.find((c) => c.id === targetComponentId)
+    : undefined;
 
   // Fast path: mechanical tweaks (resize/move/remove/rename/priority) map to
-  // layout ops and need NO LLM. Only fall through to the model when the
-  // instruction isn't confidently a layout edit.
-  const mechanical = tryDeterministicRefine(head.layout, instruction);
+  // layout ops and need NO LLM. A clicked widget resolves "this"/"it".
+  const mechanical = tryDeterministicRefine(head.layout, instruction, targetComponentId);
   if (mechanical) {
     const applied = await applyLayoutOps(dashboardId, userId, mechanical.ops, instruction, "prompt");
     return {
@@ -130,6 +134,11 @@ export async function refineDashboard(
     };
   }
 
+  // Scope the instruction to the clicked widget for the LLM.
+  const scopedInstruction = targetComponent
+    ? `The user selected the "${targetComponent.title ?? targetComponent.id}" widget (component id: ${targetComponent.id}) as the subject. Apply this to that widget: ${instruction}`
+    : instruction;
+
   const tools = await listToolInfo();
   const executionId = `refine-${dashboardId}-${head.seq + 1}-${newId("x")}`;
   trackExecution(executionId, userId, requestId);
@@ -140,7 +149,7 @@ export async function refineDashboard(
         userId,
         blueprintId: dashboardId,
         title: head.layout.title,
-        instruction,
+        instruction: scopedInstruction,
         currentPlanJson: JSON.stringify(planFromCheckpoint(head)),
         nowIso: new Date().toISOString(),
         tools,

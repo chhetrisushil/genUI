@@ -61,7 +61,10 @@ const MAX_ROW = 60;
 
 export function tryDeterministicRefine(
   layout: PublicLayoutSchema,
-  instruction: string
+  instruction: string,
+  /** A widget the user clicked as context — the default target for mechanical
+   * ops, so "make it bigger" / "remove this" resolve without naming it. */
+  targetComponentId?: string
 ): DeterministicRefine | null {
   const instr = instruction.trim().toLowerCase();
   if (instr.length === 0) return null;
@@ -73,10 +76,16 @@ export function tryDeterministicRefine(
   if (looksLikeDataOrAddChange(instr)) return null;
 
   const components = layout.components;
+  const preferred = targetComponentId
+    ? (components.find((c) => c.id === targetComponentId) ?? null)
+    : null;
+  // With an explicit clicked widget, it is the target for mechanical ops unless
+  // the instruction clearly names a different one.
+  const pick = (i: string): UIComponent | null => matchComponent(components, i) ?? preferred;
 
   // ── REMOVE ──────────────────────────────────────────────────────────────
   if (/\b(remove|delete|drop|get rid of|take out|hide)\b/.test(instr)) {
-    const target = matchComponent(components, instr);
+    const target = pick(instr);
     if (!target) return null;
     return {
       ops: [{ op: "remove", componentId: target.id }],
@@ -87,7 +96,7 @@ export function tryDeterministicRefine(
   // ── RENAME ──────────────────────────────────────────────────────────────
   const renameM = /(?:rename|call|title|relabel)\b.*?\bto\s+["“]?(.+?)["”]?$/.exec(instruction.trim());
   if (renameM && /\b(rename|title|relabel|call)\b/.test(instr)) {
-    const target = matchComponent(components, instr.replace(/\bto\s+.*$/, ""));
+    const target = matchComponent(components, instr.replace(/\bto\s+.*$/, "")) ?? preferred;
     const newTitle = renameM[1].trim().replace(/["“”]/g, "");
     if (!target || newTitle.length === 0 || newTitle.length > 80) return null;
     return {
@@ -98,7 +107,7 @@ export function tryDeterministicRefine(
 
   // ── PRIORITY ────────────────────────────────────────────────────────────
   if (/\b(load|prioriti[sz]e|priority|lazy|eager)\b/.test(instr)) {
-    const target = matchComponent(components, instr);
+    const target = pick(instr);
     if (!target) return null;
     const priority = /\b(first|immediately|eager|eagerly|now|upfront|p0)\b/.test(instr)
       ? "P0"
@@ -117,7 +126,7 @@ export function tryDeterministicRefine(
   const smaller = /\b(smaller|shrink|narrower|shorter|reduce|tinier)\b/.test(instr);
   const fullWidth = /\b(full[- ]?width|full width|across|span the (page|width|row)|whole (row|width))\b/.test(instr);
   if (bigger || smaller || fullWidth) {
-    const target = matchComponent(components, instr);
+    const target = pick(instr);
     if (!target) return null;
     const p = { ...target.position };
     if (fullWidth) {
@@ -142,7 +151,7 @@ export function tryDeterministicRefine(
   // Require an explicit reposition verb — bare "up/down/top" also appear in
   // analytical phrasing ("why is revenue down"), which must go to the LLM.
   if (/\b(move|place|put|shift|reposition|relocate|send|drag|bring)\b/.test(instr)) {
-    const target = matchComponent(components, instr);
+    const target = pick(instr);
     if (!target) return null;
     const p = { ...target.position };
     if (/\btop\b/.test(instr)) p.y = 0;

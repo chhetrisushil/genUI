@@ -12,6 +12,8 @@ export class ChatPanel extends LitElement {
   @property({ type: Boolean }) busy = false;
   @property({ type: Boolean }) autofocusInput = false;
   @property() placeholder = "Refine this dashboard…";
+  /** Title of a widget the user clicked to scope the next message. */
+  @property() contextTitle: string | null = null;
 
   static styles = css`
     :host {
@@ -102,6 +104,37 @@ export class ChatPanel extends LitElement {
       font-weight: 600;
       cursor: pointer;
     }
+    .context-chip {
+      flex: none;
+      margin: 0 12px;
+      padding: 6px 10px;
+      background: var(--gx-accent-soft);
+      border: 1px solid var(--gx-accent);
+      border-radius: 8px 8px 0 0;
+      border-bottom: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11.5px;
+      color: var(--gx-text);
+    }
+    .context-chip b {
+      color: var(--gx-accent);
+    }
+    .context-chip button {
+      background: none;
+      border: none;
+      color: var(--gx-text-dim);
+      cursor: pointer;
+      font-size: 12px;
+    }
+    .msg-context {
+      font-size: 10.5px;
+      opacity: 0.85;
+      margin-bottom: 3px;
+      border-left: 2px solid rgba(255, 255, 255, 0.5);
+      padding-left: 6px;
+    }
     .composer {
       flex: none;
       padding: 12px;
@@ -162,9 +195,15 @@ export class ChatPanel extends LitElement {
       <div class="feed">
         ${this.entries.map((e) => this.renderEntry(e))}
       </div>
+      ${this.contextTitle
+        ? html`<div class="context-chip">
+            <span>↳ referencing <b>${this.contextTitle}</b></span>
+            <button title="Clear" @click=${() => this.dispatchEvent(new CustomEvent("clear-context", { bubbles: true, composed: true }))}>✕</button>
+          </div>`
+        : nothing}
       <div class="composer">
         <textarea
-          placeholder=${this.placeholder}
+          placeholder=${this.contextTitle ? `Change "${this.contextTitle}"…` : this.placeholder}
           ?disabled=${this.busy}
           @keydown=${(ev: KeyboardEvent) => {
             if (ev.key === "Enter" && !ev.shiftKey) {
@@ -175,12 +214,16 @@ export class ChatPanel extends LitElement {
         ></textarea>
         <button class="send" ?disabled=${this.busy} title="Send" @click=${() => this.submit()}>➤</button>
       </div>
-      <div class="hint">⏎ to send · the agent edits the dashboard in place</div>
+      <div class="hint">${this.contextTitle ? 'e.g. "make it bigger", "add orders", "remove it"' : "⏎ to send · click a widget to reference it"}</div>
     `;
   }
 
   private renderEntry(e: ChatEntry) {
-    if (e.author === "user") return html`<div class="msg user">${e.text}</div>`;
+    if (e.author === "user") {
+      return html`<div class="msg user">
+        ${e.context ? html`<div class="msg-context">↳ ${e.context}</div>` : nothing}${e.text}
+      </div>`;
+    }
     if (e.author === "agent") return html`<div class="msg agent">${e.text}</div>`;
     if (e.kind === "progress") {
       return html`<div class="msg system progress"><span class="dot"></span>${e.text}…</div>`;
