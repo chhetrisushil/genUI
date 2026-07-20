@@ -1,6 +1,7 @@
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property } from "lit/decorators.js";
 import type { CheckpointDetail, CheckpointKind } from "@genui/shared";
+import { hideTooltip, showTooltip } from "@genui/widgets-lit";
 
 // The version-history scrubber: one dot per checkpoint (sized/colored by
 // kind), click to preview. Emits `select-checkpoint` {checkpoint|null},
@@ -84,28 +85,6 @@ export class HistoryDrawer extends LitElement {
       color: var(--gx-text-dim);
       margin-top: 3px;
     }
-    .node .tip {
-      display: none;
-      position: absolute;
-      bottom: 40px;
-      left: 50%;
-      transform: translateX(-50%);
-      background: var(--gx-panel-2);
-      border: 1px solid var(--gx-border);
-      border-radius: 8px;
-      padding: 7px 10px;
-      font-size: 11px;
-      white-space: nowrap;
-      max-width: 280px;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      z-index: 40;
-      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
-      color: var(--gx-text);
-    }
-    .node:hover .tip {
-      display: block;
-    }
     .label {
       font-size: 11px;
       color: var(--gx-text-dim);
@@ -129,7 +108,10 @@ export class HistoryDrawer extends LitElement {
             ${i > 0 ? html`<span class="line"></span>` : nothing}
             <span
               class="node ${this.viewing?.id === c.id ? "viewing" : ""} ${!this.viewing && c.id === head.id ? "current" : ""}"
-              @click=${() =>
+              @pointerenter=${(e: PointerEvent) => this.showTip(e, c)}
+              @pointerleave=${() => hideTooltip()}
+              @click=${() => {
+                hideTooltip();
                 this.dispatchEvent(
                   new CustomEvent("select-checkpoint", {
                     // Clicking the latest checkpoint always returns to live
@@ -138,16 +120,26 @@ export class HistoryDrawer extends LitElement {
                     bubbles: true,
                     composed: true,
                   })
-                )}
+                );
+              }}
             >
               <span class="dot">${KIND_ICON[c.kind] ?? "•"}</span>
               <span class="seq">v${c.seq}</span>
-              <span class="tip">${c.kind}: ${c.label}</span>
             </span>
           `
         )}
       </div>
     `;
+  }
+
+  private showTip(e: PointerEvent, c: CheckpointDetail): void {
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    showTooltip(`${c.kind}: ${c.label}`, 0, 0, { anchor: rect });
+  }
+
+  disconnectedCallback(): void {
+    hideTooltip();
+    super.disconnectedCallback();
   }
 }
 

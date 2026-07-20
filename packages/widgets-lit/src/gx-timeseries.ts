@@ -12,6 +12,7 @@ import {
   padDomain,
   timeTickIndices,
 } from "./charts/svg.js";
+import { hideTooltip, showTooltip } from "./tooltip.js";
 
 // Multi-series line chart with optional dual axis (series marked axis:"right"
 // scale independently — revenue vs stock units). Hand-rolled SVG inside the
@@ -44,19 +45,6 @@ export class GxTimeseries extends LitElement {
     }
     .grid line {
       stroke: var(--gx-grid, rgba(139, 148, 158, 0.15));
-    }
-    .tooltip {
-      position: absolute;
-      pointer-events: none;
-      background: var(--gx-panel, #1c2128);
-      border: 1px solid var(--gx-border, #30363d);
-      border-radius: 6px;
-      padding: 6px 8px;
-      font-size: 11px;
-      color: var(--gx-text, #e6edf3);
-      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
-      z-index: 5;
-      white-space: nowrap;
     }
     .legend {
       display: flex;
@@ -99,6 +87,7 @@ export class GxTimeseries extends LitElement {
 
   disconnectedCallback(): void {
     this.ro?.disconnect();
+    hideTooltip();
     super.disconnectedCallback();
   }
 
@@ -128,7 +117,7 @@ export class GxTimeseries extends LitElement {
     const yTicks = niceTicks(leftDomain[0], leftDomain[1], 4);
     const yTicksR = right.length > 0 ? niceTicks(rightDomain[0], rightDomain[1], 4) : [];
 
-    const colorFor = (s: TimeseriesSeries, i: number) => SERIES_COLORS[i % SERIES_COLORS.length];
+    const colorFor = (_s: TimeseriesSeries, i: number) => SERIES_COLORS[i % SERIES_COLORS.length];
     const hover = this.hoverIndex;
 
     return html`
@@ -145,9 +134,10 @@ export class GxTimeseries extends LitElement {
           <svg
             width=${w}
             height=${h}
-            @pointermove=${(e: PointerEvent) => this.onMove(e, sx, n)}
+            @pointermove=${(e: PointerEvent) => this.onMove(e, sx, n, series, colorFor, timestamps)}
             @pointerleave=${() => {
               this.hoverIndex = null;
+              hideTooltip();
             }}
           >
             <g class="grid">
@@ -185,31 +175,42 @@ export class GxTimeseries extends LitElement {
                 })}`
               : nothing}
           </svg>
-          ${hover !== null && hover < n
-            ? html`<div
-                class="tooltip"
-                style="left:${Math.min(sx(hover) + 10, w - 150)}px; top:${M.top}px"
-              >
-                <div>${formatTime(timestamps[hover], 1e12)}</div>
-                ${series.map(
-                  (s, i) =>
-                    html`<div style="color:${colorFor(s, i)}">
-                      ${s.label}: ${formatValue(s.points[hover]?.value ?? 0)}${s.unit ? ` ${s.unit}` : ""}
-                    </div>`
-                )}
-              </div>`
-            : nothing}
         </div>
       </div>
     `;
   }
 
-  private onMove(e: PointerEvent, sx: (v: number) => number, n: number): void {
+  private onMove(
+    e: PointerEvent,
+    sx: (v: number) => number,
+    n: number,
+    series: TimeseriesSeries[],
+    colorFor: (s: TimeseriesSeries, i: number) => string,
+    timestamps: string[]
+  ): void {
     const rect = (e.currentTarget as SVGElement).getBoundingClientRect();
     const x = e.clientX - rect.left;
     const t = (x - sx(0)) / (sx(n - 1) - sx(0) || 1);
-    this.hoverIndex = Math.max(0, Math.min(n - 1, Math.round(t * (n - 1))));
+    const hover = Math.max(0, Math.min(n - 1, Math.round(t * (n - 1))));
+    this.hoverIndex = hover;
+    // Portal tooltip so it's never clipped by the widget/scroll container.
+    const rows = series
+      .map(
+        (s, i) =>
+          `<div style="color:${colorFor(s, i)}">${escapeHtml(s.label)}: ${formatValue(s.points[hover]?.value ?? 0)}${s.unit ? ` ${escapeHtml(s.unit)}` : ""}</div>`
+      )
+      .join("");
+    showTooltip(
+      `<div style="margin-bottom:2px;color:var(--gx-text-dim,#8b949e)">${escapeHtml(formatTime(timestamps[hover], 1e12))}</div>${rows}`,
+      rect.left + sx(hover),
+      rect.top + M.top,
+      { html: true }
+    );
   }
+}
+
+function escapeHtml(s: string): string {
+  return s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c] ?? c);
 }
 
 declare global {

@@ -109,11 +109,21 @@ export class NotificationsBell extends LitElement {
       gap: 10px;
       padding: 10px 14px;
       border-bottom: 1px solid var(--gx-grid);
-      cursor: pointer;
       font-size: 12.5px;
+      align-items: center;
     }
-    .item:hover {
+    .item.clickable {
+      cursor: pointer;
+    }
+    .item.clickable:hover {
       background: var(--gx-panel-2);
+    }
+    .go {
+      color: var(--gx-text-dim);
+      flex: none;
+    }
+    .item.clickable:hover .go {
+      color: var(--gx-accent);
     }
     .item.unread {
       background: rgba(99, 102, 241, 0.06);
@@ -174,10 +184,16 @@ export class NotificationsBell extends LitElement {
     }
   }
 
+  private dashOf(n: NotificationInfo): string | undefined {
+    const id = (n.payload as { dashboardId?: string }).dashboardId;
+    return typeof id === "string" && id.length > 0 ? id : undefined;
+  }
+
   private onItem(n: NotificationInfo): void {
+    const dashId = this.dashOf(n);
+    if (!dashId) return; // capability notifications aren't tied to a dashboard
     this.open = false;
-    const dashId = (n.payload as { dashboardId?: string }).dashboardId;
-    if (dashId) go(`/d/${dashId}`);
+    go(`/d/${dashId}`);
   }
 
   render() {
@@ -192,12 +208,18 @@ export class NotificationsBell extends LitElement {
               ? html`<div class="empty">No notifications yet. You'll hear about new backend capabilities and auto-repairs here.</div>`
               : this.items.slice(0, 30).map((n) => {
                   const d = describe(n);
-                  return html`<div class="item ${n.read ? "" : "unread"}" @click=${() => this.onItem(n)}>
+                  const clickable = this.dashOf(n) !== undefined;
+                  return html`<div
+                    class="item ${n.read ? "" : "unread"} ${clickable ? "clickable" : ""}"
+                    title=${clickable ? "Open dashboard" : ""}
+                    @click=${() => this.onItem(n)}
+                  >
                     <span class="icon">${d.icon}</span>
                     <div class="body">
                       <div>${d.text}</div>
                       <div class="time">${ago(n.createdAt)}</div>
                     </div>
+                    ${clickable ? html`<span class="go">→</span>` : nothing}
                   </div>`;
                 })}
           </div>`
