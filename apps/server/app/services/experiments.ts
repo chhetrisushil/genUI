@@ -94,15 +94,23 @@ function bucketOf(experimentId: string, userKey: string): number {
   return Number.parseInt(hex, 16) % 100;
 }
 
+/** Sticky variant assignment for a user (bucket once, stable thereafter). Does
+ * NOT load the (large) checkpoint payload — used by the conversion path. */
+async function stickyVariant(
+  exp: expStore.ExperimentRecord,
+  userKey: string
+): Promise<"A" | "B"> {
+  const assigned: "A" | "B" = bucketOf(exp.id, userKey) < exp.split ? "B" : "A"; // split = % to B
+  return expStore.assignVariant(exp.id, userKey, assigned);
+}
+
 export async function serveVariant(
   experimentId: string,
   userKey: string
 ): Promise<ServeVariantResponse> {
   const exp = await expStore.getExperiment(experimentId);
   if (!exp) throw new UserFacingError("experiment not found", 404);
-  // split = % of traffic to B.
-  const assigned: "A" | "B" = bucketOf(experimentId, userKey) < exp.split ? "B" : "A";
-  const variant = await expStore.assignVariant(experimentId, userKey, assigned);
+  const variant = await stickyVariant(exp, userKey);
   const checkpointId = variant === "A" ? exp.variantACheckpoint : exp.variantBCheckpoint;
   const ckpt = await getCheckpoint(checkpointId);
   if (!ckpt) throw new UserFacingError("variant checkpoint missing", 404);
@@ -119,9 +127,10 @@ export async function serveVariant(
 export async function convert(experimentId: string, userKey: string): Promise<void> {
   const exp = await expStore.getExperiment(experimentId);
   if (!exp) throw new UserFacingError("experiment not found", 404);
-  // Only count a conversion for a user who was actually exposed.
-  const variant = await serveVariant(experimentId, userKey); // sticky, no new bucket
-  await expStore.recordConversion(experimentId, userKey, variant.variant);
+  // Only count a conversion for a user who was actually exposed. Reuses the
+  // sticky bucket without deserializing the whole variant checkpoint.
+  const variant = await stickyVariant(exp, userKey);
+  await expStore.recordConversion(experimentId, userKey, variant);
 }
 
 export async function results(experimentId: string): Promise<ExperimentResults> {
