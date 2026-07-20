@@ -69,6 +69,17 @@ export async function migrateAppTables(pool: Pool): Promise<void> {
     ALTER TABLE app.experiments ADD COLUMN IF NOT EXISTS scope text NOT NULL DEFAULT 'dashboard';
     ALTER TABLE app.experiments ADD COLUMN IF NOT EXISTS component_id text;
 
+    -- A2UI durable chat surface: the ordered A2UI patch log per dashboard. The
+    -- conversation is reconstructed by folding these patches (applyA2UIPatches),
+    -- so it survives reloads/restarts instead of living only in the client.
+    CREATE TABLE IF NOT EXISTS app.chat_patches (
+      id           bigserial PRIMARY KEY,
+      dashboard_id text NOT NULL REFERENCES app.dashboards(id) ON DELETE CASCADE,
+      patch        jsonb NOT NULL,
+      created_at   timestamptz NOT NULL DEFAULT now()
+    );
+    CREATE INDEX IF NOT EXISTS idx_chat_patches_dash ON app.chat_patches (dashboard_id, id);
+
     -- Legacy code generation: a compiled blueprint packaged as a changelist
     -- routed to an owning team (files stored inline).
     CREATE TABLE IF NOT EXISTS app.changelists (

@@ -281,30 +281,25 @@ export class StudioPage extends LitElement {
       this.store.layout.set(res.layout);
       await this.store.refreshCheckpoints(this.dashboardId);
       void this.loadComments();
-      void this.replayNotifications();
       if (this.canEdit) void this.loadAuthoring();
 
-      // Seed data + summary handed over from the generation hop, if any.
-      const seedRaw = sessionStorage.getItem(`genui.seed.${this.dashboardId}`);
-      if (seedRaw !== null) {
-        sessionStorage.removeItem(`genui.seed.${this.dashboardId}`);
-        this.hydration.seed(JSON.parse(seedRaw) as Record<string, CanonicalDataShape>);
-      }
-      const prompt = sessionStorage.getItem(`genui.prompt.${this.dashboardId}`);
-      if (prompt !== null) {
-        sessionStorage.removeItem(`genui.prompt.${this.dashboardId}`);
-        this.store.addChat({ author: "user", text: prompt });
-      }
-      const summary = sessionStorage.getItem(`genui.summary.${this.dashboardId}`);
-      if (summary !== null) {
-        sessionStorage.removeItem(`genui.summary.${this.dashboardId}`);
-        this.store.addChat({ author: "agent", text: summary });
-      } else if (this.store.chat.get().length === 0) {
+      // Restore the durable conversation (A2UI chat surface) — survives reloads.
+      const { messages } = await client.getChat(this.dashboardId);
+      this.store.seedChat(messages);
+      if (messages.length === 0) {
         this.store.addChat({
           author: "agent",
           text: `Loaded "${res.meta.title}" from its saved blueprint — no LLM involved, live data only.`,
         });
       }
+      // Seed hydration data handed over from the generation hop, if any.
+      const seedRaw = sessionStorage.getItem(`genui.seed.${this.dashboardId}`);
+      if (seedRaw !== null) {
+        sessionStorage.removeItem(`genui.seed.${this.dashboardId}`);
+        this.hydration.seed(JSON.parse(seedRaw) as Record<string, CanonicalDataShape>);
+      }
+      // Proactive discoveries that fired while you were elsewhere.
+      void this.replayNotifications();
     } catch {
       this.notFound = true;
     }

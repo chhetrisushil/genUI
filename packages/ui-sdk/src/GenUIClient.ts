@@ -1,6 +1,7 @@
 import type {
   AuthoringView,
   ChangelistInfo,
+  ChatMessage,
   CheckpointDetail,
   CodegenResult,
   CodegenTarget,
@@ -124,6 +125,10 @@ export class GenUIClient {
 
   listCheckpoints(dashboardId: string): Promise<{ checkpoints: CheckpointDetail[] }> {
     return this.request("GET", `/api/dashboards/${dashboardId}/checkpoints`);
+  }
+
+  getChat(dashboardId: string): Promise<{ messages: ChatMessage[] }> {
+    return this.request("GET", `/api/dashboards/${dashboardId}/chat`);
   }
 
   restoreCheckpoint(dashboardId: string, checkpointId: string): Promise<{ layout: PublicLayoutSchema; checkpointId: string }> {

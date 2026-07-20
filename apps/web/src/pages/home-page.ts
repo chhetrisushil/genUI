@@ -386,10 +386,9 @@ export class HomePage extends LitElement {
     try {
       const requestId = `req_${Date.now()}`;
       const res = await client.generate(prompt, requestId, document);
-      // Hand the seed data to the studio via sessionStorage (survives the route hop).
+      // Hand the first-paint hydration data to the studio (survives the route
+      // hop). The conversation itself is restored from the durable chat surface.
       sessionStorage.setItem(`genui.seed.${res.dashboardId}`, JSON.stringify(res.data ?? {}));
-      sessionStorage.setItem(`genui.summary.${res.dashboardId}`, res.agentSummary);
-      sessionStorage.setItem(`genui.prompt.${res.dashboardId}`, isPrd ? "📄 Generated from a PRD" : prompt);
       go(`/d/${res.dashboardId}`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), true);
