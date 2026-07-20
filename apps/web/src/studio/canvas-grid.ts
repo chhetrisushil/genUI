@@ -47,6 +47,9 @@ export class CanvasGrid extends LitElement {
       padding: 18px;
       overflow-y: auto;
       flex: 1;
+      /* Allow the flex item to shrink below its content height so it scrolls
+         internally instead of pushing the pinned history drawer off-screen. */
+      min-height: 0;
     }
     .grid {
       display: grid;

@@ -41,7 +41,10 @@
         -webkit-font-smoothing: antialiased;
       }
       genui-app {
-        display: block;
+        /* Flex column so the header + main split the viewport height and the
+           studio's history drawer stays pinned instead of scrolling off. */
+        display: flex;
+        flex-direction: column;
         height: 100%;
       }
     </style>
