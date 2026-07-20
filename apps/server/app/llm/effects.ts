@@ -2,10 +2,13 @@ import { step$ } from "@loom/core";
 import type { StepDefinition } from "@loom/core";
 import type { EffectRuntime } from "@loom/effect-runtime";
 import { createLlmEffect } from "@loom/llm";
+import type { LlmProvider } from "@loom/llm";
 import { z } from "zod";
 import {
   type ComposePlan,
   ComposePlanSchema,
+  type GeneratePlan,
+  GeneratePlanSchema,
   type IntentSpec,
   IntentSpecSchema,
   type LlmParsed,
@@ -15,17 +18,18 @@ import {
 } from "../compose/validate";
 import {
   COMPOSE_SYSTEM,
+  GENERATE_SYSTEM,
   INTENT_SYSTEM,
   REFINE_SYSTEM,
   REPAIR_SYSTEM,
   RESHAPE_SYSTEM,
 } from "./prompts";
-import { GeminiJsonProvider } from "./provider";
 
 // The four recorded LLM effects. Each returns LlmParsed<T> instead of throwing
 // on malformed output, so flows can mint an explicit retry step carrying the
 // zod error back to the model (a deliberate retry is a NEW step identity).
 
+export const LLM_GENERATE = "llm.generate";
 export const LLM_INTENT = "llm.intent";
 export const LLM_COMPOSE = "llm.compose";
 export const LLM_REFINE = "llm.refine";
@@ -41,6 +45,12 @@ function retryNote(input: Retryable): string {
   return `\n\nYour previous reply was invalid. Zod/parse error: ${input.previousError.error}\nYour previous reply began: ${input.previousError.raw.slice(0, 1500)}\nFix the problem and reply again with ONLY valid JSON per the contract.`;
 }
 
+export interface GenerateLlmInput extends Retryable {
+  prompt: string;
+  catalogue: string;
+  toolDocs: string;
+  nowIso: string;
+}
 export interface IntentInput extends Retryable {
   prompt: string;
   nowIso: string;
@@ -70,7 +80,31 @@ export interface ReshapeInput extends Retryable {
   rawSampleJson: string;
 }
 
-export function registerLlmEffects(fx: EffectRuntime, provider: GeminiJsonProvider): void {
+export function registerLlmEffects(fx: EffectRuntime, provider: LlmProvider): void {
+  fx.register(
+    LLM_GENERATE,
+    createLlmEffect<GenerateLlmInput, LlmParsed<GeneratePlan>>({
+      provider,
+      buildRequest: (input) => ({
+        system: GENERATE_SYSTEM,
+        messages: [
+          {
+            role: "user",
+            content: [
+              `Current time: ${input.nowIso}`,
+              `USER REQUEST:\n${input.prompt}`,
+              `WIDGET CATALOGUE:\n${input.catalogue}`,
+              `AVAILABLE MCP TOOLS:\n${input.toolDocs}`,
+              `Produce the dashboard plan now.${retryNote(input)}`,
+            ].join("\n\n"),
+          },
+        ],
+        temperature: 0.2,
+      }),
+      parseResponse: (res) => parseWith(GeneratePlanSchema, res.content),
+    })
+  );
+
   fx.register(
     LLM_INTENT,
     createLlmEffect<IntentInput, LlmParsed<IntentSpec>>({

@@ -53,6 +53,12 @@ export const ComposePlanSchema = z.object({
 });
 export type ComposePlan = z.infer<typeof ComposePlanSchema>;
 
+/** The merged generate call emits the title too (no separate intent step). */
+export const GeneratePlanSchema = ComposePlanSchema.extend({
+  title: z.string().min(1).max(120),
+});
+export type GeneratePlan = z.infer<typeof GeneratePlanSchema>;
+
 export const RepairOutputSchema = z.object({
   reshapeScript: z.string().min(1),
 });

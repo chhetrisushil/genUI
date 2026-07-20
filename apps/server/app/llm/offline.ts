@@ -1,0 +1,228 @@
+import type { LlmProvider, LlmRequest, LlmResponse } from "@loom/llm";
+import { isQuotaError } from "./provider";
+
+// ── Offline fallback provider ────────────────────────────────────────────────
+// A deterministic, key-free LlmProvider so generate/refine keep working when
+// Gemini is unavailable (no key, or rate-limited). It routes on the system
+// prompt and returns valid JSON for each contract. Output is a sensible default
+// (not tailored to arbitrary prompts) and is labelled as an offline fallback so
+// the user knows the agent didn't run.
+
+function reply(obj: unknown): LlmResponse {
+  return { content: JSON.stringify(obj), stopReason: "end_turn" };
+}
+
+// A coherent default sales + inventory dashboard over the real MCP toolset,
+// including one dependent node (stock health depends on the top-products list).
+const DEFAULT_COMPONENTS = [
+  {
+    id: "revenue_trend",
+    type: "timeseries_chart",
+    title: "Revenue & Orders — daily",
+    role: "what",
+    position: { x: 0, y: 0, w: 8, h: 4 },
+    priority: "P0",
+    config: {},
+    dataPlan: {
+      tool: "sales.revenue_timeseries",
+      params: { from: "$now-30d", to: "$now", granularity: "day" },
+      dependsOn: [],
+      reshapeScript:
+        '(() => ({ type: "timeseries", series: [ { label: "Revenue", unit: "USD", axis: "left", points: input.buckets.map(b => ({ timestamp: b.ts, value: b.gross_cents / 100 })) }, { label: "Orders", unit: "orders", axis: "right", points: input.buckets.map(b => ({ timestamp: b.ts, value: b.order_count })) } ] }))()',
+    },
+  },
+  {
+    id: "revenue_summary",
+    type: "metric_card",
+    title: "Revenue (30d)",
+    role: "what",
+    position: { x: 8, y: 0, w: 4, h: 2 },
+    priority: "P1",
+    config: {},
+    dataPlan: {
+      tool: "sales.summary",
+      params: { from: "$now-30d", to: "$now" },
+      dependsOn: [],
+      reshapeScript:
+        '(() => ({ type: "metric", value: input.gross_cents / 100, unit: "USD", label: "Gross revenue, last 30 days", deltaPct: input.delta_pct_vs_prev }))()',
+    },
+  },
+  {
+    id: "stock_status",
+    type: "status_card",
+    title: "Top-seller stock health",
+    role: "why",
+    position: { x: 8, y: 2, w: 4, h: 2 },
+    priority: "P1",
+    config: {},
+    dataPlan: {
+      tool: "inventory.levels",
+      params: {
+        skus: ["{{nodes.top_products.output.rows[0].sku}}", "{{nodes.top_products.output.rows[1].sku}}"],
+      },
+      dependsOn: ["top_products"],
+      reshapeScript:
+        '(() => { const low = input.items.filter(i => i.qty <= i.reorder_point); return { type: "status", level: low.length > 1 ? "critical" : low.length === 1 ? "warning" : "ok", headline: low.length === 0 ? "Top sellers well stocked" : low.length + " top-seller position(s) at reorder point", detail: low.slice(0, 3).map(i => i.sku + " @ " + i.warehouse).join(", ") || undefined }; })()',
+    },
+  },
+  {
+    id: "low_stock",
+    type: "data_table",
+    title: "Stockout risk",
+    role: "why",
+    position: { x: 0, y: 4, w: 6, h: 4 },
+    priority: "P1",
+    config: {},
+    dataPlan: {
+      tool: "inventory.levels",
+      params: { low_stock_only: true },
+      dependsOn: [],
+      reshapeScript:
+        '(() => ({ type: "table", columns: ["SKU", "Product", "Warehouse", "Qty", "Reorder at"], rows: input.items.slice(0, 12).map(i => [i.sku, i.name, i.warehouse, i.qty, i.reorder_point]) }))()',
+    },
+  },
+  {
+    id: "by_region",
+    type: "bar_chart",
+    title: "Revenue by region (30d)",
+    role: "why",
+    position: { x: 6, y: 4, w: 6, h: 4 },
+    priority: "P1",
+    config: {},
+    dataPlan: {
+      tool: "sales.revenue_by_region",
+      params: { from: "$now-30d", to: "$now" },
+      dependsOn: [],
+      reshapeScript:
+        '(() => ({ type: "bars", unit: "USD", bars: input.rows.map(r => ({ label: r.region, value: r.gross_cents / 100 })) }))()',
+    },
+  },
+  {
+    id: "top_products",
+    type: "data_table",
+    title: "Top products (30d)",
+    role: "why",
+    position: { x: 0, y: 8, w: 12, h: 4 },
+    priority: "P2",
+    config: {},
+    dataPlan: {
+      tool: "sales.top_products",
+      params: { from: "$now-30d", to: "$now", limit: 8 },
+      dependsOn: [],
+      reshapeScript:
+        '(() => ({ type: "table", columns: ["SKU", "Product", "Category", "Units", "Revenue"], rows: input.rows.map(r => [r.sku, r.name, r.category, r.units, r.gross_cents / 100]) }))()',
+    },
+  },
+];
+
+const OFFLINE_NOTE =
+  "(Offline fallback — Gemini was unavailable, so I built a standard sales & inventory overview. Refine it or retry when the model is back.)";
+
+/** Reshape scripts for no-code remap onto the known tools (offline mode). */
+function reshapeFor(tool: string): string | undefined {
+  const map: Record<string, string> = {
+    "sales.revenue_timeseries":
+      '(() => ({ type: "timeseries", series: [ { label: "Revenue", unit: "USD", points: input.buckets.map(b => ({ timestamp: b.ts, value: b.gross_cents / 100 })) } ] }))()',
+    "inventory.timeseries":
+      '(() => ({ type: "timeseries", series: [ { label: "Stock on hand", unit: "units", points: input.buckets.map(b => ({ timestamp: b.ts, value: b.total_qty })) } ] }))()',
+    "sales.summary":
+      '(() => ({ type: "metric", value: input.gross_cents / 100, unit: "USD", label: "Gross revenue", deltaPct: input.delta_pct_vs_prev }))()',
+    "sales.revenue_by_region":
+      '(() => ({ type: "bars", unit: "USD", bars: input.rows.map(r => ({ label: r.region, value: r.gross_cents / 100 })) }))()',
+    "sales.top_products":
+      '(() => ({ type: "table", columns: ["SKU", "Product", "Category", "Units", "Revenue"], rows: input.rows.map(r => [r.sku, r.name, r.category, r.units, r.gross_cents / 100]) }))()',
+    "inventory.levels":
+      '(() => ({ type: "table", columns: ["SKU", "Product", "Warehouse", "Qty", "Reorder at"], rows: input.items.slice(0, 15).map(i => [i.sku, i.name, i.warehouse, i.qty, i.reorder_point]) }))()',
+  };
+  return map[tool];
+}
+
+export class OfflineLlmProvider implements LlmProvider {
+  async complete(request: LlmRequest): Promise<LlmResponse> {
+    const system = [
+      ...request.messages.filter((m) => m.role === "system").map((m) => m.content),
+      request.system ?? "",
+    ].join("\n");
+    const user = request.messages.filter((m) => m.role !== "system").map((m) => m.content).join("\n");
+
+    if (/complete dashboard plan|Turn the user's request/.test(system)) {
+      return reply({
+        title: "Sales & Inventory Overview",
+        summary: `Standard sales & inventory dashboard. ${OFFLINE_NOTE}`,
+        components: DEFAULT_COMPONENTS,
+      });
+    }
+
+    if (/refinement agent/.test(system)) {
+      const planMatch = /CURRENT DASHBOARD PLAN:\n(\{[\s\S]*?\})\n\n(?:WIDGET CATALOGUE|AVAILABLE)/.exec(user);
+      const plan = planMatch ? (JSON.parse(planMatch[1]) as { components: unknown[] }) : { components: DEFAULT_COMPONENTS };
+      const instruction = (/USER INSTRUCTION: ([^\n]*)/.exec(user)?.[1] ?? "").toLowerCase();
+      const components = plan.components as Array<Record<string, any>>;
+      if (/emea|region/.test(instruction)) {
+        const regional = new Set([
+          "sales.revenue_timeseries", "sales.summary", "sales.top_products", "inventory.levels", "inventory.timeseries",
+        ]);
+        const region = /emea/.test(instruction) ? "EMEA" : /apac/.test(instruction) ? "APAC" : /latam/.test(instruction) ? "LATAM" : "NA";
+        return reply({
+          summary: `Filtered widgets to ${region}. ${OFFLINE_NOTE}`,
+          components: components.map((c) =>
+            regional.has(c.dataPlan?.tool)
+              ? { ...c, dataPlan: { ...c.dataPlan, params: { ...c.dataPlan.params, region } } }
+              : c
+          ),
+        });
+      }
+      return reply({
+        summary: `I can't compose new widgets offline, so I left the layout unchanged. ${OFFLINE_NOTE}`,
+        components,
+      });
+    }
+
+    if (/data-mapping agent|schema-drift repair agent/.test(system)) {
+      const tool = /(?:TARGET )?TOOL:\s*([^\n]+)/.exec(user)?.[1]?.trim() ?? "";
+      const script = reshapeFor(tool);
+      if (script) return reply({ reshapeScript: script });
+      // Best-effort passthrough; validation will reject and the caller reports it.
+      return reply({ reshapeScript: "(() => input)()" });
+    }
+
+    // Legacy intent/compose effects (unused by the merged generate flow).
+    if (/intent parser/.test(system)) {
+      return reply({
+        title: "Sales & Inventory Overview",
+        timerange: { from: "$now-30d", to: "$now", granularity: "day" },
+        filters: {},
+        what: [{ metric: "revenue", description: "gross revenue trend" }],
+        why: [{ metric: "inventory", description: "stock levels" }],
+      });
+    }
+    return reply({ summary: OFFLINE_NOTE, components: DEFAULT_COMPONENTS });
+  }
+}
+
+// ── Fallback wrapper ─────────────────────────────────────────────────────────
+// Try the primary (Gemini) provider; on a quota/rate-limit or network error,
+// delegate to the offline provider so the app degrades gracefully instead of
+// erroring. Genuine bad-request errors (4xx other than 429) rethrow — we don't
+// want to mask real bugs behind the offline default.
+
+export class FallbackProvider implements LlmProvider {
+  constructor(
+    private readonly primary: LlmProvider,
+    private readonly offline: LlmProvider,
+    private readonly onFallback?: (err: unknown) => void
+  ) {}
+
+  async complete(request: LlmRequest): Promise<LlmResponse> {
+    try {
+      return await this.primary.complete(request);
+    } catch (err) {
+      const networkError = err instanceof TypeError; // fetch failed (offline host)
+      if (isQuotaError(err) || networkError) {
+        this.onFallback?.(err);
+        return this.offline.complete(request);
+      }
+      throw err;
+    }
+  }
+}

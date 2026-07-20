@@ -4,23 +4,17 @@ import type { FlowRunner, RegisteredFlow } from "@loom/workflow-runtime";
 import { z } from "zod";
 import type { PrivateExecutionManifest } from "../../compose/manifest";
 import { catalogueDoc } from "../../compose/catalogue";
-import type { ComposePlan, IntentSpec, LlmParsed } from "../../compose/validate";
+import type { GeneratePlan, LlmParsed } from "../../compose/validate";
 import { validatePlan } from "../../compose/validatePlan";
-import {
-  type ComposeInput,
-  type IntentInput,
-  LLM_COMPOSE,
-  LLM_INTENT,
-  llmStep$,
-} from "../../llm/effects";
+import { type GenerateLlmInput, LLM_GENERATE, llmStep$ } from "../../llm/effects";
 import type { ToolInfo } from "../../wiring";
 import { formatToolDocs } from "../../wiring";
 
 // ── generate-dashboard ───────────────────────────────────────────────────────
-// NL prompt → intent (WHAT/WHY) → composed plan → validated artifacts.
-// Every LLM call, sample MCP call, and sandbox eval is a recorded step in the
-// durable log; a crash resumes mid-pipeline. Persistence happens in the HTTP
-// route after completion — the flow returns pure JSON artifacts.
+// NL prompt (+ optional PRD) → ONE generate call (intent WHAT/WHY + composed
+// plan together) → validated artifacts. Merging intent and compose into a single
+// LLM call roughly halves Gemini usage per generation. Every LLM call, sample
+// MCP call, and sandbox eval is a recorded step; a crash resumes mid-pipeline.
 
 export interface GenerateInput {
   userId: string;
@@ -36,75 +30,59 @@ export interface GenerateOutput {
   ok: boolean;
   error?: string;
   summary?: string;
-  intent?: IntentSpec;
   layout?: PublicLayoutSchema;
   manifest?: PrivateExecutionManifest;
   data?: Record<string, CanonicalDataShape>;
 }
 
 const runner: FlowRunner<GenerateInput, GenerateOutput> = async (ctx, input) => {
-  // A PRD/document is folded into the intent prompt so the WHAT/WHY split is
-  // grounded in the stated requirements (Flow 2 §3.1).
+  // A PRD/document is folded into the request so the WHAT/WHY split is grounded
+  // in the stated requirements (Flow 2 §3.1).
   const effectivePrompt =
     input.document !== undefined && input.document.trim().length > 0
       ? `${input.prompt}\n\nPRODUCT REQUIREMENTS DOCUMENT (build a dashboard realizing the data/observability needs it describes):\n${input.document.slice(0, 12000)}`
       : input.prompt;
 
-  // 1. Intent parse (one retry with the zod error appended).
-  let intentRes = (await ctx.run(llmStep$<IntentInput>("intent", LLM_INTENT), {
+  const base: GenerateLlmInput = {
     prompt: effectivePrompt,
-    nowIso: input.nowIso,
-  })) as LlmParsed<IntentSpec>;
-  if (!intentRes.ok) {
-    intentRes = (await ctx.run(llmStep$<IntentInput>("intent#retry", LLM_INTENT), {
-      prompt: effectivePrompt,
-      nowIso: input.nowIso,
-      previousError: { error: intentRes.error, raw: intentRes.raw },
-    })) as LlmParsed<IntentSpec>;
-  }
-  if (!intentRes.ok) {
-    return {
-      ok: false,
-      error: `I couldn't understand that request (${intentRes.error.slice(0, 200)}). Try rephrasing.`,
-    };
-  }
-  const intent = intentRes.value;
-  ctx.emit("INTENT_PARSED", { what: intent.what.length, why: intent.why.length });
-
-  // 2-3. Compose, then validate against live tools; on failures, one more
-  // compose attempt with the failures appended (a NEW step identity per pass).
-  const composeBase: ComposeInput = {
-    intentJson: JSON.stringify(intent),
     catalogue: catalogueDoc(),
     toolDocs: formatToolDocs(input.tools),
     nowIso: input.nowIso,
   };
 
+  // One generate call (intent + compose merged) per attempt, then validate
+  // against live tools; on validation failure, one more attempt with the
+  // failures appended (a NEW step identity per pass).
   let lastError = "";
   for (const attempt of [0, 1]) {
-    const composeInput: ComposeInput =
-      attempt === 0 ? composeBase : { ...composeBase, previousError: { error: lastError, raw: "" } };
+    const genInput: GenerateLlmInput =
+      attempt === 0 ? base : { ...base, previousError: { error: lastError, raw: "" } };
     let planRes = (await ctx.run(
-      llmStep$<ComposeInput>(`compose@a${attempt}`, LLM_COMPOSE),
-      composeInput
-    )) as LlmParsed<ComposePlan>;
+      llmStep$<GenerateLlmInput>(`generate@a${attempt}`, LLM_GENERATE),
+      genInput
+    )) as LlmParsed<GeneratePlan>;
     if (!planRes.ok) {
-      planRes = (await ctx.run(llmStep$<ComposeInput>(`compose@a${attempt}#retry`, LLM_COMPOSE), {
-        ...composeInput,
+      planRes = (await ctx.run(llmStep$<GenerateLlmInput>(`generate@a${attempt}#retry`, LLM_GENERATE), {
+        ...genInput,
         previousError: { error: planRes.error, raw: planRes.raw },
-      })) as LlmParsed<ComposePlan>;
+      })) as LlmParsed<GeneratePlan>;
     }
     if (!planRes.ok) {
       lastError = planRes.error;
       continue;
     }
+    const plan = planRes.value;
+    ctx.emit("PLAN_COMPOSED", {
+      what: plan.components.filter((c) => c.role === "what").length,
+      why: plan.components.filter((c) => c.role === "why").length,
+    });
 
     const result = await validatePlan(
       ctx,
-      planRes.value,
+      plan,
       input.tools,
       input.blueprintId,
-      intent.title,
+      plan.title,
       input.userId,
       input.nowIso,
       `@a${attempt}`
@@ -112,8 +90,7 @@ const runner: FlowRunner<GenerateInput, GenerateOutput> = async (ctx, input) => 
     if (result.failures.length === 0) {
       return {
         ok: true,
-        summary: planRes.value.summary,
-        intent,
+        summary: plan.summary,
         layout: result.artifacts.layout,
         manifest: result.artifacts.manifest,
         data: result.data,
@@ -133,8 +110,7 @@ const runner: FlowRunner<GenerateInput, GenerateOutput> = async (ctx, input) => 
       };
       return {
         ok: true,
-        summary: `${planRes.value.summary} (I dropped ${result.failures.length} widget(s) whose data wiring failed validation.)`,
-        intent,
+        summary: `${plan.summary} (I dropped ${result.failures.length} widget(s) whose data wiring failed validation.)`,
         layout,
         manifest,
         data: result.data,
@@ -145,7 +121,7 @@ const runner: FlowRunner<GenerateInput, GenerateOutput> = async (ctx, input) => 
 
   return {
     ok: false,
-    error: `I couldn't wire that dashboard to live data. Last problem: ${lastError.slice(0, 400)}`,
+    error: `I couldn't build that dashboard. Last problem: ${lastError.slice(0, 400)}`,
   };
 };
 

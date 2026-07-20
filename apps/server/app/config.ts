@@ -14,7 +14,7 @@ import { middleware } from "./middleware";
 import { registerLlmEffects } from "./llm/effects";
 import { onLoomEvent } from "./http/progress";
 import { LOOM_DB_URL } from "./store/db";
-import { gemini, mcpClient, scripts } from "./wiring";
+import { llm, mcpClient, scripts } from "./wiring";
 
 // The composition root: durable Postgres event log (branching on, for forks
 // and time-travel), durable timers (the tool-watch cron), and the four effect
@@ -40,7 +40,7 @@ export const app = defineConfig({
     // immediately (single-flight dedupes the refresh inside a fan-out).
     registerMcpInvoke(mcpClient, fx, { server: "genui-domain", toolsTtlMs: 0 });
     registerSandboxEval(fx, scripts);
-    registerLlmEffects(fx, gemini);
+    registerLlmEffects(fx, llm);
   },
   onEvent: onLoomEvent,
 });

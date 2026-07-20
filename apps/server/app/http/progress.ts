@@ -22,11 +22,12 @@ export function untrackExecution(executionId: string): void {
 }
 
 function stageFor(stepId: string): string | undefined {
+  if (stepId.startsWith("generate")) return "Understanding intent & composing layout";
   if (stepId.startsWith("intent")) return "Understanding intent";
   if (stepId.startsWith("compose") || stepId.startsWith("refine")) return "Composing layout";
   if (stepId.startsWith("sample")) return "Wiring data sources";
   if (stepId.startsWith("vshape")) return "Validating data mappings";
-  if (stepId.startsWith("repair")) return "Repairing data mapping";
+  if (stepId.startsWith("repair") || stepId.startsWith("reshape")) return "Repairing data mapping";
   return undefined;
 }
 

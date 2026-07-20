@@ -4,11 +4,22 @@ import type { LlmProvider, LlmRequest, LlmResponse } from "@loom/llm";
 // generationConfig.responseMimeType (its buildBody is private), so this is the
 // same fetch-based mapping with `responseMimeType: "application/json"` forced —
 // every call in this app expects structured JSON back.
+//
+// Rate-limit handling (429/503): retries in-provider honoring the server's
+// `Retry-After` header or the body's `retryDelay`, with exponential backoff and
+// a bounded total wait. This keeps transient per-minute limits self-healing
+// without hammering. A persistent quota exhaustion throws LlmQuotaError, which
+// is marked non-retryable so the outer retry middleware doesn't pile on and the
+// FallbackProvider can take over.
 
 export interface GeminiJsonProviderConfig {
   apiKey?: string;
   model?: string;
   baseUrl?: string;
+  /** Max retry attempts on 429/503. Default 3. */
+  maxRetries?: number;
+  /** Cap the total time spent waiting across retries (ms). Default 30_000. */
+  maxTotalWaitMs?: number;
 }
 
 interface GeminiResponse {
@@ -16,10 +27,50 @@ interface GeminiResponse {
   usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number };
 }
 
+/** Thrown when Gemini is rate-limited/quota-exhausted after backoff. */
+export class LlmQuotaError extends Error {
+  /** Signals the retry middleware NOT to retry (backoff already happened). */
+  readonly noRetry = true;
+  constructor(
+    message: string,
+    readonly status: number
+  ) {
+    super(message);
+    this.name = "LlmQuotaError";
+  }
+}
+
+export function isQuotaError(err: unknown): boolean {
+  return err instanceof LlmQuotaError || (err as { noRetry?: boolean })?.noRetry === true;
+}
+
+const sleep = (ms: number, signal?: AbortSignal): Promise<void> =>
+  new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(new Error("aborted"));
+    const t = setTimeout(resolve, ms);
+    signal?.addEventListener("abort", () => { clearTimeout(t); reject(new Error("aborted")); }, { once: true });
+  });
+
+/** Parse Retry-After (seconds or HTTP date) and the body's retryDelay ("5s"). */
+function retryDelayMs(headerVal: string | null, body: string): number | undefined {
+  if (headerVal) {
+    const secs = Number(headerVal);
+    if (Number.isFinite(secs)) return secs * 1000;
+    const date = Date.parse(headerVal);
+    if (Number.isFinite(date)) return Math.max(0, date - Date.now());
+  }
+  // Google returns { error: { details: [{ "@type": "...RetryInfo", retryDelay: "8s" }] } }
+  const m = /"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"/.exec(body);
+  if (m) return Number(m[1]) * 1000;
+  return undefined;
+}
+
 export class GeminiJsonProvider implements LlmProvider {
   private readonly apiKey: string;
   private readonly model: string;
   private readonly baseUrl: string;
+  private readonly maxRetries: number;
+  private readonly maxTotalWaitMs: number;
 
   constructor(config: GeminiJsonProviderConfig = {}) {
     this.apiKey = config.apiKey ?? process.env.GEMINI_API_KEY ?? process.env.GOOGLE_API_KEY ?? "";
@@ -27,6 +78,8 @@ export class GeminiJsonProvider implements LlmProvider {
     // GENUI_GEMINI_BASE_URL: test/dev override (e.g. a scripted mock server).
     this.baseUrl =
       config.baseUrl ?? process.env.GENUI_GEMINI_BASE_URL ?? "https://generativelanguage.googleapis.com";
+    this.maxRetries = config.maxRetries ?? 3;
+    this.maxTotalWaitMs = config.maxTotalWaitMs ?? 30_000;
   }
 
   get modelName(): string {
@@ -39,8 +92,9 @@ export class GeminiJsonProvider implements LlmProvider {
 
   async complete(request: LlmRequest): Promise<LlmResponse> {
     if (!this.hasKey()) {
-      throw new Error(
-        "GEMINI_API_KEY is not set — live generation requires a Gemini key in .env (saved dashboards still hydrate LLM-free)"
+      throw new LlmQuotaError(
+        "GEMINI_API_KEY is not set — live generation needs a Gemini key in .env",
+        401
       );
     }
     const systemText = [
@@ -53,36 +107,62 @@ export class GeminiJsonProvider implements LlmProvider {
         role: m.role === "assistant" ? "model" : "user",
         parts: [{ text: m.content }],
       }));
-
-    const resp = await fetch(`${this.baseUrl}/v1beta/models/${this.model}:generateContent`, {
-      method: "POST",
-      headers: { "content-type": "application/json", "x-goog-api-key": this.apiKey },
-      body: JSON.stringify({
-        contents,
-        ...(systemText.length > 0 && { systemInstruction: { parts: [{ text: systemText }] } }),
-        generationConfig: {
-          responseMimeType: "application/json",
-          temperature: request.temperature ?? 0.2,
-          maxOutputTokens: request.maxTokens ?? 16384,
-        },
-      }),
-      ...(request.signal !== undefined && { signal: request.signal }),
+    const bodyJson = JSON.stringify({
+      contents,
+      ...(systemText.length > 0 && { systemInstruction: { parts: [{ text: systemText }] } }),
+      generationConfig: {
+        responseMimeType: "application/json",
+        temperature: request.temperature ?? 0.2,
+        maxOutputTokens: request.maxTokens ?? 16384,
+      },
     });
-    if (!resp.ok) {
-      throw new Error(`Gemini API error ${resp.status}: ${(await resp.text()).slice(0, 2000)}`);
+
+    let waited = 0;
+    for (let attempt = 0; ; attempt++) {
+      const resp = await fetch(`${this.baseUrl}/v1beta/models/${this.model}:generateContent`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-goog-api-key": this.apiKey },
+        body: bodyJson,
+        ...(request.signal !== undefined && { signal: request.signal }),
+      });
+
+      if (resp.ok) {
+        const data = (await resp.json()) as GeminiResponse;
+        const candidate = data.candidates?.[0];
+        const content = (candidate?.content?.parts ?? []).map((p) => p.text ?? "").join("");
+        return {
+          content,
+          stopReason: candidate?.finishReason === "MAX_TOKENS" ? "max_tokens" : "end_turn",
+          ...(data.usageMetadata !== undefined && {
+            usage: {
+              inputTokens: data.usageMetadata.promptTokenCount ?? 0,
+              outputTokens: data.usageMetadata.candidatesTokenCount ?? 0,
+            },
+          }),
+        };
+      }
+
+      const text = (await resp.text()).slice(0, 2000);
+      const retryable = resp.status === 429 || resp.status === 503;
+      if (!retryable) {
+        throw new Error(`Gemini API error ${resp.status}: ${text}`);
+      }
+
+      // Backoff: prefer the server's own hint, else exponential (1s,2s,4s…),
+      // capped, and bounded by the total-wait budget. A hint larger than the
+      // whole budget signals a hard quota window (per-day cap) — don't wait it
+      // out; fail fast so the FallbackProvider takes over immediately.
+      const hinted = retryDelayMs(resp.headers.get("retry-after"), text);
+      const backoff = Math.min(hinted ?? 1000 * 2 ** attempt, 15_000);
+      const hardWindow = hinted !== undefined && hinted > this.maxTotalWaitMs;
+      if (hardWindow || attempt >= this.maxRetries || waited + backoff > this.maxTotalWaitMs) {
+        throw new LlmQuotaError(
+          `Gemini rate-limited (HTTP ${resp.status}) after ${attempt + 1} attempt(s): ${text.slice(0, 300)}`,
+          resp.status
+        );
+      }
+      waited += backoff;
+      await sleep(backoff, request.signal);
     }
-    const data = (await resp.json()) as GeminiResponse;
-    const candidate = data.candidates?.[0];
-    const content = (candidate?.content?.parts ?? []).map((p) => p.text ?? "").join("");
-    return {
-      content,
-      stopReason: candidate?.finishReason === "MAX_TOKENS" ? "max_tokens" : "end_turn",
-      ...(data.usageMetadata !== undefined && {
-        usage: {
-          inputTokens: data.usageMetadata.promptTokenCount ?? 0,
-          outputTokens: data.usageMetadata.candidatesTokenCount ?? 0,
-        },
-      }),
-    };
   }
 }

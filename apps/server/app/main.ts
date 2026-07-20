@@ -44,8 +44,13 @@ async function main(): Promise<void> {
   const { startHttpServer } = await import("./http/server");
   const server = startHttpServer({ mcp });
 
+  const { offlineForced } = await import("./wiring");
   console.log(
-    `[genui] LLM: ${gemini.hasKey() ? `live Gemini (${gemini.modelName})` : "NO KEY — generation disabled, saved dashboards still hydrate"}`
+    `[genui] LLM: ${
+      offlineForced
+        ? "OFFLINE fallback (no key or GENUI_LLM_OFFLINE=1) — deterministic default dashboards"
+        : `live Gemini (${gemini.modelName}) with offline fallback on quota/outage`
+    }`
   );
 
   const shutdown = (): void => {

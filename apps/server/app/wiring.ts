@@ -1,7 +1,9 @@
+import type { LlmProvider } from "@loom/llm";
 import { InMemoryContentStore } from "@loom/plugin-content";
 import { McpClient } from "@loom/plugin-mcp";
 import { env } from "./store/db";
 import { GeminiJsonProvider } from "./llm/provider";
+import { FallbackProvider, OfflineLlmProvider } from "./llm/offline";
 
 // Shared singletons wired across config.ts (effect registration), flows, and
 // the HTTP layer. The McpClient is lazy (no connection until first RPC), so
@@ -21,7 +23,20 @@ export const mcpClient = new McpClient({ transport: "http", url: MCP_URL });
  */
 export const scripts = new InMemoryContentStore();
 
+/** The live Gemini provider (kept for boot-log introspection: hasKey/model). */
 export const gemini = new GeminiJsonProvider();
+
+/**
+ * The provider the effects actually use. GENUI_LLM_OFFLINE=1 forces the
+ * deterministic offline provider; otherwise Gemini with an offline fallback on
+ * quota/network failure — so generation keeps working when the model is down.
+ */
+export const offlineForced = process.env.GENUI_LLM_OFFLINE === "1" || !gemini.hasKey();
+export const llm: LlmProvider = offlineForced
+  ? new OfflineLlmProvider()
+  : new FallbackProvider(gemini, new OfflineLlmProvider(), (err) =>
+      console.warn(`[genui] Gemini unavailable, using offline fallback: ${String(err).slice(0, 160)}`)
+    );
 
 export async function ensureScript(source: string): Promise<{ __loomContent: string }> {
   const ref = await scripts.put(new TextEncoder().encode(source));
