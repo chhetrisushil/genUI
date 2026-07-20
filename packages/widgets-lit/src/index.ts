@@ -11,6 +11,7 @@ export { GxMetricCard } from "./gx-metric-card.js";
 export { GxDataTable } from "./gx-data-table.js";
 export { GxStatusCard } from "./gx-status-card.js";
 export * from "./charts/svg.js";
+export { showTooltip, hideTooltip, type ShowTooltipOptions } from "./tooltip.js";
 
 /** Widget registry: schema component type → custom element tag. */
 export const TAG_FOR_TYPE: Record<ComponentType, string> = {
