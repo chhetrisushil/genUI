@@ -39,7 +39,13 @@ export const app = defineConfig({
     // toolsTtlMs 0: re-list per invoke batch so backend deploys are observed
     // immediately (single-flight dedupes the refresh inside a fan-out).
     registerMcpInvoke(mcpClient, fx, { server: "genui-domain", toolsTtlMs: 0 });
-    registerSandboxEval(fx, scripts);
+    // Assert explicit resource limits rather than relying on plugin defaults —
+    // an LLM-authored reshape script is untrusted input. QuickJS already
+    // isolates host globals; these bound memory, CPU (interrupt ticks), and
+    // wall-clock so a runaway/memory-bomb script can't wedge a hydration.
+    registerSandboxEval(fx, scripts, {
+      limits: { memoryBytes: 32 * 1024 * 1024, interruptBudget: 10_000, wallClockMs: 2_000 },
+    });
     registerLlmEffects(fx, llm);
   },
   onEvent: onLoomEvent,

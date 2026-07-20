@@ -261,20 +261,27 @@ export async function hydrate(req: HydrateRequest, viewerId: string): Promise<Hy
     repaired = true;
   }
 
-  // OUTPUT drift: awaken the repair agent per broken node.
-  for (const drift of out.reshapeDrift) {
-    const component = checkpoint.layout.components.find((c) => c.id === drift.nodeId);
-    const repair = await runFlow<RepairFlowInput, RepairFlowOutput>(
-      RepairManifestFlow,
-      {
-        tool: drift.tool,
-        componentType: component?.type ?? "data_table",
-        oldScript: drift.oldScript,
-        rawSample: drift.rawSample,
-        nowIso: new Date().toISOString(),
-      },
-      `rep-${newId("x")}`
-    );
+  // OUTPUT drift: awaken the repair agent per broken node. Run the (LLM) repair
+  // flows concurrently — N broken nodes were previously N serial round-trips —
+  // then apply their results deterministically below.
+  const repairs = await Promise.all(
+    out.reshapeDrift.map(async (drift) => {
+      const component = checkpoint.layout.components.find((c) => c.id === drift.nodeId);
+      const repair = await runFlow<RepairFlowInput, RepairFlowOutput>(
+        RepairManifestFlow,
+        {
+          tool: drift.tool,
+          componentType: component?.type ?? "data_table",
+          oldScript: drift.oldScript,
+          rawSample: drift.rawSample,
+          nowIso: new Date().toISOString(),
+        },
+        `rep-${newId("x")}`
+      );
+      return { drift, repair };
+    })
+  );
+  for (const { drift, repair } of repairs) {
     const node = manifest.nodes.find((n) => n.id === drift.nodeId);
     if (repair.ok && repair.reshapeScript !== undefined && node) {
       manifest = {
