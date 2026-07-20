@@ -6,3 +6,4 @@ dist/
 .turbo/
 coverage/
 .pgdata/
+*.tsbuildinfo
