@@ -105,7 +105,8 @@ export async function deleteDashboard(id: string): Promise<void> {
   await appDb.query(`DELETE FROM app.dashboards WHERE id = $1`, [id]);
 }
 
-/** Append a checkpoint and advance the dashboard head to it. */
+/** Append a checkpoint. Advances the dashboard head unless advanceHead=false
+ * (detached checkpoints — e.g. A/B variants — that must not move the mainline). */
 export async function saveCheckpoint(input: {
   dashboardId: string;
   kind: CheckpointKind;
@@ -113,6 +114,7 @@ export async function saveCheckpoint(input: {
   layout: PublicLayoutSchema;
   manifest: PrivateExecutionManifest;
   parentCheckpointId?: string;
+  advanceHead?: boolean;
 }): Promise<CheckpointInfo> {
   const id = newId("ckpt");
   const client = await appDb.connect();
@@ -137,10 +139,12 @@ export async function saveCheckpoint(input: {
         input.parentCheckpointId ?? null,
       ]
     );
-    await client.query(
-      `UPDATE app.dashboards SET current_checkpoint_id = $2, status = 'saved', updated_at = now() WHERE id = $1`,
-      [input.dashboardId, id]
-    );
+    if (input.advanceHead !== false) {
+      await client.query(
+        `UPDATE app.dashboards SET current_checkpoint_id = $2, status = 'saved', updated_at = now() WHERE id = $1`,
+        [input.dashboardId, id]
+      );
+    }
     await client.query("COMMIT");
     return {
       id,
@@ -195,7 +199,7 @@ export async function getHead(dashboardId: string): Promise<CheckpointRecord | u
 export async function listCheckpoints(dashboardId: string): Promise<CheckpointDetail[]> {
   const { rows } = await appDb.query(
     `SELECT id, seq, kind, label, public_layout, created_at
-       FROM app.checkpoints WHERE dashboard_id = $1 ORDER BY seq`,
+       FROM app.checkpoints WHERE dashboard_id = $1 AND kind <> 'variant' ORDER BY seq`,
     [dashboardId]
   );
   return rows.map((r) => ({

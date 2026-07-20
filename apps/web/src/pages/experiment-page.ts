@@ -43,9 +43,13 @@ export class ExperimentPage extends LitElement {
     try {
       this.served = await client.serveVariant(this.experimentId, this.visitor);
       this.converted = false;
+      // Hydrate the VARIANT's checkpoint (not the head) so widget-level B shows
+      // B's data, not A's.
       this.hydration = new HydrationController(
         (req) => client.hydrate(req),
-        this.served.dashboardId
+        this.served.dashboardId,
+        undefined,
+        this.served.checkpointId
       );
       this.requestUpdate();
     } catch (err) {

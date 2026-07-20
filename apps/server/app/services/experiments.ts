@@ -1,5 +1,6 @@
 import type {
   CreateExperimentRequest,
+  CreateWidgetExperimentRequest,
   ExperimentResults,
   ExperimentSummary,
   ServeVariantResponse,
@@ -7,7 +8,7 @@ import type {
 import { createHash } from "node:crypto";
 import * as expStore from "../store/experiments";
 import { getCheckpoint } from "../store/dashboards";
-import { UserFacingError } from "./dashboards";
+import { UserFacingError, buildWidgetVariantCheckpoint } from "./dashboards";
 
 // Native A/B testing (Flow 2 §3.2): two checkpoints of a dashboard as variants
 // A and B, deterministic sticky bucketing by user key, exposure + conversion
@@ -22,6 +23,8 @@ function toSummary(r: expStore.ExperimentRecord): ExperimentSummary {
     split: r.split,
     status: r.status,
     createdAt: r.createdAt,
+    scope: r.scope,
+    ...(r.componentId != null && { componentId: r.componentId }),
   };
 }
 
@@ -45,6 +48,31 @@ export async function createExperiment(
     variantACheckpoint: req.variantACheckpointId,
     variantBCheckpoint: req.variantBCheckpointId,
     createdBy: userId,
+  });
+  return toSummary(rec);
+}
+
+export async function createWidgetExperiment(
+  dashboardId: string,
+  userId: string,
+  req: CreateWidgetExperimentRequest
+): Promise<ExperimentSummary> {
+  const { variantACheckpointId, variantBCheckpointId } = await buildWidgetVariantCheckpoint(
+    dashboardId,
+    userId,
+    req.componentId,
+    req.variant
+  );
+  const rec = await expStore.createExperiment({
+    name: req.name,
+    dashboardId,
+    goal: req.goal,
+    split: Math.max(0, Math.min(100, Math.round(req.split))),
+    variantACheckpoint: variantACheckpointId,
+    variantBCheckpoint: variantBCheckpointId,
+    createdBy: userId,
+    scope: "widget",
+    componentId: req.componentId,
   });
   return toSummary(rec);
 }
@@ -75,6 +103,7 @@ export async function serveVariant(
     experimentId,
     variant,
     dashboardId: exp.dashboardId,
+    checkpointId,
     layout: ckpt.layout,
     goal: exp.goal,
   };

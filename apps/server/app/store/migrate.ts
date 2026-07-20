@@ -64,6 +64,11 @@ export async function migrateAppTables(pool: Pool): Promise<void> {
       created_at    timestamptz NOT NULL DEFAULT now()
     );
 
+    -- Widget-level A/B: an experiment can test one widget (scope 'widget') vs a
+    -- whole dashboard (scope 'dashboard'); component_id names the tested widget.
+    ALTER TABLE app.experiments ADD COLUMN IF NOT EXISTS scope text NOT NULL DEFAULT 'dashboard';
+    ALTER TABLE app.experiments ADD COLUMN IF NOT EXISTS component_id text;
+
     -- Legacy code generation: a compiled blueprint packaged as a changelist
     -- routed to an owning team (files stored inline).
     CREATE TABLE IF NOT EXISTS app.changelists (

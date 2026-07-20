@@ -1,5 +1,5 @@
 import type { CanonicalDataShape } from "./data.js";
-import type { HydrationPriority, PublicLayoutSchema } from "./layout.js";
+import type { ComponentType, HydrationPriority, PublicLayoutSchema } from "./layout.js";
 
 /** Request/response contracts for every HTTP endpoint. */
 
@@ -99,7 +99,9 @@ export type CheckpointKind =
   | "fork"
   | "restore"
   | "remap"
-  | "publish";
+  | "publish"
+  /** A detached A/B-variant checkpoint (not on the mainline history). */
+  | "variant";
 
 export interface CheckpointInfo {
   id: string;
@@ -217,6 +219,25 @@ export interface ExperimentSummary {
   split: number;
   status: "running" | "stopped";
   createdAt: string;
+  /** "dashboard" = two whole checkpoints; "widget" = one widget differs. */
+  scope: "dashboard" | "widget";
+  /** For widget-scoped experiments: which widget is being tested. */
+  componentId?: string;
+}
+
+/** What variant B changes about the target widget (unset fields keep A's value). */
+export interface WidgetVariant {
+  type?: ComponentType;
+  tool?: string;
+  params?: Record<string, unknown>;
+  title?: string;
+}
+export interface CreateWidgetExperimentRequest {
+  componentId: string;
+  name: string;
+  goal: string;
+  split: number;
+  variant: WidgetVariant;
 }
 export interface VariantResult {
   variant: "A" | "B";
@@ -243,6 +264,8 @@ export interface ServeVariantResponse {
   experimentId: string;
   variant: "A" | "B";
   dashboardId: string;
+  /** The variant's checkpoint — the client hydrates THIS, not the head. */
+  checkpointId: string;
   layout: PublicLayoutSchema;
   goal: string;
 }

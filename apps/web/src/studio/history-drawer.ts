@@ -15,6 +15,7 @@ const KIND_ICON: Record<CheckpointKind, string> = {
   restore: "↺",
   remap: "⇄",
   publish: "🚀",
+  variant: "🧪",
 };
 
 @customElement("history-drawer")

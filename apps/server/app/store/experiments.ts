@@ -15,6 +15,8 @@ function toSummary(r: Record<string, unknown>): ExperimentRecord {
     split: Number(r.split),
     status: r.status as "running" | "stopped",
     createdAt: new Date(r.created_at as string).toISOString(),
+    scope: (r.scope ?? "dashboard") as "dashboard" | "widget",
+    ...(r.component_id != null && { componentId: r.component_id as string }),
     variantACheckpoint: r.variant_a_checkpoint as string,
     variantBCheckpoint: r.variant_b_checkpoint as string,
   };
@@ -28,13 +30,15 @@ export async function createExperiment(input: {
   variantACheckpoint: string;
   variantBCheckpoint: string;
   createdBy: string;
+  scope?: "dashboard" | "widget";
+  componentId?: string;
 }): Promise<ExperimentRecord> {
   const id = newId("exp");
   const { rows } = await appDb.query(
     `INSERT INTO app.experiments
-       (id, name, dashboard_id, goal, split, variant_a_checkpoint, variant_b_checkpoint, created_by)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
-    [id, input.name, input.dashboardId, input.goal, input.split, input.variantACheckpoint, input.variantBCheckpoint, input.createdBy]
+       (id, name, dashboard_id, goal, split, variant_a_checkpoint, variant_b_checkpoint, created_by, scope, component_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING *`,
+    [id, input.name, input.dashboardId, input.goal, input.split, input.variantACheckpoint, input.variantBCheckpoint, input.createdBy, input.scope ?? "dashboard", input.componentId ?? null]
   );
   return toSummary(rows[0]);
 }
