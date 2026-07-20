@@ -102,8 +102,17 @@ export async function validatePlan(
     let scriptShaped: unknown[] = [];
     try {
       scriptShaped = await fanout$(ctx, sandboxEval$(`vshape${attemptTag}`), scriptInputs, { limit: 4 });
-    } catch (err) {
-      if (!(err instanceof TypedFailure)) throw err;
+    } catch {
+      // The batch aborts on the FIRST failing script, losing the results of
+      // siblings that DID succeed — so re-run each script in isolation. An
+      // LLM-authored script can fail two ways: a TYPED outcome (limitExceeded /
+      // shapeMismatch) OR an ordinary bug — a ReferenceError to an undefined
+      // variable, a TypeError — which the sandbox surfaces as a plain, UNTYPED
+      // Error by design (ADR 0064: an environment violation is not a domain
+      // channel). Both must degrade to a single component failure (fed back to
+      // the LLM on retry, dropped on the final attempt), never a crashed
+      // /api/generate. The old `instanceof TypedFailure` guard re-threw the
+      // untyped case and took the whole request down with it.
       scriptShaped = [];
       for (const [i, node] of scriptNodes.entries()) {
         try {
