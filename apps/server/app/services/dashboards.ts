@@ -128,13 +128,19 @@ export async function refineDashboard(
     : undefined;
 
   const contextTitle = targetComponent?.title ?? undefined;
+  // Live multi-viewer sync: other viewers of this dashboard (e.g. a co-author on
+  // a shared draft) see the exchange live; the acting user already has it.
   const recordConversation = async (agentText: string): Promise<void> => {
-    await appendChatMessage(dashboardId, {
-      author: "user",
-      text: instruction,
-      ...(contextTitle && { context: contextTitle }),
-    });
-    await appendChatMessage(dashboardId, { author: "agent", text: agentText });
+    await appendChatMessage(
+      dashboardId,
+      { author: "user", text: instruction, ...(contextTitle && { context: contextTitle }) },
+      { broadcastExcept: userId }
+    );
+    await appendChatMessage(
+      dashboardId,
+      { author: "agent", text: agentText },
+      { broadcastExcept: userId }
+    );
   };
 
   // Fast path: mechanical tweaks (resize/move/remove/rename/priority) map to

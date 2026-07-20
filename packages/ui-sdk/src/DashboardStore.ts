@@ -45,6 +45,12 @@ export class DashboardStore {
     this.chat.set([...messages]);
   }
 
+  /** Append a message pushed live from the server (multi-viewer sync), deduped
+   * by id so a reconnect/re-delivery can't double-post. */
+  appendServerMessage(message: ChatEntry): void {
+    this.chat.update((c) => (c.some((m) => m.id === message.id) ? c : [...c, message]));
+  }
+
   replaceProgress(text: string): void {
     this.chat.update((c) => {
       const withoutProgress = c.filter((e) => e.kind !== "progress");
