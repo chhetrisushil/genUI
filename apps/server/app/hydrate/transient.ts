@@ -1,7 +1,7 @@
 import { TypedFailure } from "@loom/core";
 import { MCP_INVOKE_TOOL_ID } from "@loom/plugin-mcp";
 import { SANDBOX_TOOL_ID } from "@loom/plugin-sandbox";
-import type { EffectContext, EffectRuntime } from "@loom/effect-runtime";
+import type { EffectRuntime } from "@loom/effect-runtime";
 import { resolveParams, selectWaves } from "../compose/manifest";
 import { CanonicalDataShapeSchema } from "../compose/validate";
 import { builtinReshape } from "../compose/reshapers";
@@ -19,27 +19,14 @@ import type { HydrateInput, HydrateOutput, NodeResult } from "../flows/hydrate-b
 // boundary is crossed only when something durable happens (drift → repair)."
 //
 // We invoke the SAME registered effects the durable flow used — `mcp.invoke`
-// (schema-hash pins, typed schemaDrift) and `sandbox.eval` (reshape) — directly
-// via EffectRuntime.execute() with a synthetic, no-op-emit context. No
-// execution is started, nothing is written to the event log. Output is
-// byte-identical in shape to HydrateBlueprintFlow, so the caller's drift-repair
-// branch (which IS durable) is unchanged.
+// (schema-hash pins, typed schemaDrift) and `sandbox.eval` (reshape) — via
+// loom's supported `EffectRuntime.invokeTransient` (ADR 0066): a one-shot call
+// that runs the normal effect-local middleware (retry, authz) but starts no
+// execution and writes nothing to the event log (emit is dropped by
+// construction). Output is byte-identical in shape to HydrateBlueprintFlow, so
+// the caller's drift-repair branch (which IS durable) is unchanged.
 
 const CONCURRENCY = 4; // matches the durable flow's fanout$ limit
-
-/** A synthetic, non-durable EffectContext. `emit` is dropped by construction —
- * transient effects never write durable state. */
-let stepSeq = 0;
-function transientCtx(signal?: AbortSignal): EffectContext {
-  return {
-    executionId: "transient-hydrate",
-    stepId: `t${stepSeq++}`,
-    workflowId: "hydrate-blueprint",
-    attempt: 1,
-    emit: () => {},
-    ...(signal !== undefined && { signal }),
-  };
-}
 
 /** Concurrency-limited map (mirrors fanout$'s bounded parallelism). */
 async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T, i: number) => Promise<R>): Promise<R[]> {
@@ -59,8 +46,9 @@ async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T, i: number
 export async function transientHydrate(input: HydrateInput, signal?: AbortSignal): Promise<HydrateOutput> {
   const runtime: EffectRuntime | undefined = effectRuntime;
   if (runtime === undefined) throw new Error("effect runtime not initialized");
-  const execMcp = (i: unknown) => runtime.execute(MCP_INVOKE_TOOL_ID, i, transientCtx(signal));
-  const execSandbox = (i: unknown) => runtime.execute(SANDBOX_TOOL_ID, i, transientCtx(signal));
+  const opts = { label: "hydrate", ...(signal !== undefined && { signal }) };
+  const execMcp = (i: unknown) => runtime.invokeTransient(MCP_INVOKE_TOOL_ID, i, opts);
+  const execSandbox = (i: unknown) => runtime.invokeTransient(SANDBOX_TOOL_ID, i, opts);
 
   const now = new Date(input.nowIso);
   const manifest = { nodes: input.nodes };
