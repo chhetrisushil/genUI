@@ -29,10 +29,26 @@ export function startDomainMcpServer(
   const calls = new Map<string, number>();
   let summaryDrifted = false;
 
+  const MAX_MCP_BODY = 4 * 1024 * 1024; // JSON-RPC payloads are small; bound memory
   const server = http.createServer((req, res) => {
     const chunks: Uint8Array[] = [];
-    req.on("data", (c: Uint8Array) => chunks.push(c));
+    let size = 0;
+    let tooBig = false;
+    req.on("error", () => res.destroy());
+    req.on("data", (c: Uint8Array) => {
+      if (tooBig) return;
+      size += c.length;
+      if (size > MAX_MCP_BODY) {
+        tooBig = true;
+        res.writeHead(413, { "content-type": "application/json" });
+        res.end(JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32000, message: "request too large" } }));
+        req.destroy();
+        return;
+      }
+      chunks.push(c);
+    });
     req.on("end", () => {
+      if (tooBig) return;
       void (async () => {
         let id: number | null = null;
         try {

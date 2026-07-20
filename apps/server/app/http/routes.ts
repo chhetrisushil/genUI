@@ -145,9 +145,15 @@ export function createApiRouter(
         "cache-control": "no-cache",
         connection: "keep-alive",
       });
+      req.socket.setKeepAlive(true);
+      req.socket.setTimeout(0); // never idle-timeout a long-lived SSE stream
       res.write(`data: ${JSON.stringify({ kind: "hello" })}\n\n`);
       addClient(userId, res);
-      req.on("close", () => removeClient(userId, res));
+      const cleanup = () => removeClient(userId, res);
+      req.on("close", cleanup);
+      // Without an 'error' listener a socket error on the SSE response would
+      // surface as an unhandled exception and take down the whole process.
+      res.on("error", cleanup);
       return true;
     }
 

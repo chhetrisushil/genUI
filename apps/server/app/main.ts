@@ -1,9 +1,10 @@
 import { Pool } from "pg";
 import { migratePostgresStores } from "@loom/plugin-postgres";
 import { startDomainMcpServer } from "./domain/mcpServer";
-import { DOMAIN_DB_URL, LOOM_DB_URL, appDb, domainDb } from "./store/db";
+import { DOMAIN_DB_URL, LOOM_DB_URL, appDb, closePools, domainDb } from "./store/db";
 import { allowedRegions } from "./store/users";
 import { MCP_PORT, gemini, mcpClient } from "./wiring";
+import { closeAllClients } from "./http/sse";
 
 // Boot order matters:
 //   1. migrate loom's store tables (events/snapshots/refs/timers/…)
@@ -53,14 +54,34 @@ async function main(): Promise<void> {
     }`
   );
 
-  const shutdown = (): void => {
-    console.log("[genui] shutting down");
-    server.close();
-    void mcp.close();
-    setTimeout(() => process.exit(0), 500).unref();
+  let shuttingDown = false;
+  const shutdown = async (signal: string): Promise<void> => {
+    if (shuttingDown) return; // idempotent — a second SIGTERM won't re-enter
+    shuttingDown = true;
+    console.log(`[genui] shutting down (${signal})`);
+    // Drain SSE first so server.close() isn't blocked forever by keep-alive
+    // streams, then stop accepting connections and let in-flight requests finish.
+    closeAllClients();
+    await new Promise<void>((resolve) => {
+      server.close(() => resolve());
+      setTimeout(resolve, 10_000).unref(); // hard cap on the drain
+    });
+    await Promise.allSettled([mcp.close(), mcpClient.disconnect(), closePools()]);
+    console.log("[genui] shutdown complete");
+    process.exit(0);
   };
-  process.on("SIGINT", shutdown);
-  process.on("SIGTERM", shutdown);
+  process.on("SIGINT", () => void shutdown("SIGINT"));
+  process.on("SIGTERM", () => void shutdown("SIGTERM"));
+
+  // A stray rejection or throw must not silently drop every SSE client / leave
+  // the process wedged. Log; on a truly uncaught exception, shut down cleanly.
+  process.on("unhandledRejection", (reason) => {
+    console.error("[genui] unhandledRejection:", reason);
+  });
+  process.on("uncaughtException", (err) => {
+    console.error("[genui] uncaughtException:", err);
+    void shutdown("uncaughtException");
+  });
 }
 
 void main().catch((err) => {

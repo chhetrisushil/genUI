@@ -61,6 +61,15 @@ export function startHttpServer(ctx: RouteContext): http.Server {
       }
     })();
   });
+  // Slowloris / stuck-socket bounds. The SSE route opts its own socket out of
+  // idle timeouts (setTimeout(0)); these apply to normal request/response.
+  server.requestTimeout = 60_000;
+  server.headersTimeout = 30_000;
+  server.keepAliveTimeout = 65_000;
+  server.on("error", (err) => {
+    console.error("[http] server error:", err);
+    process.exit(1); // e.g. EADDRINUSE at boot — fail loudly rather than hang
+  });
   server.listen(HTTP_PORT, () => {
     console.log(`[genui] API + web on http://localhost:${HTTP_PORT}`);
   });
