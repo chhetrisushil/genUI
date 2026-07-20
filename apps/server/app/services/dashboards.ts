@@ -501,13 +501,14 @@ export async function shareDashboard(
   dashboardId: string,
   userId: string,
   mode: ShareMode,
-  access: ShareAccess = "review"
+  access: ShareAccess = "review",
+  expiresInSeconds?: number
 ): Promise<string> {
   const head = await store.getHead(dashboardId);
   if (!head) throw new UserFacingError("dashboard not found", 404);
   if (mode === "live") {
     // Snapshot is always review-only; live can grant review or edit (co-author).
-    return createShare({ dashboardId, mode, access, checkpointId: head.id, createdBy: userId });
+    return createShare({ dashboardId, mode, access, checkpointId: head.id, createdBy: userId, ...(expiresInSeconds !== undefined && { expiresInSeconds }) });
   }
   // Snapshot: freeze the sharer's data into the link, tagged with the sharer's
   // region scope so a recipient can only open it if their regions cover it.
@@ -526,6 +527,7 @@ export async function shareDashboard(
     checkpointId: head.id,
     snapshotId,
     createdBy: userId,
+    ...(expiresInSeconds !== undefined && { expiresInSeconds }),
   });
 }
 

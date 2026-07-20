@@ -17,13 +17,13 @@ import * as access from "../services/access";
 import * as experiments from "../services/experiments";
 import * as codegen from "../services/codegen";
 import * as store from "../store/dashboards";
-import { getShare } from "../store/shares";
+import { getShare, listShares, revokeShare } from "../store/shares";
 import { getUser, listUsers } from "../store/users";
 import { listNotifications, markNotificationsRead, addNotification } from "../store/notifications";
 import * as comments from "../store/comments";
 import { getChat } from "../chat/surface";
 import { newId } from "../store/db";
-import { login, userIdFor, isAdmin } from "./auth";
+import { login, userIdFor, isAdmin, revoke, tokenOf } from "./auth";
 import { addClient, removeClient, pushEvent } from "./sse";
 import type { DomainMcpServer } from "../domain/mcpServer";
 
@@ -109,6 +109,14 @@ export function createApiRouter(
         const result = await login(String(body.userId ?? ""));
         if (!result) return json(res, 401, { error: "unknown user" });
         json(res, 200, result);
+      });
+    }
+
+    if (method === "POST" && path === "/api/auth/logout") {
+      return handle(async () => {
+        const token = tokenOf(req);
+        if (token !== undefined) revoke(token);
+        json(res, 200, { ok: true });
       });
     }
 
@@ -445,8 +453,25 @@ export function createApiRouter(
           const body = (await parseBody(req)) as ShareRequest;
           const mode = body.mode === "snapshot" ? "snapshot" : "live";
           const shareAccess = body.access === "edit" ? "edit" : "review";
-          const token = await svc.shareDashboard(dashboardId, userId, mode, shareAccess);
+          const ttl = typeof body.expiresInSeconds === "number" && body.expiresInSeconds > 0 ? body.expiresInSeconds : undefined;
+          const token = await svc.shareDashboard(dashboardId, userId, mode, shareAccess, ttl);
           json(res, 200, { token, url: `/s/${token}`, mode, access: mode === "snapshot" ? "review" : shareAccess });
+        });
+      }
+      if (method === "GET" && rest === "/shares") {
+        return handle(async () => {
+          access.requireAccess(access.canManage(level));
+          const shares = await listShares(dashboardId);
+          json(res, 200, { shares: shares.map((s) => ({ token: s.token, mode: s.mode, access: s.access, createdAt: s.createdAt })) });
+        });
+      }
+      const shareRevokeMatch = /^\/shares\/([^/]+)$/.exec(rest);
+      if (method === "DELETE" && shareRevokeMatch) {
+        return handle(async () => {
+          access.requireAccess(access.canManage(level));
+          const ok = await revokeShare(dashboardId, shareRevokeMatch[1]);
+          if (!ok) return json(res, 404, { error: "share link not found" });
+          json(res, 200, { ok: true });
         });
       }
 
