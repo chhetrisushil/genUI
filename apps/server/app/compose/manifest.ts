@@ -10,6 +10,9 @@ import type { HydrationPriority } from "@genui/shared";
 export interface ManifestNode {
   id: string;
   componentId: string;
+  /** Widget type (e.g. "timeseries_chart") — lets the interpreter pick a
+   * built-in reshaper when no script is present. */
+  componentType: string;
   /** The opaque handle minted for this node's output — what the client requests. */
   outputHandle: string;
   tool: string;
@@ -25,8 +28,10 @@ export interface ManifestNode {
   dependsOn: string[];
   /** Input-schema pin from listTools at compose time; verified per call (schemaDrift). */
   expectedSchemaHash: string;
-  /** LLM-authored reshape: raw tool output (global `input`) → CanonicalDataShape. */
-  reshape: { script: string };
+  /** Reshape raw tool output → CanonicalDataShape. `script` present = LLM-authored
+   * (runs in the QuickJS sandbox); absent = use the built-in reshaper for
+   * (tool, componentType). */
+  reshape: { script?: string };
   priority: HydrationPriority;
 }
 

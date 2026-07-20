@@ -20,6 +20,8 @@ import "../studio/share-dialog.js";
 import "../studio/comments-panel.js";
 import "../studio/codegen-dialog.js";
 import "../studio/experiment-dialog.js";
+import "../studio/execution-plan-panel.js";
+import type { AuthoringView } from "@genui/shared";
 
 type Mode = "preview" | "edit";
 
@@ -45,6 +47,8 @@ export class StudioPage extends LitElement {
   @state() private catalog: ToolCatalogEntry[] = [];
   @state() private codegenOpen = false;
   @state() private experimentsOpen = false;
+  @state() private planOpen = false;
+  @state() private authoringView: AuthoringView | null = null;
 
   private store!: DashboardStore;
   private hydration!: HydrationController;
@@ -313,6 +317,7 @@ export class StudioPage extends LitElement {
   private async loadAuthoring(): Promise<void> {
     try {
       const view = await client.authoring(this.dashboardId);
+      this.authoringView = view;
       this.bindings = new Map(view.components.map((b) => [b.componentId, b]));
       this.catalog = view.catalog;
     } catch {
@@ -414,6 +419,9 @@ export class StudioPage extends LitElement {
         </button>
         <button class="btn" @click=${() => (this.historyOpen = !this.historyOpen)}>⏱ History</button>
         ${this.canEdit
+          ? html`<button class="btn" @click=${() => { this.planOpen = true; void this.loadAuthoring(); }}>⚡ Plan</button>`
+          : nothing}
+        ${this.canEdit
           ? html`<div class="menu">
               <button class="btn" @click=${() => (this.menuOpen = !this.menuOpen)}>Author ▾</button>
               ${this.menuOpen
@@ -493,6 +501,9 @@ export class StudioPage extends LitElement {
       ${this.experimentsOpen
         ? html`<experiment-dialog .dashboardId=${this.dashboardId} .checkpoints=${checkpoints} @close=${() => (this.experimentsOpen = false)}></experiment-dialog>`
         : nothing}
+      ${this.planOpen
+        ? html`<execution-plan-panel .view=${this.authoringView} @close=${() => (this.planOpen = false)}></execution-plan-panel>`
+        : nothing}
     `;
   }
 
@@ -505,8 +516,11 @@ export class StudioPage extends LitElement {
       const res = await client.refine(this.dashboardId, prompt, `req_${Date.now()}`);
       this.store.clearProgress();
       this.store.layout.set(res.layout);
-      this.hydration.invalidateAll();
-      if (res.data) this.hydration.seed(res.data as Record<string, CanonicalDataShape>);
+      // Deterministic layout-only edits keep their data — skip the refetch.
+      if (!res.dataUnchanged) {
+        this.hydration.invalidateAll();
+        if (res.data) this.hydration.seed(res.data as Record<string, CanonicalDataShape>);
+      }
       this.store.addChat({ author: "agent", text: res.agentSummary });
       await this.store.refreshCheckpoints(this.dashboardId);
     } catch (err) {

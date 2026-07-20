@@ -11,6 +11,7 @@ import {
   selectWaves,
 } from "../../compose/manifest";
 import { CanonicalDataShapeSchema } from "../../compose/validate";
+import { builtinReshape } from "../../compose/reshapers";
 import { ensureScript } from "../../wiring";
 
 // ── hydrate-blueprint — the LLM-free interpreter (vision §2.1, §8) ───────────
@@ -100,38 +101,57 @@ const runner: FlowRunner<HydrateInput, HydrateOutput> = async (ctx, input) => {
   }
 
   // Reshape everything that fetched, then gate through the canonical schema.
+  // Script nodes run in the sandbox; built-in nodes reshape inline (no sandbox).
   const fetched = input.nodes.filter((n) => raw.has(n.id));
-  const evalInputs = await Promise.all(
-    fetched.map(async (node) => ({
-      scriptRef: await ensureScript(node.reshape.script),
+  const results: NodeResult[] = [];
+  const reshapeDrift: HydrateOutput["reshapeDrift"] = [];
+
+  const scriptNodes = fetched.filter((n) => n.reshape.script);
+  const scriptInputs = await Promise.all(
+    scriptNodes.map(async (node) => ({
+      scriptRef: await ensureScript(node.reshape.script as string),
       input: raw.get(node.id),
     }))
   );
-
-  const results: NodeResult[] = [];
-  const reshapeDrift: HydrateOutput["reshapeDrift"] = [];
-  let shaped: unknown[] = [];
-  try {
-    shaped = await fanout$(ctx, sandboxEval$("reshape"), evalInputs, { limit: 4 });
-  } catch (err) {
-    if (!(err instanceof TypedFailure)) throw err;
-    // A script crashed — evaluate serially so healthy nodes still hydrate.
-    shaped = [];
-    for (const [i, node] of fetched.entries()) {
-      try {
-        shaped[i] = await ctx.run(sandboxEval$(`reshape#${i}`), evalInputs[i]);
-      } catch (evalErr) {
-        shaped[i] = undefined;
-        reshapeDrift.push({
-          nodeId: node.id,
-          tool: node.tool,
-          oldScript: node.reshape.script,
-          rawSample: raw.get(node.id),
-          error: evalErr instanceof TypedFailure ? `${evalErr.channel}: ${JSON.stringify(evalErr.payload)}` : String(evalErr),
-        });
+  const scriptShapedById = new Map<string, unknown>();
+  if (scriptNodes.length > 0) {
+    let scriptShaped: unknown[] = [];
+    try {
+      scriptShaped = await fanout$(ctx, sandboxEval$("reshape"), scriptInputs, { limit: 4 });
+    } catch (err) {
+      if (!(err instanceof TypedFailure)) throw err;
+      scriptShaped = [];
+      for (const [i, node] of scriptNodes.entries()) {
+        try {
+          scriptShaped[i] = await ctx.run(sandboxEval$(`reshape#${i}`), scriptInputs[i]);
+        } catch (evalErr) {
+          scriptShaped[i] = undefined;
+          reshapeDrift.push({
+            nodeId: node.id,
+            tool: node.tool,
+            oldScript: node.reshape.script ?? "",
+            rawSample: raw.get(node.id),
+            error: evalErr instanceof TypedFailure ? `${evalErr.channel}: ${JSON.stringify(evalErr.payload)}` : String(evalErr),
+          });
+        }
       }
     }
+    scriptNodes.forEach((n, i) => scriptShapedById.set(n.id, scriptShaped[i]));
   }
+
+  const shaped: unknown[] = fetched.map((node) => {
+    if (node.reshape.script) return scriptShapedById.get(node.id);
+    try {
+      const built = builtinReshape(node.tool, node.componentType, raw.get(node.id));
+      if (built === undefined) throw new Error(`no built-in reshaper for ${node.tool} → ${node.componentType}`);
+      return built;
+    } catch (e) {
+      // A built-in mapping that no longer fits the raw shape → drift-repair
+      // writes a script (oldScript empty: repair authors one from scratch).
+      reshapeDrift.push({ nodeId: node.id, tool: node.tool, oldScript: "", rawSample: raw.get(node.id), error: String(e) });
+      return undefined;
+    }
+  });
 
   fetched.forEach((node, i) => {
     if (shaped[i] === undefined) {
@@ -147,7 +167,7 @@ const runner: FlowRunner<HydrateInput, HydrateOutput> = async (ctx, input) => {
       reshapeDrift.push({
         nodeId: node.id,
         tool: node.tool,
-        oldScript: node.reshape.script,
+        oldScript: node.reshape.script ?? "",
         rawSample: raw.get(node.id),
         error: JSON.stringify(parsed.error.issues).slice(0, 800),
       });

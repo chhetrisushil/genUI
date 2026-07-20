@@ -60,6 +60,9 @@ export interface RefineResponse {
   layout: PublicLayoutSchema;
   checkpointId: string;
   agentSummary: string;
+  /** True when only the layout changed (no data re-fetch needed) — set by the
+   * deterministic no-LLM refine path so the client skips re-hydration. */
+  dataUnchanged?: boolean;
 }
 
 /** LLM-free visual edits from the canvas editor. */
@@ -158,9 +161,17 @@ export interface AuthoringBinding {
   type: string;
   /** The canonical shape this widget requires (e.g. "timeseries"). */
   requiredShape: string;
+  /** Opaque handle the client requests for this node's output. */
+  outputHandle: string;
+  priority: HydrationPriority;
   tool: string;
   params: Record<string, unknown>;
   dependsOn: string[];
+  /** Pinned input-schema hash (schema-drift guard). */
+  expectedSchemaHash: string;
+  /** How the raw tool output becomes the canonical shape. */
+  reshape: "builtin" | "script";
+  /** The LLM-authored script (empty when reshape is "builtin"). */
   reshapeScript: string;
 }
 export interface ToolCatalogEntry {

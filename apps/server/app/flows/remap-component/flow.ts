@@ -5,6 +5,7 @@ import { sandboxEval$ } from "@loom/plugin-sandbox";
 import type { FlowRunner, RegisteredFlow } from "@loom/workflow-runtime";
 import { z } from "zod";
 import { CATALOGUE, SHAPE_FOR_TYPE } from "../../compose/catalogue";
+import { builtinReshape } from "../../compose/reshapers";
 import {
   CanonicalDataShapeSchema,
   type LlmParsed,
@@ -53,6 +54,15 @@ const runner: FlowRunner<RemapInput, RemapOutput> = async (ctx, input) => {
       ok: false,
       error: err instanceof TypedFailure ? `${err.channel}: ${JSON.stringify(err.payload)}` : String(err),
     };
+  }
+
+  // Fast path: a built-in reshaper covers this tool→widget → NO LLM call.
+  const built = builtinReshape(input.tool, input.componentType, rawSample);
+  if (built !== undefined) {
+    const parsed = CanonicalDataShapeSchema.safeParse(built);
+    if (parsed.success && (shapeName === undefined || parsed.data.type === shapeName)) {
+      return { ok: true, data: parsed.data }; // reshapeScript omitted = built-in
+    }
   }
 
   // 2. LLM writes the reshape; 3. prove it in the sandbox against the gate.

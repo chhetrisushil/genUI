@@ -9,6 +9,7 @@ import { ensureScript } from "../wiring";
 import { type PrivateExecutionManifest, resolveParams, selectWaves } from "./manifest";
 import { planToArtifacts } from "./publicLayout";
 import { SHAPE_FOR_TYPE } from "./catalogue";
+import { builtinReshape } from "./reshapers";
 import { CanonicalDataShapeSchema, type ComposePlan } from "./validate";
 
 // Shared generate/refine validation: execute every planned node once against
@@ -87,31 +88,46 @@ export async function validatePlan(
   }
 
   const nodes = manifest.nodes;
-  const evalInputs = await Promise.all(
-    nodes.map(async (node) => ({
-      scriptRef: await ensureScript(node.reshape.script),
+  // Script nodes run in the sandbox; built-in nodes reshape inline (no LLM, no
+  // sandbox) — the common case, so most nodes never touch QuickJS.
+  const scriptNodes = nodes.filter((n) => n.reshape.script);
+  const scriptInputs = await Promise.all(
+    scriptNodes.map(async (node) => ({
+      scriptRef: await ensureScript(node.reshape.script as string),
       input: raw.get(node.id),
     }))
   );
-  let shaped: unknown[];
-  try {
-    shaped = await fanout$(ctx, sandboxEval$(`vshape${attemptTag}`), evalInputs, { limit: 4 });
-  } catch (err) {
-    if (!(err instanceof TypedFailure)) throw err;
-    // A script crashed — re-walk serially (recorded frames substitute) so one
-    // broken script doesn't abort validation of the others.
-    shaped = [];
-    for (const [i, node] of nodes.entries()) {
-      try {
-        shaped[i] = await ctx.run(sandboxEval$(`vshape${attemptTag}#${i}`), evalInputs[i]);
-      } catch (evalErr) {
-        shaped[i] = undefined;
-        failuresFor(node.componentId).push(
-          `component "${node.componentId}": reshape script crashed: ${evalErr instanceof TypedFailure ? `${evalErr.channel}: ${JSON.stringify(evalErr.payload)}` : String(evalErr)}`
-        );
+  const scriptShapedById = new Map<string, unknown>();
+  if (scriptNodes.length > 0) {
+    let scriptShaped: unknown[] = [];
+    try {
+      scriptShaped = await fanout$(ctx, sandboxEval$(`vshape${attemptTag}`), scriptInputs, { limit: 4 });
+    } catch (err) {
+      if (!(err instanceof TypedFailure)) throw err;
+      scriptShaped = [];
+      for (const [i, node] of scriptNodes.entries()) {
+        try {
+          scriptShaped[i] = await ctx.run(sandboxEval$(`vshape${attemptTag}#${i}`), scriptInputs[i]);
+        } catch (evalErr) {
+          scriptShaped[i] = undefined;
+          failuresFor(node.componentId).push(
+            `component "${node.componentId}": reshape script crashed: ${evalErr instanceof TypedFailure ? `${evalErr.channel}: ${JSON.stringify(evalErr.payload)}` : String(evalErr)}`
+          );
+        }
       }
     }
+    scriptNodes.forEach((n, i) => scriptShapedById.set(n.id, scriptShaped[i]));
   }
+  const shaped: unknown[] = nodes.map((node) => {
+    if (node.reshape.script) return scriptShapedById.get(node.id);
+    const built = builtinReshape(node.tool, node.componentType, raw.get(node.id));
+    if (built === undefined) {
+      failuresFor(node.componentId).push(
+        `component "${node.componentId}": no built-in reshaper for ${node.tool} → ${node.componentType}; provide a reshapeScript`
+      );
+    }
+    return built;
+  });
 
   const componentById = new Map(plan.components.map((c) => [c.id, c]));
   const data: Record<string, CanonicalDataShape> = {};

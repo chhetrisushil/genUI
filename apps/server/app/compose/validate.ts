@@ -42,7 +42,8 @@ export const PlannedComponentSchema = z.object({
     tool: z.string(),
     params: z.record(z.unknown()).default({}),
     dependsOn: z.array(z.string()).default([]),
-    reshapeScript: z.string().min(1),
+    // Optional: omit when a built-in reshaper covers this tool→widget mapping.
+    reshapeScript: z.string().min(1).optional(),
   }),
 });
 export type PlannedComponent = z.infer<typeof PlannedComponentSchema>;

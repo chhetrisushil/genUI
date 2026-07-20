@@ -23,12 +23,11 @@ const DEFAULT_COMPONENTS = [
     position: { x: 0, y: 0, w: 8, h: 4 },
     priority: "P0",
     config: {},
+    // No reshapeScript — sales.revenue_timeseries → timeseries_chart is built in.
     dataPlan: {
       tool: "sales.revenue_timeseries",
       params: { from: "$now-30d", to: "$now", granularity: "day" },
       dependsOn: [],
-      reshapeScript:
-        '(() => ({ type: "timeseries", series: [ { label: "Revenue", unit: "USD", axis: "left", points: input.buckets.map(b => ({ timestamp: b.ts, value: b.gross_cents / 100 })) }, { label: "Orders", unit: "orders", axis: "right", points: input.buckets.map(b => ({ timestamp: b.ts, value: b.order_count })) } ] }))()',
     },
   },
   {
@@ -39,13 +38,7 @@ const DEFAULT_COMPONENTS = [
     position: { x: 8, y: 0, w: 4, h: 2 },
     priority: "P1",
     config: {},
-    dataPlan: {
-      tool: "sales.summary",
-      params: { from: "$now-30d", to: "$now" },
-      dependsOn: [],
-      reshapeScript:
-        '(() => ({ type: "metric", value: input.gross_cents / 100, unit: "USD", label: "Gross revenue, last 30 days", deltaPct: input.delta_pct_vs_prev }))()',
-    },
+    dataPlan: { tool: "sales.summary", params: { from: "$now-30d", to: "$now" }, dependsOn: [] },
   },
   {
     id: "stock_status",
@@ -73,13 +66,8 @@ const DEFAULT_COMPONENTS = [
     position: { x: 0, y: 4, w: 6, h: 4 },
     priority: "P1",
     config: {},
-    dataPlan: {
-      tool: "inventory.levels",
-      params: { low_stock_only: true },
-      dependsOn: [],
-      reshapeScript:
-        '(() => ({ type: "table", columns: ["SKU", "Product", "Warehouse", "Qty", "Reorder at"], rows: input.items.slice(0, 12).map(i => [i.sku, i.name, i.warehouse, i.qty, i.reorder_point]) }))()',
-    },
+    // inventory.levels → data_table is built in.
+    dataPlan: { tool: "inventory.levels", params: { low_stock_only: true }, dependsOn: [] },
   },
   {
     id: "by_region",
@@ -89,13 +77,7 @@ const DEFAULT_COMPONENTS = [
     position: { x: 6, y: 4, w: 6, h: 4 },
     priority: "P1",
     config: {},
-    dataPlan: {
-      tool: "sales.revenue_by_region",
-      params: { from: "$now-30d", to: "$now" },
-      dependsOn: [],
-      reshapeScript:
-        '(() => ({ type: "bars", unit: "USD", bars: input.rows.map(r => ({ label: r.region, value: r.gross_cents / 100 })) }))()',
-    },
+    dataPlan: { tool: "sales.revenue_by_region", params: { from: "$now-30d", to: "$now" }, dependsOn: [] },
   },
   {
     id: "top_products",
@@ -105,13 +87,7 @@ const DEFAULT_COMPONENTS = [
     position: { x: 0, y: 8, w: 12, h: 4 },
     priority: "P2",
     config: {},
-    dataPlan: {
-      tool: "sales.top_products",
-      params: { from: "$now-30d", to: "$now", limit: 8 },
-      dependsOn: [],
-      reshapeScript:
-        '(() => ({ type: "table", columns: ["SKU", "Product", "Category", "Units", "Revenue"], rows: input.rows.map(r => [r.sku, r.name, r.category, r.units, r.gross_cents / 100]) }))()',
-    },
+    dataPlan: { tool: "sales.top_products", params: { from: "$now-30d", to: "$now", limit: 8 }, dependsOn: [] },
   },
 ];
 

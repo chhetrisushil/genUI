@@ -64,12 +64,13 @@ export function planToArtifacts(
     nodes.push({
       id: c.id,
       componentId: c.id,
+      componentType: c.type,
       outputHandle: handle,
       tool: c.dataPlan.tool,
       params: c.dataPlan.params,
       dependsOn: c.dataPlan.dependsOn,
       expectedSchemaHash: pins.get(c.dataPlan.tool) ?? "",
-      reshape: { script: c.dataPlan.reshapeScript },
+      reshape: c.dataPlan.reshapeScript ? { script: c.dataPlan.reshapeScript } : {},
       priority: c.priority,
     });
   });
@@ -99,7 +100,8 @@ export function planFromCheckpoint(ckpt: CheckpointRecord): ComposePlan {
           tool: node?.tool ?? "",
           params: node?.params ?? {},
           dependsOn: node?.dependsOn ?? [],
-          reshapeScript: node?.reshape.script ?? "",
+          // Omit when a built-in reshaper is used (no stored script).
+          ...(node?.reshape.script ? { reshapeScript: node.reshape.script } : {}),
         },
       };
     }),

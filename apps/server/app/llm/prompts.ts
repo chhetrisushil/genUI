@@ -1,3 +1,5 @@
+import { builtinDoc } from "../compose/reshapers";
+
 // System prompts for the LLM effects. Tool docs and the widget catalogue arrive
 // in the user message at call time (they change as backends deploy); these
 // system prompts are static.
@@ -27,9 +29,12 @@ COMPOSITION RULES
 - Grid: 12 columns. Position components with x (0-11), y (row, 0-based), w, h so nothing overlaps. WHAT components form the top band (y 0-3, generous sizes); WHY components go below. Rows are ~72px.
 - Each component's dataPlan names ONE tool and its params. Params may use relative time tokens — never literal dates. Only use params the tool's input schema declares. NEVER set "__user".
 - A component may depend on another: set dataPlan.dependsOn to that component's id and reference its raw output in params as "{{nodes.<thatId>.output.<dot.path>}}". Use at most one dependency level.
-- reshapeScript: a JavaScript expression (an IIFE like (() => { ... })() is fine) evaluated in a sandbox where the global "input" is the tool's RAW output (see each tool's RAW OUTPUT SAMPLE). It MUST return exactly the CanonicalDataShape of the component's widget type per the catalogue. No I/O, no Date.now, no external references. Convert cents to whole currency units (÷100) and label units ("USD", "units").
+- reshapeScript: OMIT it entirely when the runtime has a built-in mapping for the (tool → widget) pair (listed under BUILT-IN MAPPINGS) — this saves tokens and is preferred. Otherwise provide a JavaScript expression (an IIFE like (() => { ... })() is fine) evaluated in a sandbox where the global "input" is the tool's RAW output (see each tool's RAW OUTPUT SAMPLE). It MUST return exactly the CanonicalDataShape of the component's widget type per the catalogue. No I/O, no Date.now, no external references. Convert cents to whole currency units (÷100) and label units ("USD", "units").
 - priority: "P0" for the single most important WHAT widget, "P1" for the rest, "P2" for below-the-fold extras.
 - ids: short snake_case, unique. Prefer a timeseries_chart with two dual-axis series when comparing two trends with different units.
+
+BUILT-IN MAPPINGS (omit reshapeScript for these tool → widget pairs; the runtime reshapes them for you):
+${builtinDoc()}
 
 Respond with ONLY this JSON:
 {
@@ -89,7 +94,8 @@ Respond with ONLY this JSON:
 
 export const REFINE_SYSTEM = `You are the refinement agent of GenUI. You receive the CURRENT dashboard plan (same JSON contract as the composer) plus a user instruction. Produce the FULL updated plan with MINIMAL changes: keep untouched components byte-identical (same ids, positions, dataPlans) unless the instruction requires changing them; add/remove/modify only what the instruction asks. Keep the grid non-overlapping (12 columns), reflowing positions only where needed.
 
-All composer rules apply (tools, params with "$now" tokens, reshapeScript contract, priorities).
+All composer rules apply (tools, params with "$now" tokens, reshapeScript contract, priorities). OMIT reshapeScript for tool→widget pairs with a built-in mapping:
+${builtinDoc()}
 
 Respond with ONLY the same JSON contract as the composer:
 { "summary": "1-2 sentences describing the change, addressed to the user", "components": [ ... ] }`;

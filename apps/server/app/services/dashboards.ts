@@ -25,6 +25,7 @@ import type { PrivateExecutionManifest } from "../compose/manifest";
 import { resolveParams } from "../compose/manifest";
 import { SHAPE_FOR_TYPE } from "../compose/catalogue";
 import { planFromCheckpoint } from "../compose/publicLayout";
+import { tryDeterministicRefine } from "../refine/deterministic";
 import * as store from "../store/dashboards";
 import { addNotification } from "../store/notifications";
 import { createShare, getShare } from "../store/shares";
@@ -113,6 +114,22 @@ export async function refineDashboard(
 ): Promise<RefineResponse & { data: Record<string, CanonicalDataShape> }> {
   const head = await store.getHead(dashboardId);
   if (!head) throw new UserFacingError("dashboard not found", 404);
+
+  // Fast path: mechanical tweaks (resize/move/remove/rename/priority) map to
+  // layout ops and need NO LLM. Only fall through to the model when the
+  // instruction isn't confidently a layout edit.
+  const mechanical = tryDeterministicRefine(head.layout, instruction);
+  if (mechanical) {
+    const applied = await applyLayoutOps(dashboardId, userId, mechanical.ops, instruction, "prompt");
+    return {
+      layout: applied.layout,
+      checkpointId: applied.checkpointId,
+      agentSummary: mechanical.summary,
+      data: {},
+      dataUnchanged: true,
+    };
+  }
+
   const tools = await listToolInfo();
   const executionId = `refine-${dashboardId}-${head.seq + 1}-${newId("x")}`;
   trackExecution(executionId, userId, requestId);
@@ -307,23 +324,19 @@ export async function hydrateAll(
 
 // ── Visual edits (LLM-free) ──────────────────────────────────────────────────
 
-export async function applyLayoutOps(
-  dashboardId: string,
-  userId: string,
-  ops: LayoutOp[],
-  label: string
-): Promise<{ layout: PublicLayoutSchema; checkpointId: string }> {
-  const head = await store.getHead(dashboardId);
-  if (!head) throw new UserFacingError("dashboard not found", 404);
-
-  let components = [...head.layout.components];
-  let nodes: PrivateExecutionManifest["nodes"] = [...head.manifest.nodes];
-
+/** Pure: apply layout ops to a layout + manifest (shared by visual edits and
+ * the deterministic refine path). */
+export function applyOpsToArtifacts(
+  layout: PublicLayoutSchema,
+  manifest: PrivateExecutionManifest,
+  ops: LayoutOp[]
+): { layout: PublicLayoutSchema; manifest: PrivateExecutionManifest } {
+  let components = [...layout.components];
+  let nodes = [...manifest.nodes];
   for (const op of ops) {
     if (op.op === "remove") {
       const victim = components.find((c) => c.id === op.componentId);
       components = components.filter((c) => c.id !== op.componentId);
-      // Drop the node only if nothing else depends on it.
       const stillNeeded = nodes.some(
         (n) => n.componentId !== op.componentId && n.dependsOn.includes(op.componentId)
       );
@@ -347,18 +360,29 @@ export async function applyLayoutOps(
       );
     }
   }
+  return { layout: { ...layout, components }, manifest: { nodes } };
+}
 
-  const layout = { ...head.layout, components };
+export async function applyLayoutOps(
+  dashboardId: string,
+  userId: string,
+  ops: LayoutOp[],
+  label: string,
+  kind: "visual" | "prompt" = "visual"
+): Promise<{ layout: PublicLayoutSchema; checkpointId: string }> {
+  const head = await store.getHead(dashboardId);
+  if (!head) throw new UserFacingError("dashboard not found", 404);
+  const next = applyOpsToArtifacts(head.layout, head.manifest, ops);
   const ckpt = await store.saveCheckpoint({
     dashboardId,
-    kind: "visual",
+    kind,
     label,
-    layout,
-    manifest: { nodes },
+    layout: next.layout,
+    manifest: next.manifest,
     parentCheckpointId: head.id,
   });
   notifyCheckpoint(userId, dashboardId, ckpt);
-  return { layout, checkpointId: ckpt.id };
+  return { layout: next.layout, checkpointId: ckpt.id };
 }
 
 // ── History: restore + fork ──────────────────────────────────────────────────
@@ -475,9 +499,13 @@ export async function authoringView(dashboardId: string): Promise<import("@genui
       title: c.title ?? c.id,
       type: c.type,
       requiredShape: SHAPE_FOR_TYPE[c.type] ?? "unknown",
+      outputHandle: c.opaqueHandle ?? "",
+      priority: c.priority,
       tool: node?.tool ?? "",
       params: node?.params ?? {},
       dependsOn: node?.dependsOn ?? [],
+      expectedSchemaHash: node?.expectedSchemaHash ?? "",
+      reshape: (node?.reshape.script ? "script" : "builtin") as "builtin" | "script",
       reshapeScript: node?.reshape.script ?? "",
     };
   });
@@ -522,22 +550,17 @@ export async function remapComponent(
     { tool, componentType: component.type, expectedSchemaHash: toolInfo.schemaHash, args },
     `remap-${newId("x")}`
   );
-  if (!out.ok || out.reshapeScript === undefined || out.data === undefined) {
+  if (!out.ok || out.data === undefined) {
     throw new UserFacingError(out.error ?? "remap failed");
   }
 
   // Rebuild just this node; the rest of the manifest and layout are unchanged.
+  // A built-in reshaper (no script) means the remap took zero LLM calls.
+  const reshape = out.reshapeScript ? { script: out.reshapeScript } : {};
   const manifest = {
     nodes: head.manifest.nodes.map((n) =>
       n.componentId === componentId
-        ? {
-            ...n,
-            tool,
-            params,
-            dependsOn: [],
-            expectedSchemaHash: toolInfo.schemaHash,
-            reshape: { script: out.reshapeScript as string },
-          }
+        ? { ...n, tool, params, dependsOn: [], expectedSchemaHash: toolInfo.schemaHash, reshape }
         : n
     ),
   };
@@ -554,7 +577,7 @@ export async function remapComponent(
     checkpointId: ckpt.id,
     layout: head.layout,
     data: node.outputHandle ? { [node.outputHandle]: out.data } : {},
-    reshapeScript: out.reshapeScript,
+    reshapeScript: out.reshapeScript ?? "(built-in reshaper — no code)",
   };
 }
 
