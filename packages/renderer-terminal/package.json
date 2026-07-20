@@ -21,7 +21,7 @@
     "dev": "tsc -b --watch",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "start": "node dist/cli.js"
+    "start": "node --experimental-eventsource dist/cli.js"
   },
   "dependencies": {
     "@genui/shared": "workspace:*",
