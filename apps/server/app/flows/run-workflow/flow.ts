@@ -1,0 +1,118 @@
+import { SuspendError, flow$ } from "@loom/core";
+import { awaitChild } from "@loom/orchestration";
+import { mcpInvoke$ } from "@loom/plugin-mcp";
+import type { ExecutionContext, FlowRunner, RegisteredFlow } from "@loom/workflow-runtime";
+import { z } from "zod";
+import { capabilityFlowId } from "../../capabilities/registry";
+import { type WorkflowSpec, type WorkflowStep, WorkflowSpecSchema, resolveStepInputs } from "../../compose/workflow";
+import { topoWaves } from "../../dag/executor";
+
+// ── run-workflow — the task-DAG interpreter (declarative spine) ──────────────
+// Walks a WorkflowSpec in dependency waves and executes each step by kind:
+//   • capability → awaitChild spawns the capability's flow as a durable child
+//     and resumes this parent with its output (the recommended loom pattern for
+//     one flow invoking another);
+//   • tool → a recorded mcpInvoke$ effect.
+// Agent + gate steps arrive in later phases; today they fail typed so a spec that
+// uses them is rejected loudly rather than silently skipped.
+//
+// This is the OUTER orchestration. It never hydrates widgets — a capability step
+// (e.g. build-dashboard) produces the layout + PrivateExecutionManifest, and the
+// LLM-free reload path (hydrate-blueprint) is untouched.
+
+export interface RunWorkflowInput {
+  spec: WorkflowSpec;
+  /** Shared context merged into every capability step's input (userId, nowIso, tools…). */
+  context: Record<string, unknown>;
+}
+
+export interface StepResult {
+  id: string;
+  kind: WorkflowStep["kind"];
+  ref: string;
+  status: "SUCCESS" | "ERROR";
+  output?: unknown;
+  error?: string;
+}
+
+export interface RunWorkflowOutput {
+  ok: boolean;
+  steps: StepResult[];
+  error?: string;
+}
+
+async function runStep(
+  ctx: ExecutionContext,
+  step: WorkflowStep,
+  inputs: Record<string, unknown>,
+  context: Record<string, unknown>
+): Promise<unknown> {
+  switch (step.kind) {
+    case "capability": {
+      const flowId = capabilityFlowId(step.ref);
+      if (flowId === undefined) throw new Error(`unknown capability "${step.ref}"`);
+      // Capability input = shared context + the step's (template-resolved) inputs.
+      return awaitChild(ctx, { key: step.id, flowId, input: { ...context, ...inputs } });
+    }
+    case "tool":
+      return ctx.run(mcpInvoke$(`tool:${step.id}`), { toolName: step.ref, args: inputs });
+    default:
+      throw new Error(`step kind "${step.kind}" is not supported yet (arrives in a later phase)`);
+  }
+}
+
+const runner: FlowRunner<RunWorkflowInput, RunWorkflowOutput> = async (ctx, input) => {
+  const spec = WorkflowSpecSchema.parse(input.spec);
+  const waves = topoWaves(spec.steps);
+  const outputs = new Map<string, unknown>();
+  const results: StepResult[] = [];
+  const errors: string[] = [];
+
+  for (const wave of waves) {
+    // Capability steps use awaitChild (one suspend/resume cycle each), so steps
+    // run SEQUENTIALLY within a wave for Phase 1. Parallel fan-out of independent
+    // steps is a follow-up (needs fanout$ over sub-flows).
+    for (const step of wave) {
+      const missingDep = step.dependsOn.find((d) => !outputs.has(d));
+      if (missingDep !== undefined) {
+        const error = `dependency "${missingDep}" produced no output`;
+        results.push({ id: step.id, kind: step.kind, ref: step.ref, status: "ERROR", error });
+        errors.push(`${step.id}: ${error}`);
+        continue;
+      }
+      const inputs = resolveStepInputs(step.inputs, outputs);
+      try {
+        const output = await runStep(ctx, step, inputs, input.context);
+        outputs.set(step.id, output);
+        results.push({ id: step.id, kind: step.kind, ref: step.ref, status: "SUCCESS", output });
+      } catch (err) {
+        // A capability step's awaitChild parks the parent by THROWING SuspendError
+        // (a control-flow signal, not a failure) — it must propagate so the runtime
+        // suspends and the supervisor can resume us with the child's output. Only
+        // genuine step failures become an ERROR result.
+        if (err instanceof SuspendError) throw err;
+        const error = err instanceof Error ? err.message : String(err);
+        results.push({ id: step.id, kind: step.kind, ref: step.ref, status: "ERROR", error });
+        errors.push(`${step.id}: ${error}`);
+      }
+    }
+  }
+
+  return {
+    ok: errors.length === 0,
+    steps: results,
+    ...(errors.length > 0 && { error: errors.join("; ") }),
+  };
+};
+
+export const RunWorkflowFlow: RegisteredFlow = {
+  definition: flow$({
+    id: "run-workflow",
+    name: "Run a workflow spec (task DAG)",
+    version: "1.0.0",
+    inputSchema: z.object({}).passthrough() as unknown as z.ZodType<RunWorkflowInput>,
+    outputSchema: z.object({}).passthrough() as unknown as z.ZodType<RunWorkflowOutput>,
+    steps: [],
+  }),
+  runner: runner as FlowRunner<unknown, unknown>,
+};

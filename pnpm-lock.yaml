@@ -22,6 +22,9 @@ importers:
       '@loom/blueprint-runtime':
         specifier: link:../../../loom/packages/blueprint-runtime
         version: link:../../../loom/packages/blueprint-runtime
+      '@loom/capability':
+        specifier: link:../../../loom/packages/capability
+        version: link:../../../loom/packages/capability
       '@loom/core':
         specifier: link:../../../loom/packages/core
         version: link:../../../loom/packages/core
@@ -40,6 +43,9 @@ importers:
       '@loom/orchestration':
         specifier: link:../../../loom/packages/orchestration
         version: link:../../../loom/packages/orchestration
+      '@loom/planner':
+        specifier: link:../../../loom/packages/planner
+        version: link:../../../loom/packages/planner
       '@loom/plugin-content':
         specifier: link:../../../loom/plugins/content
         version: link:../../../loom/plugins/content

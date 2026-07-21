@@ -1,4 +1,5 @@
 import { defineConfig } from "@loom/app";
+import { type ChildSupervisor, superviseChildren } from "@loom/orchestration";
 import { registerMcpInvoke } from "@loom/plugin-mcp";
 import { PostgresTimerStore, postgresStorage } from "@loom/plugin-postgres";
 import { registerSandboxEval } from "@loom/plugin-sandbox";
@@ -16,6 +17,7 @@ import { registerLlmEffects } from "./llm/effects";
 import { onLoomEvent } from "./http/progress";
 import { LOOM_DB_URL } from "./store/db";
 import { llm, mcpClient, scripts } from "./wiring";
+import { capabilityChildFlows } from "./capabilities/registry";
 
 // The composition root: durable Postgres event log (branching on, for forks
 // and time-travel), durable timers (the tool-watch cron), and the four effect
@@ -27,6 +29,14 @@ import { llm, mcpClient, scripts } from "./wiring";
 // with no event-log writes (loom's prescribed pattern for reads; see
 // hydrate/transient.ts). Set synchronously inside defineConfig's registerEffects.
 export let effectRuntime: EffectRuntime | undefined;
+
+// Child-workflow supervision (@loom/orchestration): run-workflow's capability
+// steps call awaitChild, which records a spawn intent + suspends the parent; the
+// supervisor turns those into child executions and resumes the parent with each
+// child's output. It needs `app.runtime`, which defineConfig creates — so it is
+// assigned just below, and onEvent reads it by closure. Safe: no event fires
+// before defineConfig returns.
+let childSupervisor: ChildSupervisor | undefined;
 
 // NOTE: main.ts runs migratePostgresStores BEFORE importing this module.
 export const app = defineConfig({
@@ -56,5 +66,17 @@ export const app = defineConfig({
     });
     registerLlmEffects(fx, llm);
   },
-  onEvent: onLoomEvent,
+  onEvent: (event) => {
+    onLoomEvent(event);
+    childSupervisor?.onEvent(event);
+  },
+});
+
+// Wire the supervisor now that the runtime exists. Capability flows are already
+// registered via flowModules; this map only lets the supervisor look up which
+// RegisteredFlow to start for a recorded child flowId.
+childSupervisor = superviseChildren({
+  runtime: app.runtime,
+  flows: capabilityChildFlows(),
+  onError: (err) => console.error(`[genui] child supervision: ${String(err).slice(0, 200)}`),
 });
