@@ -69,6 +69,23 @@ export function resolveStepInputs(
   return resolveValue(inputs) as Record<string, unknown>;
 }
 
+/** The step id every single-capability spec uses, so callers can find its output. */
+export const SINGLE_STEP_ID = "step_1";
+
+/** A one-step workflow that runs a single capability with the given inputs — the
+ * bridge that routes a direct flow invocation through the task-DAG spine. The
+ * whole flow input goes in `inputs` (run-workflow merges context + inputs). */
+export function singleStepSpec(
+  goal: string,
+  capabilityId: string,
+  inputs: Record<string, unknown>
+): WorkflowSpec {
+  return {
+    goal,
+    steps: [{ id: SINGLE_STEP_ID, kind: "capability", ref: capabilityId, inputs, dependsOn: [] }],
+  };
+}
+
 /** The single-step spec that reproduces today's dashboard generation as ONE
  * capability step — the migration bridge that keeps the dashboard product
  * byte-identical while it runs through the new spine. */

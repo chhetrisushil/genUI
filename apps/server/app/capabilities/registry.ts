@@ -5,6 +5,8 @@ import type { RegisteredFlow } from "@loom/workflow-runtime";
 import { z } from "zod";
 import { GenerateDashboardFlow } from "../flows/generate-dashboard/flow";
 import { RefineDashboardFlow } from "../flows/refine-dashboard/flow";
+import { RemapComponentFlow } from "../flows/remap-component/flow";
+import { RepairManifestFlow } from "../flows/repair-manifest/flow";
 import { llm } from "../wiring";
 
 // ── Capability registry — the composable authoring layer ─────────────────────
@@ -49,6 +51,28 @@ const CAPABILITIES: GenuiCapability[] = [
       tags: ["refine", "modify", "edit", "change", "update", "adjust", "filter", "existing"],
       inputSchema: z.object({}).passthrough(),
       flow: RefineDashboardFlow,
+    }),
+  },
+  {
+    produces: "dashboard",
+    definition: capability$({
+      id: "remap-component",
+      name: "Remap component data source",
+      intent: "Repoint one widget at a different tool/params and rebuild its data mapping.",
+      tags: ["remap", "repoint", "data source", "rebind", "tool"],
+      inputSchema: z.object({}).passthrough(),
+      flow: RemapComponentFlow,
+    }),
+  },
+  {
+    produces: "dashboard",
+    definition: capability$({
+      id: "repair-manifest",
+      name: "Repair data mapping",
+      intent: "Repair a widget's reshape script after a backend tool changed shape (schema drift).",
+      tags: ["repair", "drift", "reshape", "heal", "fix"],
+      inputSchema: z.object({}).passthrough(),
+      flow: RepairManifestFlow,
     }),
   },
 ];
