@@ -290,6 +290,7 @@ export class HomePage extends LitElement {
         <div class="modes">
           <button class=${this.mode === "prompt" ? "on" : ""} @click=${() => (this.mode = "prompt")}>Prompt</button>
           <button class=${this.mode === "prd" ? "on" : ""} @click=${() => (this.mode = "prd")}>From a PRD</button>
+          <button @click=${() => this.openReportForm()}>📋 Report form</button>
         </div>
         ${this.mode === "prompt"
           ? html`<div class="promptbox">
@@ -374,6 +375,16 @@ export class HomePage extends LitElement {
     const file = e.dataTransfer?.files[0];
     if (!file) return;
     void file.text().then((t) => (this.document = t));
+  }
+
+  /** Create an interactive report-builder form dashboard and open it. */
+  private async openReportForm(): Promise<void> {
+    try {
+      const { dashboardId } = await client.newReportForm();
+      go(`/d/${dashboardId}`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), true);
+    }
   }
 
   private async generate(): Promise<void> {

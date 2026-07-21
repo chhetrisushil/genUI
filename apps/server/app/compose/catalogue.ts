@@ -117,6 +117,20 @@ registerWidget({
   viewKinds: ["doc", "stack", "form", "wizard", "grid"],
 });
 
+// A STATIC interactive form (form-as-output): config.form (fields) + config.submit
+// ({promptTemplate}). Submitting generates a new dashboard from the values. Like
+// `note`, it is data-less (no tool, no handle).
+registerWidget({
+  type: "form",
+  canonicalShape: "",
+  static: true,
+  shape: `no data — config.form (FormSpec fields) + config.submit ({ promptTemplate })`,
+  goodFor:
+    "an interactive form the user fills to generate a report — config.form.fields + config.submit.promptTemplate; NO tool, NO reshapeScript",
+  defaultSize: { w: 12, h: 6 },
+  viewKinds: ["form", "wizard", "stack", "doc", "grid"],
+});
+
 /** Back-compat array view of the registry (built-ins + any later registrations). */
 export const CATALOGUE: CatalogueEntry[] = allWidgets();
 

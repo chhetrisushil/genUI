@@ -504,6 +504,8 @@ export class StudioPage extends LitElement {
             @remap-error=${(e: CustomEvent<string>) => showToast(e.detail, true)}
             @open-comments=${(e: CustomEvent<string>) => { this.commentsOpen = true; this.focusedComponent = e.detail; }}
             @ab-test-widget=${(e: CustomEvent<string>) => this.openAbTest(e.detail)}
+            @form-submit=${(e: CustomEvent<{ promptTemplate: string; values: Record<string, unknown> }>) =>
+              this.submitFormWidget(e.detail.promptTemplate, e.detail.values)}
           ></canvas-grid>
           ${this.historyOpen
             ? html`<history-drawer
@@ -656,6 +658,18 @@ export class StudioPage extends LitElement {
     const res = await client.forkCheckpoint(this.dashboardId, ckpt.id);
     showToast("Forked — you're now on the copy");
     go(`/d/${res.dashboardId}`);
+  }
+
+  /** A form output component was submitted: generate a dashboard from the values
+   * and navigate to it. */
+  private async submitFormWidget(promptTemplate: string, values: Record<string, unknown>): Promise<void> {
+    showToast("Generating your dashboard…");
+    try {
+      const res = await client.submitForm(promptTemplate, values, `req_${Date.now()}`);
+      go(`/d/${res.dashboardId}`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), true);
+    }
   }
 
   private async rename(title: string): Promise<void> {

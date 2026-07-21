@@ -79,6 +79,26 @@ export interface FormSpec {
   submitLabel?: string;
 }
 
+/** The submit action of a "form" OUTPUT component: fill the values into a prompt
+ * template ({{fieldName}} placeholders) and generate a new dashboard from it. */
+export interface FormSubmit {
+  label?: string;
+  promptTemplate: string;
+}
+
+/** config of a "form" output component (rendered as an interactive form widget). */
+export interface FormComponentConfig {
+  form: FormSpec;
+  submit: FormSubmit;
+}
+
+/** Result of submitting a form output component. */
+export interface FormSubmitResponse {
+  dashboardId: string;
+  layout: PublicLayoutSchema;
+  agentSummary: string;
+}
+
 /** A durable conversation message (A2UI chat surface). */
 export interface ChatMessage {
   id: string;

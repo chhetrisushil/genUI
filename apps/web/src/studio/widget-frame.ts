@@ -2,6 +2,7 @@ import { LitElement, css, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import type {
   AuthoringBinding,
+  FormComponentConfig,
   GridPosition,
   HydrationPriority,
   ToolCatalogEntry,
@@ -163,6 +164,51 @@ export class WidgetFrame extends LitElement {
       text-align: center;
       padding: 12px;
     }
+    /* Interactive form output component. */
+    .form-widget {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      padding: 10px 8px 4px;
+      max-width: 520px;
+    }
+    .form-widget .ffield {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .form-widget .ffield > span {
+      font-size: 12px;
+      color: var(--gx-text-dim);
+    }
+    .form-widget input,
+    .form-widget select,
+    .form-widget textarea {
+      background: var(--gx-panel-2);
+      border: 1px solid var(--gx-border);
+      color: var(--gx-text);
+      border-radius: 7px;
+      padding: 7px 9px;
+      font: inherit;
+      font-size: 13px;
+      box-sizing: border-box;
+    }
+    .form-widget .finvalid {
+      border-color: #f87171;
+    }
+    .form-widget .form-submit {
+      align-self: flex-start;
+      background: var(--gx-accent);
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      padding: 8px 16px;
+      font: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      margin-top: 2px;
+    }
     .handle {
       position: absolute;
       width: 14px;
@@ -296,10 +342,12 @@ export class WidgetFrame extends LitElement {
   }
 
   private renderBody() {
-    // Static content widget (no opaque handle): render its inline text. Never
-    // hydrates — the primitive behind doc/prose output.
+    // Static widget (no opaque handle): an interactive form (config.form) or
+    // inline text (config.text). Never hydrates.
     if (this.component.opaqueHandle === undefined) {
-      const text = typeof this.component.config?.text === "string" ? this.component.config.text : "";
+      const cfg = this.component.config ?? {};
+      if (cfg.form !== undefined) return this.renderFormComponent();
+      const text = typeof cfg.text === "string" ? cfg.text : "";
       return html`<div style="padding:8px 4px; white-space:pre-wrap; line-height:1.55; color:var(--gx-text);">${text}</div>`;
     }
     const h = this.hydration;
@@ -320,6 +368,58 @@ export class WidgetFrame extends LitElement {
       default:
         return html`<div class="error">unknown widget type</div>`;
     }
+  }
+
+  private renderFormComponent() {
+    const cfg = this.component.config as unknown as FormComponentConfig;
+    return html`
+      <div class="form-widget">
+        ${cfg.form.fields.map(
+          (f) => html`
+            <label class="ffield">
+              <span>${f.label}${f.required ? " *" : ""}</span>
+              ${f.kind === "select"
+                ? html`<select name=${f.name}>
+                    ${(f.options ?? []).map((o) => html`<option value=${o} ?selected=${o === f.default}>${o || "—"}</option>`)}
+                  </select>`
+                : f.kind === "textarea"
+                  ? html`<textarea name=${f.name} placeholder=${f.placeholder ?? ""} .value=${f.default ?? ""}></textarea>`
+                  : html`<input
+                      name=${f.name}
+                      type=${f.kind === "number" ? "number" : "text"}
+                      placeholder=${f.placeholder ?? ""}
+                      .value=${f.default ?? ""}
+                    />`}
+            </label>
+          `
+        )}
+        <button class="form-submit" @click=${(e: Event) => this.submitFormComponent(e, cfg)}>
+          ${cfg.submit.label ?? "Submit"}
+        </button>
+      </div>
+    `;
+  }
+
+  private submitFormComponent(e: Event, cfg: FormComponentConfig): void {
+    const root = (e.target as HTMLElement).closest(".form-widget");
+    if (!root) return;
+    const values: Record<string, string> = {};
+    let missing = false;
+    for (const f of cfg.form.fields) {
+      const el = root.querySelector<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(`[name="${f.name}"]`);
+      const v = (el?.value ?? "").trim();
+      el?.classList.toggle("finvalid", Boolean(f.required) && v.length === 0);
+      if (f.required && v.length === 0) missing = true;
+      values[f.name] = v;
+    }
+    if (missing) return;
+    this.dispatchEvent(
+      new CustomEvent("form-submit", {
+        detail: { promptTemplate: cfg.submit.promptTemplate, values },
+        bubbles: true,
+        composed: true,
+      })
+    );
   }
 
   private renderConfig() {
