@@ -18,13 +18,32 @@ export interface GridPosition {
   h: number;
 }
 
-/** Widget component types renderable by the client. */
-export type ComponentType =
+/** The built-in widget types every client renders. */
+export type KnownComponentType =
   | "timeseries_chart"
   | "bar_chart"
   | "metric_card"
   | "data_table"
   | "status_card";
+
+/**
+ * A widget component type. The built-ins are suggested for autocomplete, but the
+ * type is OPEN — the server-side widget registry (compose/catalogue.ts) is the
+ * source of truth, so new widgets can be added without a shared-package change.
+ * Renderers switch on the known types and fall back gracefully for the rest.
+ */
+export type ComponentType = KnownComponentType | (string & {});
+
+/** How a view arranges its components. "grid" is the classic 12-col dashboard;
+ * the others are non-grid layouts for generic output (forms, wizards, docs). */
+export type ViewKind = "grid" | "form" | "wizard" | "doc" | "stack";
+
+/** A named section of a layout. A layout with no `views` is one implicit grid. */
+export interface View {
+  id: string;
+  kind: ViewKind;
+  title?: string;
+}
 
 export interface UIComponent {
   id: string;
@@ -33,6 +52,8 @@ export interface UIComponent {
   /** WHAT = primary requested metric; WHY = supporting context (vision §2.1). */
   role?: "what" | "why";
   position: GridPosition;
+  /** The view this component belongs to (omit ⇒ the first/default view). */
+  viewId?: string;
   /** Opaque data pointer, e.g. "OPQ_001". The only data identity the client sees. */
   opaqueHandle?: string;
   priority: HydrationPriority;
@@ -55,8 +76,34 @@ export interface TimeRange {
 export interface PublicLayoutSchema {
   blueprintId: string;
   title: string;
+  /** The flat, canonical component list — every component across every view.
+   * This stays the source of truth for hydration (each carries an opaqueHandle),
+   * so all existing consumers keep reading it unchanged. */
   components: UIComponent[];
+  /** Optional grouping of components into views (forms, wizards, docs, or extra
+   * grids). Absent ⇒ a single implicit grid holding every component — so legacy
+   * layouts and plain dashboards are unchanged. */
+  views?: View[];
   /** Present when the dashboard has time-bound widgets: the default window the
    * time-range picker seeds from (derived from the generated widgets). */
   timeRange?: TimeRange;
+}
+
+/** The layout's views, defaulting a viewless (legacy/dashboard) layout to one
+ * implicit grid. The back-compat shim: read code should go through this. */
+export function viewsOf(layout: PublicLayoutSchema): View[] {
+  return layout.views && layout.views.length > 0 ? layout.views : [{ id: "main", kind: "grid" }];
+}
+
+/** Group components by view, in view order. Components with no `viewId` fall to
+ * the first view — so a legacy `components[]` renders as one grid. */
+export function groupByView(
+  layout: PublicLayoutSchema
+): { view: View; components: UIComponent[] }[] {
+  const views = viewsOf(layout);
+  const firstId = views[0].id;
+  return views.map((view) => ({
+    view,
+    components: layout.components.filter((c) => (c.viewId ?? firstId) === view.id),
+  }));
 }

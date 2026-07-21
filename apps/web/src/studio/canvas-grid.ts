@@ -1,13 +1,14 @@
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { repeat } from "lit/directives/repeat.js";
-import type {
-  AuthoringBinding,
-  CanonicalDataShape,
-  GridPosition,
-  PublicLayoutSchema,
-  ToolCatalogEntry,
-  UIComponent,
+import {
+  type AuthoringBinding,
+  type CanonicalDataShape,
+  type GridPosition,
+  type PublicLayoutSchema,
+  type ToolCatalogEntry,
+  type UIComponent,
+  groupByView,
 } from "@genui/shared";
 import type { HydrationController, HydrationState } from "@genui/ui-sdk";
 import "./widget-frame.js";
@@ -82,6 +83,28 @@ export class CanvasGrid extends LitElement {
       color: var(--gx-text-dim);
       text-align: center;
       padding: 60px 0;
+    }
+    /* Multi-view layouts (forms/wizards/docs/extra grids). Absent for a plain
+       dashboard, which renders a single bare grid exactly as before. */
+    .views {
+      display: flex;
+      flex-direction: column;
+      gap: 24px;
+    }
+    .view-title {
+      margin: 0 0 10px;
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--gx-text);
+    }
+    .stack {
+      display: flex;
+      flex-direction: column;
+      gap: ${GAP}px;
+    }
+    .stack > widget-frame {
+      display: block;
+      min-height: ${ROW_HEIGHT}px;
     }
   `;
 
@@ -171,29 +194,56 @@ export class CanvasGrid extends LitElement {
   render() {
     const layout = this.layout;
     if (!layout) return nothing;
+    const groups = groupByView(layout);
+    // Fast path — a plain dashboard (single implicit grid) renders exactly as
+    // before, byte-for-byte, so nothing about the dashboard canvas changes.
+    if (groups.length === 1 && groups[0].view.kind === "grid") {
+      return this.renderGrid(groups[0].components);
+    }
+    // Multi-view / non-grid layouts: one section per view.
+    return html`
+      <div class="views">
+        ${groups.map(
+          (g) => html`
+            <section class="view view-${g.view.kind}">
+              ${g.view.title ? html`<h3 class="view-title">${g.view.title}</h3>` : nothing}
+              ${g.view.kind === "grid" ? this.renderGrid(g.components) : this.renderStack(g.components)}
+            </section>
+          `
+        )}
+      </div>
+    `;
+  }
+
+  private widget(c: UIComponent, style: string) {
+    return html`
+      <widget-frame
+        data-handle=${c.opaqueHandle ?? ""}
+        style=${style}
+        .component=${c}
+        .hydration=${this.stateFor(c)}
+        .editMode=${this.editMode}
+        .cell=${this.cell}
+        .binding=${this.bindings.get(c.id)}
+        .catalog=${this.catalog}
+        .commentCount=${this.commentCounts.get(c.id) ?? 0}
+        .commentsMode=${this.commentsMode}
+        .selected=${c.id === this.selectedComponent}
+      ></widget-frame>
+    `;
+  }
+
+  private renderGrid(components: UIComponent[]) {
     return html`
       <div class="grid ${this.editMode ? "edit" : ""}" @drag-preview=${this.onDragPreview}>
-        ${layout.components.length === 0
+        ${components.length === 0
           ? html`<div class="empty">No widgets — ask the agent to add some.</div>`
           : nothing}
-        ${repeat(
-          layout.components,
-          (c) => c.id,
-          (c) => html`
-            <widget-frame
-              data-handle=${c.opaqueHandle ?? ""}
-              style="grid-column: ${c.position.x + 1} / span ${Math.min(c.position.w, 12 - c.position.x)}; grid-row: ${c.position.y + 1} / span ${c.position.h};"
-              .component=${c}
-              .hydration=${this.stateFor(c)}
-              .editMode=${this.editMode}
-              .cell=${this.cell}
-              .binding=${this.bindings.get(c.id)}
-              .catalog=${this.catalog}
-              .commentCount=${this.commentCounts.get(c.id) ?? 0}
-              .commentsMode=${this.commentsMode}
-              .selected=${c.id === this.selectedComponent}
-            ></widget-frame>
-          `
+        ${repeat(components, (c) => c.id, (c) =>
+          this.widget(
+            c,
+            `grid-column: ${c.position.x + 1} / span ${Math.min(c.position.w, 12 - c.position.x)}; grid-row: ${c.position.y + 1} / span ${c.position.h};`
+          )
         )}
         ${this.ghost
           ? html`<div
@@ -201,6 +251,18 @@ export class CanvasGrid extends LitElement {
               style="grid-column: ${this.ghost.x + 1} / span ${this.ghost.w}; grid-row: ${this.ghost.y + 1} / span ${this.ghost.h};"
             ></div>`
           : nothing}
+      </div>
+    `;
+  }
+
+  // Non-grid view (form/wizard/doc/stack): components in document order, each
+  // full-width — a generic layout that renders any widget without a grid.
+  private renderStack(components: UIComponent[]) {
+    return html`
+      <div class="stack">
+        ${components.length === 0
+          ? html`<div class="empty">No content.</div>`
+          : repeat(components, (c) => c.id, (c) => this.widget(c, ""))}
       </div>
     `;
   }

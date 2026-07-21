@@ -57,6 +57,7 @@ export function planToArtifacts(
       title: c.title,
       role: c.role,
       position: c.position,
+      ...(c.viewId !== undefined && { viewId: c.viewId }),
       opaqueHandle: handle,
       priority: c.priority,
       config: c.config,
@@ -76,7 +77,14 @@ export function planToArtifacts(
   });
 
   return {
-    layout: { blueprintId, title, components: uiComponents },
+    // Emit `views` only when the plan declares them — a plain dashboard stays a
+    // viewless (implicit single grid) layout, byte-identical to before.
+    layout: {
+      blueprintId,
+      title,
+      components: uiComponents,
+      ...(plan.views !== undefined && plan.views.length > 0 && { views: plan.views }),
+    },
     manifest: { nodes },
   };
 }
@@ -86,6 +94,7 @@ export function planFromCheckpoint(ckpt: CheckpointRecord): ComposePlan {
   const nodeByComponent = new Map(ckpt.manifest.nodes.map((n) => [n.componentId, n]));
   return {
     summary: ckpt.label,
+    ...(ckpt.layout.views !== undefined && { views: ckpt.layout.views }),
     components: ckpt.layout.components.map((c) => {
       const node = nodeByComponent.get(c.id);
       return {
@@ -94,6 +103,7 @@ export function planFromCheckpoint(ckpt: CheckpointRecord): ComposePlan {
         title: c.title ?? c.id,
         role: c.role ?? "why",
         position: c.position,
+        ...(c.viewId !== undefined && { viewId: c.viewId }),
         priority: c.priority,
         config: (c.config ?? {}) as Record<string, unknown>,
         dataPlan: {

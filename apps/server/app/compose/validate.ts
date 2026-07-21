@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isKnownWidget } from "./catalogue";
 
 // ── Zod gates for every LLM output ───────────────────────────────────────────
 // Gemini's JSON is disciplined (responseMimeType) but never trusted: each
@@ -30,12 +31,19 @@ const PositionSchema = z.object({
   h: z.number().int().min(2).max(10),
 });
 
+/** View kinds a plan may declare (mirrors @genui/shared ViewKind). */
+export const ViewKindSchema = z.enum(["grid", "form", "wizard", "doc", "stack"]);
+
 export const PlannedComponentSchema = z.object({
   id: z.string().regex(/^[a-z][a-z0-9_-]{0,30}$/),
-  type: z.enum(["timeseries_chart", "bar_chart", "metric_card", "data_table", "status_card"]),
+  // Open widget type: any registered widget (compose/catalogue.ts), not a fixed
+  // union — so new output types need no schema change here.
+  type: z.string().refine(isKnownWidget, { message: "unknown widget type" }),
   title: z.string().min(1).max(80),
   role: z.enum(["what", "why"]),
   position: PositionSchema,
+  /** Optional view membership (omit ⇒ the default grid view). */
+  viewId: z.string().optional(),
   priority: z.enum(["P0", "P1", "P2"]),
   config: z.record(z.unknown()).default({}),
   dataPlan: z.object({
@@ -51,6 +59,12 @@ export type PlannedComponent = z.infer<typeof PlannedComponentSchema>;
 export const ComposePlanSchema = z.object({
   summary: z.string().min(1).max(600),
   components: z.array(PlannedComponentSchema).min(1).max(10),
+  /** Optional views: group components into forms/wizards/docs/extra grids. Omit
+   * for a plain dashboard (one implicit grid). Components reference a view by id. */
+  views: z
+    .array(z.object({ id: z.string(), kind: ViewKindSchema, title: z.string().optional() }))
+    .max(8)
+    .optional(),
 });
 export type ComposePlan = z.infer<typeof ComposePlanSchema>;
 
