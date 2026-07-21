@@ -13,8 +13,7 @@ import type {
 import type { LoomApp } from "@loom/app";
 import { transientHydrate } from "../hydrate/transient";
 import { deriveDefaultRange, resolveRange } from "../compose/timeRange";
-import type { GenerateInput, GenerateOutput } from "../flows/generate-dashboard/flow";
-import { GenerateDashboardFlow } from "../flows/generate-dashboard/flow";
+import type { GenerateOutput } from "../flows/generate-dashboard/flow";
 import type { RefineFlowInput, RefineFlowOutput } from "../flows/refine-dashboard/flow";
 import { RefineDashboardFlow } from "../flows/refine-dashboard/flow";
 import type { RepairFlowInput, RepairFlowOutput } from "../flows/repair-manifest/flow";
@@ -23,7 +22,7 @@ import type { RemapInput, RemapOutput } from "../flows/remap-component/flow";
 import { RemapComponentFlow } from "../flows/remap-component/flow";
 import type { RunWorkflowInput, RunWorkflowOutput } from "../flows/run-workflow/flow";
 import { RunWorkflowFlow } from "../flows/run-workflow/flow";
-import type { WorkflowSpec } from "../compose/workflow";
+import { type WorkflowSpec, singleStepDashboardSpec } from "../compose/workflow";
 import { GATE_SIGNAL } from "../human/effects";
 import type { PrivateExecutionManifest } from "../compose/manifest";
 import { resolveParams } from "../compose/manifest";
@@ -166,20 +165,29 @@ export async function generateDashboard(
   const executionId = `gen-${dashboardId}`;
   trackExecution(executionId, userId, requestId);
   try {
-    const out = await runFlow<GenerateInput, GenerateOutput>(
-      GenerateDashboardFlow,
-      {
-        userId,
-        prompt,
-        ...(document !== undefined && { document }),
-        blueprintId: dashboardId,
-        nowIso: new Date().toISOString(),
-        tools,
-      },
+    // Generation now runs through the task-DAG spine: a single-step workflow
+    // whose one capability step (build-dashboard) is the generate-dashboard
+    // flow. Output is identical to invoking the flow directly (verified byte-
+    // for-byte), and it puts /api/generate on the same orchestration path that
+    // multi-step tasks, agents, and gates use.
+    const spec = singleStepDashboardSpec({
+      prompt,
+      ...(document !== undefined && { document }),
+      blueprintId: dashboardId,
+    });
+    const result = await runWorkflowSpec(
+      spec,
+      { userId, nowIso: new Date().toISOString(), tools },
       executionId
     );
-    if (!out.ok || !out.layout || !out.manifest) {
-      throw new UserFacingError(out.error ?? "generation failed");
+    // A single-step dashboard spec never parks on a gate.
+    if (result.status !== "completed") {
+      throw new UserFacingError("dashboard generation did not complete");
+    }
+    const step = result.output.steps.find((s) => s.id === "build_dashboard");
+    const out = step?.output as GenerateOutput | undefined;
+    if (out === undefined || !out.ok || !out.layout || !out.manifest) {
+      throw new UserFacingError(out?.error ?? result.output.error ?? "generation failed");
     }
     const layout = withDefaultRange(out.layout, out.manifest);
     await store.createDashboard({ id: dashboardId, ownerId: userId, title: layout.title });

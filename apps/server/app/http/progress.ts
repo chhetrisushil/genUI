@@ -34,12 +34,29 @@ function stageFor(stepId: string): string | undefined {
 
 const lastStage = new Map<string, string>();
 
+/** Resolve the tracked registration for an execution, walking up child-workflow
+ * ancestors (childId = `<parentId>::<key>`). When generation runs through the
+ * task DAG, the generate flow's steps fire under a child execution
+ * (`gen-<id>::build_dashboard`), so progress is tracked against the parent. */
+function resolveRegistration(executionId: string): { id: string; reg: Registration } | undefined {
+  let id = executionId;
+  for (;;) {
+    const reg = registry.get(id);
+    if (reg !== undefined) return { id, reg };
+    const i = id.lastIndexOf("::");
+    if (i < 0) return undefined;
+    id = id.slice(0, i);
+  }
+}
+
 export function onLoomEvent(event: EventEnvelope): void {
-  const reg = registry.get(event.executionId);
-  if (!reg || event.eventType !== "STEP_STARTED") return;
+  if (event.eventType !== "STEP_STARTED") return;
+  const resolved = resolveRegistration(event.executionId);
+  if (resolved === undefined) return;
   const stepId = (event.payload as { stepId?: string })?.stepId ?? "";
   const stage = stageFor(stepId);
-  if (stage === undefined || lastStage.get(event.executionId) === stage) return;
-  lastStage.set(event.executionId, stage);
-  pushEvent(reg.userId, { kind: "generation_progress", requestId: reg.requestId, stage });
+  // Dedup by the tracked (parent) id so child steps don't replay a stage.
+  if (stage === undefined || lastStage.get(resolved.id) === stage) return;
+  lastStage.set(resolved.id, stage);
+  pushEvent(resolved.reg.userId, { kind: "generation_progress", requestId: resolved.reg.requestId, stage });
 }
