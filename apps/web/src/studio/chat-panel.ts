@@ -217,10 +217,19 @@ export class ChatPanel extends LitElement {
             }
           }}
         ></textarea>
+        <button class="send" ?disabled=${this.busy} title="Ask the data analyst" @click=${() => this.submitAsk()}>🔎</button>
         <button class="send" ?disabled=${this.busy} title="Send" @click=${() => this.submit()}>➤</button>
       </div>
-      <div class="hint">${this.contextTitle ? 'e.g. "make it bigger", "add orders", "remove it"' : "⏎ to send · click a widget to reference it"}</div>
+      <div class="hint">${this.contextTitle ? 'e.g. "make it bigger", "add orders", "remove it"' : "⏎ refine · 🔎 ask the analyst · click a widget to reference it"}</div>
     `;
+  }
+
+  private submitAsk(): void {
+    const ta = this.shadowRoot?.querySelector("textarea") as HTMLTextAreaElement | null;
+    const question = ta?.value.trim() ?? "";
+    if (question.length === 0 || this.busy) return;
+    if (ta) ta.value = "";
+    this.dispatchEvent(new CustomEvent("ask", { detail: { question }, bubbles: true, composed: true }));
   }
 
   private renderEntry(e: ChatEntry) {
@@ -236,20 +245,31 @@ export class ChatPanel extends LitElement {
     return html`
       <div class="msg system ${e.kind ?? ""}">
         ${e.text}
-        ${e.action
+        ${e.gate
           ? html`<div class="action">
-              <button
-                @click=${() =>
-                  this.dispatchEvent(
-                    new CustomEvent("refine", { detail: { prompt: e.action?.prompt }, bubbles: true, composed: true })
-                  )}
-              >
-                ${e.action.label}
-              </button>
+              <button @click=${() => this.respondGate(e.gate!.executionId, true)}>Approve</button>
+              <button @click=${() => this.respondGate(e.gate!.executionId, false)}>Reject</button>
             </div>`
-          : nothing}
+          : e.action
+            ? html`<div class="action">
+                <button
+                  @click=${() =>
+                    this.dispatchEvent(
+                      new CustomEvent("refine", { detail: { prompt: e.action?.prompt }, bubbles: true, composed: true })
+                    )}
+                >
+                  ${e.action.label}
+                </button>
+              </div>`
+            : nothing}
       </div>
     `;
+  }
+
+  private respondGate(executionId: string, approved: boolean): void {
+    this.dispatchEvent(
+      new CustomEvent("gate-respond", { detail: { executionId, approved }, bubbles: true, composed: true })
+    );
   }
 
   private submit(): void {

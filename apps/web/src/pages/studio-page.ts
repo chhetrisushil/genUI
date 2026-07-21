@@ -474,6 +474,9 @@ export class StudioPage extends LitElement {
           .autofocusInput=${this.autofocusRefine}
           .contextTitle=${this.refineContext ? (layout?.components.find((c) => c.id === this.refineContext)?.title ?? null) : null}
           @refine=${(e: CustomEvent<{ prompt: string }>) => this.refine(e.detail.prompt)}
+          @ask=${(e: CustomEvent<{ question: string }>) => this.ask(e.detail.question)}
+          @gate-respond=${(e: CustomEvent<{ executionId: string; approved: boolean }>) =>
+            this.respondGate(e.detail.executionId, e.detail.approved)}
           @clear-context=${() => (this.refineContext = null)}
         ></chat-panel>
         <div class="canvas-col">
@@ -584,6 +587,40 @@ export class StudioPage extends LitElement {
         kind: "error",
         text: err instanceof Error ? err.message : String(err),
       });
+    } finally {
+      this.store.busy.set(false);
+    }
+  }
+
+  /** Ask the data-analyst agent — the server posts an approval gate to the chat. */
+  private async ask(question: string): Promise<void> {
+    if (question.trim().length === 0 || this.store.busy.get()) return;
+    this.store.busy.set(true);
+    try {
+      await client.ask(this.dashboardId, question);
+      const { messages } = await client.getChat(this.dashboardId); // shows the gate
+      this.store.seedChat(messages);
+    } catch (err) {
+      this.store.addChat({ author: "system", kind: "error", text: err instanceof Error ? err.message : String(err) });
+    } finally {
+      this.store.busy.set(false);
+    }
+  }
+
+  /** Approve/reject a parked gate; on approve the agent runs and posts its answer. */
+  private async respondGate(executionId: string, approved: boolean): Promise<void> {
+    if (this.store.busy.get()) return;
+    this.store.busy.set(true);
+    if (approved) this.store.replaceProgress("Running the analyst");
+    try {
+      await client.respondGate(this.dashboardId, executionId, approved);
+      // The server appended the resolution + the agent's answer to the durable chat.
+      const { messages } = await client.getChat(this.dashboardId);
+      this.store.clearProgress();
+      this.store.seedChat(messages);
+    } catch (err) {
+      this.store.clearProgress();
+      this.store.addChat({ author: "system", kind: "error", text: err instanceof Error ? err.message : String(err) });
     } finally {
       this.store.busy.set(false);
     }

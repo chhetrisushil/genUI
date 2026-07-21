@@ -95,8 +95,102 @@ export async function respondToGate(
   payload: unknown,
   spec?: WorkflowSpec
 ): Promise<WorkflowRunResult> {
+  // Capture the gate we're resuming, so the settle loop waits PAST it rather than
+  // returning the same (still-suspended, mid-resume) gate as if it were new.
+  const before = await app.runtime.loadState(executionId);
+  const resumedGateId = before?.suspendedOn?.correlationKey;
   await app.runtime.resume(executionId, { eventType: GATE_SIGNAL, payload });
-  return settleWorkflow(executionId, spec);
+  return settleWorkflow(executionId, spec, { ignoreGateId: resumedGateId });
+}
+
+// ── "Ask the analyst" — a gated, agent-backed task ───────────────────────────
+// The first real user-facing gate + agent: a question runs as a workflow
+// [approval gate → data-analyst agent]. The gate parks immediately (it's first),
+// so the agent — which makes live tool calls — never runs without the user's OK.
+// This makes BOTH the Phase-2 agents and the Phase-3 gates reachable from the UI.
+
+export interface AskResult {
+  status: "gate" | "answered" | "rejected";
+  executionId?: string;
+  question?: string;
+  answer?: string;
+}
+
+function agentAnswer(out: RunWorkflowOutput): string {
+  const step = out.steps.find((s) => s.id === "analyze");
+  const o = step?.output as { content?: string } | undefined;
+  return o?.content?.trim() || "The analyst didn't return an answer.";
+}
+
+export async function askDashboard(
+  dashboardId: string,
+  userId: string,
+  question: string
+): Promise<AskResult> {
+  const executionId = `ask-${dashboardId}-${newId("x")}`;
+  const spec: WorkflowSpec = {
+    goal: question,
+    steps: [
+      {
+        id: "approve",
+        kind: "gate",
+        ref: undefined,
+        inputs: {
+          kind: "approval",
+          question: `Run the analyst to answer "${question}"? It will query your live data.`,
+        },
+        dependsOn: [],
+      },
+      {
+        id: "analyze",
+        kind: "agent",
+        ref: "data-analyst",
+        inputs: { prompt: question },
+        dependsOn: ["approve"],
+      },
+    ],
+  };
+  const result = await runWorkflowSpec(spec, { userId }, executionId);
+  // The gate is first, so a fresh ask always parks here.
+  if (result.status === "gate") {
+    await appendChatMessage(dashboardId, {
+      author: "system",
+      kind: "approval",
+      text: result.question ?? "Approve to continue?",
+      gate: { executionId, gateId: result.gateId ?? "approve" },
+    });
+    return { status: "gate", executionId, ...(result.question && { question: result.question }) };
+  }
+  const answer = agentAnswer(result.output);
+  await appendChatMessage(dashboardId, { author: "agent", text: answer });
+  return { status: "answered", answer };
+}
+
+/** Resolve a parked "ask" gate. Approve → resume so the agent runs and post its
+ * answer; reject → leave the workflow parked (abandoned) and note it in chat. */
+export async function respondAsk(
+  dashboardId: string,
+  executionId: string,
+  approved: boolean
+): Promise<AskResult> {
+  if (!approved) {
+    await appendChatMessage(dashboardId, { author: "system", text: "Analysis cancelled." });
+    return { status: "rejected" };
+  }
+  const result = await respondToGate(executionId, { approved: true });
+  if (result.status === "gate") {
+    // A further gate (not expected in this flow) — surface it and wait again.
+    await appendChatMessage(dashboardId, {
+      author: "system",
+      kind: "approval",
+      text: result.question ?? "Approve to continue?",
+      gate: { executionId, gateId: result.gateId ?? "gate" },
+    });
+    return { status: "gate", executionId, ...(result.question && { question: result.question }) };
+  }
+  const answer = agentAnswer(result.output);
+  await appendChatMessage(dashboardId, { author: "agent", text: answer });
+  return { status: "answered", answer };
 }
 
 /** Wait until the run reaches a terminal state or parks on a human gate. Sleeps
@@ -106,7 +200,7 @@ export async function respondToGate(
 async function settleWorkflow(
   executionId: string,
   spec: WorkflowSpec | undefined,
-  { totalMs = 300_000 }: { totalMs?: number } = {}
+  { totalMs = 300_000, ignoreGateId }: { totalMs?: number; ignoreGateId?: string } = {}
 ): Promise<WorkflowRunResult> {
   const start = Date.now();
   for (;;) {
@@ -120,8 +214,13 @@ async function settleWorkflow(
       }
       // A gate suspension is the caller's to resolve; a CHILD_DONE suspension
       // (capability awaitChild) is transient — the supervisor resumes it, so we
-      // wait through it.
-      if (s.status === "suspended" && s.suspendedOn?.on === GATE_SIGNAL) {
+      // wait through it. `ignoreGateId` is the gate we just resumed: keep waiting
+      // through the stale mid-resume read until the run advances past it.
+      if (
+        s.status === "suspended" &&
+        s.suspendedOn?.on === GATE_SIGNAL &&
+        s.suspendedOn.correlationKey !== ignoreGateId
+      ) {
         const gateId = s.suspendedOn.correlationKey;
         // The caller built the spec, so it knows the gate's question/kind.
         const gateStep = spec?.steps.find((st) => st.id === gateId && st.kind === "gate");
