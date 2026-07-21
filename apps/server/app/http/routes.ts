@@ -454,9 +454,16 @@ export function createApiRouter(
       if (method === "POST" && rest === "/respond") {
         return handle(async () => {
           access.requireAccess(access.canView(level), "dashboard not found");
-          const body = (await parseBody(req)) as { executionId?: string; approved?: boolean };
+          const body = (await parseBody(req)) as {
+            executionId?: string;
+            cancel?: boolean;
+            values?: Record<string, unknown>;
+          };
           if (typeof body.executionId !== "string") return json(res, 400, { error: "missing executionId" });
-          json(res, 200, await svc.respondAsk(dashboardId, body.executionId, body.approved === true));
+          json(res, 200, await svc.respondAsk(dashboardId, body.executionId, {
+            ...(body.cancel !== undefined && { cancel: body.cancel }),
+            ...(body.values !== undefined && { values: body.values }),
+          }));
         });
       }
       if (method === "GET" && rest === "/checkpoints") {

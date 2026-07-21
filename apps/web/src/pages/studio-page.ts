@@ -475,8 +475,8 @@ export class StudioPage extends LitElement {
           .contextTitle=${this.refineContext ? (layout?.components.find((c) => c.id === this.refineContext)?.title ?? null) : null}
           @refine=${(e: CustomEvent<{ prompt: string }>) => this.refine(e.detail.prompt)}
           @ask=${(e: CustomEvent<{ question: string }>) => this.ask(e.detail.question)}
-          @gate-respond=${(e: CustomEvent<{ executionId: string; approved: boolean }>) =>
-            this.respondGate(e.detail.executionId, e.detail.approved)}
+          @gate-respond=${(e: CustomEvent<{ executionId: string; cancel?: boolean; values?: Record<string, unknown> }>) =>
+            this.respondGate(e.detail.executionId, { ...(e.detail.cancel !== undefined && { cancel: e.detail.cancel }), ...(e.detail.values !== undefined && { values: e.detail.values }) })}
           @clear-context=${() => (this.refineContext = null)}
         ></chat-panel>
         <div class="canvas-col">
@@ -608,12 +608,15 @@ export class StudioPage extends LitElement {
   }
 
   /** Approve/reject a parked gate; on approve the agent runs and posts its answer. */
-  private async respondGate(executionId: string, approved: boolean): Promise<void> {
+  private async respondGate(
+    executionId: string,
+    payload: { cancel?: boolean; values?: Record<string, unknown> }
+  ): Promise<void> {
     if (this.store.busy.get()) return;
     this.store.busy.set(true);
-    if (approved) this.store.replaceProgress("Running the analyst");
+    if (payload.cancel !== true) this.store.replaceProgress("Running the analyst");
     try {
-      await client.respondGate(this.dashboardId, executionId, approved);
+      await client.respondGate(this.dashboardId, executionId, payload);
       // The server appended the resolution + the agent's answer to the durable chat.
       const { messages } = await client.getChat(this.dashboardId);
       this.store.clearProgress();
