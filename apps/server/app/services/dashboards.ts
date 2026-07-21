@@ -21,6 +21,9 @@ import type { RepairFlowInput, RepairFlowOutput } from "../flows/repair-manifest
 import { RepairManifestFlow } from "../flows/repair-manifest/flow";
 import type { RemapInput, RemapOutput } from "../flows/remap-component/flow";
 import { RemapComponentFlow } from "../flows/remap-component/flow";
+import type { RunWorkflowInput, RunWorkflowOutput } from "../flows/run-workflow/flow";
+import { RunWorkflowFlow } from "../flows/run-workflow/flow";
+import type { WorkflowSpec } from "../compose/workflow";
 import type { PrivateExecutionManifest } from "../compose/manifest";
 import { resolveParams } from "../compose/manifest";
 import { SHAPE_FOR_TYPE } from "../compose/catalogue";
@@ -63,6 +66,46 @@ async function runFlow<TIn, TOut>(
 
 function notifyCheckpoint(userId: string, dashboardId: string, ckpt: CheckpointInfo): void {
   pushEvent(userId, { kind: "checkpoint_created", dashboardId, checkpoint: ckpt });
+}
+
+// ── Task-DAG seam (Phase 1) ──────────────────────────────────────────────────
+// Run a WorkflowSpec through the durable run-workflow flow. This is the outer
+// orchestration entry for multi-step tasks. Today it backs a single-step
+// dashboard spec; agent/gate steps and multi-capability plans arrive in later
+// phases. /api/generate still calls generateDashboard directly, so this changes
+// nothing observable yet — it is the seam the planner will drive.
+export async function runWorkflowSpec(
+  spec: WorkflowSpec,
+  context: Record<string, unknown>,
+  executionId: string
+): Promise<RunWorkflowOutput> {
+  const input: RunWorkflowInput = { spec, context };
+  await app.runtime.start(
+    RunWorkflowFlow as Parameters<LoomApp["runtime"]["start"]>[0],
+    input,
+    { executionId }
+  );
+  // Unlike the single-shot flows, run-workflow SUSPENDS on each capability step
+  // (awaitChild) and is resumed out of band by the child supervisor, so the
+  // start() handle never observes the post-resume completion. Poll to a terminal
+  // state instead (the pattern loom's own orchestration tests use). Phase 3 will
+  // replace this with first-class waitForSuspend handling for human gates.
+  const state = await waitForTerminalState(executionId);
+  return state.variables._output as RunWorkflowOutput;
+}
+
+async function waitForTerminalState(
+  executionId: string,
+  { tries = 600, delayMs = 25 }: { tries?: number; delayMs?: number } = {}
+): Promise<{ status: string; variables: Record<string, unknown> }> {
+  for (let i = 0; i < tries; i++) {
+    const s = await app.runtime.loadState(executionId);
+    if (s && (s.status === "completed" || s.status === "failed" || s.status === "cancelled")) {
+      return s as unknown as { status: string; variables: Record<string, unknown> };
+    }
+    await new Promise((r) => setTimeout(r, delayMs));
+  }
+  throw new UserFacingError("workflow did not complete in time");
 }
 
 /** Stamp the default time-range window (derived from the manifest's time tokens)

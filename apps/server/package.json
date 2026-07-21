@@ -12,7 +12,9 @@
   "dependencies": {
     "@loom/a2ui": "link:../../../loom/packages/a2ui",
     "@loom/app": "link:../../../loom/packages/app",
+    "@loom/capability": "link:../../../loom/packages/capability",
     "@loom/core": "link:../../../loom/packages/core",
+    "@loom/planner": "link:../../../loom/packages/planner",
     "@loom/middleware": "link:../../../loom/packages/middleware",
     "@loom/workflow-runtime": "link:../../../loom/packages/workflow-runtime",
     "@loom/blueprint-runtime": "link:../../../loom/packages/blueprint-runtime",

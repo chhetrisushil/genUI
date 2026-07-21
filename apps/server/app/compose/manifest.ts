@@ -1,4 +1,5 @@
 import type { HydrationPriority } from "@genui/shared";
+import { topoWaves } from "../dag/executor";
 
 // ── The Private Execution Manifest (vision doc §7.3) ─────────────────────────
 // Server-side only: the deterministic DAG of MCP tool calls + sandboxed
@@ -66,21 +67,9 @@ export function selectWaves(
     if (n) visit(n);
   }
 
-  const waves: ManifestNode[][] = [];
-  const placed = new Set<string>();
-  let remaining = [...needed.values()];
-  while (remaining.length > 0) {
-    const wave = remaining.filter((n) => n.dependsOn.every((d) => placed.has(d) || !needed.has(d)));
-    if (wave.length === 0) {
-      // Dependency cycle — degrade to one final wave rather than looping forever.
-      waves.push(remaining);
-      break;
-    }
-    waves.push(wave);
-    for (const n of wave) placed.add(n.id);
-    remaining = remaining.filter((n) => !placed.has(n.id));
-  }
-  return waves;
+  // Order the selected closure into dependency waves via the shared scheduler
+  // (deps outside the closure are treated as satisfied — same as before).
+  return topoWaves([...needed.values()]);
 }
 
 const TIME_TOKEN = /^\$now(?:-(\d+)([hdw]))?$/;
