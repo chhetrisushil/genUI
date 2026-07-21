@@ -99,8 +99,22 @@ export function StudioScreen({ dashboardId }: { dashboardId: string }): React.Re
       if (e.kind === "chat_message" && e.dashboardId === dashboardId) {
         store.appendServerMessage(e.message);
       }
+      // Live dashboard-state sync: a new head checkpoint (another surface or a
+      // co-author) — reload the layout + re-hydrate, not just the history list.
       if (e.kind === "checkpoint_created" && e.dashboardId === dashboardId) {
-        void store.refreshCheckpoints(dashboardId);
+        void (async () => {
+          if (store.viewingCheckpoint.get() != null) return; // previewing history
+          try {
+            const res = await client.getDashboard(dashboardId);
+            if (JSON.stringify(res.layout) !== JSON.stringify(store.layout.get())) {
+              store.layout.set(res.layout);
+              hydration.invalidateAll();
+            }
+            await store.refreshCheckpoints(dashboardId);
+          } catch {
+            /* transient */
+          }
+        })();
       }
     });
 

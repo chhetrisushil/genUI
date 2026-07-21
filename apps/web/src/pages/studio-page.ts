@@ -268,6 +268,11 @@ export class StudioPage extends LitElement {
       if (e.kind === "chat_message" && e.dashboardId === this.dashboardId) {
         this.store.appendServerMessage(e.message);
       }
+      // Live dashboard-state sync: a new head checkpoint (this or another
+      // surface / a co-author) — reload the layout + re-hydrate.
+      if (e.kind === "checkpoint_created" && e.dashboardId === this.dashboardId) {
+        void this.syncFromHead();
+      }
     });
     void this.load();
   }
@@ -276,6 +281,22 @@ export class StudioPage extends LitElement {
     this.unsubEvents?.();
     if (this.guestShareToken) client.shareToken = undefined;
     super.disconnectedCallback();
+  }
+
+  /** Reload the layout from the current head when it moved (this or another
+   * surface, or a co-author). A no-op when the head already matches our layout
+   * (e.g. our own just-applied edit) or while previewing a historical checkpoint. */
+  private async syncFromHead(): Promise<void> {
+    if (this.store.viewingCheckpoint.get() != null) return;
+    try {
+      const res = await client.getDashboard(this.dashboardId);
+      if (JSON.stringify(res.layout) === JSON.stringify(this.store.layout.get())) return;
+      this.store.layout.set(res.layout);
+      this.hydration.invalidateAll();
+      await this.store.refreshCheckpoints(this.dashboardId);
+    } catch {
+      /* transient — the next event or a manual reload recovers */
+    }
   }
 
   private async load(): Promise<void> {
