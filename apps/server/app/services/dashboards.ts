@@ -10,6 +10,8 @@ import type {
   RefineResponse,
   ShareAccess,
   ShareMode,
+  WizardResponse,
+  WizardStepView,
 } from "@genui/shared";
 import type { LoomApp } from "@loom/app";
 import { transientHydrate } from "../hydrate/transient";
@@ -21,6 +23,7 @@ import type { RemapOutput } from "../flows/remap-component/flow";
 import type { RunWorkflowInput, RunWorkflowOutput } from "../flows/run-workflow/flow";
 import { RunWorkflowFlow } from "../flows/run-workflow/flow";
 import { SINGLE_STEP_ID, type WorkflowSpec, singleStepDashboardSpec, singleStepSpec } from "../compose/workflow";
+import { type WizardStep, collectWizardValues, wizardSpec } from "../compose/wizard";
 import { GATE_SIGNAL } from "../human/effects";
 import { waitForExecutionChange } from "../http/settle";
 import type { PrivateExecutionManifest } from "../compose/manifest";
@@ -387,6 +390,154 @@ export async function createReportFormDashboard(
 ): Promise<{ dashboardId: string; layout: PublicLayoutSchema }> {
   const res = await generateDashboard(userId, REPORT_FORM_PROMPT, newId("req"));
   return { dashboardId: res.dashboardId, layout: res.layout };
+}
+
+// ── Multi-step report wizard ─────────────────────────────────────────────────
+// A guided, multi-step alternative to the one-shot report form: the user answers
+// a short sequence of form steps (scope → segment → detail), each parking the
+// durable workflow on a gate, and the assembled answers generate a dashboard.
+// The wizard is a plain gate-chain WorkflowSpec (see compose/wizard.ts), so it
+// rides the exact suspend/resume machinery as "ask the analyst" — the difference
+// is that it runs before any dashboard exists and ends by generating one.
+
+const REPORT_WIZARD: WizardStep[] = [
+  {
+    id: "scope",
+    title: "What to measure",
+    question: "Let's build your report. First, the headline focus:",
+    form: {
+      submitLabel: "Next",
+      fields: [
+        {
+          name: "metric",
+          label: "Primary metric",
+          kind: "select",
+          options: ["Revenue", "Units sold", "Profit margin", "Orders"],
+          default: "Revenue",
+          required: true,
+        },
+        {
+          name: "timeframe",
+          label: "Timeframe",
+          kind: "select",
+          options: ["last 7 days", "last 30 days", "last 90 days", "this quarter"],
+          default: "last 30 days",
+          required: true,
+        },
+      ],
+    },
+  },
+  {
+    id: "segment",
+    title: "How to slice it",
+    question: "Now, how should we segment the data?",
+    form: {
+      submitLabel: "Next",
+      fields: [
+        {
+          name: "region",
+          label: "Region",
+          kind: "select",
+          options: ["all regions", "EMEA", "AMER", "APAC", "LATAM"],
+          default: "all regions",
+          required: true,
+        },
+        {
+          name: "breakdown",
+          label: "Break down",
+          kind: "select",
+          options: ["none", "by product", "by category", "by channel"],
+          default: "by product",
+          required: true,
+        },
+      ],
+    },
+  },
+  {
+    id: "detail",
+    title: "Finishing touches",
+    question: "Last step — name it and add anything specific:",
+    form: {
+      submitLabel: "Generate report",
+      fields: [
+        { name: "reportTitle", label: "Report title", kind: "text", placeholder: "e.g. Q3 EMEA Revenue Review", required: true },
+        { name: "notes", label: "Anything else to include? (optional)", kind: "textarea", placeholder: "e.g. flag any product at risk of stockout" },
+      ],
+    },
+  },
+];
+
+/** Assemble the wizard's collected answers into a natural-language report prompt
+ * the generator can build a dashboard from. */
+function reportWizardPrompt(v: Record<string, unknown>): string {
+  const s = (k: string): string => String(v[k] ?? "").trim();
+  const metric = s("metric") || "revenue";
+  const timeframe = s("timeframe") || "last 30 days";
+  const region = s("region") || "all regions";
+  const breakdown = s("breakdown");
+  const title = s("reportTitle");
+  const notes = s("notes");
+  return [
+    `Build a ${metric.toLowerCase()} report for ${region} over the ${timeframe}.`,
+    breakdown && breakdown.toLowerCase() !== "none" ? `Break it down ${breakdown}.` : "",
+    "Include a headline KPI, a trend over time, and a supporting table.",
+    notes ? `Additional requirements: ${notes}.` : "",
+    title ? `Title it "${title}".` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
+/** Build the client-facing view of a parked wizard gate from the preset. */
+function wizardStepView(executionId: string, gateId: string): WizardStepView | undefined {
+  const idx = REPORT_WIZARD.findIndex((s) => s.id === gateId);
+  if (idx === -1) return undefined;
+  const step = REPORT_WIZARD[idx];
+  return {
+    executionId,
+    stepId: step.id,
+    ...(step.title !== undefined && { title: step.title }),
+    ...(step.question !== undefined && { question: step.question }),
+    form: step.form,
+    step: idx + 1,
+    totalSteps: REPORT_WIZARD.length,
+  };
+}
+
+/** Turn a settled workflow result into a wizard response: the next step's form,
+ * or — on completion — the dashboard generated from every collected answer. */
+async function advanceWizard(
+  userId: string,
+  executionId: string,
+  result: WorkflowRunResult
+): Promise<WizardResponse> {
+  if (result.status === "gate") {
+    const view = result.gateId !== undefined ? wizardStepView(executionId, result.gateId) : undefined;
+    if (view === undefined) throw new UserFacingError("wizard step not found");
+    return { status: "step", view };
+  }
+  const values = collectWizardValues(result.output.steps);
+  const gen = await generateDashboard(userId, reportWizardPrompt(values), newId("req"));
+  return { status: "done", dashboardId: gen.dashboardId, layout: gen.layout, agentSummary: gen.agentSummary };
+}
+
+/** Start the report wizard: park on the first form step and return it. */
+export async function startWizard(userId: string): Promise<WizardResponse> {
+  const executionId = `wiz-${newId("x")}`;
+  const result = await runWorkflowSpec(wizardSpec("Build a custom report", REPORT_WIZARD), { userId }, executionId);
+  return advanceWizard(userId, executionId, result);
+}
+
+/** Advance the wizard: submit the current step's values to resume to the next
+ * step (or generate the report if it was the last); cancel abandons the run. */
+export async function respondWizard(
+  userId: string,
+  executionId: string,
+  payload: { cancel?: boolean; values?: Record<string, unknown> }
+): Promise<WizardResponse> {
+  if (payload.cancel === true) return { status: "cancelled" };
+  const result = await respondToGate(executionId, payload.values ?? {});
+  return advanceWizard(userId, executionId, result);
 }
 
 export async function refineDashboard(

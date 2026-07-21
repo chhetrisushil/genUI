@@ -6,6 +6,7 @@ import { route } from "./router.js";
 import { client, loginAs, restoreSession, session, showToast, toast } from "./state.js";
 import "./pages/home-page.js";
 import "./pages/studio-page.js";
+import "./pages/wizard-page.js";
 import "./pages/shared-page.js";
 import "./pages/changelists-page.js";
 import "./pages/experiment-page.js";
@@ -213,17 +214,19 @@ export class GenuiApp extends LitElement {
           `${user.id}|${r.page === "studio" ? `${r.dashboardId}:${r.shareToken ?? ""}` : r.page === "shared" ? r.token : r.page === "experiment" ? r.experimentId : r.page}`,
           r.page === "home"
             ? html`<home-page></home-page>`
-            : r.page === "studio"
-              ? html`<studio-page
-                  .dashboardId=${r.dashboardId}
-                  .autofocusRefine=${r.autofocusRefine ?? false}
-                  .guestShareToken=${r.shareToken ?? ""}
-                ></studio-page>`
-              : r.page === "shared"
-                ? html`<shared-page .token=${r.token}></shared-page>`
-                : r.page === "changelists"
-                  ? html`<changelists-page></changelists-page>`
-                  : html`<experiment-page .experimentId=${r.experimentId}></experiment-page>`
+            : r.page === "wizard"
+              ? html`<wizard-page></wizard-page>`
+              : r.page === "studio"
+                ? html`<studio-page
+                    .dashboardId=${r.dashboardId}
+                    .autofocusRefine=${r.autofocusRefine ?? false}
+                    .guestShareToken=${r.shareToken ?? ""}
+                  ></studio-page>`
+                : r.page === "shared"
+                  ? html`<shared-page .token=${r.token}></shared-page>`
+                  : r.page === "changelists"
+                    ? html`<changelists-page></changelists-page>`
+                    : html`<experiment-page .experimentId=${r.experimentId}></experiment-page>`
         )}
       </main>
       ${toast.get()

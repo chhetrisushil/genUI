@@ -32,6 +32,7 @@ import type {
   ShareResponse,
   SharedViewResponse,
   UserInfo,
+  WizardResponse,
 } from "@genui/shared";
 
 // The transport half of the headless Core Controller: typed fetch wrappers,
@@ -119,6 +120,20 @@ export class GenUIClient {
     requestId: string
   ): Promise<GenerateResponse & CanonicalResults> {
     return this.request("POST", "/api/forms/submit", { promptTemplate, values, requestId });
+  }
+
+  /** Start the multi-step report wizard — parks on its first form step. */
+  startWizard(): Promise<WizardResponse> {
+    return this.request("POST", "/api/wizards/new");
+  }
+
+  /** Advance the wizard: submit the current step's values (→ next step or the
+   * generated dashboard), or cancel to abandon the run. */
+  respondWizard(
+    executionId: string,
+    payload: { cancel?: boolean; values?: Record<string, unknown> }
+  ): Promise<WizardResponse> {
+    return this.request("POST", "/api/wizards/respond", { executionId, ...payload });
   }
 
   refine(
