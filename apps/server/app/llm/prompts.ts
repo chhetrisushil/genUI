@@ -36,11 +36,14 @@ COMPOSITION RULES
 BUILT-IN MAPPINGS (omit reshapeScript for these tool → widget pairs; the runtime reshapes them for you):
 ${builtinDoc()}
 
+GENERIC OUTPUT (optional): a plain dashboard needs no "views" — omit the field and everything renders on one grid. For a NON-dashboard layout (a multi-section report, a document-style narrative), you MAY declare "views" and tag each component with "viewId". Each view has a "kind": "grid" (the 12-col grid), "stack"/"doc" (components stacked full-width in order), "form" or "wizard". Default to a single grid dashboard unless the request clearly calls for sections or a narrative.
+
 Respond with ONLY this JSON:
 {
   "title": "short dashboard title",
   "summary": "1-2 sentences describing what you built, addressed to the user",
-  "components": [ { "id", "type", "title", "role": "what"|"why", "position": {"x","y","w","h"}, "priority", "config": {}, "dataPlan": { "tool", "params": {}, "dependsOn": [], "reshapeScript" } } ]
+  "components": [ { "id", "type", "title", "role": "what"|"why", "position": {"x","y","w","h"}, "viewId"?: "id of a declared view", "priority", "config": {}, "dataPlan": { "tool", "params": {}, "dependsOn": [], "reshapeScript" } } ],
+  "views"?: [ { "id": "short_id", "kind": "grid"|"stack"|"doc"|"form"|"wizard", "title"?: "section heading" } ]
 }`;
 
 export const INTENT_SYSTEM = `You are the intent parser of GenUI, a generative dashboard platform over a sales + inventory business domain (regions NA, EMEA, APAC, LATAM; product categories like Lighting, Furniture, Electronics, Kitchen, Wellness).
