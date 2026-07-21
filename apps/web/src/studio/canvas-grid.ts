@@ -37,6 +37,9 @@ export class CanvasGrid extends LitElement {
   @property() selectedComponent: string | null = null;
   @state() private ghost: (GridPosition & { forId: string }) | null = null;
   @state() private cell: CellMetrics = { colWidth: 80, rowHeight: ROW_HEIGHT, gap: GAP };
+  /** Current step index per wizard view (by view id) — client-side pagination
+   * over a generated wizard view's components. */
+  @state() private wizardStep: Record<string, number> = {};
 
   private unsubs: (() => void)[] = [];
   private ro?: ResizeObserver;
@@ -105,6 +108,61 @@ export class CanvasGrid extends LitElement {
     .stack > widget-frame {
       display: block;
       min-height: ${ROW_HEIGHT}px;
+    }
+    /* Wizard view: one section (component) at a time with step navigation. */
+    .wizard {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .wizard-progress {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .wstep {
+      height: 4px;
+      width: 28px;
+      border-radius: 999px;
+      background: var(--gx-border);
+    }
+    .wstep.done,
+    .wstep.on {
+      background: var(--gx-accent);
+    }
+    .wcount {
+      margin-left: 8px;
+      font-size: 12px;
+      color: var(--gx-text-dim);
+    }
+    .wizard-body > widget-frame {
+      display: block;
+      min-height: ${ROW_HEIGHT}px;
+    }
+    .wizard-nav {
+      display: flex;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .wizard-nav button {
+      border-radius: 10px;
+      padding: 8px 18px;
+      font: inherit;
+      font-weight: 600;
+      cursor: pointer;
+      border: none;
+      background: var(--gx-accent);
+      color: #fff;
+    }
+    .wizard-nav button.ghost {
+      background: none;
+      border: 1px solid var(--gx-border);
+      color: var(--gx-text-dim);
+      font-weight: 500;
+    }
+    .wizard-nav button:disabled {
+      opacity: 0.5;
+      cursor: default;
     }
   `;
 
@@ -207,7 +265,11 @@ export class CanvasGrid extends LitElement {
           (g) => html`
             <section class="view view-${g.view.kind}">
               ${g.view.title ? html`<h3 class="view-title">${g.view.title}</h3>` : nothing}
-              ${g.view.kind === "grid" ? this.renderGrid(g.components) : this.renderStack(g.components)}
+              ${g.view.kind === "grid"
+                ? this.renderGrid(g.components)
+                : g.view.kind === "wizard"
+                  ? this.renderWizard(g.view.id, g.components)
+                  : this.renderStack(g.components)}
             </section>
           `
         )}
@@ -265,6 +327,36 @@ export class CanvasGrid extends LitElement {
           : repeat(components, (c) => c.id, (c) => this.widget(c, ""))}
       </div>
     `;
+  }
+
+  // Wizard view: paginate the view's components one at a time with Back/Next and
+  // a progress bar. Presentational only (static generated content) — navigation
+  // just shows/hides sections client-side; the hidden steps hydrate lazily when
+  // first shown.
+  private renderWizard(viewId: string, components: UIComponent[]) {
+    if (components.length === 0) return html`<div class="empty">No steps.</div>`;
+    const idx = Math.min(this.wizardStep[viewId] ?? 0, components.length - 1);
+    const current = components[idx];
+    const last = idx === components.length - 1;
+    return html`
+      <div class="wizard">
+        <div class="wizard-progress">
+          ${components.map((_, i) => html`<span class="wstep ${i === idx ? "on" : ""} ${i < idx ? "done" : ""}"></span>`)}
+          <span class="wcount">Step ${idx + 1} of ${components.length}</span>
+        </div>
+        <div class="wizard-body">${this.widget(current, "")}</div>
+        <div class="wizard-nav">
+          <button class="ghost" ?disabled=${idx === 0} @click=${() => this.setWizardStep(viewId, idx - 1)}>Back</button>
+          ${last
+            ? nothing
+            : html`<button @click=${() => this.setWizardStep(viewId, idx + 1)}>Next</button>`}
+        </div>
+      </div>
+    `;
+  }
+
+  private setWizardStep(viewId: string, i: number): void {
+    this.wizardStep = { ...this.wizardStep, [viewId]: i };
   }
 
   private onDragPreview = (e: Event): void => {
