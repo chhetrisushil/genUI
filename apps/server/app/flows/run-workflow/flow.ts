@@ -4,6 +4,7 @@ import { mcpInvoke$ } from "@loom/plugin-mcp";
 import type { ExecutionContext, FlowRunner, RegisteredFlow } from "@loom/workflow-runtime";
 import { z } from "zod";
 import { agentRunStep$ } from "../../agents/execute";
+import { GATE_SIGNAL } from "../../human/effects";
 import { capabilityFlowId } from "../../capabilities/registry";
 import { type WorkflowSpec, type WorkflowStep, WorkflowSpecSchema, resolveStepInputs } from "../../compose/workflow";
 import { topoWaves } from "../../dag/executor";
@@ -30,7 +31,7 @@ export interface RunWorkflowInput {
 export interface StepResult {
   id: string;
   kind: WorkflowStep["kind"];
-  ref: string;
+  ref: string | undefined;
   status: "SUCCESS" | "ERROR";
   output?: unknown;
   error?: string;
@@ -50,24 +51,33 @@ async function runStep(
 ): Promise<unknown> {
   switch (step.kind) {
     case "capability": {
+      if (step.ref === undefined) throw new Error(`capability step "${step.id}" requires a ref`);
       const flowId = capabilityFlowId(step.ref);
       if (flowId === undefined) throw new Error(`unknown capability "${step.ref}"`);
       // Capability input = shared context + the step's (template-resolved) inputs.
       return awaitChild(ctx, { key: step.id, flowId, input: { ...context, ...inputs } });
     }
     case "tool":
+      if (step.ref === undefined) throw new Error(`tool step "${step.id}" requires a ref`);
       return ctx.run(mcpInvoke$(`tool:${step.id}`), { toolName: step.ref, args: inputs });
     case "agent": {
       // ReAct leaf: a bounded agent turn with live tool-calling, dispatched to
       // the "agent.run" effect as one durable step. The task/goal is the step's
       // inputs.prompt (template-resolvable from prior outputs).
+      if (step.ref === undefined) throw new Error(`agent step "${step.id}" requires a ref`);
       const prompt = typeof inputs.prompt === "string" ? inputs.prompt : undefined;
       if (prompt === undefined) throw new Error(`agent step "${step.id}" requires an inputs.prompt`);
       return ctx.run(agentRunStep$(step.id), { agentId: step.ref, prompt, context });
     }
+    case "gate":
+      // Human-in-the-loop: park the workflow durably (ctx.suspend) until a resume
+      // delivers the response, which ctx.suspend returns → becomes this step's
+      // output (readable by downstream steps via templating). The gate's
+      // question/kind/choices live in the spec, which the caller surfaces to the
+      // client; the suspension only needs the correlation key (the step id).
+      return ctx.suspend({ on: GATE_SIGNAL, correlationKey: step.id });
     default:
-      // Only "gate" remains — arrives in Phase 3 (human-in-the-loop).
-      throw new Error(`step kind "${step.kind}" is not supported yet (arrives in a later phase)`);
+      throw new Error(`unknown step kind "${(step as WorkflowStep).kind}"`);
   }
 }
 

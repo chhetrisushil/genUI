@@ -24,6 +24,7 @@ import { RemapComponentFlow } from "../flows/remap-component/flow";
 import type { RunWorkflowInput, RunWorkflowOutput } from "../flows/run-workflow/flow";
 import { RunWorkflowFlow } from "../flows/run-workflow/flow";
 import type { WorkflowSpec } from "../compose/workflow";
+import { GATE_SIGNAL } from "../human/effects";
 import type { PrivateExecutionManifest } from "../compose/manifest";
 import { resolveParams } from "../compose/manifest";
 import { SHAPE_FOR_TYPE } from "../compose/catalogue";
@@ -68,47 +69,79 @@ function notifyCheckpoint(userId: string, dashboardId: string, ckpt: CheckpointI
   pushEvent(userId, { kind: "checkpoint_created", dashboardId, checkpoint: ckpt });
 }
 
-// ── Task-DAG seam (Phase 1) ──────────────────────────────────────────────────
-// Run a WorkflowSpec through the durable run-workflow flow. This is the outer
-// orchestration entry for multi-step tasks. Today it backs a single-step
-// dashboard spec; agent/gate steps and multi-capability plans arrive in later
-// phases. /api/generate still calls generateDashboard directly, so this changes
-// nothing observable yet — it is the seam the planner will drive.
+// ── Task-DAG seam (Phase 1–3) ────────────────────────────────────────────────
+// Run a WorkflowSpec through the durable run-workflow flow. The outer
+// orchestration entry for multi-step tasks (capability/agent/gate steps).
+// /api/generate still calls generateDashboard directly, so this changes nothing
+// observable yet — it is the seam the planner will drive.
+//
+// A run SETTLES to one of two outcomes: it completes, or it parks on a human
+// gate awaiting a response (respondToGate resumes it). Capability steps also
+// suspend (awaitChild) but are auto-resumed by the child supervisor, so those
+// suspensions are transient and settleWorkflow keeps waiting through them.
+
+export type WorkflowRunResult =
+  | { status: "completed"; output: RunWorkflowOutput }
+  | { status: "gate"; executionId: string; gateId: string | undefined; question?: string; kind?: string };
+
 export async function runWorkflowSpec(
   spec: WorkflowSpec,
   context: Record<string, unknown>,
   executionId: string
-): Promise<RunWorkflowOutput> {
+): Promise<WorkflowRunResult> {
   const input: RunWorkflowInput = { spec, context };
   await app.runtime.start(
     RunWorkflowFlow as Parameters<LoomApp["runtime"]["start"]>[0],
     input,
     { executionId }
   );
-  // Unlike the single-shot flows, run-workflow SUSPENDS on each capability step
-  // (awaitChild) and is resumed out of band by the child supervisor, so the
-  // start() handle never observes the post-resume completion. Poll to a terminal
-  // state instead (the pattern loom's own orchestration tests use). Phase 3 will
-  // replace this with first-class waitForSuspend handling for human gates.
-  const state = await waitForTerminalState(executionId);
-  return state.variables._output as RunWorkflowOutput;
+  return settleWorkflow(executionId, spec);
 }
 
-async function waitForTerminalState(
+/** Deliver a human's response to a parked gate and settle the workflow again
+ * (it runs until the next gate or completion). The suspension is durable, so
+ * this works even after a server restart — the executionId addresses it. */
+export async function respondToGate(
   executionId: string,
-  // Generous by default: an agent step (run-workflow "agent" kind) runs a live
-  // multi-iteration ReAct loop against the model, which can take minutes. This
-  // stopgap poll is replaced by first-class waitForSuspend handling in Phase 3.
+  payload: unknown,
+  spec?: WorkflowSpec
+): Promise<WorkflowRunResult> {
+  await app.runtime.resume(executionId, { eventType: GATE_SIGNAL, payload });
+  return settleWorkflow(executionId, spec);
+}
+
+/** Poll until the run reaches a terminal state or parks on a human gate.
+ * Generous by default: an agent step runs a live multi-iteration model loop. */
+async function settleWorkflow(
+  executionId: string,
+  spec: WorkflowSpec | undefined,
   { tries = 2400, delayMs = 125 }: { tries?: number; delayMs?: number } = {}
-): Promise<{ status: string; variables: Record<string, unknown> }> {
+): Promise<WorkflowRunResult> {
   for (let i = 0; i < tries; i++) {
     const s = await app.runtime.loadState(executionId);
-    if (s && (s.status === "completed" || s.status === "failed" || s.status === "cancelled")) {
-      return s as unknown as { status: string; variables: Record<string, unknown> };
+    if (s) {
+      if (s.status === "completed" || s.status === "failed" || s.status === "cancelled") {
+        return { status: "completed", output: s.variables._output as RunWorkflowOutput };
+      }
+      // A gate suspension is the caller's to resolve; a CHILD_DONE suspension
+      // (capability awaitChild) is transient — the supervisor resumes it, so we
+      // keep polling through it.
+      if (s.status === "suspended" && s.suspendedOn?.on === GATE_SIGNAL) {
+        const gateId = s.suspendedOn.correlationKey;
+        // The caller built the spec, so it knows the gate's question/kind.
+        const gateStep = spec?.steps.find((st) => st.id === gateId && st.kind === "gate");
+        return {
+          status: "gate",
+          executionId,
+          gateId,
+          ...(typeof gateStep?.inputs.question === "string" && { question: gateStep.inputs.question }),
+          ...(typeof gateStep?.inputs.kind === "string" && { kind: gateStep.inputs.kind }),
+        };
+      }
     }
     await new Promise((r) => setTimeout(r, delayMs));
   }
-  throw new UserFacingError("workflow did not complete in time");
+  throw new UserFacingError("workflow did not settle in time");
 }
 
 /** Stamp the default time-range window (derived from the manifest's time tokens)
