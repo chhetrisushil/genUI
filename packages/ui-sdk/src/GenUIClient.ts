@@ -1,4 +1,5 @@
 import type {
+  AskResponse,
   AuthoringView,
   ChangelistInfo,
   ChatMessage,
@@ -121,6 +122,16 @@ export class GenUIClient {
 
   hydrate(body: HydrateRequest): Promise<HydrationResponse> {
     return this.request("POST", "/api/hydrate", body);
+  }
+
+  /** Ask the data-analyst agent a question — parks on an approval gate first. */
+  ask(dashboardId: string, question: string): Promise<AskResponse> {
+    return this.request("POST", `/api/dashboards/${dashboardId}/ask`, { question });
+  }
+
+  /** Resolve a parked gate: approve → the agent runs; reject → abandon it. */
+  respondGate(dashboardId: string, executionId: string, approved: boolean): Promise<AskResponse> {
+    return this.request("POST", `/api/dashboards/${dashboardId}/respond`, { executionId, approved });
   }
 
   listCheckpoints(dashboardId: string): Promise<{ checkpoints: CheckpointDetail[] }> {

@@ -440,6 +440,25 @@ export function createApiRouter(
           json(res, 200, await svc.applyLayoutOps(dashboardId, userId, body.ops ?? [], body.label ?? "Layout edited"));
         });
       }
+      // Ask the data-analyst agent a question — parks on an approval gate first.
+      if (method === "POST" && rest === "/ask") {
+        return handle(async () => {
+          access.requireAccess(access.canView(level), "dashboard not found");
+          const body = (await parseBody(req)) as { question?: string };
+          const question = String(body.question ?? "").trim();
+          if (question.length === 0) return json(res, 400, { error: "missing question" });
+          json(res, 200, await svc.askDashboard(dashboardId, userId, question));
+        });
+      }
+      // Resolve a parked gate (approve → the agent runs; reject → abandon it).
+      if (method === "POST" && rest === "/respond") {
+        return handle(async () => {
+          access.requireAccess(access.canView(level), "dashboard not found");
+          const body = (await parseBody(req)) as { executionId?: string; approved?: boolean };
+          if (typeof body.executionId !== "string") return json(res, 400, { error: "missing executionId" });
+          json(res, 200, await svc.respondAsk(dashboardId, body.executionId, body.approved === true));
+        });
+      }
       if (method === "GET" && rest === "/checkpoints") {
         return handle(async () => {
           access.requireAccess(access.canView(level));

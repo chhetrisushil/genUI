@@ -85,6 +85,14 @@ export interface ChatMessage {
 export interface ChatResponse {
   messages: ChatMessage[];
 }
+
+/** Result of asking the analyst / resolving its gate. */
+export interface AskResponse {
+  status: "gate" | "answered" | "rejected";
+  executionId?: string;
+  question?: string;
+  answer?: string;
+}
 export interface RefineResponse {
   layout: PublicLayoutSchema;
   checkpointId: string;
