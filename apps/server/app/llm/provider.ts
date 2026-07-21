@@ -1,4 +1,4 @@
-import type { LlmProvider, LlmRequest, LlmResponse } from "@loom/llm";
+import type { LlmProvider, LlmRequest, LlmResponse, LlmToolCall } from "@loom/llm";
 
 // A Gemini provider with JSON mode. Loom's own GeminiProvider doesn't set
 // generationConfig.responseMimeType (its buildBody is private), so this is the
@@ -24,8 +24,13 @@ export interface GeminiJsonProviderConfig {
   requestTimeoutMs?: number;
 }
 
+interface GeminiPart {
+  text?: string;
+  functionCall?: { name: string; args?: Record<string, unknown> };
+}
+
 interface GeminiResponse {
-  candidates?: { content?: { parts?: { text?: string }[] }; finishReason?: string }[];
+  candidates?: { content?: { parts?: GeminiPart[] }; finishReason?: string }[];
   usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number };
 }
 
@@ -122,11 +127,28 @@ export class GeminiJsonProvider implements LlmProvider {
         role: m.role === "assistant" ? "model" : "user",
         parts: [{ text: m.content }],
       }));
+    // Tool-calling mode: when the caller supplies tools (the ReAct agent path),
+    // Gemini rejects generationConfig.responseMimeType:"application/json" together
+    // with functionDeclarations — the two are mutually exclusive. So the tool
+    // branch drops JSON mode and advertises the tools; the no-tools branch is the
+    // structured-JSON path every existing single-shot effect depends on.
+    const useTools = (request.tools?.length ?? 0) > 0;
     const bodyJson = JSON.stringify({
       contents,
       ...(systemText.length > 0 && { systemInstruction: { parts: [{ text: systemText }] } }),
+      ...(useTools && {
+        tools: [
+          {
+            functionDeclarations: (request.tools ?? []).map((t) => ({
+              name: t.name,
+              description: t.description,
+              parameters: t.inputSchema,
+            })),
+          },
+        ],
+      }),
       generationConfig: {
-        responseMimeType: "application/json",
+        ...(useTools ? {} : { responseMimeType: "application/json" }),
         temperature: request.temperature ?? 0.2,
         maxOutputTokens: request.maxTokens ?? 16384,
       },
@@ -160,10 +182,23 @@ export class GeminiJsonProvider implements LlmProvider {
       if (resp.ok) {
         const data = (await resp.json()) as GeminiResponse;
         const candidate = data.candidates?.[0];
-        const content = (candidate?.content?.parts ?? []).map((p) => p.text ?? "").join("");
+        const parts = candidate?.content?.parts ?? [];
+        const content = parts.map((p) => p.text ?? "").join("");
+        // Gemini has no per-call tool-use id; synthesize a deterministic one
+        // (name + index) so replay stays stable and AgentRunner can correlate
+        // each tool result back to its call.
+        const toolCalls: LlmToolCall[] = parts
+          .filter((p): p is GeminiPart & { functionCall: NonNullable<GeminiPart["functionCall"]> } =>
+            p.functionCall !== undefined
+          )
+          .map((p, i) => ({ id: `${p.functionCall.name}-${i}`, name: p.functionCall.name, input: p.functionCall.args ?? {} }));
+        // functionCall parts signal tool_use even though Gemini reports STOP.
+        const stopReason: LlmResponse["stopReason"] =
+          toolCalls.length > 0 ? "tool_use" : candidate?.finishReason === "MAX_TOKENS" ? "max_tokens" : "end_turn";
         return {
           content,
-          stopReason: candidate?.finishReason === "MAX_TOKENS" ? "max_tokens" : "end_turn",
+          ...(toolCalls.length > 0 && { toolCalls }),
+          stopReason,
           ...(data.usageMetadata !== undefined && {
             usage: {
               inputTokens: data.usageMetadata.promptTokenCount ?? 0,
