@@ -1,0 +1,35 @@
+{
+  "name": "@genui/tui",
+  "private": true,
+  "version": "0.0.1",
+  "type": "module",
+  "bin": {
+    "genui-tui": "./dist/cli.js"
+  },
+  "scripts": {
+    "dev": "NODE_OPTIONS=--experimental-eventsource tsx src/cli.tsx",
+    "build": "tsc -b",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json",
+    "test": "vitest run",
+    "start": "node --experimental-eventsource dist/cli.js"
+  },
+  "dependencies": {
+    "@genui/shared": "workspace:*",
+    "@genui/ui-sdk": "workspace:*",
+    "@genui/renderer-terminal": "workspace:*",
+    "ink": "^7.1.1",
+    "ink-select-input": "^6.2.0",
+    "ink-spinner": "^5.0.0",
+    "ink-text-input": "^6.0.0",
+    "react": "^19.2.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.2.7",
+    "ink-testing-library": "^4.0.0",
+    "react-devtools-core": "^6.1.2",
+    "tsx": "^4.19.2",
+    "typescript": "^5.6.3",
+    "vitest": "^2.1.8"
+  }
+}
