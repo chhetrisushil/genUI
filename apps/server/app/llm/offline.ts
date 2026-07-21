@@ -115,6 +115,18 @@ function reshapeFor(tool: string): string | undefined {
 
 export class OfflineLlmProvider implements LlmProvider {
   async complete(request: LlmRequest): Promise<LlmResponse> {
+    // Tool-calling (ReAct agent) requests can't be served offline — there's no
+    // model to decide which tool to call. Return a safe terminal turn (end_turn,
+    // no tool calls) so AgentRunner breaks its loop and degrades gracefully
+    // instead of throwing. Callers must tolerate a zero-tool-call agent turn.
+    if (request.tools && request.tools.length > 0) {
+      return {
+        content:
+          "Offline fallback — tool-calling agents are unavailable without a live model, so no tools were run.",
+        stopReason: "end_turn",
+      };
+    }
+
     const system = [
       ...request.messages.filter((m) => m.role === "system").map((m) => m.content),
       request.system ?? "",
