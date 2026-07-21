@@ -296,6 +296,12 @@ export class WidgetFrame extends LitElement {
   }
 
   private renderBody() {
+    // Static content widget (no opaque handle): render its inline text. Never
+    // hydrates — the primitive behind doc/prose output.
+    if (this.component.opaqueHandle === undefined) {
+      const text = typeof this.component.config?.text === "string" ? this.component.config.text : "";
+      return html`<div style="padding:8px 4px; white-space:pre-wrap; line-height:1.55; color:var(--gx-text);">${text}</div>`;
+    }
     const h = this.hydration;
     if (h.status === "error") return html`<div class="error">⚠ ${h.error}</div>`;
     if (h.status !== "ready") return html`<div class="skeleton"></div>`;

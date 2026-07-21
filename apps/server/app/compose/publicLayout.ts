@@ -49,19 +49,29 @@ export function planToArtifacts(
   const uiComponents: UIComponent[] = [];
   const nodes: ManifestNode[] = [];
 
-  components.forEach((c, i) => {
-    const handle = `OPQ_${String(i + 1).padStart(3, "0")}`;
-    uiComponents.push({
+  // Handles number only DATA components (contiguous OPQ_001…), so a static
+  // component mixed in doesn't leave a gap in the sequence.
+  let handleN = 0;
+  for (const c of components) {
+    const base = {
       id: c.id,
       type: c.type,
       title: c.title,
       role: c.role,
       position: c.position,
       ...(c.viewId !== undefined && { viewId: c.viewId }),
-      opaqueHandle: handle,
       priority: c.priority,
       config: c.config,
-    });
+    };
+    // A STATIC component (no dataPlan) carries its content inline in config —
+    // no opaque handle, no manifest node, never hydrates.
+    if (c.dataPlan === undefined) {
+      uiComponents.push(base);
+      continue;
+    }
+    handleN += 1;
+    const handle = `OPQ_${String(handleN).padStart(3, "0")}`;
+    uiComponents.push({ ...base, opaqueHandle: handle });
     nodes.push({
       id: c.id,
       componentId: c.id,
@@ -74,7 +84,7 @@ export function planToArtifacts(
       reshape: c.dataPlan.reshapeScript ? { script: c.dataPlan.reshapeScript } : {},
       priority: c.priority,
     });
-  });
+  }
 
   return {
     // Emit `views` only when the plan declares them — a plain dashboard stays a
@@ -97,7 +107,7 @@ export function planFromCheckpoint(ckpt: CheckpointRecord): ComposePlan {
     ...(ckpt.layout.views !== undefined && { views: ckpt.layout.views }),
     components: ckpt.layout.components.map((c) => {
       const node = nodeByComponent.get(c.id);
-      return {
+      const base = {
         id: c.id,
         type: c.type,
         title: c.title ?? c.id,
@@ -106,12 +116,17 @@ export function planFromCheckpoint(ckpt: CheckpointRecord): ComposePlan {
         ...(c.viewId !== undefined && { viewId: c.viewId }),
         priority: c.priority,
         config: (c.config ?? {}) as Record<string, unknown>,
+      };
+      // Static components have no manifest node and no dataPlan.
+      if (node === undefined) return base;
+      return {
+        ...base,
         dataPlan: {
-          tool: node?.tool ?? "",
-          params: node?.params ?? {},
-          dependsOn: node?.dependsOn ?? [],
+          tool: node.tool,
+          params: node.params,
+          dependsOn: node.dependsOn,
           // Omit when a built-in reshaper is used (no stored script).
-          ...(node?.reshape.script ? { reshapeScript: node.reshape.script } : {}),
+          ...(node.reshape.script ? { reshapeScript: node.reshape.script } : {}),
         },
       };
     }),

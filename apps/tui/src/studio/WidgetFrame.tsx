@@ -83,7 +83,16 @@ function WidgetFrameImpl({
         ) : null}
         {inChat ? <Text color={theme.accent}> ✎chat</Text> : null}
       </Box>
-      <Box marginTop={0}>{renderBody(state, innerWidth, bodyRows, focused)}</Box>
+      <Box marginTop={0}>
+        {component.opaqueHandle === undefined ? (
+          // Static content widget (no handle): render its inline text.
+          <Text color={theme.text} wrap="wrap">
+            {typeof component.config?.text === "string" ? component.config.text : ""}
+          </Text>
+        ) : (
+          renderBody(state, innerWidth, bodyRows, focused)
+        )}
+      </Box>
     </Box>
   );
 }

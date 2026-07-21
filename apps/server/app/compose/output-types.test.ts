@@ -157,6 +157,56 @@ describe("planToArtifacts", () => {
   });
 });
 
+// ── Static (data-less) widgets ───────────────────────────────────────────────
+describe("static widgets (note)", () => {
+  const noteComp = (id: string, text: string, viewId?: string) => ({
+    id,
+    type: "note",
+    title: "T",
+    role: "why",
+    position: { x: 0, y: 0, w: 12, h: 2 },
+    priority: "P2",
+    config: { text },
+    ...(viewId !== undefined && { viewId }),
+  });
+
+  it("accepts a note with config.text and no dataPlan", () => {
+    const plan = ComposePlanSchema.parse({ summary: "s", components: [noteComp("intro", "Hello.")] });
+    expect(plan.components[0].dataPlan).toBeUndefined();
+    expect(plan.components[0].config.text).toBe("Hello.");
+  });
+
+  it("rejects a note with empty config.text", () => {
+    expect(() =>
+      ComposePlanSchema.parse({ summary: "s", components: [noteComp("intro", "  ")] })
+    ).toThrow();
+  });
+
+  it("rejects a data widget with no dataPlan", () => {
+    expect(() =>
+      ComposePlanSchema.parse({
+        summary: "s",
+        components: [{ id: "m", type: "metric_card", title: "T", role: "what", position: { x: 0, y: 0, w: 3, h: 2 }, priority: "P1", config: {} }],
+      })
+    ).toThrow();
+  });
+
+  it("planToArtifacts: a note gets NO handle and NO manifest node; handles stay contiguous", () => {
+    const plan = ComposePlanSchema.parse({
+      summary: "s",
+      components: [noteComp("intro", "Overview."), dataComp("rev", "metric_card")],
+    });
+    const { layout: out, manifest } = planToArtifacts(plan, "d", "T", pins);
+    const note = out.components.find((c) => c.id === "intro");
+    const metric = out.components.find((c) => c.id === "rev");
+    expect(note?.opaqueHandle).toBeUndefined();
+    expect(note?.config?.text).toBe("Overview.");
+    expect(metric?.opaqueHandle).toBe("OPQ_001"); // numbering skips the static note
+    expect(manifest.nodes).toHaveLength(1); // only the data component
+    expect(manifest.nodes[0].componentId).toBe("rev");
+  });
+});
+
 describe("planFromCheckpoint round-trips views + viewId", () => {
   it("reconstructs views and viewId from a stored checkpoint", () => {
     const ckpt = {

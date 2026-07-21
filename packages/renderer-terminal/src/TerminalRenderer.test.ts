@@ -60,6 +60,20 @@ describe("TerminalRenderer", () => {
     expect(renderer.frame()).not.toContain("──"); // no per-view heading
   });
 
+  it("renders a static (handle-less) note's inline text", () => {
+    const doc: PublicLayoutSchema = {
+      blueprintId: "bp3",
+      title: "Doc",
+      components: [
+        { id: "intro", type: "note", title: "Intro", position: { x: 0, y: 0, w: 12, h: 2 }, priority: "P2", config: { text: "The quick brown fox." } },
+        widget("c1", "A", "Alpha"),
+      ],
+    };
+    const hydration = new HydrationController(transport, "dash");
+    const frame = new TerminalRenderer({ layout: doc, hydration, write: () => {} }).frame();
+    expect(frame).toContain("The quick brown fox."); // static text rendered without hydration
+  });
+
   it("groups blocks under a heading per view for a multi-view layout", () => {
     const multi: PublicLayoutSchema = {
       blueprintId: "bp2",
