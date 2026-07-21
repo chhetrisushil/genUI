@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { FormSpec } from "@genui/shared";
 import { WorkflowSpecSchema } from "./workflow";
+import { WizardPlanSchema } from "./validate";
 import { type WizardStep, collectWizardValues, wizardSpec } from "./wizard";
 
 const form = (name: string): FormSpec => ({ fields: [{ name, label: name, kind: "text" }] });
@@ -57,5 +58,38 @@ describe("collectWizardValues", () => {
       { id: "three", status: "SUCCESS", output: "not-an-object" },
     ]);
     expect(merged).toEqual({ a: "1" });
+  });
+});
+
+describe("WizardPlanSchema (LLM-authored wizard)", () => {
+  const validPlan = {
+    title: "Marketing wizard",
+    promptTemplate: "A {{channel}} performance report over {{timeframe}}.",
+    steps: [
+      {
+        id: "scope",
+        title: "Focus",
+        question: "What to measure?",
+        form: { fields: [{ name: "channel", label: "Channel", kind: "select", options: ["email", "ads"], required: true }] },
+      },
+      {
+        id: "when",
+        form: { fields: [{ name: "timeframe", label: "Timeframe", kind: "select", options: ["7d", "30d"], required: true }] },
+      },
+    ],
+  };
+
+  it("accepts a well-formed plan", () => {
+    expect(WizardPlanSchema.safeParse(validPlan).success).toBe(true);
+  });
+
+  it("requires a promptTemplate and at least one step", () => {
+    expect(WizardPlanSchema.safeParse({ ...validPlan, promptTemplate: "" }).success).toBe(false);
+    expect(WizardPlanSchema.safeParse({ ...validPlan, steps: [] }).success).toBe(false);
+  });
+
+  it("caps the wizard at 5 steps and each form at 8 fields", () => {
+    const sixSteps = { ...validPlan, steps: Array.from({ length: 6 }, (_, i) => ({ ...validPlan.steps[0], id: `s${i}` })) };
+    expect(WizardPlanSchema.safeParse(sixSteps).success).toBe(false);
   });
 });

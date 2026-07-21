@@ -122,9 +122,11 @@ export class GenUIClient {
     return this.request("POST", "/api/forms/submit", { promptTemplate, values, requestId });
   }
 
-  /** Start the multi-step report wizard — parks on its first form step. */
-  startWizard(): Promise<WizardResponse> {
-    return this.request("POST", "/api/wizards/new");
+  /** Start the multi-step report wizard — parks on its first form step. With a
+   * prompt, the wizard is LLM-authored to fit the request; without, it's the
+   * fixed report preset. */
+  startWizard(prompt?: string): Promise<WizardResponse> {
+    return this.request("POST", "/api/wizards/new", prompt !== undefined ? { prompt } : {});
   }
 
   /** Advance the wizard: submit the current step's values (→ next step or the

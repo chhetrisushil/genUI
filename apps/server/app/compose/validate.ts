@@ -34,33 +34,55 @@ const PositionSchema = z.object({
 /** View kinds a plan may declare (mirrors @genui/shared ViewKind). */
 export const ViewKindSchema = z.enum(["grid", "form", "wizard", "doc", "stack"]);
 
+/** One interactive form field (mirrors @genui/shared FormField). Shared by form
+ * OUTPUT components and wizard steps, so both accept the same kinds/constraints. */
+export const FormFieldSchema = z.object({
+  name: z.string().regex(/^\w+$/),
+  label: z.string().min(1),
+  kind: z.enum(["text", "textarea", "number", "select", "multiselect", "date", "checkbox"]),
+  options: z.array(z.string()).optional(),
+  required: z.boolean().optional(),
+  default: z.string().optional(),
+  placeholder: z.string().optional(),
+  min: z.union([z.number(), z.string()]).optional(),
+  max: z.union([z.number(), z.string()]).optional(),
+  minLength: z.number().optional(),
+  maxLength: z.number().optional(),
+  pattern: z.string().optional(),
+});
+
 /** Shape of a "form" component's config (config.form + config.submit). Enforced
  * so an LLM-generated form is well-formed and its submit template is present. */
 export const FormComponentConfigSchema = z.object({
   form: z.object({
     submitLabel: z.string().optional(),
-    fields: z
-      .array(
-        z.object({
-          name: z.string().regex(/^\w+$/),
-          label: z.string().min(1),
-          kind: z.enum(["text", "textarea", "number", "select", "multiselect", "date", "checkbox"]),
-          options: z.array(z.string()).optional(),
-          required: z.boolean().optional(),
-          default: z.string().optional(),
-          placeholder: z.string().optional(),
-          min: z.union([z.number(), z.string()]).optional(),
-          max: z.union([z.number(), z.string()]).optional(),
-          minLength: z.number().optional(),
-          maxLength: z.number().optional(),
-          pattern: z.string().optional(),
-        })
-      )
-      .min(1)
-      .max(12),
+    fields: z.array(FormFieldSchema).min(1).max(12),
   }),
   submit: z.object({ label: z.string().optional(), promptTemplate: z.string().min(1) }),
 });
+
+/** An LLM-generated wizard: an ordered sequence of form steps plus the
+ * culminating dashboard request. Each step's form reuses FormFieldSchema; the
+ * promptTemplate references every step's field names via {{fieldName}}. */
+export const WizardPlanSchema = z.object({
+  title: z.string().max(120).optional(),
+  promptTemplate: z.string().min(1),
+  steps: z
+    .array(
+      z.object({
+        id: z.string().regex(/^[a-z][a-z0-9_-]{0,40}$/),
+        title: z.string().optional(),
+        question: z.string().optional(),
+        form: z.object({
+          submitLabel: z.string().optional(),
+          fields: z.array(FormFieldSchema).min(1).max(8),
+        }),
+      })
+    )
+    .min(1)
+    .max(5),
+});
+export type WizardPlan = z.infer<typeof WizardPlanSchema>;
 
 export const PlannedComponentSchema = z
   .object({

@@ -250,7 +250,9 @@ export function createApiRouter(
     // executionId returned by /new addresses the durable run for /respond.
     if (method === "POST" && path === "/api/wizards/new") {
       return handle(async () => {
-        json(res, 200, await svc.startWizard(userId));
+        const body = (await parseBody(req)) as { prompt?: string };
+        const prompt = typeof body.prompt === "string" && body.prompt.trim().length > 0 ? body.prompt : undefined;
+        json(res, 200, await svc.startWizard(userId, prompt));
       });
     }
     if (method === "POST" && path === "/api/wizards/respond") {

@@ -291,7 +291,7 @@ export class HomePage extends LitElement {
           <button class=${this.mode === "prompt" ? "on" : ""} @click=${() => (this.mode = "prompt")}>Prompt</button>
           <button class=${this.mode === "prd" ? "on" : ""} @click=${() => (this.mode = "prd")}>From a PRD</button>
           <button @click=${() => this.openReportForm()}>📋 Report form</button>
-          <button @click=${() => go("/wizard")}>🧭 Report wizard</button>
+          <button @click=${() => this.openWizard()}>🧭 Report wizard</button>
         </div>
         ${this.mode === "prompt"
           ? html`<div class="promptbox">
@@ -376,6 +376,13 @@ export class HomePage extends LitElement {
     const file = e.dataTransfer?.files[0];
     if (!file) return;
     void file.text().then((t) => (this.document = t));
+  }
+
+  /** Open the multi-step wizard. Any text typed in the prompt box tailors it
+   * (the wizard is then LLM-authored); empty falls back to the report preset. */
+  private openWizard(): void {
+    const p = this.prompt.trim();
+    go(`/wizard${p ? `?p=${encodeURIComponent(p)}` : ""}`);
   }
 
   /** Create an interactive report-builder form dashboard and open it. */

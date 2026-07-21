@@ -40,7 +40,9 @@ import { getUser } from "../store/users";
 import { newId } from "../store/db";
 import { pushEvent, pushEventExcept } from "../http/sse";
 import { trackExecution, untrackExecution } from "../http/progress";
-import { listToolInfo } from "../wiring";
+import { listToolInfo, llm } from "../wiring";
+import { WizardPlanSchema, parseWith } from "../compose/validate";
+import { WIZARD_SYSTEM } from "../llm/prompts";
 import { UserFacingError } from "../errors";
 
 export { UserFacingError };
@@ -507,11 +509,66 @@ function reportWizardPrompt(v: Record<string, unknown>): string {
     .join(" ");
 }
 
-/** Build the client-facing view of a parked wizard gate from the preset. */
+// Each running wizard's steps + culminating prompt template, keyed by its
+// durable executionId. A wizard's steps can be a fixed preset OR LLM-generated
+// (they differ per session), so the gate→step-view lookup and the final prompt
+// assembly read from here rather than a global. Ephemeral: entries are cleared
+// on completion/cancel; a server restart mid-wizard abandons the in-flight run
+// (the client is told to restart) — acceptable for a short interactive flow.
+interface WizardSession {
+  steps: WizardStep[];
+  /** {{fieldName}} template that assembles the answers (LLM wizards); the preset
+   * uses reportWizardPrompt instead. */
+  promptTemplate?: string;
+}
+const wizardSessions = new Map<string, WizardSession>();
+
+/** Ensure step ids are unique (LLM plans may repeat them) — the id is a gate's
+ * durable correlation key, so collisions would break the chain. */
+function dedupeStepIds(steps: WizardStep[]): WizardStep[] {
+  const seen = new Set<string>();
+  return steps.map((s, i) => {
+    let id = s.id;
+    while (seen.has(id)) id = `${s.id}_${i}`;
+    seen.add(id);
+    return { ...s, id };
+  });
+}
+
+/** Ask the LLM to author a wizard tailored to the user's request. Any failure
+ * (offline miss, invalid JSON, schema violation) falls back to the preset. */
+async function planWizard(prompt: string): Promise<WizardSession> {
+  try {
+    const res = await llm.complete({
+      system: WIZARD_SYSTEM,
+      messages: [{ role: "user", content: `USER REQUEST:\n${prompt}\n\nPlan the wizard now.` }],
+      temperature: 0.3,
+    });
+    const parsed = parseWith(WizardPlanSchema, res.content);
+    if (parsed.ok) {
+      const steps = dedupeStepIds(
+        parsed.value.steps.map((s) => ({
+          id: s.id,
+          ...(s.title !== undefined && { title: s.title }),
+          ...(s.question !== undefined && { question: s.question }),
+          form: s.form as FormSpec,
+        }))
+      );
+      return { steps, promptTemplate: parsed.value.promptTemplate };
+    }
+  } catch {
+    /* fall through to the preset */
+  }
+  return { steps: REPORT_WIZARD };
+}
+
+/** Build the client-facing view of a parked wizard gate from its session. */
 function wizardStepView(executionId: string, gateId: string): WizardStepView | undefined {
-  const idx = REPORT_WIZARD.findIndex((s) => s.id === gateId);
+  const steps = wizardSessions.get(executionId)?.steps;
+  if (steps === undefined) return undefined;
+  const idx = steps.findIndex((s) => s.id === gateId);
   if (idx === -1) return undefined;
-  const step = REPORT_WIZARD[idx];
+  const step = steps[idx];
   return {
     executionId,
     stepId: step.id,
@@ -519,7 +576,7 @@ function wizardStepView(executionId: string, gateId: string): WizardStepView | u
     ...(step.question !== undefined && { question: step.question }),
     form: step.form,
     step: idx + 1,
-    totalSteps: REPORT_WIZARD.length,
+    totalSteps: steps.length,
   };
 }
 
@@ -532,18 +589,29 @@ async function advanceWizard(
 ): Promise<WizardResponse> {
   if (result.status === "gate") {
     const view = result.gateId !== undefined ? wizardStepView(executionId, result.gateId) : undefined;
-    if (view === undefined) throw new UserFacingError("wizard step not found");
+    if (view === undefined) throw new UserFacingError("wizard session expired — please restart the wizard");
     return { status: "step", view };
   }
+  // Completed: assemble every step's answers into the generation prompt. An LLM
+  // wizard fills its authored template; the preset uses reportWizardPrompt.
+  const session = wizardSessions.get(executionId);
   const values = collectWizardValues(result.output.steps);
-  const gen = await generateDashboard(userId, reportWizardPrompt(values), newId("req"));
+  const prompt = session?.promptTemplate
+    ? resolveTemplate(session.promptTemplate, values)
+    : reportWizardPrompt(values);
+  wizardSessions.delete(executionId);
+  const gen = await generateDashboard(userId, prompt || "a sales & inventory overview", newId("req"));
   return { status: "done", dashboardId: gen.dashboardId, layout: gen.layout, agentSummary: gen.agentSummary };
 }
 
-/** Start the report wizard: park on the first form step and return it. */
-export async function startWizard(userId: string): Promise<WizardResponse> {
+/** Start the report wizard and park on its first form step. With a `prompt`, the
+ * wizard is LLM-authored to fit the request; without one, it's the fixed preset. */
+export async function startWizard(userId: string, prompt?: string): Promise<WizardResponse> {
   const executionId = `wiz-${newId("x")}`;
-  const result = await runWorkflowSpec(wizardSpec("Build a custom report", REPORT_WIZARD), { userId }, executionId);
+  const goal = prompt?.trim() || "Build a custom report";
+  const session = prompt?.trim() ? await planWizard(prompt.trim()) : { steps: REPORT_WIZARD };
+  wizardSessions.set(executionId, session);
+  const result = await runWorkflowSpec(wizardSpec(goal, session.steps), { userId }, executionId);
   return advanceWizard(userId, executionId, result);
 }
 
@@ -557,7 +625,10 @@ export async function respondWizard(
   executionId: string,
   payload: { cancel?: boolean; values?: Record<string, unknown> }
 ): Promise<WizardResponse> {
-  if (payload.cancel === true) return { status: "cancelled" };
+  if (payload.cancel === true) {
+    wizardSessions.delete(executionId);
+    return { status: "cancelled" };
+  }
   const values = payload.values ?? {};
   // Authoritative validation against the currently-parked step (the server owns
   // the wizard spec, so it re-derives the gate's form from the correlation key).
