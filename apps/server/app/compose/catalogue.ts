@@ -9,7 +9,8 @@ import type { ViewKind } from "@genui/shared";
 
 export interface CatalogueEntry {
   type: string;
-  /** The CanonicalDataShape discriminant this widget consumes ("timeseries", …). */
+  /** The CanonicalDataShape discriminant this widget consumes ("timeseries", …).
+   * Empty for a STATIC widget (no data / no tool). */
   canonicalShape: string;
   /** The exact shape spec shown to the composer LLM. */
   shape: string;
@@ -17,6 +18,9 @@ export interface CatalogueEntry {
   defaultSize: { w: number; h: number };
   /** View kinds this widget suits (advisory for the composer). Defaults to any. */
   viewKinds?: ViewKind[];
+  /** A STATIC widget carries its content inline (config.text) and has NO dataPlan,
+   * no tool, no opaque handle — it never hydrates. The unlock for doc/prose output. */
+  static?: boolean;
 }
 
 const REGISTRY = new Map<string, CatalogueEntry>();
@@ -46,6 +50,11 @@ export function knownWidgetTypes(): string[] {
 
 export function defaultSizeFor(type: string): { w: number; h: number } {
   return REGISTRY.get(type)?.defaultSize ?? { w: 4, h: 3 };
+}
+
+/** A static widget carries inline content (config.text) and never hydrates. */
+export function isStaticWidget(type: string): boolean {
+  return REGISTRY.get(type)?.static === true;
 }
 
 export function allWidgets(): CatalogueEntry[] {
@@ -95,14 +104,28 @@ registerWidget({
   viewKinds: ["grid", "stack", "doc"],
 });
 
+// A STATIC prose/note block: model-authored text (config.text), no data source.
+// The primitive that makes document-style / narrative output possible.
+registerWidget({
+  type: "note",
+  canonicalShape: "",
+  static: true,
+  shape: `no data — put the text in config.text (plain text, short paragraphs)`,
+  goodFor:
+    "a narrative paragraph, heading, caption, or takeaway written by you — NO tool, NO reshapeScript; set config.text",
+  defaultSize: { w: 12, h: 2 },
+  viewKinds: ["doc", "stack", "form", "wizard", "grid"],
+});
+
 /** Back-compat array view of the registry (built-ins + any later registrations). */
 export const CATALOGUE: CatalogueEntry[] = allWidgets();
 
 export function catalogueDoc(): string {
   return allWidgets()
-    .map(
-      (e) =>
-        `- ${e.type} (default ${e.defaultSize.w}x${e.defaultSize.h}): ${e.goodFor}\n  reshape output MUST match: ${e.shape}`
+    .map((e) =>
+      e.static
+        ? `- ${e.type} (default ${e.defaultSize.w}x${e.defaultSize.h}): ${e.goodFor}`
+        : `- ${e.type} (default ${e.defaultSize.w}x${e.defaultSize.h}): ${e.goodFor}\n  reshape output MUST match: ${e.shape}`
     )
     .join("\n");
 }

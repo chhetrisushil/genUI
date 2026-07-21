@@ -47,9 +47,11 @@ export async function validatePlan(
   const failuresFor = (componentId: string): string[] =>
     preexisting.has(componentId) ? [] : failures;
 
-  // Cheap static gate first: unknown tools and unknown dependencies.
+  // Cheap static gate first: unknown tools and unknown dependencies. Static
+  // components (no dataPlan) carry inline content — nothing to validate here.
   const ids = new Set(plan.components.map((c) => c.id));
   for (const c of plan.components) {
+    if (c.dataPlan === undefined) continue;
     if (!toolByName.has(c.dataPlan.tool)) {
       failures.push(`component "${c.id}": tool "${c.dataPlan.tool}" does not exist`);
     }

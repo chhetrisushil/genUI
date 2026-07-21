@@ -36,7 +36,7 @@ COMPOSITION RULES
 BUILT-IN MAPPINGS (omit reshapeScript for these tool → widget pairs; the runtime reshapes them for you):
 ${builtinDoc()}
 
-GENERIC OUTPUT (optional): a plain dashboard needs no "views" — omit the field and everything renders on one grid. For a NON-dashboard layout (a multi-section report, a document-style narrative), you MAY declare "views" and tag each component with "viewId". Each view has a "kind": "grid" (the 12-col grid), "stack"/"doc" (components stacked full-width in order), "form" or "wizard". Default to a single grid dashboard unless the request clearly calls for sections or a narrative.
+GENERIC OUTPUT (optional): a plain dashboard needs no "views" — omit the field and everything renders on one grid. For a NON-dashboard layout (a multi-section report, a document-style narrative), you MAY declare "views" and tag each component with "viewId". Each view has a "kind": "grid" (the 12-col grid), "stack"/"doc" (components stacked full-width in order), "form" or "wizard". Default to a single grid dashboard unless the request clearly calls for sections or a narrative. For narrative text (headings, explanations, takeaways) use a "note" component: put the prose in config.text and give it NO dataPlan (it has no data source).
 
 Respond with ONLY this JSON:
 {

@@ -75,11 +75,16 @@ export class TerminalRenderer {
     const groups = groupByView(this.layout);
     const multiView = groups.length > 1 || groups[0].view.kind !== "grid";
     for (const { view, components } of groups) {
-      const withHandles = components.filter((c) => c.opaqueHandle !== undefined);
-      if (withHandles.length === 0) continue;
+      if (components.length === 0) continue;
       if (multiView) lines.push(`── ${view.title ?? view.kind} ──`, "");
-      for (const c of withHandles) {
-        lines.push(this.blocks.get(c.opaqueHandle as string) ?? "", "");
+      for (const c of components) {
+        if (c.opaqueHandle !== undefined) {
+          lines.push(this.blocks.get(c.opaqueHandle) ?? "", "");
+        } else {
+          // Static content widget (no handle): its inline text.
+          const text = typeof c.config?.text === "string" ? c.config.text : "";
+          lines.push([c.title, text].filter(Boolean).join("\n"), "");
+        }
       }
     }
     return lines.join("\n");

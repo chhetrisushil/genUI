@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { isKnownWidget } from "./catalogue";
+import { isKnownWidget, isStaticWidget } from "./catalogue";
 
 // ── Zod gates for every LLM output ───────────────────────────────────────────
 // Gemini's JSON is disciplined (responseMimeType) but never trusted: each
@@ -34,26 +34,50 @@ const PositionSchema = z.object({
 /** View kinds a plan may declare (mirrors @genui/shared ViewKind). */
 export const ViewKindSchema = z.enum(["grid", "form", "wizard", "doc", "stack"]);
 
-export const PlannedComponentSchema = z.object({
-  id: z.string().regex(/^[a-z][a-z0-9_-]{0,30}$/),
-  // Open widget type: any registered widget (compose/catalogue.ts), not a fixed
-  // union — so new output types need no schema change here.
-  type: z.string().refine(isKnownWidget, { message: "unknown widget type" }),
-  title: z.string().min(1).max(80),
-  role: z.enum(["what", "why"]),
-  position: PositionSchema,
-  /** Optional view membership (omit ⇒ the default grid view). */
-  viewId: z.string().optional(),
-  priority: z.enum(["P0", "P1", "P2"]),
-  config: z.record(z.unknown()).default({}),
-  dataPlan: z.object({
-    tool: z.string(),
-    params: z.record(z.unknown()).default({}),
-    dependsOn: z.array(z.string()).default([]),
-    // Optional: omit when a built-in reshaper covers this tool→widget mapping.
-    reshapeScript: z.string().min(1).optional(),
-  }),
-});
+export const PlannedComponentSchema = z
+  .object({
+    id: z.string().regex(/^[a-z][a-z0-9_-]{0,30}$/),
+    // Open widget type: any registered widget (compose/catalogue.ts), not a fixed
+    // union — so new output types need no schema change here.
+    type: z.string().refine(isKnownWidget, { message: "unknown widget type" }),
+    title: z.string().min(1).max(80),
+    role: z.enum(["what", "why"]),
+    position: PositionSchema,
+    /** Optional view membership (omit ⇒ the default grid view). */
+    viewId: z.string().optional(),
+    priority: z.enum(["P0", "P1", "P2"]),
+    config: z.record(z.unknown()).default({}),
+    /** Absent for a STATIC widget (its content is in config.text). */
+    dataPlan: z
+      .object({
+        tool: z.string(),
+        params: z.record(z.unknown()).default({}),
+        dependsOn: z.array(z.string()).default([]),
+        // Optional: omit when a built-in reshaper covers this tool→widget mapping.
+        reshapeScript: z.string().min(1).optional(),
+      })
+      .optional(),
+  })
+  .superRefine((c, ctx) => {
+    const isStatic = isStaticWidget(c.type);
+    if (isStatic) {
+      // A static widget carries text, not a data source.
+      if (typeof c.config.text !== "string" || c.config.text.trim().length === 0) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `static widget "${c.id}" (${c.type}) needs non-empty config.text`,
+          path: ["config", "text"],
+        });
+      }
+    } else if (c.dataPlan === undefined) {
+      // A data widget must name a tool.
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `widget "${c.id}" (${c.type}) needs a dataPlan`,
+        path: ["dataPlan"],
+      });
+    }
+  });
 export type PlannedComponent = z.infer<typeof PlannedComponentSchema>;
 
 export const ComposePlanSchema = z.object({
