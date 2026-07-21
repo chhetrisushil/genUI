@@ -96,7 +96,10 @@ export async function runWorkflowSpec(
 
 async function waitForTerminalState(
   executionId: string,
-  { tries = 600, delayMs = 25 }: { tries?: number; delayMs?: number } = {}
+  // Generous by default: an agent step (run-workflow "agent" kind) runs a live
+  // multi-iteration ReAct loop against the model, which can take minutes. This
+  // stopgap poll is replaced by first-class waitForSuspend handling in Phase 3.
+  { tries = 2400, delayMs = 125 }: { tries?: number; delayMs?: number } = {}
 ): Promise<{ status: string; variables: Record<string, unknown> }> {
   for (let i = 0; i < tries; i++) {
     const s = await app.runtime.loadState(executionId);

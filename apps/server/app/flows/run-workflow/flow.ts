@@ -3,6 +3,7 @@ import { awaitChild } from "@loom/orchestration";
 import { mcpInvoke$ } from "@loom/plugin-mcp";
 import type { ExecutionContext, FlowRunner, RegisteredFlow } from "@loom/workflow-runtime";
 import { z } from "zod";
+import { agentRunStep$ } from "../../agents/execute";
 import { capabilityFlowId } from "../../capabilities/registry";
 import { type WorkflowSpec, type WorkflowStep, WorkflowSpecSchema, resolveStepInputs } from "../../compose/workflow";
 import { topoWaves } from "../../dag/executor";
@@ -56,7 +57,16 @@ async function runStep(
     }
     case "tool":
       return ctx.run(mcpInvoke$(`tool:${step.id}`), { toolName: step.ref, args: inputs });
+    case "agent": {
+      // ReAct leaf: a bounded agent turn with live tool-calling, dispatched to
+      // the "agent.run" effect as one durable step. The task/goal is the step's
+      // inputs.prompt (template-resolvable from prior outputs).
+      const prompt = typeof inputs.prompt === "string" ? inputs.prompt : undefined;
+      if (prompt === undefined) throw new Error(`agent step "${step.id}" requires an inputs.prompt`);
+      return ctx.run(agentRunStep$(step.id), { agentId: step.ref, prompt, context });
+    }
     default:
+      // Only "gate" remains — arrives in Phase 3 (human-in-the-loop).
       throw new Error(`step kind "${step.kind}" is not supported yet (arrives in a later phase)`);
   }
 }

@@ -16,6 +16,9 @@ importers:
       '@loom/a2ui':
         specifier: link:../../../loom/packages/a2ui
         version: link:../../../loom/packages/a2ui
+      '@loom/agent':
+        specifier: link:../../../loom/packages/agent
+        version: link:../../../loom/packages/agent
       '@loom/app':
         specifier: link:../../../loom/packages/app
         version: link:../../../loom/packages/app
