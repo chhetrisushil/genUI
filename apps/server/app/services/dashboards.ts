@@ -14,16 +14,14 @@ import type { LoomApp } from "@loom/app";
 import { transientHydrate } from "../hydrate/transient";
 import { deriveDefaultRange, resolveRange } from "../compose/timeRange";
 import type { GenerateOutput } from "../flows/generate-dashboard/flow";
-import type { RefineFlowInput, RefineFlowOutput } from "../flows/refine-dashboard/flow";
-import { RefineDashboardFlow } from "../flows/refine-dashboard/flow";
-import type { RepairFlowInput, RepairFlowOutput } from "../flows/repair-manifest/flow";
-import { RepairManifestFlow } from "../flows/repair-manifest/flow";
-import type { RemapInput, RemapOutput } from "../flows/remap-component/flow";
-import { RemapComponentFlow } from "../flows/remap-component/flow";
+import type { RefineFlowOutput } from "../flows/refine-dashboard/flow";
+import type { RepairFlowOutput } from "../flows/repair-manifest/flow";
+import type { RemapOutput } from "../flows/remap-component/flow";
 import type { RunWorkflowInput, RunWorkflowOutput } from "../flows/run-workflow/flow";
 import { RunWorkflowFlow } from "../flows/run-workflow/flow";
-import { type WorkflowSpec, singleStepDashboardSpec } from "../compose/workflow";
+import { SINGLE_STEP_ID, type WorkflowSpec, singleStepDashboardSpec, singleStepSpec } from "../compose/workflow";
 import { GATE_SIGNAL } from "../human/effects";
+import { waitForExecutionChange } from "../http/settle";
 import type { PrivateExecutionManifest } from "../compose/manifest";
 import { resolveParams } from "../compose/manifest";
 import { SHAPE_FOR_TYPE } from "../compose/catalogue";
@@ -50,19 +48,6 @@ export function bindApp(a: LoomApp): void {
   app = a;
 }
 
-async function runFlow<TIn, TOut>(
-  flow: { definition: { id: string } },
-  input: TIn,
-  executionId: string
-): Promise<TOut> {
-  const handle = await app.runtime.start(
-    flow as Parameters<LoomApp["runtime"]["start"]>[0],
-    input,
-    { executionId }
-  );
-  const state = await handle.waitForCompletion();
-  return state.variables._output as TOut;
-}
 
 function notifyCheckpoint(userId: string, dashboardId: string, ckpt: CheckpointInfo): void {
   pushEvent(userId, { kind: "checkpoint_created", dashboardId, checkpoint: ckpt });
@@ -82,6 +67,11 @@ function notifyCheckpoint(userId: string, dashboardId: string, ckpt: CheckpointI
 export type WorkflowRunResult =
   | { status: "completed"; output: RunWorkflowOutput }
   | { status: "gate"; executionId: string; gateId: string | undefined; question?: string; kind?: string };
+
+/** The output of a single-capability spec's one step (see singleStepSpec). */
+function stepOutput<T>(out: RunWorkflowOutput): T | undefined {
+  return out.steps.find((s) => s.id === SINGLE_STEP_ID)?.output as T | undefined;
+}
 
 export async function runWorkflowSpec(
   spec: WorkflowSpec,
@@ -109,14 +99,20 @@ export async function respondToGate(
   return settleWorkflow(executionId, spec);
 }
 
-/** Poll until the run reaches a terminal state or parks on a human gate.
- * Generous by default: an agent step runs a live multi-iteration model loop. */
+/** Wait until the run reaches a terminal state or parks on a human gate. Sleeps
+ * on the execution's own events (no busy-poll), so fast rerouted flows settle
+ * immediately; a 2s fallback tick covers any missed event. Generous total by
+ * default: an agent step runs a live multi-iteration model loop. */
 async function settleWorkflow(
   executionId: string,
   spec: WorkflowSpec | undefined,
-  { tries = 2400, delayMs = 125 }: { tries?: number; delayMs?: number } = {}
+  { totalMs = 300_000 }: { totalMs?: number } = {}
 ): Promise<WorkflowRunResult> {
-  for (let i = 0; i < tries; i++) {
+  const start = Date.now();
+  for (;;) {
+    // Register the wake BEFORE reading state, so a completion between the read
+    // and the wait can't be missed.
+    const wake = waitForExecutionChange(executionId, 2000);
     const s = await app.runtime.loadState(executionId);
     if (s) {
       if (s.status === "completed" || s.status === "failed" || s.status === "cancelled") {
@@ -124,7 +120,7 @@ async function settleWorkflow(
       }
       // A gate suspension is the caller's to resolve; a CHILD_DONE suspension
       // (capability awaitChild) is transient — the supervisor resumes it, so we
-      // keep polling through it.
+      // wait through it.
       if (s.status === "suspended" && s.suspendedOn?.on === GATE_SIGNAL) {
         const gateId = s.suspendedOn.correlationKey;
         // The caller built the spec, so it knows the gate's question/kind.
@@ -138,9 +134,9 @@ async function settleWorkflow(
         };
       }
     }
-    await new Promise((r) => setTimeout(r, delayMs));
+    if (Date.now() - start > totalMs) throw new UserFacingError("workflow did not settle in time");
+    await wake;
   }
-  throw new UserFacingError("workflow did not settle in time");
 }
 
 /** Stamp the default time-range window (derived from the manifest's time tokens)
@@ -271,21 +267,20 @@ export async function refineDashboard(
   const executionId = `refine-${dashboardId}-${head.seq + 1}-${newId("x")}`;
   trackExecution(executionId, userId, requestId);
   try {
-    const out = await runFlow<RefineFlowInput, RefineFlowOutput>(
-      RefineDashboardFlow,
-      {
-        userId,
-        blueprintId: dashboardId,
-        title: head.layout.title,
-        instruction: scopedInstruction,
-        currentPlanJson: JSON.stringify(planFromCheckpoint(head)),
-        nowIso: new Date().toISOString(),
-        tools,
-      },
-      executionId
-    );
-    if (!out.ok || !out.layout || !out.manifest) {
-      throw new UserFacingError(out.error ?? "refine failed");
+    const spec = singleStepSpec(scopedInstruction, "refine-dashboard", {
+      userId,
+      blueprintId: dashboardId,
+      title: head.layout.title,
+      instruction: scopedInstruction,
+      currentPlanJson: JSON.stringify(planFromCheckpoint(head)),
+      nowIso: new Date().toISOString(),
+      tools,
+    });
+    const result = await runWorkflowSpec(spec, {}, executionId);
+    if (result.status !== "completed") throw new UserFacingError("refine did not complete");
+    const out = stepOutput<RefineFlowOutput>(result.output);
+    if (out === undefined || !out.ok || !out.layout || !out.manifest) {
+      throw new UserFacingError(out?.error ?? result.output.error ?? "refine failed");
     }
     // Re-derive the default window (a refine may have changed the widgets' spans).
     const layout = withDefaultRange(out.layout, out.manifest);
@@ -368,17 +363,21 @@ export async function hydrate(req: HydrateRequest, viewerId: string): Promise<Hy
   const repairs = await Promise.all(
     out.reshapeDrift.map(async (drift) => {
       const component = checkpoint.layout.components.find((c) => c.id === drift.nodeId);
-      const repair = await runFlow<RepairFlowInput, RepairFlowOutput>(
-        RepairManifestFlow,
-        {
-          tool: drift.tool,
-          componentType: component?.type ?? "data_table",
-          oldScript: drift.oldScript,
-          rawSample: drift.rawSample,
-          nowIso: new Date().toISOString(),
-        },
-        `rep-${newId("x")}`
-      );
+      // Each repair is its own single-step workflow execution (unique id), so the
+      // per-node repairs still run concurrently — the one-child-per-suspend limit
+      // is within a single run-workflow execution, not across them.
+      const spec = singleStepSpec(`repair ${drift.tool}`, "repair-manifest", {
+        tool: drift.tool,
+        componentType: component?.type ?? "data_table",
+        oldScript: drift.oldScript,
+        rawSample: drift.rawSample,
+        nowIso: new Date().toISOString(),
+      });
+      const result = await runWorkflowSpec(spec, {}, `rep-${newId("x")}`);
+      const repair =
+        result.status === "completed"
+          ? (stepOutput<RepairFlowOutput>(result.output) ?? { ok: false, error: "repair did not complete" })
+          : { ok: false, error: "repair did not complete" };
       return { drift, repair };
     })
   );
@@ -722,13 +721,20 @@ export async function remapComponent(
     now
   );
 
-  const out = await runFlow<RemapInput, RemapOutput>(
-    RemapComponentFlow,
-    { tool, componentType: component.type, expectedSchemaHash: toolInfo.schemaHash, args },
+  const remapResult = await runWorkflowSpec(
+    singleStepSpec(`remap ${componentId} → ${tool}`, "remap-component", {
+      tool,
+      componentType: component.type,
+      expectedSchemaHash: toolInfo.schemaHash,
+      args,
+    }),
+    {},
     `remap-${newId("x")}`
   );
-  if (!out.ok || out.data === undefined) {
-    throw new UserFacingError(out.error ?? "remap failed");
+  const out =
+    remapResult.status === "completed" ? stepOutput<RemapOutput>(remapResult.output) : undefined;
+  if (out === undefined || !out.ok || out.data === undefined) {
+    throw new UserFacingError(out?.error ?? "remap failed");
   }
 
   // Rebuild just this node; the rest of the manifest and layout are unchanged.
@@ -797,12 +803,21 @@ export async function buildWidgetVariantCheckpoint(
       userId,
       new Date()
     );
-    const out = await runFlow<RemapInput, RemapOutput>(
-      RemapComponentFlow,
-      { tool: targetTool, componentType: targetType, expectedSchemaHash: toolInfo.schemaHash, args },
+    const variantResult = await runWorkflowSpec(
+      singleStepSpec(`variant ${componentId} → ${targetTool}`, "remap-component", {
+        tool: targetTool,
+        componentType: targetType,
+        expectedSchemaHash: toolInfo.schemaHash,
+        args,
+      }),
+      {},
       `variant-${newId("x")}`
     );
-    if (!out.ok) throw new UserFacingError(out.error ?? "couldn't build the variant widget");
+    const out =
+      variantResult.status === "completed" ? stepOutput<RemapOutput>(variantResult.output) : undefined;
+    if (out === undefined || !out.ok) {
+      throw new UserFacingError(out?.error ?? "couldn't build the variant widget");
+    }
     newNode = {
       ...node,
       componentType: targetType,

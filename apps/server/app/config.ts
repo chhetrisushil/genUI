@@ -14,6 +14,7 @@ import {
 import { middleware } from "./middleware";
 import { registerLlmEffects } from "./llm/effects";
 import { onLoomEvent } from "./http/progress";
+import { notifyExecution } from "./http/settle";
 import { LOOM_DB_URL } from "./store/db";
 import { llm, mcpClient, scripts } from "./wiring";
 import { capabilityChildFlows } from "./capabilities/registry";
@@ -74,6 +75,7 @@ export const app = defineConfig({
   onEvent: (event) => {
     onLoomEvent(event);
     childSupervisor?.onEvent(event);
+    notifyExecution(event.executionId, event.eventType);
   },
 });
 
