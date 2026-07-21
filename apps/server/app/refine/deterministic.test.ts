@@ -76,3 +76,48 @@ describe("deterministic refine — falls back to the LLM", () => {
     if (r) expect(r.ops.every((o) => o.op !== "remove")).toBe(true);
   });
 });
+
+describe("deterministic refine — sub-widget edits defer to the LLM", () => {
+  // A mechanical verb on a widget's INTERNALS must NOT delete/resize the whole
+  // widget — these go to the LLM, which reshapes the widget's data/config.
+  for (const instr of [
+    "remove the revenue column from the top products table",
+    "drop the units column from the table",
+    "remove the forecast series from the revenue chart",
+    "take out the second metric from the chart",
+    "exclude the profit line from the chart",
+    "remove the totals row from the table",
+    "make the revenue column wider",
+    "move the legend to the bottom",
+    "rename the units column to quantity",
+    "remove the APAC category from the region chart",
+  ]) {
+    it(`defers "${instr}" to the LLM`, () => {
+      expect(tryDeterministicRefine(layout, instr)).toBeNull();
+    });
+  }
+
+  it("does NOT delete the whole widget even with a clicked table in context", () => {
+    // The dangerous case: clicked-widget context + a "remove … column" instruction.
+    const r = tryDeterministicRefine(layout, "remove the revenue column", "top");
+    expect(r).toBeNull();
+  });
+});
+
+describe("deterministic refine — whole-widget ops still fast-path", () => {
+  // A container word alone (no internal noun, no "from <container>") is still a
+  // whole-widget op and must NOT be over-deferred.
+  const cases: [string, string, string][] = [
+    ["remove the revenue trend chart", "remove", "rev"],
+    ["delete the top products table", "remove", "top"],
+    ["remove the top products table from the dashboard", "remove", "top"],
+  ];
+  for (const [instr, op, cid] of cases) {
+    it(`still handles "${instr}" deterministically`, () => {
+      const r = tryDeterministicRefine(layout, instr);
+      expect(r, "should stay on the fast path").not.toBeNull();
+      expect(r!.ops[0].op).toBe(op);
+      expect(r!.ops[0].componentId).toBe(cid);
+    });
+  }
+});

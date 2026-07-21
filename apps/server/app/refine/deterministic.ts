@@ -44,6 +44,38 @@ function matchComponent(components: UIComponent[], instruction: string): UICompo
   return bestScore >= 2 ? best : null;
 }
 
+// ── Sub-widget intelligence gate ─────────────────────────────────────────────
+// A mechanical verb ("remove", "make it bigger", "move") is a WHOLE-WIDGET op
+// only when it targets the widget itself. When the user is editing a widget's
+// INTERNALS — a table column, a chart series/metric, an axis, a legend, table
+// rows — the instruction must go to the LLM (which rewrites that widget's data
+// mapping / config), NOT delete or resize the entire widget. Without this gate,
+// "remove the revenue column from the table" deletes the whole table. The gate
+// keeps the deterministic path confined to true widget-level layout edits.
+
+/** Unambiguous "part of a widget" nouns — their presence alone means an internal edit. */
+const WIDGET_PART = /\b(columns?|fields?|series|ax[ei]s|legends?|grid ?lines?|slices?|segments?|data ?points?|rows?|ticks?|dimensions?)\b/;
+/** Nouns that are a widget part only when scoped to a container (a "metric" can
+ * be a whole widget OR one series of a chart; "bar"/"line" likewise). */
+const PART_LIKE = /\b(metrics?|lines?|bars?|categor(?:y|ies)|values?|labels?)\b/;
+/** Container widgets whose contents can be edited (vs. the whole surface). */
+const CONTAINER = /\b(table|chart|graph|plot|time ?series|histogram|heatmap|list|breakdown)\b/;
+
+function targetsWidgetInternals(instr: string): boolean {
+  // An unambiguous widget-part noun ⇒ always an internal edit.
+  if (WIDGET_PART.test(instr)) return true;
+  if (!CONTAINER.test(instr)) return false;
+  // "remove/exclude X from <container>" — pruning a widget's contents. Excludes
+  // "from the dashboard/view", which means removing the whole widget.
+  const removeFromContainer =
+    /\b(remove|delete|drop|take out|exclude|omit|strip|without)\b/.test(instr) &&
+    /\b(from|out of)\b/.test(instr) &&
+    !/\b(from|out of)\s+(the\s+)?(view|dashboard|canvas|page|screen|layout|board|report)\b/.test(instr);
+  // A part-like noun tied to a container ("the units metric in the chart").
+  const partInContainer = PART_LIKE.test(instr) && /\b(from|in|on|within|of|out of)\b/.test(instr);
+  return removeFromContainer || partInContainer;
+}
+
 /** Detect instructions that change DATA/content (the LLM's job) rather than
  * pure layout. Deliberately conservative: matches explicit add/filter/grouping
  * phrasing, NOT bare domain words like "region" that may just be a widget name. */
@@ -74,6 +106,10 @@ export function tryDeterministicRefine(
   }
   // Data/content/add changes are the LLM's job.
   if (looksLikeDataOrAddChange(instr)) return null;
+  // Sub-widget edits (a column, series/metric, axis, legend, row) are the LLM's
+  // job too — a deterministic op here would wrongly delete or resize the WHOLE
+  // widget instead of changing its internals.
+  if (targetsWidgetInternals(instr)) return null;
 
   const components = layout.components;
   const preferred = targetComponentId
