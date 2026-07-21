@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@loom/a2ui": "link:../../../loom/packages/a2ui",
+    "@loom/agent": "link:../../../loom/packages/agent",
     "@loom/app": "link:../../../loom/packages/app",
     "@loom/capability": "link:../../../loom/packages/capability",
     "@loom/core": "link:../../../loom/packages/core",

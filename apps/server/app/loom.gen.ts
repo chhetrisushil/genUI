@@ -10,8 +10,11 @@ import * as _f6 from "./flows/tool-watch/flow";
 
 export const flowModules = [_f0, _f1, _f2, _f3, _f4, _f5, _f6];
 
+import * as _a0 from "./agents/analyst";
+import * as _a1 from "./agents/execute";
+import * as _a2 from "./agents/tools";
 
-export const agentModules = [];
+export const agentModules = [_a0, _a1, _a2];
 
 
 export const toolModules = [];

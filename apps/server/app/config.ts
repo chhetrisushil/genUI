@@ -5,7 +5,6 @@ import { PostgresTimerStore, postgresStorage } from "@loom/plugin-postgres";
 import { registerSandboxEval } from "@loom/plugin-sandbox";
 import type { EffectRuntime } from "@loom/effect-runtime";
 import {
-  agentModules,
   flowModules,
   projectionModules,
   scheduleModules,
@@ -18,6 +17,7 @@ import { onLoomEvent } from "./http/progress";
 import { LOOM_DB_URL } from "./store/db";
 import { llm, mcpClient, scripts } from "./wiring";
 import { capabilityChildFlows } from "./capabilities/registry";
+import { registerAgentRunEffect } from "./agents/execute";
 
 // The composition root: durable Postgres event log (branching on, for forks
 // and time-travel), durable timers (the tool-watch cron), and the four effect
@@ -42,7 +42,9 @@ let childSupervisor: ChildSupervisor | undefined;
 export const app = defineConfig({
   storage: postgresStorage({ url: LOOM_DB_URL, branching: true }),
   flowModules,
-  agentModules,
+  // Agents are invoked as run-workflow "agent" steps (via the agent.run effect),
+  // not through A2A/A2UI, so their definitions are NOT passed to defineConfig —
+  // doing so with neither flag enabled only emits an "unwired" boot warning.
   toolModules,
   skillModules,
   projectionModules,
@@ -65,6 +67,9 @@ export const app = defineConfig({
       limits: { memoryBytes: 32 * 1024 * 1024, interruptBudget: 10_000, wallClockMs: 2_000 },
     });
     registerLlmEffects(fx, llm);
+    // ReAct agents (run-workflow "agent" steps) dispatch to this effect. `llm`
+    // is Phase 0's tool-calling provider; per-run tool adapters inject __user.
+    registerAgentRunEffect(fx, llm);
   },
   onEvent: (event) => {
     onLoomEvent(event);
