@@ -291,6 +291,7 @@ export class HomePage extends LitElement {
           <button class=${this.mode === "prompt" ? "on" : ""} @click=${() => (this.mode = "prompt")}>Prompt</button>
           <button class=${this.mode === "prd" ? "on" : ""} @click=${() => (this.mode = "prd")}>From a PRD</button>
           <button @click=${() => this.openReportForm()}>📋 Report form</button>
+          <button @click=${() => go("/wizard")}>🧭 Report wizard</button>
         </div>
         ${this.mode === "prompt"
           ? html`<div class="promptbox">

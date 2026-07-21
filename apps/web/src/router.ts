@@ -2,6 +2,7 @@ import { createSignal } from "@genui/ui-sdk";
 
 export type Route =
   | { page: "home" }
+  | { page: "wizard" }
   | { page: "studio"; dashboardId: string; autofocusRefine?: boolean; shareToken?: string }
   | { page: "shared"; token: string }
   | { page: "changelists" }
@@ -24,6 +25,7 @@ function parse(): Route {
   const exp = /^\/x\/([^/?]+)/.exec(pathPart);
   if (exp) return { page: "experiment", experimentId: exp[1] };
   if (pathPart === "/changelists") return { page: "changelists" };
+  if (pathPart === "/wizard") return { page: "wizard" };
   return { page: "home" };
 }
 

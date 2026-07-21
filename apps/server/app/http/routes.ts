@@ -246,6 +246,25 @@ export function createApiRouter(
       });
     }
 
+    // Multi-step report wizard: start it, then advance it step by step. The
+    // executionId returned by /new addresses the durable run for /respond.
+    if (method === "POST" && path === "/api/wizards/new") {
+      return handle(async () => {
+        json(res, 200, await svc.startWizard(userId));
+      });
+    }
+    if (method === "POST" && path === "/api/wizards/respond") {
+      return handle(async () => {
+        const body = (await parseBody(req)) as {
+          executionId?: string;
+          cancel?: boolean;
+          values?: Record<string, unknown>;
+        };
+        if (typeof body.executionId !== "string") return json(res, 400, { error: "missing executionId" });
+        json(res, 200, await svc.respondWizard(userId, body.executionId, { cancel: body.cancel, values: body.values }));
+      });
+    }
+
     if (method === "POST" && path === "/api/hydrate") {
       return handle(async () => {
         const body = (await parseBody(req)) as HydrateRequest;

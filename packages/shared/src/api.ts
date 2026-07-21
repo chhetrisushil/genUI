@@ -99,6 +99,34 @@ export interface FormSubmitResponse {
   agentSummary: string;
 }
 
+// ── Multi-step wizard ────────────────────────────────────────────────────────
+// A wizard is a server-driven sequence of form-gate steps that culminates in
+// generating a dashboard. Unlike an "ask the analyst" gate (which attaches to an
+// existing dashboard), a wizard runs BEFORE any dashboard exists: the client
+// posts values step by step, the durable workflow parks on the next gate each
+// time, and the final submission generates a dashboard to navigate to.
+
+/** One step of a running wizard: the form to render plus progress metadata. */
+export interface WizardStepView {
+  /** The durable workflow execution to resume when the step is submitted. */
+  executionId: string;
+  /** The gate step's id (its durable correlation key). */
+  stepId: string;
+  title?: string;
+  /** Prompt text shown above the form. */
+  question?: string;
+  form: FormSpec;
+  /** 1-based position of this step. */
+  step: number;
+  totalSteps: number;
+}
+
+/** The outcome of starting or advancing a wizard. */
+export type WizardResponse =
+  | { status: "step"; view: WizardStepView }
+  | { status: "done"; dashboardId: string; layout: PublicLayoutSchema; agentSummary: string }
+  | { status: "cancelled" };
+
 /** A durable conversation message (A2UI chat surface). */
 export interface ChatMessage {
   id: string;
