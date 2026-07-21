@@ -9,6 +9,7 @@ import type {
   UIComponent,
 } from "@genui/shared";
 import type { HydrationState } from "@genui/ui-sdk";
+import { collectFieldValues, fieldErrorMap, formFieldStyles, renderField } from "./form-fields.js";
 
 // The widget chrome: title bar, WHAT/priority tags, loading/error states, and
 // (in edit mode) drag + 4-corner resize with grid snapping. Emits:
@@ -41,8 +42,12 @@ export class WidgetFrame extends LitElement {
   @state() private remapTool = "";
   @state() private remapParams = "";
   @state() private remapping = false;
+  /** Inline validation errors for a form output component (field → message). */
+  @state() private formErrors: Record<string, string> = {};
 
-  static styles = css`
+  static styles = [
+    formFieldStyles,
+    css`
     :host {
       display: flex;
       flex-direction: column;
@@ -172,30 +177,6 @@ export class WidgetFrame extends LitElement {
       padding: 10px 8px 4px;
       max-width: 520px;
     }
-    .form-widget .ffield {
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-    }
-    .form-widget .ffield > span {
-      font-size: 12px;
-      color: var(--gx-text-dim);
-    }
-    .form-widget input,
-    .form-widget select,
-    .form-widget textarea {
-      background: var(--gx-panel-2);
-      border: 1px solid var(--gx-border);
-      color: var(--gx-text);
-      border-radius: 7px;
-      padding: 7px 9px;
-      font: inherit;
-      font-size: 13px;
-      box-sizing: border-box;
-    }
-    .form-widget .finvalid {
-      border-color: #f87171;
-    }
     .form-widget .form-submit {
       align-self: flex-start;
       background: var(--gx-accent);
@@ -300,7 +281,8 @@ export class WidgetFrame extends LitElement {
     .pin:hover {
       background: var(--gx-panel-2);
     }
-  `;
+  `,
+  ];
 
   render() {
     const c = this.component;
@@ -374,25 +356,7 @@ export class WidgetFrame extends LitElement {
     const cfg = this.component.config as unknown as FormComponentConfig;
     return html`
       <div class="form-widget">
-        ${cfg.form.fields.map(
-          (f) => html`
-            <label class="ffield">
-              <span>${f.label}${f.required ? " *" : ""}</span>
-              ${f.kind === "select"
-                ? html`<select name=${f.name}>
-                    ${(f.options ?? []).map((o) => html`<option value=${o} ?selected=${o === f.default}>${o || "—"}</option>`)}
-                  </select>`
-                : f.kind === "textarea"
-                  ? html`<textarea name=${f.name} placeholder=${f.placeholder ?? ""} .value=${f.default ?? ""}></textarea>`
-                  : html`<input
-                      name=${f.name}
-                      type=${f.kind === "number" ? "number" : "text"}
-                      placeholder=${f.placeholder ?? ""}
-                      .value=${f.default ?? ""}
-                    />`}
-            </label>
-          `
-        )}
+        ${cfg.form.fields.map((f) => renderField(f, this.formErrors[f.name]))}
         <button class="form-submit" @click=${(e: Event) => this.submitFormComponent(e, cfg)}>
           ${cfg.submit.label ?? "Submit"}
         </button>
@@ -403,16 +367,13 @@ export class WidgetFrame extends LitElement {
   private submitFormComponent(e: Event, cfg: FormComponentConfig): void {
     const root = (e.target as HTMLElement).closest(".form-widget");
     if (!root) return;
-    const values: Record<string, string> = {};
-    let missing = false;
-    for (const f of cfg.form.fields) {
-      const el = root.querySelector<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(`[name="${f.name}"]`);
-      const v = (el?.value ?? "").trim();
-      el?.classList.toggle("finvalid", Boolean(f.required) && v.length === 0);
-      if (f.required && v.length === 0) missing = true;
-      values[f.name] = v;
+    const values = collectFieldValues(root, cfg.form.fields);
+    const errors = fieldErrorMap(cfg.form.fields, values);
+    if (Object.keys(errors).length > 0) {
+      this.formErrors = errors;
+      return;
     }
-    if (missing) return;
+    this.formErrors = {};
     this.dispatchEvent(
       new CustomEvent("form-submit", {
         detail: { promptTemplate: cfg.submit.promptTemplate, values },
