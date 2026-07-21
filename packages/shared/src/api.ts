@@ -61,6 +61,24 @@ export interface RefineRequest {
   componentId?: string;
 }
 
+/** One field of an interactive form (the input UI for a clarification gate). */
+export interface FormField {
+  name: string;
+  label: string;
+  kind: "text" | "textarea" | "number" | "select";
+  /** Options for a "select" field. */
+  options?: string[];
+  placeholder?: string;
+  required?: boolean;
+  default?: string;
+}
+
+/** A form presented to the user; submitting resolves the gate with the values. */
+export interface FormSpec {
+  fields: FormField[];
+  submitLabel?: string;
+}
+
 /** A durable conversation message (A2UI chat surface). */
 export interface ChatMessage {
   id: string;
@@ -77,8 +95,9 @@ export interface ChatMessage {
     | "approval"
     | "clarification";
   action?: { label: string; prompt: string };
-  /** For a gate message: the workflow execution to resume and the choices offered. */
-  gate?: { executionId: string; gateId: string; choices?: string[] };
+  /** For a gate message: the workflow execution to resume, choices, and — for a
+   * clarification — the form to render. Submitting resumes the workflow. */
+  gate?: { executionId: string; gateId: string; choices?: string[]; form?: FormSpec };
   /** A widget this message was scoped to (title), shown as a chip. */
   context?: string;
 }
@@ -92,6 +111,8 @@ export interface AskResponse {
   executionId?: string;
   question?: string;
   answer?: string;
+  /** For a clarification gate: the form to present. */
+  form?: FormSpec;
 }
 export interface RefineResponse {
   layout: PublicLayoutSchema;

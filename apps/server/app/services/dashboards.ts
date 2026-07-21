@@ -1,6 +1,7 @@
 import type {
   CanonicalDataShape,
   CheckpointInfo,
+  FormSpec,
   GenerateResponse,
   HydrateRequest,
   HydrationResponse,
@@ -66,7 +67,14 @@ function notifyCheckpoint(userId: string, dashboardId: string, ckpt: CheckpointI
 
 export type WorkflowRunResult =
   | { status: "completed"; output: RunWorkflowOutput }
-  | { status: "gate"; executionId: string; gateId: string | undefined; question?: string; kind?: string };
+  | {
+      status: "gate";
+      executionId: string;
+      gateId: string | undefined;
+      question?: string;
+      kind?: string;
+      form?: FormSpec;
+    };
 
 /** The output of a single-capability spec's one step (see singleStepSpec). */
 function stepOutput<T>(out: RunWorkflowOutput): T | undefined {
@@ -103,23 +111,89 @@ export async function respondToGate(
   return settleWorkflow(executionId, spec, { ignoreGateId: resumedGateId });
 }
 
-// ── "Ask the analyst" — a gated, agent-backed task ───────────────────────────
-// The first real user-facing gate + agent: a question runs as a workflow
-// [approval gate → data-analyst agent]. The gate parks immediately (it's first),
-// so the agent — which makes live tool calls — never runs without the user's OK.
-// This makes BOTH the Phase-2 agents and the Phase-3 gates reachable from the UI.
+// ── "Ask the analyst" — a form-gated, agent-backed task ──────────────────────
+// A question runs as a workflow [clarification FORM gate → data-analyst agent].
+// The gate parks first, so the user fills a short form (timeframe + focus) that
+// scopes the analysis before the tool-calling agent ever runs — an interactive
+// form whose submission resumes the workflow, its values templated into the
+// agent's prompt. Cancelling the form abandons the run.
 
 export interface AskResult {
   status: "gate" | "answered" | "rejected";
   executionId?: string;
   question?: string;
+  form?: FormSpec;
   answer?: string;
 }
+
+const ASK_FORM: FormSpec = {
+  submitLabel: "Run analysis",
+  fields: [
+    {
+      name: "timeframe",
+      label: "Timeframe",
+      kind: "select",
+      options: ["last 7 days", "last 30 days", "last 90 days"],
+      default: "last 30 days",
+      required: true,
+    },
+    { name: "focus", label: "Anything specific to focus on? (optional)", kind: "text", placeholder: "e.g. EMEA region, a product category" },
+  ],
+};
 
 function agentAnswer(out: RunWorkflowOutput): string {
   const step = out.steps.find((s) => s.id === "analyze");
   const o = step?.output as { content?: string } | undefined;
   return o?.content?.trim() || "The analyst didn't return an answer.";
+}
+
+function askSpec(question: string): WorkflowSpec {
+  return {
+    goal: question,
+    steps: [
+      {
+        id: "clarify",
+        kind: "gate",
+        ref: undefined,
+        inputs: {
+          kind: "clarification",
+          question: `A couple of details so I can answer "${question}":`,
+          form: ASK_FORM,
+        },
+        dependsOn: [],
+      },
+      {
+        id: "analyze",
+        kind: "agent",
+        ref: "data-analyst",
+        // The form values (the gate's output) are templated into the prompt.
+        inputs: {
+          prompt: `${question}\n\nScope — timeframe: {{steps.clarify.output.timeframe}}. Focus: {{steps.clarify.output.focus}}.`,
+        },
+        dependsOn: ["clarify"],
+      },
+    ],
+  };
+}
+
+/** Surface a parked gate as a durable chat message + return it. */
+async function surfaceGate(
+  dashboardId: string,
+  executionId: string,
+  result: Extract<WorkflowRunResult, { status: "gate" }>
+): Promise<AskResult> {
+  await appendChatMessage(dashboardId, {
+    author: "system",
+    kind: result.kind === "approval" ? "approval" : "clarification",
+    text: result.question ?? "Please respond to continue.",
+    gate: { executionId, gateId: result.gateId ?? "gate", ...(result.form && { form: result.form }) },
+  });
+  return {
+    status: "gate",
+    executionId,
+    ...(result.question && { question: result.question }),
+    ...(result.form && { form: result.form }),
+  };
 }
 
 export async function askDashboard(
@@ -128,66 +202,27 @@ export async function askDashboard(
   question: string
 ): Promise<AskResult> {
   const executionId = `ask-${dashboardId}-${newId("x")}`;
-  const spec: WorkflowSpec = {
-    goal: question,
-    steps: [
-      {
-        id: "approve",
-        kind: "gate",
-        ref: undefined,
-        inputs: {
-          kind: "approval",
-          question: `Run the analyst to answer "${question}"? It will query your live data.`,
-        },
-        dependsOn: [],
-      },
-      {
-        id: "analyze",
-        kind: "agent",
-        ref: "data-analyst",
-        inputs: { prompt: question },
-        dependsOn: ["approve"],
-      },
-    ],
-  };
-  const result = await runWorkflowSpec(spec, { userId }, executionId);
+  const result = await runWorkflowSpec(askSpec(question), { userId }, executionId);
   // The gate is first, so a fresh ask always parks here.
-  if (result.status === "gate") {
-    await appendChatMessage(dashboardId, {
-      author: "system",
-      kind: "approval",
-      text: result.question ?? "Approve to continue?",
-      gate: { executionId, gateId: result.gateId ?? "approve" },
-    });
-    return { status: "gate", executionId, ...(result.question && { question: result.question }) };
-  }
+  if (result.status === "gate") return surfaceGate(dashboardId, executionId, result);
   const answer = agentAnswer(result.output);
   await appendChatMessage(dashboardId, { author: "agent", text: answer });
   return { status: "answered", answer };
 }
 
-/** Resolve a parked "ask" gate. Approve → resume so the agent runs and post its
- * answer; reject → leave the workflow parked (abandoned) and note it in chat. */
+/** Resolve a parked "ask" gate. Submit → resume with the form values so the
+ * agent runs and post its answer; cancel → abandon the parked run. */
 export async function respondAsk(
   dashboardId: string,
   executionId: string,
-  approved: boolean
+  payload: { cancel?: boolean; values?: Record<string, unknown> }
 ): Promise<AskResult> {
-  if (!approved) {
+  if (payload.cancel === true) {
     await appendChatMessage(dashboardId, { author: "system", text: "Analysis cancelled." });
     return { status: "rejected" };
   }
-  const result = await respondToGate(executionId, { approved: true });
-  if (result.status === "gate") {
-    // A further gate (not expected in this flow) — surface it and wait again.
-    await appendChatMessage(dashboardId, {
-      author: "system",
-      kind: "approval",
-      text: result.question ?? "Approve to continue?",
-      gate: { executionId, gateId: result.gateId ?? "gate" },
-    });
-    return { status: "gate", executionId, ...(result.question && { question: result.question }) };
-  }
+  const result = await respondToGate(executionId, payload.values ?? {});
+  if (result.status === "gate") return surfaceGate(dashboardId, executionId, result);
   const answer = agentAnswer(result.output);
   await appendChatMessage(dashboardId, { author: "agent", text: answer });
   return { status: "answered", answer };
@@ -230,6 +265,7 @@ async function settleWorkflow(
           gateId,
           ...(typeof gateStep?.inputs.question === "string" && { question: gateStep.inputs.question }),
           ...(typeof gateStep?.inputs.kind === "string" && { kind: gateStep.inputs.kind }),
+          ...(gateStep?.inputs.form !== undefined && { form: gateStep.inputs.form as FormSpec }),
         };
       }
     }

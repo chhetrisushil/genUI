@@ -97,6 +97,8 @@ export class ChatPanel extends LitElement {
     }
     .action {
       margin-top: 7px;
+      display: flex;
+      gap: 6px;
     }
     .action button {
       background: var(--gx-accent-soft);
@@ -108,6 +110,49 @@ export class ChatPanel extends LitElement {
       font-size: 11.5px;
       font-weight: 600;
       cursor: pointer;
+    }
+    .action button.ghost {
+      background: none;
+      color: var(--gx-text-dim);
+    }
+    .action button[disabled] {
+      opacity: 0.5;
+      cursor: default;
+    }
+    /* Interactive form (clarification gate input). */
+    .gate-form {
+      margin-top: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .gate-form .field {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .gate-form .field > span {
+      font-size: 11px;
+      color: var(--gx-text-dim);
+    }
+    .gate-form input,
+    .gate-form select,
+    .gate-form textarea {
+      background: var(--gx-panel);
+      border: 1px solid var(--gx-border);
+      color: var(--gx-text);
+      border-radius: 6px;
+      padding: 5px 8px;
+      font: inherit;
+      font-size: 12px;
+      box-sizing: border-box;
+    }
+    .gate-form textarea {
+      min-height: 48px;
+      resize: vertical;
+    }
+    .gate-form .invalid {
+      border-color: var(--gx-critical, #f87171);
     }
     .context-chip {
       flex: none;
@@ -245,30 +290,83 @@ export class ChatPanel extends LitElement {
     return html`
       <div class="msg system ${e.kind ?? ""}">
         ${e.text}
-        ${e.gate
-          ? html`<div class="action">
-              <button @click=${() => this.respondGate(e.gate!.executionId, true)}>Approve</button>
-              <button @click=${() => this.respondGate(e.gate!.executionId, false)}>Reject</button>
-            </div>`
-          : e.action
+        ${e.gate?.form
+          ? this.renderForm(e.gate)
+          : e.gate
             ? html`<div class="action">
-                <button
-                  @click=${() =>
-                    this.dispatchEvent(
-                      new CustomEvent("refine", { detail: { prompt: e.action?.prompt }, bubbles: true, composed: true })
-                    )}
-                >
-                  ${e.action.label}
-                </button>
+                <button @click=${() => this.dispatchGate(e.gate!.executionId, { values: {} })}>Approve</button>
+                <button class="ghost" @click=${() => this.dispatchGate(e.gate!.executionId, { cancel: true })}>Reject</button>
               </div>`
-            : nothing}
+            : e.action
+              ? html`<div class="action">
+                  <button
+                    @click=${() =>
+                      this.dispatchEvent(
+                        new CustomEvent("refine", { detail: { prompt: e.action?.prompt }, bubbles: true, composed: true })
+                      )}
+                  >
+                    ${e.action.label}
+                  </button>
+                </div>`
+              : nothing}
       </div>
     `;
   }
 
-  private respondGate(executionId: string, approved: boolean): void {
+  private renderForm(gate: NonNullable<ChatEntry["gate"]>) {
+    const form = gate.form!;
+    return html`
+      <div class="gate-form">
+        ${form.fields.map(
+          (f) => html`
+            <label class="field">
+              <span>${f.label}${f.required ? " *" : ""}</span>
+              ${f.kind === "select"
+                ? html`<select name=${f.name}>
+                    ${(f.options ?? []).map((o) => html`<option value=${o} ?selected=${o === f.default}>${o}</option>`)}
+                  </select>`
+                : f.kind === "textarea"
+                  ? html`<textarea name=${f.name} placeholder=${f.placeholder ?? ""} .value=${f.default ?? ""}></textarea>`
+                  : html`<input
+                      name=${f.name}
+                      type=${f.kind === "number" ? "number" : "text"}
+                      placeholder=${f.placeholder ?? ""}
+                      .value=${f.default ?? ""}
+                    />`}
+            </label>
+          `
+        )}
+        <div class="action">
+          <button ?disabled=${this.busy} @click=${(ev: Event) => this.submitForm(ev, gate)}>
+            ${form.submitLabel ?? "Submit"}
+          </button>
+          <button class="ghost" ?disabled=${this.busy} @click=${() => this.dispatchGate(gate.executionId, { cancel: true })}>
+            Cancel
+          </button>
+        </div>
+      </div>
+    `;
+  }
+
+  private submitForm(ev: Event, gate: NonNullable<ChatEntry["gate"]>): void {
+    const root = (ev.target as HTMLElement).closest(".gate-form");
+    if (!root) return;
+    const values: Record<string, string> = {};
+    let missing = false;
+    for (const f of gate.form!.fields) {
+      const el = root.querySelector<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(`[name="${f.name}"]`);
+      const v = (el?.value ?? "").trim();
+      el?.classList.toggle("invalid", Boolean(f.required) && v.length === 0);
+      if (f.required && v.length === 0) missing = true;
+      values[f.name] = v;
+    }
+    if (missing) return;
+    this.dispatchGate(gate.executionId, { values });
+  }
+
+  private dispatchGate(executionId: string, payload: { cancel?: boolean; values?: Record<string, unknown> }): void {
     this.dispatchEvent(
-      new CustomEvent("gate-respond", { detail: { executionId, approved }, bubbles: true, composed: true })
+      new CustomEvent("gate-respond", { detail: { executionId, ...payload }, bubbles: true, composed: true })
     );
   }
 

@@ -129,9 +129,13 @@ export class GenUIClient {
     return this.request("POST", `/api/dashboards/${dashboardId}/ask`, { question });
   }
 
-  /** Resolve a parked gate: approve → the agent runs; reject → abandon it. */
-  respondGate(dashboardId: string, executionId: string, approved: boolean): Promise<AskResponse> {
-    return this.request("POST", `/api/dashboards/${dashboardId}/respond`, { executionId, approved });
+  /** Resolve a parked gate: submit form values → the agent runs; cancel → abandon it. */
+  respondGate(
+    dashboardId: string,
+    executionId: string,
+    payload: { cancel?: boolean; values?: Record<string, unknown> }
+  ): Promise<AskResponse> {
+    return this.request("POST", `/api/dashboards/${dashboardId}/respond`, { executionId, ...payload });
   }
 
   listCheckpoints(dashboardId: string): Promise<{ checkpoints: CheckpointDetail[] }> {
