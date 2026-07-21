@@ -133,6 +133,42 @@ export class OfflineLlmProvider implements LlmProvider {
     ].join("\n");
     const user = request.messages.filter((m) => m.role !== "system").map((m) => m.content).join("\n");
 
+    // Wizard planner → a generic multi-step wizard plan (offline stand-in for
+    // the LLM's authored wizard). Checked FIRST: WIZARD_SYSTEM also contains
+    // "Turn the user's request", which the dashboard-plan branch below matches.
+    if (/wizard planner/.test(system)) {
+      return reply({
+        title: "Report wizard",
+        promptTemplate:
+          "A {{metric}} report for {{regions}} over the {{timeframe}}. Include a headline KPI, a trend over time, and a supporting table.",
+        steps: [
+          {
+            id: "scope",
+            title: "What to measure",
+            question: "What should this report focus on?",
+            form: {
+              submitLabel: "Next",
+              fields: [
+                { name: "metric", label: "Primary metric", kind: "select", required: true, default: "revenue", options: ["revenue", "orders", "inventory levels", "top products"] },
+                { name: "timeframe", label: "Timeframe", kind: "select", required: true, default: "last 30 days", options: ["last 7 days", "last 30 days", "last 90 days"] },
+              ],
+            },
+          },
+          {
+            id: "segment",
+            title: "How to slice it",
+            question: "Which regions should it cover?",
+            form: {
+              submitLabel: "Generate report",
+              fields: [
+                { name: "regions", label: "Regions", kind: "multiselect", required: true, options: ["NA", "EMEA", "APAC", "LATAM"] },
+              ],
+            },
+          },
+        ],
+      });
+    }
+
     if (/complete dashboard plan|Turn the user's request/.test(system)) {
       // A request for an interactive form → a form-view plan (offline stand-in
       // for the LLM's form output). Match only the user's REQUEST, not the widget

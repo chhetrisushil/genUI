@@ -1,5 +1,5 @@
 import { LitElement, css, html, nothing } from "lit";
-import { customElement, state } from "lit/decorators.js";
+import { customElement, property, state } from "lit/decorators.js";
 import type { WizardStepView } from "@genui/shared";
 import { go } from "../router.js";
 import { client, showToast } from "../state.js";
@@ -14,6 +14,8 @@ import { collectFieldValues, fieldErrorMap, formFieldStyles, renderField } from 
 
 @customElement("wizard-page")
 export class WizardPage extends LitElement {
+  /** Optional user request that tailors an LLM-authored wizard (empty → preset). */
+  @property() prompt = "";
   @state() private view?: WizardStepView;
   @state() private loading = true;
   @state() private busy = false;
@@ -137,7 +139,7 @@ export class WizardPage extends LitElement {
     this.loading = true;
     this.error = "";
     try {
-      const res = await client.startWizard();
+      const res = await client.startWizard(this.prompt.trim() || undefined);
       this.loading = false;
       if (res.status === "step") this.view = res.view;
       else go("/"); // a zero-step wizard would complete immediately — nothing to show
@@ -154,7 +156,8 @@ export class WizardPage extends LitElement {
       </div>`;
     }
     if (this.loading) {
-      return html`<div class="card"><div class="state"><span class="dot"></span>Preparing the wizard…</div></div>`;
+      const msg = this.prompt.trim() ? "Designing your wizard…" : "Preparing the wizard…";
+      return html`<div class="card"><div class="state"><span class="dot"></span>${msg}</div></div>`;
     }
     if (this.error) {
       return html`<div class="card">

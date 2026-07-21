@@ -211,11 +211,11 @@ export class GenuiApp extends LitElement {
         ${keyed(
           // Include the active user so switching identity remounts the page and
           // reloads its data as that user (RBAC-aware).
-          `${user.id}|${r.page === "studio" ? `${r.dashboardId}:${r.shareToken ?? ""}` : r.page === "shared" ? r.token : r.page === "experiment" ? r.experimentId : r.page}`,
+          `${user.id}|${r.page === "studio" ? `${r.dashboardId}:${r.shareToken ?? ""}` : r.page === "shared" ? r.token : r.page === "experiment" ? r.experimentId : r.page === "wizard" ? `wizard:${r.prompt ?? ""}` : r.page}`,
           r.page === "home"
             ? html`<home-page></home-page>`
             : r.page === "wizard"
-              ? html`<wizard-page></wizard-page>`
+              ? html`<wizard-page .prompt=${r.prompt ?? ""}></wizard-page>`
               : r.page === "studio"
                 ? html`<studio-page
                     .dashboardId=${r.dashboardId}
