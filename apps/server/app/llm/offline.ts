@@ -134,6 +134,39 @@ export class OfflineLlmProvider implements LlmProvider {
     const user = request.messages.filter((m) => m.role !== "system").map((m) => m.content).join("\n");
 
     if (/complete dashboard plan|Turn the user's request/.test(system)) {
+      // A request for an interactive form → a form-view plan (offline stand-in
+      // for the LLM's form output). Match only the user's REQUEST, not the widget
+      // catalogue that follows it (which also mentions the "form" widget).
+      const requestPart = user.split(/WIDGET CATALOGUE/i)[0];
+      if (/\bform\b/i.test(requestPart)) {
+        return reply({
+          title: "Report builder",
+          summary: `Fill in the form to generate a custom report. ${OFFLINE_NOTE}`,
+          views: [{ id: "form", kind: "form", title: "Build a report" }],
+          components: [
+            {
+              id: "report_form",
+              type: "form",
+              title: "Build a report",
+              role: "what",
+              position: { x: 0, y: 0, w: 12, h: 6 },
+              viewId: "form",
+              priority: "P0",
+              config: {
+                form: {
+                  submitLabel: "Generate dashboard",
+                  fields: [
+                    { name: "metric", label: "Focus metric", kind: "select", required: true, default: "revenue", options: ["revenue", "orders", "inventory levels", "top products"] },
+                    { name: "timeframe", label: "Timeframe", kind: "select", required: true, default: "last 30 days", options: ["last 7 days", "last 30 days", "last 90 days"] },
+                    { name: "region", label: "Region", kind: "select", default: "all regions", options: ["all regions", "NA", "EMEA", "APAC", "LATAM"] },
+                  ],
+                },
+                submit: { label: "Generate dashboard", promptTemplate: "A dashboard focused on {{metric}} for {{region}} over the {{timeframe}}" },
+              },
+            },
+          ],
+        });
+      }
       return reply({
         title: "Sales & Inventory Overview",
         summary: `Standard sales & inventory dashboard. ${OFFLINE_NOTE}`,

@@ -1,7 +1,6 @@
 import type {
   CanonicalDataShape,
   CheckpointInfo,
-  FormComponentConfig,
   FormSpec,
   GenerateResponse,
   HydrateRequest,
@@ -371,49 +370,17 @@ export async function submitForm(
   return generateDashboard(userId, prompt, requestId);
 }
 
-const REPORT_FORM: FormComponentConfig = {
-  form: {
-    submitLabel: "Generate dashboard",
-    fields: [
-      { name: "metric", label: "Focus metric", kind: "select", required: true, default: "revenue", options: ["revenue", "orders", "inventory levels", "top products"] },
-      { name: "timeframe", label: "Timeframe", kind: "select", required: true, default: "last 30 days", options: ["last 7 days", "last 30 days", "last 90 days"] },
-      { name: "region", label: "Region", kind: "select", default: "all regions", options: ["all regions", "NA", "EMEA", "APAC", "LATAM"] },
-    ],
-  },
-  submit: { label: "Generate dashboard", promptTemplate: "A dashboard focused on {{metric}} for {{region}} over the {{timeframe}}" },
-};
+const REPORT_FORM_PROMPT =
+  "Build an interactive FORM I can fill in to generate a custom sales & inventory report. " +
+  "Use a single form view with a form component whose fields let me pick the focus metric, the timeframe, and the region.";
 
-/** Create + persist a dashboard whose content is an interactive report-builder form. */
+/** Create a dashboard whose content is an interactive report-builder form —
+ * LLM-generated (a form-view plan), so it isn't limited to one fixed preset. */
 export async function createReportFormDashboard(
   userId: string
 ): Promise<{ dashboardId: string; layout: PublicLayoutSchema }> {
-  const dashboardId = newId("dash");
-  const layout: PublicLayoutSchema = {
-    blueprintId: dashboardId,
-    title: "Report builder",
-    views: [{ id: "form", kind: "form", title: "Build a report" }],
-    components: [
-      {
-        id: "report_form",
-        type: "form",
-        title: "Build a report",
-        position: { x: 0, y: 0, w: 12, h: 6 },
-        viewId: "form",
-        priority: "P0",
-        config: REPORT_FORM as unknown as Record<string, unknown>,
-      },
-    ],
-  };
-  await store.createDashboard({ id: dashboardId, ownerId: userId, title: layout.title });
-  await store.saveCheckpoint({
-    dashboardId,
-    kind: "generate",
-    label: "Report builder form",
-    layout,
-    manifest: { nodes: [] }, // the form is static — nothing to hydrate
-    expectedHeadId: null,
-  });
-  return { dashboardId, layout };
+  const res = await generateDashboard(userId, REPORT_FORM_PROMPT, newId("req"));
+  return { dashboardId: res.dashboardId, layout: res.layout };
 }
 
 export async function refineDashboard(

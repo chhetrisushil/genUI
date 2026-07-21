@@ -34,6 +34,29 @@ const PositionSchema = z.object({
 /** View kinds a plan may declare (mirrors @genui/shared ViewKind). */
 export const ViewKindSchema = z.enum(["grid", "form", "wizard", "doc", "stack"]);
 
+/** Shape of a "form" component's config (config.form + config.submit). Enforced
+ * so an LLM-generated form is well-formed and its submit template is present. */
+export const FormComponentConfigSchema = z.object({
+  form: z.object({
+    submitLabel: z.string().optional(),
+    fields: z
+      .array(
+        z.object({
+          name: z.string().regex(/^\w+$/),
+          label: z.string().min(1),
+          kind: z.enum(["text", "textarea", "number", "select"]),
+          options: z.array(z.string()).optional(),
+          required: z.boolean().optional(),
+          default: z.string().optional(),
+          placeholder: z.string().optional(),
+        })
+      )
+      .min(1)
+      .max(12),
+  }),
+  submit: z.object({ label: z.string().optional(), promptTemplate: z.string().min(1) }),
+});
+
 export const PlannedComponentSchema = z
   .object({
     id: z.string().regex(/^[a-z][a-z0-9_-]{0,30}$/),
@@ -71,6 +94,16 @@ export const PlannedComponentSchema = z
           message: `static widget "${c.id}" (${c.type}) needs config.text or config.form`,
           path: ["config"],
         });
+      } else if (hasForm) {
+        // Validate the form's shape so its fields + submit template are usable.
+        const parsed = FormComponentConfigSchema.safeParse(c.config);
+        if (!parsed.success) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: `form widget "${c.id}" has an invalid config.form/config.submit: ${JSON.stringify(parsed.error.issues).slice(0, 300)}`,
+            path: ["config"],
+          });
+        }
       }
     } else if (c.dataPlan === undefined) {
       // A data widget must name a tool.
