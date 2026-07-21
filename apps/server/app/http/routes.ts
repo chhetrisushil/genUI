@@ -228,6 +228,24 @@ export function createApiRouter(
       });
     }
 
+    // Form-as-output: create a report-builder form dashboard, and submit it.
+    if (method === "POST" && path === "/api/forms/new") {
+      return handle(async () => {
+        json(res, 200, await svc.createReportFormDashboard(userId));
+      });
+    }
+    if (method === "POST" && path === "/api/forms/submit") {
+      return handle(async () => {
+        const body = (await parseBody(req)) as {
+          promptTemplate?: string;
+          values?: Record<string, unknown>;
+          requestId?: string;
+        };
+        if (typeof body.promptTemplate !== "string") return json(res, 400, { error: "missing promptTemplate" });
+        json(res, 200, await svc.submitForm(userId, body.promptTemplate, body.values ?? {}, body.requestId ?? newId("req")));
+      });
+    }
+
     if (method === "POST" && path === "/api/hydrate") {
       return handle(async () => {
         const body = (await parseBody(req)) as HydrateRequest;

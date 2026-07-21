@@ -1,6 +1,7 @@
 import type {
   CanonicalDataShape,
   CheckpointInfo,
+  FormComponentConfig,
   FormSpec,
   GenerateResponse,
   HydrateRequest,
@@ -346,6 +347,73 @@ export async function generateDashboard(
   } finally {
     untrackExecution(executionId);
   }
+}
+
+// ── Form-as-output ───────────────────────────────────────────────────────────
+// A generated UI that IS an interactive form. `createReportFormDashboard` persists
+// a dashboard whose single "form" view holds a form widget; the client renders it
+// and, on submit, calls `submitForm`, which fills the values into the form's prompt
+// template and runs generation → a brand-new dashboard the user navigates to.
+
+/** Fill {{fieldName}} placeholders in a template with the submitted values. */
+function resolveTemplate(template: string, values: Record<string, unknown>): string {
+  return template.replace(/\{\{\s*(\w+)\s*\}\}/g, (_, k: string) => String(values[k] ?? "").trim()).trim();
+}
+
+export async function submitForm(
+  userId: string,
+  promptTemplate: string,
+  values: Record<string, unknown>,
+  requestId: string
+): Promise<GenerateResponse & { data: Record<string, CanonicalDataShape> }> {
+  const prompt = resolveTemplate(promptTemplate, values) || "a sales & inventory overview";
+  // Submitting a form is generation from structured inputs — reuse the spine.
+  return generateDashboard(userId, prompt, requestId);
+}
+
+const REPORT_FORM: FormComponentConfig = {
+  form: {
+    submitLabel: "Generate dashboard",
+    fields: [
+      { name: "metric", label: "Focus metric", kind: "select", required: true, default: "revenue", options: ["revenue", "orders", "inventory levels", "top products"] },
+      { name: "timeframe", label: "Timeframe", kind: "select", required: true, default: "last 30 days", options: ["last 7 days", "last 30 days", "last 90 days"] },
+      { name: "region", label: "Region", kind: "select", default: "all regions", options: ["all regions", "NA", "EMEA", "APAC", "LATAM"] },
+    ],
+  },
+  submit: { label: "Generate dashboard", promptTemplate: "A dashboard focused on {{metric}} for {{region}} over the {{timeframe}}" },
+};
+
+/** Create + persist a dashboard whose content is an interactive report-builder form. */
+export async function createReportFormDashboard(
+  userId: string
+): Promise<{ dashboardId: string; layout: PublicLayoutSchema }> {
+  const dashboardId = newId("dash");
+  const layout: PublicLayoutSchema = {
+    blueprintId: dashboardId,
+    title: "Report builder",
+    views: [{ id: "form", kind: "form", title: "Build a report" }],
+    components: [
+      {
+        id: "report_form",
+        type: "form",
+        title: "Build a report",
+        position: { x: 0, y: 0, w: 12, h: 6 },
+        viewId: "form",
+        priority: "P0",
+        config: REPORT_FORM as unknown as Record<string, unknown>,
+      },
+    ],
+  };
+  await store.createDashboard({ id: dashboardId, ownerId: userId, title: layout.title });
+  await store.saveCheckpoint({
+    dashboardId,
+    kind: "generate",
+    label: "Report builder form",
+    layout,
+    manifest: { nodes: [] }, // the form is static — nothing to hydrate
+    expectedHeadId: null,
+  });
+  return { dashboardId, layout };
 }
 
 export async function refineDashboard(

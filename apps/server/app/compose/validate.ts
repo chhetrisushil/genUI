@@ -61,12 +61,15 @@ export const PlannedComponentSchema = z
   .superRefine((c, ctx) => {
     const isStatic = isStaticWidget(c.type);
     if (isStatic) {
-      // A static widget carries text, not a data source.
-      if (typeof c.config.text !== "string" || c.config.text.trim().length === 0) {
+      // A static widget carries inline content, not a data source: a note's
+      // config.text or a form's config.form.
+      const hasText = typeof c.config.text === "string" && c.config.text.trim().length > 0;
+      const hasForm = c.config.form !== undefined;
+      if (!hasText && !hasForm) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
-          message: `static widget "${c.id}" (${c.type}) needs non-empty config.text`,
-          path: ["config", "text"],
+          message: `static widget "${c.id}" (${c.type}) needs config.text or config.form`,
+          path: ["config"],
         });
       }
     } else if (c.dataPlan === undefined) {

@@ -107,6 +107,20 @@ export class GenUIClient {
     return this.request("POST", "/api/generate", { prompt, requestId, document });
   }
 
+  /** Create a dashboard whose content is an interactive report-builder form. */
+  newReportForm(): Promise<{ dashboardId: string; layout: PublicLayoutSchema }> {
+    return this.request("POST", "/api/forms/new");
+  }
+
+  /** Submit a form output component: generate a new dashboard from the values. */
+  submitForm(
+    promptTemplate: string,
+    values: Record<string, unknown>,
+    requestId: string
+  ): Promise<GenerateResponse & CanonicalResults> {
+    return this.request("POST", "/api/forms/submit", { promptTemplate, values, requestId });
+  }
+
   refine(
     dashboardId: string,
     prompt: string,
