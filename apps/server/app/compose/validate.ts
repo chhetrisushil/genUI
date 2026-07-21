@@ -44,11 +44,16 @@ export const FormComponentConfigSchema = z.object({
         z.object({
           name: z.string().regex(/^\w+$/),
           label: z.string().min(1),
-          kind: z.enum(["text", "textarea", "number", "select"]),
+          kind: z.enum(["text", "textarea", "number", "select", "multiselect", "date", "checkbox"]),
           options: z.array(z.string()).optional(),
           required: z.boolean().optional(),
           default: z.string().optional(),
           placeholder: z.string().optional(),
+          min: z.union([z.number(), z.string()]).optional(),
+          max: z.union([z.number(), z.string()]).optional(),
+          minLength: z.number().optional(),
+          maxLength: z.number().optional(),
+          pattern: z.string().optional(),
         })
       )
       .min(1)

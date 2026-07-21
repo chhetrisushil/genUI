@@ -1,6 +1,7 @@
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property } from "lit/decorators.js";
 import type { ChatEntry } from "@genui/ui-sdk";
+import { collectFieldValues, fieldErrorMap, formFieldStyles, renderField } from "./form-fields.js";
 
 // The conversation panel: user prompts, agent change-summaries, system cards
 // (tool discovery / drift repair), staged progress, and the refine input.
@@ -15,7 +16,12 @@ export class ChatPanel extends LitElement {
   /** Title of a widget the user clicked to scope the next message. */
   @property() contextTitle: string | null = null;
 
-  static styles = css`
+  /** Per-gate field errors (keyed by executionId) for inline validation. */
+  private formErrors: Record<string, Record<string, string>> = {};
+
+  static styles = [
+    formFieldStyles,
+    css`
     :host {
       display: flex;
       flex-direction: column;
@@ -126,33 +132,9 @@ export class ChatPanel extends LitElement {
       flex-direction: column;
       gap: 8px;
     }
-    .gate-form .field {
-      display: flex;
-      flex-direction: column;
+    .gate-form .ff {
       gap: 3px;
-    }
-    .gate-form .field > span {
-      font-size: 11px;
-      color: var(--gx-text-dim);
-    }
-    .gate-form input,
-    .gate-form select,
-    .gate-form textarea {
-      background: var(--gx-panel);
-      border: 1px solid var(--gx-border);
-      color: var(--gx-text);
-      border-radius: 6px;
-      padding: 5px 8px;
-      font: inherit;
-      font-size: 12px;
-      box-sizing: border-box;
-    }
-    .gate-form textarea {
-      min-height: 48px;
-      resize: vertical;
-    }
-    .gate-form .invalid {
-      border-color: var(--gx-critical, #f87171);
+      margin-bottom: 0;
     }
     .context-chip {
       flex: none;
@@ -229,7 +211,8 @@ export class ChatPanel extends LitElement {
       font-size: 10.5px;
       color: var(--gx-text-dim);
     }
-  `;
+  `,
+  ];
 
   protected updated(): void {
     const feed = this.shadowRoot?.querySelector(".feed");
@@ -315,27 +298,10 @@ export class ChatPanel extends LitElement {
 
   private renderForm(gate: NonNullable<ChatEntry["gate"]>) {
     const form = gate.form!;
+    const errors = this.formErrors[gate.executionId] ?? {};
     return html`
       <div class="gate-form">
-        ${form.fields.map(
-          (f) => html`
-            <label class="field">
-              <span>${f.label}${f.required ? " *" : ""}</span>
-              ${f.kind === "select"
-                ? html`<select name=${f.name}>
-                    ${(f.options ?? []).map((o) => html`<option value=${o} ?selected=${o === f.default}>${o}</option>`)}
-                  </select>`
-                : f.kind === "textarea"
-                  ? html`<textarea name=${f.name} placeholder=${f.placeholder ?? ""} .value=${f.default ?? ""}></textarea>`
-                  : html`<input
-                      name=${f.name}
-                      type=${f.kind === "number" ? "number" : "text"}
-                      placeholder=${f.placeholder ?? ""}
-                      .value=${f.default ?? ""}
-                    />`}
-            </label>
-          `
-        )}
+        ${form.fields.map((f) => renderField(f, errors[f.name]))}
         <div class="action">
           <button ?disabled=${this.busy} @click=${(ev: Event) => this.submitForm(ev, gate)}>
             ${form.submitLabel ?? "Submit"}
@@ -351,16 +317,15 @@ export class ChatPanel extends LitElement {
   private submitForm(ev: Event, gate: NonNullable<ChatEntry["gate"]>): void {
     const root = (ev.target as HTMLElement).closest(".gate-form");
     if (!root) return;
-    const values: Record<string, string> = {};
-    let missing = false;
-    for (const f of gate.form!.fields) {
-      const el = root.querySelector<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(`[name="${f.name}"]`);
-      const v = (el?.value ?? "").trim();
-      el?.classList.toggle("invalid", Boolean(f.required) && v.length === 0);
-      if (f.required && v.length === 0) missing = true;
-      values[f.name] = v;
+    const fields = gate.form!.fields;
+    const values = collectFieldValues(root, fields);
+    const errors = fieldErrorMap(fields, values);
+    if (Object.keys(errors).length > 0) {
+      this.formErrors = { ...this.formErrors, [gate.executionId]: errors };
+      this.requestUpdate();
+      return;
     }
-    if (missing) return;
+    delete this.formErrors[gate.executionId];
     this.dispatchGate(gate.executionId, { values });
   }
 

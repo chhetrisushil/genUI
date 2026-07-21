@@ -13,6 +13,7 @@ import type {
   WizardResponse,
   WizardStepView,
 } from "@genui/shared";
+import { validateForm } from "@genui/shared";
 import type { LoomApp } from "@loom/app";
 import { transientHydrate } from "../hydrate/transient";
 import { deriveDefaultRange, resolveRange } from "../compose/timeRange";
@@ -435,11 +436,10 @@ const REPORT_WIZARD: WizardStep[] = [
       submitLabel: "Next",
       fields: [
         {
-          name: "region",
-          label: "Region",
-          kind: "select",
-          options: ["all regions", "EMEA", "AMER", "APAC", "LATAM"],
-          default: "all regions",
+          name: "regions",
+          label: "Regions (pick one or more)",
+          kind: "multiselect",
+          options: ["EMEA", "AMER", "APAC", "LATAM"],
           required: true,
         },
         {
@@ -460,8 +460,22 @@ const REPORT_WIZARD: WizardStep[] = [
     form: {
       submitLabel: "Generate report",
       fields: [
-        { name: "reportTitle", label: "Report title", kind: "text", placeholder: "e.g. Q3 EMEA Revenue Review", required: true },
-        { name: "notes", label: "Anything else to include? (optional)", kind: "textarea", placeholder: "e.g. flag any product at risk of stockout" },
+        {
+          name: "reportTitle",
+          label: "Report title",
+          kind: "text",
+          placeholder: "e.g. Q3 EMEA Revenue Review",
+          required: true,
+          maxLength: 60,
+        },
+        { name: "asOf", label: "As of date (optional)", kind: "date" },
+        {
+          name: "notes",
+          label: "Anything else to include? (optional)",
+          kind: "textarea",
+          placeholder: "e.g. flag any product at risk of stockout",
+          maxLength: 280,
+        },
       ],
     },
   },
@@ -470,16 +484,21 @@ const REPORT_WIZARD: WizardStep[] = [
 /** Assemble the wizard's collected answers into a natural-language report prompt
  * the generator can build a dashboard from. */
 function reportWizardPrompt(v: Record<string, unknown>): string {
-  const s = (k: string): string => String(v[k] ?? "").trim();
+  const s = (k: string): string => {
+    const val = v[k];
+    return (Array.isArray(val) ? val.map(String).join(", ") : String(val ?? "")).trim();
+  };
   const metric = s("metric") || "revenue";
   const timeframe = s("timeframe") || "last 30 days";
-  const region = s("region") || "all regions";
+  const regions = s("regions") || "all regions";
   const breakdown = s("breakdown");
   const title = s("reportTitle");
+  const asOf = s("asOf");
   const notes = s("notes");
   return [
-    `Build a ${metric.toLowerCase()} report for ${region} over the ${timeframe}.`,
+    `Build a ${metric.toLowerCase()} report for ${regions} over the ${timeframe}.`,
     breakdown && breakdown.toLowerCase() !== "none" ? `Break it down ${breakdown}.` : "",
+    asOf ? `As of ${asOf}.` : "",
     "Include a headline KPI, a trend over time, and a supporting table.",
     notes ? `Additional requirements: ${notes}.` : "",
     title ? `Title it "${title}".` : "",
@@ -529,14 +548,27 @@ export async function startWizard(userId: string): Promise<WizardResponse> {
 }
 
 /** Advance the wizard: submit the current step's values to resume to the next
- * step (or generate the report if it was the last); cancel abandons the run. */
+ * step (or generate the report if it was the last); cancel abandons the run.
+ * Values are validated server-side against the parked step's form BEFORE the
+ * gate is resumed — invalid input re-presents the same step with field errors
+ * and never advances the durable run. */
 export async function respondWizard(
   userId: string,
   executionId: string,
   payload: { cancel?: boolean; values?: Record<string, unknown> }
 ): Promise<WizardResponse> {
   if (payload.cancel === true) return { status: "cancelled" };
-  const result = await respondToGate(executionId, payload.values ?? {});
+  const values = payload.values ?? {};
+  // Authoritative validation against the currently-parked step (the server owns
+  // the wizard spec, so it re-derives the gate's form from the correlation key).
+  const state = await app.runtime.loadState(executionId);
+  const gateId = state?.suspendedOn?.correlationKey;
+  const view = gateId !== undefined ? wizardStepView(executionId, gateId) : undefined;
+  if (view !== undefined) {
+    const errors = validateForm(view.form.fields, values);
+    if (errors.length > 0) return { status: "invalid", view, errors };
+  }
+  const result = await respondToGate(executionId, values);
   return advanceWizard(userId, executionId, result);
 }
 

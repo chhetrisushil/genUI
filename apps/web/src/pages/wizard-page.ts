@@ -3,6 +3,7 @@ import { customElement, state } from "lit/decorators.js";
 import type { WizardStepView } from "@genui/shared";
 import { go } from "../router.js";
 import { client, showToast } from "../state.js";
+import { collectFieldValues, fieldErrorMap, formFieldStyles, renderField } from "../studio/form-fields.js";
 
 // The report wizard: a guided, multi-step form that walks the user through
 // scope → segment → detail, then generates a dashboard from the assembled
@@ -18,8 +19,11 @@ export class WizardPage extends LitElement {
   @state() private busy = false;
   @state() private generating = false;
   @state() private error = "";
+  @state() private fieldErrors: Record<string, string> = {};
 
-  static styles = css`
+  static styles = [
+    formFieldStyles,
+    css`
     :host {
       display: block;
       flex: 1;
@@ -66,40 +70,6 @@ export class WizardPage extends LitElement {
       color: var(--gx-text-dim);
       font-size: 13px;
       margin-bottom: 18px;
-    }
-    .field {
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-      margin-bottom: 16px;
-    }
-    .field > span {
-      font-size: 12px;
-      color: var(--gx-text-dim);
-    }
-    input,
-    select,
-    textarea {
-      background: var(--gx-bg);
-      border: 1px solid var(--gx-border);
-      border-radius: 10px;
-      color: var(--gx-text);
-      font: inherit;
-      padding: 10px 12px;
-      outline: none;
-    }
-    textarea {
-      min-height: 72px;
-      resize: vertical;
-    }
-    input:focus,
-    select:focus,
-    textarea:focus {
-      border-color: var(--gx-accent);
-      box-shadow: 0 0 0 3px var(--gx-accent-soft);
-    }
-    .invalid {
-      border-color: #f87171;
     }
     .actions {
       display: flex;
@@ -155,7 +125,8 @@ export class WizardPage extends LitElement {
     .err {
       color: #f87171;
     }
-  `;
+  `,
+  ];
 
   connectedCallback(): void {
     super.connectedCallback();
@@ -204,25 +175,7 @@ export class WizardPage extends LitElement {
         </div>
         ${v.question ? html`<div class="question">${v.question}</div>` : nothing}
         <div class="form">
-          ${v.form.fields.map(
-            (f) => html`
-              <label class="field">
-                <span>${f.label}${f.required ? " *" : ""}</span>
-                ${f.kind === "select"
-                  ? html`<select name=${f.name}>
-                      ${(f.options ?? []).map((o) => html`<option value=${o} ?selected=${o === f.default}>${o}</option>`)}
-                    </select>`
-                  : f.kind === "textarea"
-                    ? html`<textarea name=${f.name} placeholder=${f.placeholder ?? ""} .value=${f.default ?? ""}></textarea>`
-                    : html`<input
-                        name=${f.name}
-                        type=${f.kind === "number" ? "number" : "text"}
-                        placeholder=${f.placeholder ?? ""}
-                        .value=${f.default ?? ""}
-                      />`}
-              </label>
-            `
-          )}
+          ${v.form.fields.map((f) => renderField(f, this.fieldErrors[f.name]))}
         </div>
         <div class="actions">
           <button class="ghost" ?disabled=${this.busy} @click=${() => this.cancel()}>Cancel</button>
@@ -239,16 +192,14 @@ export class WizardPage extends LitElement {
     if (!v || this.busy) return;
     const root = this.shadowRoot?.querySelector(".form");
     if (!root) return;
-    const values: Record<string, string> = {};
-    let missing = false;
-    for (const f of v.form.fields) {
-      const el = root.querySelector<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(`[name="${f.name}"]`);
-      const value = (el?.value ?? "").trim();
-      el?.classList.toggle("invalid", Boolean(f.required) && value.length === 0);
-      if (f.required && value.length === 0) missing = true;
-      values[f.name] = value;
+    const values = collectFieldValues(root, v.form.fields);
+    // Inline validation first (the server re-validates authoritatively).
+    const errors = fieldErrorMap(v.form.fields, values);
+    if (Object.keys(errors).length > 0) {
+      this.fieldErrors = errors;
+      return;
     }
-    if (missing) return;
+    this.fieldErrors = {};
     const isLast = v.step >= v.totalSteps;
     void this.advance(v.executionId, { values }, isLast);
   }
@@ -271,6 +222,12 @@ export class WizardPage extends LitElement {
     try {
       const res = await client.respondWizard(executionId, payload);
       if (res.status === "step") {
+        this.fieldErrors = {};
+        this.view = res.view;
+      } else if (res.status === "invalid") {
+        // Server rejected the input — re-present the same step with its errors.
+        this.generating = false;
+        this.fieldErrors = Object.fromEntries(res.errors.map((e) => [e.field, e.message]));
         this.view = res.view;
       } else if (res.status === "done") {
         go(`/d/${res.dashboardId}`);

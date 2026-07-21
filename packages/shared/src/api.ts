@@ -65,18 +65,33 @@ export interface RefineRequest {
 export interface FormField {
   name: string;
   label: string;
-  kind: "text" | "textarea" | "number" | "select";
-  /** Options for a "select" field. */
+  kind: "text" | "textarea" | "number" | "select" | "multiselect" | "date" | "checkbox";
+  /** Options for a "select" or "multiselect" field. */
   options?: string[];
   placeholder?: string;
   required?: boolean;
   default?: string;
+  // ── Per-field validation constraints (enforced by validateForm) ──
+  /** Bound for "number" (numeric) and "date" (ISO yyyy-mm-dd, lexicographic). */
+  min?: number | string;
+  max?: number | string;
+  /** Character-length bounds for "text"/"textarea". */
+  minLength?: number;
+  maxLength?: number;
+  /** A regex the value must match ("text"/"textarea"). */
+  pattern?: string;
 }
 
 /** A form presented to the user; submitting resolves the gate with the values. */
 export interface FormSpec {
   fields: FormField[];
   submitLabel?: string;
+}
+
+/** A single field's validation failure (see validateForm). */
+export interface FieldError {
+  field: string;
+  message: string;
 }
 
 /** The submit action of a "form" OUTPUT component: fill the values into a prompt
@@ -124,6 +139,9 @@ export interface WizardStepView {
 /** The outcome of starting or advancing a wizard. */
 export type WizardResponse =
   | { status: "step"; view: WizardStepView }
+  // The submitted values failed server-side validation — the same step is
+  // re-presented with per-field errors; the workflow has NOT advanced.
+  | { status: "invalid"; view: WizardStepView; errors: FieldError[] }
   | { status: "done"; dashboardId: string; layout: PublicLayoutSchema; agentSummary: string }
   | { status: "cancelled" };
 
