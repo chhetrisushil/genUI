@@ -66,8 +66,19 @@ export interface ChatMessage {
   id: string;
   author: "user" | "agent" | "system";
   text: string;
-  kind?: "tool_discovered" | "tool_changed" | "tool_removed" | "drift_repaired" | "progress" | "error";
+  kind?:
+    | "tool_discovered"
+    | "tool_changed"
+    | "tool_removed"
+    | "drift_repaired"
+    | "progress"
+    | "error"
+    // A workflow parked on a human gate — awaiting an approval or a clarification.
+    | "approval"
+    | "clarification";
   action?: { label: string; prompt: string };
+  /** For a gate message: the workflow execution to resume and the choices offered. */
+  gate?: { executionId: string; gateId: string; choices?: string[] };
   /** A widget this message was scoped to (title), shown as a chip. */
   context?: string;
 }

@@ -13,19 +13,30 @@ import { resolvePath } from "./manifest";
 export const WORKFLOW_STEP_KINDS = ["capability", "tool", "agent", "gate"] as const;
 export type WorkflowStepKind = (typeof WORKFLOW_STEP_KINDS)[number];
 
-export const WorkflowStepSchema = z.object({
-  /** Unique within the spec; also the step's durable identity + template key. */
-  id: z.string().regex(/^[a-z][a-z0-9_-]{0,40}$/),
-  kind: z.enum(WORKFLOW_STEP_KINDS),
-  /** capabilityId | toolName | agentId, by kind. */
-  ref: z.string().min(1),
-  /**
-   * Static inputs plus dependency templates: a string value of the form
-   * "{{steps.<id>.output.<dot.path>}}" is resolved from a prior step's output.
-   */
-  inputs: z.record(z.unknown()).default({}),
-  dependsOn: z.array(z.string()).default([]),
-});
+export const WorkflowStepSchema = z
+  .object({
+    /** Unique within the spec; also the step's durable identity + template key. */
+    id: z.string().regex(/^[a-z][a-z0-9_-]{0,40}$/),
+    kind: z.enum(WORKFLOW_STEP_KINDS),
+    /** capabilityId | toolName | agentId, by kind. Not used by "gate" steps. */
+    ref: z.string().min(1).optional(),
+    /**
+     * Static inputs plus dependency templates: a string value of the form
+     * "{{steps.<id>.output.<dot.path>}}" is resolved from a prior step's output.
+     */
+    inputs: z.record(z.unknown()).default({}),
+    dependsOn: z.array(z.string()).default([]),
+  })
+  .superRefine((step, ctx) => {
+    // Every kind except "gate" addresses something by ref.
+    if (step.kind !== "gate" && (step.ref === undefined || step.ref.length === 0)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `step "${step.id}" of kind "${step.kind}" requires a ref`,
+        path: ["ref"],
+      });
+    }
+  });
 export type WorkflowStep = z.infer<typeof WorkflowStepSchema>;
 
 export const WorkflowSpecSchema = z.object({
