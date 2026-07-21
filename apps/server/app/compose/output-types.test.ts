@@ -207,6 +207,41 @@ describe("static widgets (note)", () => {
   });
 });
 
+// ── Form widgets (interactive form-as-output) ────────────────────────────────
+describe("form widgets", () => {
+  const formComp = (config: unknown) => ({
+    id: "f",
+    type: "form",
+    title: "Form",
+    role: "what",
+    position: { x: 0, y: 0, w: 12, h: 6 },
+    priority: "P0",
+    config,
+  });
+  const goodForm = {
+    form: { fields: [{ name: "metric", label: "Metric", kind: "select", options: ["revenue"] }] },
+    submit: { promptTemplate: "A {{metric}} dashboard" },
+  };
+
+  it("accepts a well-formed form component (config.form + config.submit)", () => {
+    const plan = ComposePlanSchema.parse({ summary: "s", components: [formComp(goodForm)] });
+    expect(plan.components[0].dataPlan).toBeUndefined();
+    expect((plan.components[0].config as any).submit.promptTemplate).toContain("{{metric}}");
+  });
+
+  it("rejects a form with no fields", () => {
+    expect(() =>
+      ComposePlanSchema.parse({ summary: "s", components: [formComp({ form: { fields: [] }, submit: { promptTemplate: "x" } })] })
+    ).toThrow();
+  });
+
+  it("rejects a form missing submit.promptTemplate", () => {
+    expect(() =>
+      ComposePlanSchema.parse({ summary: "s", components: [formComp({ form: goodForm.form })] })
+    ).toThrow();
+  });
+});
+
 describe("planFromCheckpoint round-trips views + viewId", () => {
   it("reconstructs views and viewId from a stored checkpoint", () => {
     const ckpt = {

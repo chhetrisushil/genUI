@@ -38,6 +38,8 @@ ${builtinDoc()}
 
 GENERIC OUTPUT (optional): a plain dashboard needs no "views" — omit the field and everything renders on one grid. For a NON-dashboard layout (a multi-section report, a document-style narrative), you MAY declare "views" and tag each component with "viewId". Each view has a "kind": "grid" (the 12-col grid), "stack"/"doc" (components stacked full-width in order), "form" or "wizard". Default to a single grid dashboard unless the request clearly calls for sections or a narrative. For narrative text (headings, explanations, takeaways) use a "note" component: put the prose in config.text and give it NO dataPlan (it has no data source).
 
+INTERACTIVE FORM: when the user asks for a FORM (or an input UI to build/customize a report), emit a "form" component in a "form" view with NO dataPlan. Its config is { "form": { "submitLabel"?: string, "fields": [ { "name": snake_case_id, "label": string, "kind": "text"|"textarea"|"number"|"select", "options"?: [string] (for select), "required"?: bool, "default"?: string } ] }, "submit": { "label"?: string, "promptTemplate": a natural sentence that uses {{fieldName}} placeholders for the field names } }. When the user submits, the placeholders are filled with their answers and the resulting sentence generates a new dashboard — so write promptTemplate as a dashboard request, e.g. "A dashboard focused on {{metric}} for {{region}} over the {{timeframe}}". Use 2-5 fields; prefer select fields with sensible options over free text.
+
 Respond with ONLY this JSON:
 {
   "title": "short dashboard title",
