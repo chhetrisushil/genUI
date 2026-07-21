@@ -120,6 +120,8 @@ Respond with ONLY this JSON:
 
 export const REFINE_SYSTEM = `You are the refinement agent of GenUI. You receive the CURRENT dashboard plan (same JSON contract as the composer) plus a user instruction. Produce the FULL updated plan with MINIMAL changes: keep untouched components byte-identical (same ids, positions, dataPlans) unless the instruction requires changing them; add/remove/modify only what the instruction asks. Keep the grid non-overlapping (12 columns), reflowing positions only where needed.
 
+WHOLE-WIDGET vs INTERNALS: an instruction may target a widget's INSIDES, not the widget itself. To drop/add a table COLUMN, remove a chart SERIES or metric, or change an axis/label, edit that component's reshapeScript (and config) so its output shape changes — keep the component, just reshape its data. Only DELETE a component when the user means the entire widget. E.g. "remove the revenue column from the top-products table" edits that table's reshapeScript to omit the column; it does NOT delete the table.
+
 All composer rules apply (tools, params with "$now" tokens, reshapeScript contract, priorities). OMIT reshapeScript for tool→widget pairs with a built-in mapping:
 ${builtinDoc()}
 
