@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { Box, Text } from "ink";
-import type { PublicLayoutSchema, UIComponent } from "@genui/shared";
+import { type PublicLayoutSchema, type UIComponent, groupByView } from "@genui/shared";
 import type { HydrationController } from "@genui/ui-sdk";
 import { theme } from "../theme.js";
 import {
@@ -65,40 +65,66 @@ export function CanvasGrid({
     />
   );
 
-  if (m.singleColumn) {
+  // A grid view: the classic band/column layout (or a single column on a narrow
+  // terminal). Byte-identical to the previous whole-canvas rendering.
+  const gridSection = (components: UIComponent[]): React.ReactElement => {
+    if (m.singleColumn) {
+      const width = Math.max(8, termCols - 2);
+      return (
+        <Box flexDirection="column">
+          {components
+            .slice()
+            .sort((a, b) => a.position.y - b.position.y || a.position.x - b.position.x)
+            .map((c) => frame(c, width))}
+        </Box>
+      );
+    }
+    return (
+      <Box flexDirection="column">
+        {computeBands(components).map((band, bi) => {
+          const columns = bandColumns(band);
+          return (
+            <Box key={bi} flexDirection="row">
+              {columns.map((col, ci) => {
+                const colW = Math.max(...col.map((c) => spanWidth(c.position.w, m)));
+                return (
+                  <Box key={ci} flexDirection="column" marginRight={ci < columns.length - 1 ? m.gap : 0}>
+                    {col.map((c) => frame(c, colW))}
+                  </Box>
+                );
+              })}
+            </Box>
+          );
+        })}
+      </Box>
+    );
+  };
+
+  // A non-grid view (form/wizard/doc/stack): components stacked full-width.
+  const stackSection = (components: UIComponent[]): React.ReactElement => {
     const width = Math.max(8, termCols - 2);
+    return <Box flexDirection="column">{components.map((c) => frame(c, width))}</Box>;
+  };
+
+  const groups = groupByView(layout);
+  // Fast path — a plain dashboard (single implicit grid) renders exactly as before.
+  if (groups.length === 1 && groups[0].view.kind === "grid") {
     return (
       <Box flexDirection="column" paddingX={1}>
-        {layout.components
-          .slice()
-          .sort((a, b) => a.position.y - b.position.y || a.position.x - b.position.x)
-          .map((c) => frame(c, width))}
+        {gridSection(groups[0].components)}
       </Box>
     );
   }
-
-  const bands = computeBands(layout.components);
   return (
     <Box flexDirection="column" paddingX={1}>
-      {bands.map((band, bi) => {
-        const columns = bandColumns(band);
-        return (
-          <Box key={bi} flexDirection="row">
-            {columns.map((col, ci) => {
-              const colW = Math.max(...col.map((c) => spanWidth(c.position.w, m)));
-              return (
-                <Box
-                  key={ci}
-                  flexDirection="column"
-                  marginRight={ci < columns.length - 1 ? m.gap : 0}
-                >
-                  {col.map((c) => frame(c, colW))}
-                </Box>
-              );
-            })}
+      {groups.map((g) =>
+        g.components.length === 0 ? null : (
+          <Box key={g.view.id} flexDirection="column" marginBottom={1}>
+            {g.view.title ? <Text bold color={theme.text}>{g.view.title}</Text> : null}
+            {g.view.kind === "grid" ? gridSection(g.components) : stackSection(g.components)}
           </Box>
-        );
-      })}
+        )
+      )}
     </Box>
   );
 }

@@ -1,4 +1,4 @@
-import type { PublicLayoutSchema, UIComponent } from "@genui/shared";
+import { type PublicLayoutSchema, type UIComponent, groupByView } from "@genui/shared";
 import type { HydrationController, HydrationState } from "@genui/ui-sdk";
 import { renderShape } from "./renderShape.js";
 
@@ -67,11 +67,20 @@ export class TerminalRenderer {
     this.unsubs = [];
   }
 
-  /** The current full-screen frame — also returned for tests/snapshots. */
+  /** The current full-screen frame — also returned for tests/snapshots. Groups
+   * blocks by view (with a heading per view); a plain single-grid dashboard has
+   * no heading, so its output is unchanged. */
   frame(): string {
     const lines: string[] = [`━━ ${this.layout.title} ━━`, ""];
-    for (const c of this.order) {
-      lines.push(this.blocks.get(c.opaqueHandle as string) ?? "", "");
+    const groups = groupByView(this.layout);
+    const multiView = groups.length > 1 || groups[0].view.kind !== "grid";
+    for (const { view, components } of groups) {
+      const withHandles = components.filter((c) => c.opaqueHandle !== undefined);
+      if (withHandles.length === 0) continue;
+      if (multiView) lines.push(`── ${view.title ?? view.kind} ──`, "");
+      for (const c of withHandles) {
+        lines.push(this.blocks.get(c.opaqueHandle as string) ?? "", "");
+      }
     }
     return lines.join("\n");
   }

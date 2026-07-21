@@ -54,6 +54,33 @@ describe("TerminalRenderer", () => {
     renderer.stop();
   });
 
+  it("a plain single-grid dashboard renders NO view heading (unchanged)", () => {
+    const hydration = new HydrationController(transport, "dash");
+    const renderer = new TerminalRenderer({ layout, hydration, write: () => {} });
+    expect(renderer.frame()).not.toContain("──"); // no per-view heading
+  });
+
+  it("groups blocks under a heading per view for a multi-view layout", () => {
+    const multi: PublicLayoutSchema = {
+      blueprintId: "bp2",
+      title: "Report",
+      views: [
+        { id: "ov", kind: "doc", title: "Overview" },
+        { id: "dt", kind: "grid", title: "Detail" },
+      ],
+      components: [
+        { ...widget("c1", "A", "Alpha"), viewId: "ov" },
+        { ...widget("c2", "B", "Beta"), viewId: "dt" },
+      ],
+    };
+    const hydration = new HydrationController(transport, "dash");
+    const frame = new TerminalRenderer({ layout: multi, hydration, write: () => {} }).frame();
+    expect(frame).toContain("── Overview ──");
+    expect(frame).toContain("── Detail ──");
+    // Views render in declared order.
+    expect(frame.indexOf("Overview")).toBeLessThan(frame.indexOf("Detail"));
+  });
+
   it("re-renders ONLY the changed widget's block (slice-scoped via subscribeSelector)", async () => {
     const frames: string[] = [];
     const hydration = new HydrationController(transport, "dash");
