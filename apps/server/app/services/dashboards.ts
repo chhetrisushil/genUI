@@ -34,7 +34,7 @@ import { addNotification } from "../store/notifications";
 import { createShare, getShare } from "../store/shares";
 import { getUser } from "../store/users";
 import { newId } from "../store/db";
-import { pushEvent } from "../http/sse";
+import { pushEvent, pushEventExcept } from "../http/sse";
 import { trackExecution, untrackExecution } from "../http/progress";
 import { listToolInfo } from "../wiring";
 import { UserFacingError } from "../errors";
@@ -51,7 +51,13 @@ export function bindApp(a: LoomApp): void {
 
 
 function notifyCheckpoint(userId: string, dashboardId: string, ckpt: CheckpointInfo): void {
-  pushEvent(userId, { kind: "checkpoint_created", dashboardId, checkpoint: ckpt });
+  const event = { kind: "checkpoint_created" as const, dashboardId, checkpoint: ckpt };
+  // Reach EVERY active surface so the dashboard state stays in sync: the actor's
+  // own connections (web + tui) via pushEvent(userId), and any co-author's via
+  // pushEventExcept(userId). Clients filter by dashboardId and reload the layout
+  // (skipping a no-op when the head already matches — e.g. their own edit).
+  pushEvent(userId, event);
+  pushEventExcept(userId, event);
 }
 
 // ── Task-DAG seam (Phase 1–3) ────────────────────────────────────────────────
