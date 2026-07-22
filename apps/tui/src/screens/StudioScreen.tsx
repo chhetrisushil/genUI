@@ -158,22 +158,21 @@ function StudioBody(): React.ReactElement {
   const refine = async (prompt: string): Promise<void> => {
     if (store.busy.get()) return;
     const ctx = ui.refineContext.get();
-    const ctxTitle = ctx
-      ? (store.layout.get()?.components.find((c) => c.id === ctx)?.title ?? undefined)
-      : undefined;
-    store.addChat({ author: "user", text: prompt, ...(ctxTitle && { context: ctxTitle }) });
-    ui.refineContext.set(null);
+    ui.refineContext.set(null); // consumed
     store.busy.set(true);
     store.replaceProgress("Thinking");
+    // Chat is server-authoritative: the server posts the user's message (with its
+    // widget context) + the agent's reply and broadcasts both to every surface,
+    // deduped by id. Echoing locally here would double-post (local id ≠ server id).
     try {
       const res = await client.refine(dashboardId, prompt, `req_${Date.now()}`, ctx ?? undefined);
       store.clearProgress();
       store.layout.set(res.layout);
-      if (!res.dataUnchanged) {
-        hydration.invalidateAll();
-        if (res.data) hydration.seed(res.data as Record<string, CanonicalDataShape>);
+      // Targeted update: seed fresh data straight to "ready" (no invalidate → no
+      // dashboard-wide skeleton flash); seed() skips unchanged handles.
+      if (!res.dataUnchanged && res.data) {
+        hydration.seed(res.data as Record<string, CanonicalDataShape>);
       }
-      store.addChat({ author: "agent", text: res.agentSummary });
       await store.refreshCheckpoints(dashboardId);
     } catch (err) {
       store.clearProgress();
@@ -375,7 +374,13 @@ function StudioBody(): React.ReactElement {
     ui.pane.set("canvas");
     if (viewing) return;
     const id = hitTest(rectsRef.current, e.x - CANVAS_X0, e.y - TOPBAR_ROWS);
-    if (id) ui.focus.set(id);
+    if (id) {
+      ui.focus.set(id);
+      // A mouse-clicked widget becomes the chat context (web parity: click to
+      // reference it). Keyboard focus alone doesn't — Enter promotes it — but a
+      // deliberate click is a selection, so the next chat message scopes to it.
+      ui.refineContext.set(id);
+    }
   });
 
   if (pane === "help") return <HelpOverlay />;
