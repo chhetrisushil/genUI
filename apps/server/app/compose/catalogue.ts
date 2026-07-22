@@ -89,6 +89,77 @@ export function allWidgets(): CatalogueEntry[] {
   return [...REGISTRY.values()];
 }
 
+// ── Per-owner (user-registered) widgets ──────────────────────────────────────
+// Built-ins above are global — every user's agent composes with them. A
+// user-REGISTERED component is scoped to its owner: it must appear only in that
+// owner's composer prompt, validation, and catalog, never leaking into another
+// tenant's generation. Built-ins always win a type-name collision.
+
+const USER_REGISTRY = new Map<string, Map<string, CatalogueEntry>>();
+
+/** Register (or replace) an owner's component. Loaded from the DB at boot and on
+ * each authoring write; the type then resolves for THAT owner everywhere below. */
+export function registerUserWidget(ownerId: string, entry: CatalogueEntry): void {
+  let owned = USER_REGISTRY.get(ownerId);
+  if (!owned) {
+    owned = new Map();
+    USER_REGISTRY.set(ownerId, owned);
+  }
+  owned.set(entry.type, entry);
+}
+
+/** Remove an owner's component (on delete). Returns whether it was present. */
+export function unregisterUserWidget(ownerId: string, type: string): boolean {
+  return USER_REGISTRY.get(ownerId)?.delete(type) ?? false;
+}
+
+/** An owner's own components (built-ins excluded). */
+export function userWidgets(ownerId: string): CatalogueEntry[] {
+  return [...(USER_REGISTRY.get(ownerId)?.values() ?? [])];
+}
+
+// ── Owner-aware resolvers ─────────────────────────────────────────────────────
+// The primary accessors: resolve a type against the built-ins first, then the
+// owner's own components. `ownerId === undefined` means built-ins only (used by
+// call sites with no tenant context). The global helpers above stay built-ins-
+// only for back-compat.
+
+/** Resolve a widget entry for an owner (built-in first, then owned). */
+export function widgetEntryFor(
+  ownerId: string | undefined,
+  type: string
+): CatalogueEntry | undefined {
+  return REGISTRY.get(type) ?? (ownerId ? USER_REGISTRY.get(ownerId)?.get(type) : undefined);
+}
+
+/** Is `type` a built-in, or one of this owner's components? Gates LLM plans. */
+export function isKnownWidgetFor(ownerId: string | undefined, type: string): boolean {
+  return widgetEntryFor(ownerId, type) !== undefined;
+}
+
+/** Is `type` a STATIC widget (no data / no hydration) for this owner? */
+export function isStaticWidgetFor(ownerId: string | undefined, type: string): boolean {
+  return widgetEntryFor(ownerId, type)?.static === true;
+}
+
+/** The CanonicalDataShape discriminant a widget consumes, for this owner. */
+export function shapeFor(ownerId: string | undefined, type: string): string | undefined {
+  return widgetEntryFor(ownerId, type)?.canonicalShape || undefined;
+}
+
+/** Default grid size for a widget, for this owner. */
+export function defaultSizeForOwner(
+  ownerId: string | undefined,
+  type: string
+): { w: number; h: number } {
+  return widgetEntryFor(ownerId, type)?.defaultSize ?? { w: 4, h: 3 };
+}
+
+/** Built-ins plus this owner's components — the set the composer may draw from. */
+export function widgetsFor(ownerId: string | undefined): CatalogueEntry[] {
+  return ownerId ? [...REGISTRY.values(), ...userWidgets(ownerId)] : [...REGISTRY.values()];
+}
+
 // ── A2UI catalog projection ──────────────────────────────────────────────────
 // The registry, expressed as a single A2UI catalog document. This is the
 // portable contract Phase-2 client renderers and the Phase-4 egress bridge both
@@ -114,13 +185,19 @@ export function a2uiSchemaFor(entry: CatalogueEntry): CatalogComponentSchema {
   };
 }
 
-/** Assemble the whole registry into one A2UI catalog document. */
-export function a2uiCatalog(): A2UICatalog {
+/** Assemble the built-ins plus an owner's components into one A2UI catalog
+ * document. `ownerId === undefined` yields built-ins only. */
+export function a2uiCatalogFor(ownerId?: string): A2UICatalog {
   const components: Record<string, CatalogComponentSchema> = {};
-  for (const entry of REGISTRY.values()) {
+  for (const entry of widgetsFor(ownerId)) {
     components[entry.type] = a2uiSchemaFor(entry);
   }
   return defineCatalog({ id: GENUI_CATALOG_ID, components });
+}
+
+/** The whole built-in registry as an A2UI catalog document. */
+export function a2uiCatalog(): A2UICatalog {
+  return a2uiCatalogFor(undefined);
 }
 
 // ── Built-in widgets ─────────────────────────────────────────────────────────
@@ -227,12 +304,19 @@ registerWidget({
 /** Back-compat array view of the registry (built-ins + any later registrations). */
 export const CATALOGUE: CatalogueEntry[] = allWidgets();
 
-export function catalogueDoc(): string {
-  return allWidgets()
+/** The composer-prompt catalogue listing for an owner: built-ins plus that
+ * owner's own components. `ownerId === undefined` lists built-ins only. */
+export function catalogueDocFor(ownerId?: string): string {
+  return widgetsFor(ownerId)
     .map((e) =>
       e.static
         ? `- ${e.type} (default ${e.defaultSize.w}x${e.defaultSize.h}): ${e.goodFor}`
         : `- ${e.type} (default ${e.defaultSize.w}x${e.defaultSize.h}): ${e.goodFor}\n  reshape output MUST match: ${e.shape}`
     )
     .join("\n");
+}
+
+/** Built-ins-only catalogue listing (back-compat). */
+export function catalogueDoc(): string {
+  return catalogueDocFor(undefined);
 }

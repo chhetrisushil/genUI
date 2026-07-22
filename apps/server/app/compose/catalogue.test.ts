@@ -3,12 +3,20 @@ import { describe, expect, it } from "vitest";
 import {
   GENUI_CATALOG_ID,
   a2uiCatalog,
+  a2uiCatalogFor,
   a2uiSchemaFor,
+  catalogueDocFor,
   isKnownWidget,
+  isKnownWidgetFor,
   knownWidgetTypes,
+  registerUserWidget,
   registerWidget,
+  shapeFor,
+  unregisterUserWidget,
   unregisterWidget,
+  userWidgets,
   widgetEntry,
+  widgetEntryFor,
 } from "./catalogue";
 
 // ── A2UI catalog projection ──────────────────────────────────────────────────
@@ -93,6 +101,61 @@ describe("a2uiSchemaFor", () => {
       expect(schema.properties?.data).toBeUndefined();
     } finally {
       unregisterWidget("test_banner");
+    }
+  });
+});
+
+// ── Per-owner (user-registered) components ────────────────────────────────────
+
+describe("owner-scoped registry", () => {
+  const OWNER_A = "user_a";
+  const OWNER_B = "user_b";
+  const entryA = {
+    type: "fancy_gauge",
+    canonicalShape: "metric",
+    shape: "{}",
+    goodFor: "a radial gauge",
+    defaultSize: { w: 3, h: 3 },
+  };
+
+  it("resolves an owner's component only for that owner", () => {
+    registerUserWidget(OWNER_A, entryA);
+    try {
+      // Owner A sees it; owner B and the anonymous (built-ins-only) view do not.
+      expect(isKnownWidgetFor(OWNER_A, "fancy_gauge")).toBe(true);
+      expect(isKnownWidgetFor(OWNER_B, "fancy_gauge")).toBe(false);
+      expect(isKnownWidgetFor(undefined, "fancy_gauge")).toBe(false);
+      expect(widgetEntryFor(OWNER_A, "fancy_gauge")).toBe(entryA);
+      expect(shapeFor(OWNER_A, "fancy_gauge")).toBe("metric");
+      expect(userWidgets(OWNER_A).map((w) => w.type)).toEqual(["fancy_gauge"]);
+      expect(userWidgets(OWNER_B)).toEqual([]);
+    } finally {
+      unregisterUserWidget(OWNER_A, "fancy_gauge");
+    }
+    expect(isKnownWidgetFor(OWNER_A, "fancy_gauge")).toBe(false);
+  });
+
+  it("built-ins remain visible to every owner and win a name collision", () => {
+    expect(isKnownWidgetFor(OWNER_A, "metric_card")).toBe(true);
+    expect(isKnownWidgetFor(undefined, "metric_card")).toBe(true);
+    // Built-in resolves ahead of an owner override of the same type name.
+    registerUserWidget(OWNER_A, { ...entryA, type: "metric_card", canonicalShape: "bars" });
+    try {
+      expect(widgetEntryFor(OWNER_A, "metric_card")?.canonicalShape).toBe("metric");
+    } finally {
+      unregisterUserWidget(OWNER_A, "metric_card");
+    }
+  });
+
+  it("surfaces an owner's component in that owner's composer doc + A2UI catalog", () => {
+    registerUserWidget(OWNER_A, entryA);
+    try {
+      expect(catalogueDocFor(OWNER_A)).toContain("fancy_gauge");
+      expect(catalogueDocFor(OWNER_B)).not.toContain("fancy_gauge");
+      expect(a2uiCatalogFor(OWNER_A).components.fancy_gauge).toBeDefined();
+      expect(a2uiCatalogFor(OWNER_B).components.fancy_gauge).toBeUndefined();
+    } finally {
+      unregisterUserWidget(OWNER_A, "fancy_gauge");
     }
   });
 });

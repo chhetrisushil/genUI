@@ -18,6 +18,7 @@ import * as codegen from "../services/codegen";
 import * as svc from "../services/dashboards";
 import { UserFacingError } from "../services/dashboards";
 import * as experiments from "../services/experiments";
+import * as userComponents from "../services/userComponents";
 import * as comments from "../store/comments";
 import * as store from "../store/dashboards";
 import { newId } from "../store/db";
@@ -207,6 +208,27 @@ export function createApiRouter(
       return handle(async () =>
         json(res, 200, { changelists: await codegen.listChangelists(userId) })
       );
+    }
+
+    // ── User-registered components (owner-scoped BYO catalogue) ──────────────
+    if (method === "GET" && path === "/api/components") {
+      return handle(async () =>
+        json(res, 200, { components: await userComponents.getUserComponents(userId) })
+      );
+    }
+    if (method === "POST" && path === "/api/components") {
+      return handle(async () => {
+        const body = await parseBody(req);
+        const info = await userComponents.createUserComponent(userId, body);
+        json(res, 200, { component: info });
+      });
+    }
+    const componentMatch = /^\/api\/components\/([a-z][a-z0-9_]{1,39})$/.exec(path);
+    if (method === "DELETE" && componentMatch) {
+      return handle(async () => {
+        await userComponents.removeUserComponent(userId, componentMatch[1]);
+        json(res, 200, { ok: true });
+      });
     }
 
     if (method === "POST" && path === "/api/generate") {
