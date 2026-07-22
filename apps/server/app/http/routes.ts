@@ -4,6 +4,7 @@ import type {
   ForkResponse,
   GenerateRequest,
   HydrateRequest,
+  LayoutOp,
   LoginRequest,
   PatchLayoutRequest,
   RefineRequest,
@@ -591,6 +592,37 @@ export function createApiRouter(
               userId,
               body.ops ?? [],
               body.label ?? "Layout edited"
+            )
+          );
+        });
+      }
+      // Deterministic sub-widget edit (client-computed display projection, no LLM):
+      // records + broadcasts chat and persists a checkpoint, with strict server
+      // validation of the op (see applyDeterministicEdit).
+      if (method === "POST" && rest === "/edit") {
+        return handle(async () => {
+          access.requireAccess(access.canEdit(level));
+          const body = (await parseBody(req)) as {
+            instruction?: string;
+            op?: LayoutOp;
+            summary?: string;
+          };
+          if (
+            typeof body.instruction !== "string" ||
+            body.op === undefined ||
+            typeof body.summary !== "string"
+          ) {
+            return json(res, 400, { error: "missing instruction, op, or summary" });
+          }
+          json(
+            res,
+            200,
+            await svc.applyDeterministicEdit(
+              dashboardId,
+              userId,
+              body.instruction,
+              body.op,
+              body.summary
             )
           );
         });
