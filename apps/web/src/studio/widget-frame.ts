@@ -7,6 +7,7 @@ import type {
   ToolCatalogEntry,
   UIComponent,
 } from "@genui/shared";
+import { projectCanonicalData } from "@genui/shared";
 import type { HydrationState } from "@genui/ui-sdk";
 import { rendererTag } from "@genui/widgets-lit";
 import { LitElement, css, html, nothing } from "lit";
@@ -378,7 +379,10 @@ export class WidgetFrame extends LitElement {
     const h = this.hydration;
     if (h.status === "error") return html`<div class="error">⚠ ${h.error}</div>`;
     if (h.status !== "ready") return html`<div class="skeleton"></div>`;
-    const data = h.data;
+    // Apply the widget's display config to the hydrated data before rendering
+    // (e.g. a deterministic hiddenColumns projection) — no re-fetch, no renderer
+    // change; the underlying data is untouched.
+    const data = projectCanonicalData(h.data, cfg);
     // Dispatch via the client renderer registry (open, runtime-extensible): a
     // registered type renders through its custom element; a type with no
     // renderer but a declarative A2UI view / sandboxed code (a user component)
