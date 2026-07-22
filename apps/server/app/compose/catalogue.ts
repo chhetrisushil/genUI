@@ -1,5 +1,10 @@
 import type { UserComponentRender, ViewKind } from "@genui/shared";
-import { type A2UICatalog, type CatalogComponentSchema, defineCatalog } from "@loom/plugin-a2ui";
+import {
+  type A2UICatalog,
+  type CatalogComponentSchema,
+  defaultCatalog,
+  defineCatalog,
+} from "@loom/plugin-a2ui";
 
 // ── The widget registry ──────────────────────────────────────────────────────
 // The source of truth for what the client can render, which CanonicalDataShape
@@ -192,9 +197,15 @@ export function a2uiSchemaFor(entry: CatalogueEntry): CatalogComponentSchema {
 }
 
 /** Assemble the built-ins plus an owner's components into one A2UI catalog
- * document. `ownerId === undefined` yields built-ins only. */
+ * document. `ownerId === undefined` yields built-ins only.
+ *
+ * Includes the A2UI primitive vocabulary (Text/Row/Column/List/Badge/Button) via
+ * the plugin's `defaultCatalog`, so the layout root Column and any declarative
+ * user component built from primitives resolve in the catalog — A2UI requires
+ * every emitted `component` type to be defined. genUI's widget types layer on
+ * top and win a name collision. */
 export function a2uiCatalogFor(ownerId?: string): A2UICatalog {
-  const components: Record<string, CatalogComponentSchema> = {};
+  const components: Record<string, CatalogComponentSchema> = { ...defaultCatalog.components };
   for (const entry of widgetsFor(ownerId)) {
     components[entry.type] = a2uiSchemaFor(entry);
   }

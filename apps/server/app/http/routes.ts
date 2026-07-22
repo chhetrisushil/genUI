@@ -26,6 +26,7 @@ import { newId } from "../store/db";
 import { addNotification, listNotifications, markNotificationsRead } from "../store/notifications";
 import { getShare, listShares, revokeShare } from "../store/shares";
 import { getUser, listUsers, setPasswordHash } from "../store/users";
+import * as a2ui from "../surface/a2uiEgress";
 import { AUTH_MODE, hashPassword, isAdmin, login, revoke, tokenOf, userIdFor } from "./auth";
 import { addClient, pushEvent, removeClient } from "./sse";
 
@@ -229,6 +230,40 @@ export function createApiRouter(
       return handle(async () => {
         await userComponents.removeUserComponent(userId, componentMatch[1]);
         json(res, 200, { ok: true });
+      });
+    }
+
+    // ── A2UI egress: render a dashboard on any A2UI-compliant client ──────────
+    // Projects the hydrated dashboard onto A2UI v1.0 wire messages (createSurface
+    // over HTTP; the protocol is transport-agnostic). Catalog = the dashboard
+    // owner's; data = hydrated for the requesting viewer.
+    const a2uiViewMatch = /^\/api\/a2ui\/dashboards\/([^/]+)$/.exec(path);
+    if (method === "GET" && a2uiViewMatch) {
+      return handle(async () => {
+        const dashboardId = a2uiViewMatch[1];
+        const level = await access.resolveAccess(userId, dashboardId, shareToken);
+        access.requireAccess(access.canView(level), "dashboard not found");
+        const meta = await store.getDashboard(dashboardId);
+        const head = await store.getHead(dashboardId);
+        if (!meta || !head) return json(res, 404, { error: "dashboard not found" });
+        const data = await svc.hydrateAll(head, userId);
+        const message = a2ui.dashboardCreateSurface(head.layout, data, {
+          surfaceId: a2ui.dashboardSurfaceId(dashboardId),
+          ownerId: meta.ownerId,
+        });
+        json(res, 200, message);
+      });
+    }
+    const a2uiActionMatch = /^\/api\/a2ui\/dashboards\/([^/]+)\/action$/.exec(path);
+    if (method === "POST" && a2uiActionMatch) {
+      return handle(async () => {
+        const dashboardId = a2uiActionMatch[1];
+        const level = await access.resolveAccess(userId, dashboardId, shareToken);
+        access.requireAccess(access.canView(level), "dashboard not found");
+        const body = (await parseBody(req)) as import("@loom/plugin-a2ui").A2UIClientMessage;
+        const action = a2ui.ingestDashboardAction(a2ui.dashboardSurfaceId(dashboardId), body);
+        if (action === null) return json(res, 400, { error: "not an action for this surface" });
+        json(res, 200, { ok: true, action });
       });
     }
 
