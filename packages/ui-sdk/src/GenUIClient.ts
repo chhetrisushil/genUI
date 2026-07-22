@@ -17,6 +17,7 @@ import type {
   GenerateResponse,
   HydrateRequest,
   HydrationResponse,
+  LayoutOp,
   LoginResponse,
   NotificationInfo,
   PatchLayoutRequest,
@@ -171,6 +172,22 @@ export class GenUIClient {
     body: PatchLayoutRequest
   ): Promise<{ layout: PublicLayoutSchema; checkpointId: string }> {
     return this.request("PATCH", `/api/dashboards/${dashboardId}/layout`, body);
+  }
+
+  /** Apply a deterministic (no-LLM) sub-widget display edit — a config-only
+   * projection like hiding a table column or chart series. The server validates
+   * the op, persists a checkpoint, and records+broadcasts the chat exchange. */
+  deterministicEdit(
+    dashboardId: string,
+    instruction: string,
+    op: LayoutOp,
+    summary: string
+  ): Promise<{ layout: PublicLayoutSchema; checkpointId: string }> {
+    return this.request("POST", `/api/dashboards/${dashboardId}/edit`, {
+      instruction,
+      op,
+      summary,
+    });
   }
 
   hydrate(body: HydrateRequest): Promise<HydrationResponse> {

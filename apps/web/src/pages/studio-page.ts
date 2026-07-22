@@ -9,7 +9,7 @@ import type {
   ToolCatalogEntry,
   UIComponent,
 } from "@genui/shared";
-import { deepEqual, tryColumnProjection } from "@genui/shared";
+import { deepEqual, trySubWidgetProjection } from "@genui/shared";
 import { DashboardStore, HydrationController } from "@genui/ui-sdk";
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
@@ -659,11 +659,11 @@ export class StudioPage extends LitElement {
   private async refine(prompt: string): Promise<void> {
     if (this.store.busy.get()) return;
     const context = this.refineContext;
-    // Deterministic client-side sub-widget edit (prototype): a table-column
-    // hide/show is a config-only projection over already-hydrated data — apply it
-    // instantly (no LLM, no re-fetch) instead of a full refine. Falls through when
-    // it isn't a confident, unambiguous column edit.
-    if (await this.tryLocalColumnRefine(prompt, context)) {
+    // Deterministic sub-widget edit (hide/show a table column or chart series): a
+    // config-only projection over already-hydrated data — apply it instantly (no
+    // LLM, no re-fetch) instead of a full refine. Falls through to the LLM when
+    // it isn't a confident, unambiguous match.
+    if (await this.tryLocalSubWidgetEdit(prompt, context)) {
       this.refineContext = null;
       return;
     }
@@ -703,41 +703,36 @@ export class StudioPage extends LitElement {
   }
 
   /**
-   * Prototype: a deterministic, LLM-free table-column hide/show. Matches the
-   * instruction against a table's ACTUAL column names (from its hydrated data);
-   * on a confident, unambiguous single match it applies a config-only projection
-   * (`hiddenColumns`) via the visual-edit op path — instant, no re-fetch, works
-   * offline. Returns false (→ fall back to the LLM refine) whenever it isn't sure:
-   * no clicked table, not ready, no/ambiguous column match.
+   * A deterministic, LLM-free sub-widget display edit: hide/show a table column or
+   * a chart series. Matches the instruction against the widget's ACTUAL field
+   * names (from its hydrated data); on a confident, unambiguous single match it
+   * applies a config-only projection via the server /edit path — instant
+   * (optimistic), no re-fetch, works when the model is down, and the server records
+   * + broadcasts the chat. Returns false (→ fall back to the LLM refine) whenever
+   * it isn't sure: no target widget, data not ready, or no/ambiguous match.
    */
-  private async tryLocalColumnRefine(prompt: string, contextId: string | null): Promise<boolean> {
+  private async tryLocalSubWidgetEdit(prompt: string, contextId: string | null): Promise<boolean> {
     const layout = this.store.layout.get();
     if (!layout) return false;
-    const tables = layout.components.filter(
-      (c) => c.type === "data_table" && c.opaqueHandle !== undefined
-    );
-    // A clicked table scopes the edit; otherwise consider every table but only
-    // act when EXACTLY ONE matches confidently (else it's ambiguous → LLM).
-    const candidates = contextId ? tables.filter((c) => c.id === contextId) : tables;
-    const matches: { comp: UIComponent; hiddenColumns: string[]; summary: string }[] = [];
+    // A clicked widget scopes the edit; otherwise consider every data widget but
+    // only act when EXACTLY ONE matches confidently (else it's ambiguous → LLM).
+    const projectable = layout.components.filter((c) => c.opaqueHandle !== undefined);
+    const candidates = contextId ? projectable.filter((c) => c.id === contextId) : projectable;
+    const matches: { comp: UIComponent; config: Record<string, unknown>; summary: string }[] = [];
     for (const comp of candidates) {
       const state = this.hydration.stateFor(comp.opaqueHandle as string).get();
-      if (state.status !== "ready" || state.data.type !== "table") continue;
-      const currentHidden = Array.isArray(comp.config?.hiddenColumns)
-        ? (comp.config?.hiddenColumns as string[])
-        : [];
-      const proj = tryColumnProjection(prompt, state.data.columns, currentHidden);
+      if (state.status !== "ready") continue;
+      const proj = trySubWidgetProjection(prompt, state.data, comp.config);
       if (proj) matches.push({ comp, ...proj });
     }
     if (matches.length !== 1) return false;
-    const { comp, hiddenColumns, summary } = matches[0];
-    this.store.addChat({ author: "user", text: prompt });
-    await this.store.applyOps(
+    const { comp, config, summary } = matches[0];
+    await this.store.applyDisplayEdit(
       this.dashboardId,
-      [{ op: "configure", componentId: comp.id, config: { hiddenColumns } }],
+      prompt,
+      { op: "configure", componentId: comp.id, config },
       summary
     );
-    this.store.addChat({ author: "agent", text: summary });
     return true;
   }
 

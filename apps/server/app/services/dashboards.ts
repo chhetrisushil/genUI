@@ -14,7 +14,7 @@ import type {
   WizardResponse,
   WizardStepView,
 } from "@genui/shared";
-import { validateForm } from "@genui/shared";
+import { DISPLAY_CONFIG_KEYS, validateForm } from "@genui/shared";
 import type { LoomApp } from "@loom/app";
 import { appendChatMessage } from "../chat/surface";
 import { SHAPE_FOR_TYPE } from "../compose/catalogue";
@@ -1023,6 +1023,42 @@ export async function applyLayoutOps(
   });
   notifyCheckpoint(userId, dashboardId, ckpt);
   return { layout: next.layout, checkpointId: ckpt.id };
+}
+
+// ── Deterministic sub-widget edit (no LLM) ───────────────────────────────────
+// A client-computed, config-ONLY display projection (hide/show a table column or
+// chart series). We never trust the client op beyond a pure display projection:
+// it must be a `configure` op on a real component whose config writes only
+// whitelisted display keys with string[] values. Server-authoritative chat: the
+// instruction + summary are recorded and broadcast to every surface like a refine.
+
+const DISPLAY_KEYS = new Set<string>(DISPLAY_CONFIG_KEYS);
+
+export async function applyDeterministicEdit(
+  dashboardId: string,
+  userId: string,
+  instruction: string,
+  op: LayoutOp,
+  summary: string
+): Promise<{ layout: PublicLayoutSchema; checkpointId: string }> {
+  const head = await store.getHead(dashboardId);
+  if (!head) throw new UserFacingError("dashboard not found", 404);
+  if (op.op !== "configure") throw new UserFacingError("unsupported edit", 400);
+  if (op.title !== undefined || op.priority !== undefined)
+    throw new UserFacingError("unsupported edit", 400);
+  if (!head.layout.components.some((c) => c.id === op.componentId))
+    throw new UserFacingError("unknown component", 400);
+  for (const [key, value] of Object.entries(op.config)) {
+    if (!DISPLAY_KEYS.has(key))
+      throw new UserFacingError(`config "${key}" is not allowed here`, 400);
+    if (!Array.isArray(value) || value.some((v) => typeof v !== "string"))
+      throw new UserFacingError(`config "${key}" must be a string array`, 400);
+  }
+
+  await appendChatMessage(dashboardId, { author: "user", text: instruction });
+  const applied = await applyLayoutOps(dashboardId, userId, [op], summary, "prompt");
+  await appendChatMessage(dashboardId, { author: "agent", text: summary });
+  return applied;
 }
 
 // ── History: restore + fork ──────────────────────────────────────────────────

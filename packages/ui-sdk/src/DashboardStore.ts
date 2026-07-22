@@ -87,6 +87,28 @@ export class DashboardStore {
     this.checkpoints.set(res.checkpoints);
   }
 
+  /** Apply a deterministic sub-widget display edit (hide/show a column or series):
+   * optimistic for an instant projection, then reconcile with the server, which
+   * records + broadcasts the chat (so we don't echo it locally). */
+  async applyDisplayEdit(
+    dashboardId: string,
+    instruction: string,
+    op: LayoutOp,
+    summary: string
+  ): Promise<void> {
+    const before = this.layout.get();
+    const optimistic = before ? applyOpsLocally(before, [op]) : before;
+    if (before) this.layout.set(optimistic);
+    try {
+      const res = await this.client.deterministicEdit(dashboardId, instruction, op, summary);
+      this.layout.set(res.layout);
+      await this.refreshCheckpoints(dashboardId);
+    } catch (err) {
+      if (this.layout.get() === optimistic) this.layout.set(before);
+      throw err;
+    }
+  }
+
   /** Notifications already shown in this chat — prevents a live SSE event and
    * the replay-on-open from double-posting the same discovery. */
   private surfacedNotifIds = new Set<string>();

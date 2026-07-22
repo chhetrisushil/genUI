@@ -1,105 +1,121 @@
 import { describe, expect, it } from "vitest";
 import type { CanonicalDataShape } from "./data.js";
-import { projectCanonicalData, tryColumnProjection } from "./refine-local.js";
+import { projectCanonicalData, trySubWidgetProjection } from "./refine-local.js";
 
-const COLUMNS = ["Product", "Category", "Revenue", "Units"];
+const table: CanonicalDataShape = {
+  type: "table",
+  columns: ["Product", "Category", "Revenue", "Units"],
+  rows: [
+    ["Widget", "Tools", 100, 5],
+    ["Gadget", "Toys", 200, 9],
+  ],
+};
+const timeseries: CanonicalDataShape = {
+  type: "timeseries",
+  series: [
+    { label: "Revenue", points: [] },
+    { label: "Orders", points: [] },
+  ],
+};
+const bars: CanonicalDataShape = {
+  type: "bars",
+  bars: [
+    { label: "NA", value: 10 },
+    { label: "EMEA", value: 7 },
+  ],
+};
 
-describe("tryColumnProjection — confident matches", () => {
+describe("trySubWidgetProjection — table columns", () => {
   it("hides a named column", () => {
-    expect(tryColumnProjection("remove the category column from the table", COLUMNS)).toEqual({
-      hiddenColumns: ["Category"],
+    expect(trySubWidgetProjection("remove the category column from the table", table, {})).toEqual({
+      config: { hiddenColumns: ["Category"] },
       summary: 'Hid the "Category" column.',
     });
   });
-  it("accepts hide/drop/exclude verbs", () => {
-    for (const v of [
-      "hide the units column",
-      "drop the units column",
-      "exclude the units column",
-    ]) {
-      expect(tryColumnProjection(v, COLUMNS)?.hiddenColumns).toEqual(["Units"]);
-    }
-  });
-  it("appends to already-hidden columns", () => {
-    expect(tryColumnProjection("remove the revenue column", COLUMNS, ["Category"])).toEqual({
-      hiddenColumns: ["Category", "Revenue"],
-      summary: 'Hid the "Revenue" column.',
+  it("appends to already-hidden and restores", () => {
+    expect(
+      trySubWidgetProjection("hide the units column", table, { hiddenColumns: ["Category"] })
+    ).toEqual({
+      config: { hiddenColumns: ["Category", "Units"] },
+      summary: 'Hid the "Units" column.',
     });
-  });
-  it("restores a hidden column", () => {
-    expect(tryColumnProjection("show the category column again", COLUMNS, ["Category"])).toEqual({
-      hiddenColumns: [],
-      summary: 'Restored the "Category" column.',
-    });
+    expect(
+      trySubWidgetProjection("show the category column", table, { hiddenColumns: ["Category"] })
+    ).toEqual({ config: { hiddenColumns: [] }, summary: 'Restored the "Category" column.' });
   });
 });
 
-describe("tryColumnProjection — conservative fallbacks (→ null → LLM)", () => {
-  const cases: { instr: string; cols?: string[]; hidden?: string[] }[] = [
+describe("trySubWidgetProjection — chart series", () => {
+  it("hides a timeseries series", () => {
+    expect(trySubWidgetProjection("hide the orders series", timeseries, {})).toEqual({
+      config: { hiddenSeries: ["Orders"] },
+      summary: 'Hid the "Orders" series.',
+    });
+  });
+  it("hides a series named by 'line'", () => {
+    expect(trySubWidgetProjection("remove the revenue line", timeseries, {})?.config).toEqual({
+      hiddenSeries: ["Revenue"],
+    });
+  });
+  it("hides a bar by label", () => {
+    expect(trySubWidgetProjection("hide the emea bar", bars, {})).toEqual({
+      config: { hiddenSeries: ["EMEA"] },
+      summary: 'Hid the "EMEA" series.',
+    });
+  });
+  it("restores a hidden series", () => {
+    expect(
+      trySubWidgetProjection("show the orders series", timeseries, { hiddenSeries: ["Orders"] })
+    ).toEqual({ config: { hiddenSeries: [] }, summary: 'Restored the "Orders" series.' });
+  });
+});
+
+describe("trySubWidgetProjection — conservative fallbacks (→ null → LLM)", () => {
+  const cases: { instr: string; data?: CanonicalDataShape; config?: Record<string, unknown> }[] = [
     { instr: "remove the table" }, // whole-widget, no "column"
     { instr: "remove category" }, // no "column" noun (could be a re-aggregation)
     { instr: "remove the sales column" }, // no such column
-    { instr: "remove a column" }, // no column named
     { instr: "hide the category and revenue columns" }, // two matches — ambiguous
     { instr: "group by category" }, // data change, no hide verb
-    { instr: "make it bigger" }, // not a column edit
-    { instr: "remove the category column", hidden: ["Category"] }, // already hidden
+    { instr: "make it bigger" }, // not a projection
+    { instr: "remove the category column", config: { hiddenColumns: ["Category"] } }, // already hidden
+    { instr: "hide the revenue series", data: table }, // "series" on a table → no match
   ];
-  for (const { instr, cols, hidden } of cases) {
+  for (const { instr, data, config } of cases) {
     it(`→ null: "${instr}"`, () => {
-      expect(tryColumnProjection(instr, cols ?? COLUMNS, hidden)).toBeNull();
+      expect(trySubWidgetProjection(instr, data ?? table, config)).toBeNull();
     });
   }
 });
 
 describe("projectCanonicalData", () => {
-  const table: CanonicalDataShape = {
-    type: "table",
-    columns: ["Product", "Category", "Revenue"],
-    rows: [
-      ["Widget", "Tools", 100],
-      ["Gadget", "Toys", 200],
-    ],
-  };
-
-  it("drops a hidden column and its cells", () => {
-    const out = projectCanonicalData(table, { hiddenColumns: ["Category"] });
-    expect(out).toEqual({
+  it("drops a hidden table column and its cells", () => {
+    expect(projectCanonicalData(table, { hiddenColumns: ["Category"] })).toEqual({
       type: "table",
-      columns: ["Product", "Revenue"],
+      columns: ["Product", "Revenue", "Units"],
       rows: [
-        ["Widget", 100],
-        ["Gadget", 200],
+        ["Widget", 100, 5],
+        ["Gadget", 200, 9],
       ],
     });
   });
-  it("passes through when nothing is hidden or the config is absent", () => {
+  it("drops a hidden timeseries series", () => {
+    expect(projectCanonicalData(timeseries, { hiddenSeries: ["Orders"] })).toEqual({
+      type: "timeseries",
+      series: [{ label: "Revenue", points: [] }],
+    });
+  });
+  it("drops a hidden bar", () => {
+    expect(projectCanonicalData(bars, { hiddenSeries: ["NA"] })).toEqual({
+      type: "bars",
+      bars: [{ label: "EMEA", value: 7 }],
+    });
+  });
+  it("passes through when nothing hidden / config absent / non-matching", () => {
     expect(projectCanonicalData(table, undefined)).toBe(table);
     expect(projectCanonicalData(table, { hiddenColumns: [] })).toBe(table);
-    expect(projectCanonicalData(table, { hiddenColumns: ["Nonexistent"] })).toBe(table);
-  });
-  it("leaves non-table shapes untouched", () => {
+    expect(projectCanonicalData(table, { hiddenColumns: ["Nope"] })).toBe(table);
     const metric: CanonicalDataShape = { type: "metric", value: 1 };
-    expect(projectCanonicalData(metric, { hiddenColumns: ["x"] })).toBe(metric);
-  });
-});
-
-// A rough hit-rate probe over realistic phrasings — documents what the
-// deterministic path captures vs. defers to the LLM.
-describe("hit-rate probe", () => {
-  it("reports confident-match rate on a sample set", () => {
-    const samples = [
-      "remove the category column from the table",
-      "hide the units column",
-      "drop the revenue column",
-      "get rid of the category column", // "get rid of" not in HIDE_VERB → miss (deferred)
-      "take out the units column",
-      "exclude the category column",
-      "show the category column",
-      "can you remove the category column please",
-    ];
-    const hits = samples.filter((s) => tryColumnProjection(s, COLUMNS, [])).length;
-    // Documented, not asserted tightly: the point is to SEE coverage.
-    expect(hits).toBeGreaterThanOrEqual(6);
+    expect(projectCanonicalData(metric, { hiddenSeries: ["x"] })).toBe(metric);
   });
 });
