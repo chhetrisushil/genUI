@@ -1,8 +1,8 @@
-import type * as http from "node:http";
 import { createHmac, randomBytes, randomUUID, scryptSync, timingSafeEqual } from "node:crypto";
+import type * as http from "node:http";
 import type { UserInfo } from "@genui/shared";
-import { getPasswordHash, getUser, setPasswordHash } from "../store/users";
 import { appDb } from "../store/db";
+import { getPasswordHash, getUser, setPasswordHash } from "../store/users";
 import { publish } from "./bus";
 
 // Auth: stateless, signed, expiring bearer tokens (HMAC-SHA256 over a small
@@ -42,9 +42,9 @@ const revoked = new Map<string, number>();
 /** Load unexpired revocations into the cache and prune the table. Call at boot. */
 export async function initAuth(): Promise<void> {
   try {
-    await appDb.query(`DELETE FROM app.revoked_tokens WHERE expires_at <= now()`);
+    await appDb.query("DELETE FROM app.revoked_tokens WHERE expires_at <= now()");
     const { rows } = await appDb.query(
-      `SELECT jti, extract(epoch FROM expires_at)::bigint AS exp FROM app.revoked_tokens`
+      "SELECT jti, extract(epoch FROM expires_at)::bigint AS exp FROM app.revoked_tokens"
     );
     for (const r of rows) revoked.set(r.jti as string, Number(r.exp));
   } catch (err) {
@@ -171,7 +171,9 @@ export async function revoke(token: string): Promise<void> {
   if (dot <= 0) return;
   let payload: TokenPayload;
   try {
-    payload = JSON.parse(Buffer.from(token.slice(0, dot), "base64url").toString("utf-8")) as TokenPayload;
+    payload = JSON.parse(
+      Buffer.from(token.slice(0, dot), "base64url").toString("utf-8")
+    ) as TokenPayload;
   } catch {
     return; // malformed — nothing to revoke
   }

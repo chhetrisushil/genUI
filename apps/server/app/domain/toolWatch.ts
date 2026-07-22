@@ -1,12 +1,7 @@
-import { addNotification } from "../store/notifications";
-import {
-  bumpMiss,
-  listBaselines,
-  removeBaseline,
-  upsertBaseline,
-} from "../store/toolBaselines";
 import { pushEvent } from "../http/sse";
 import { appDb } from "../store/db";
+import { addNotification } from "../store/notifications";
+import { bumpMiss, listBaselines, removeBaseline, upsertBaseline } from "../store/toolBaselines";
 import { listToolInfo } from "../wiring";
 
 // Proactive MCP tool change detection (vision §10): poll list_tools, fingerprint
@@ -40,11 +35,13 @@ export async function scanTools(): Promise<ScanSummary> {
   const empty: ScanSummary = { discovered: [], changed: [], removed: [] };
   const client = await appDb.connect();
   try {
-    const { rows } = await client.query(`SELECT pg_try_advisory_lock($1) AS locked`, [TOOLWATCH_LOCK]);
+    const { rows } = await client.query("SELECT pg_try_advisory_lock($1) AS locked", [
+      TOOLWATCH_LOCK,
+    ]);
     if (!rows[0].locked) return empty; // another replica is scanning this tick
     return await runScan();
   } finally {
-    await client.query(`SELECT pg_advisory_unlock($1)`, [TOOLWATCH_LOCK]).catch(() => {});
+    await client.query("SELECT pg_advisory_unlock($1)", [TOOLWATCH_LOCK]).catch(() => {});
     client.release();
   }
 }

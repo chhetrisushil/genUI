@@ -1,8 +1,8 @@
 import { capability$ } from "@loom/capability";
 import { EffectRuntime } from "@loom/effect-runtime";
 import { InMemoryAsyncEventStore } from "@loom/event-runtime";
-import { InMemoryAsyncSnapshotStore } from "@loom/snapshot-runtime";
 import { type ChildSupervisor, superviseChildren } from "@loom/orchestration";
+import { InMemoryAsyncSnapshotStore } from "@loom/snapshot-runtime";
 import { type FlowRunner, type RegisteredFlow, WorkflowRuntime } from "@loom/workflow-runtime";
 import { beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -77,7 +77,12 @@ async function settle(runtime: WorkflowRuntime, executionId: string): Promise<Se
   throw new Error("did not settle");
 }
 
-async function start(runtime: WorkflowRuntime, spec: unknown, ctx: Record<string, unknown>, id: string) {
+async function start(
+  runtime: WorkflowRuntime,
+  spec: unknown,
+  ctx: Record<string, unknown>,
+  id: string
+) {
   await runtime.start(
     RunWorkflowFlow as unknown as Parameters<WorkflowRuntime["start"]>[0],
     { spec, context: ctx },
@@ -89,12 +94,18 @@ async function start(runtime: WorkflowRuntime, spec: unknown, ctx: Record<string
 describe("run-workflow — human gate (durable suspend/resume)", () => {
   it("parks on a gate, then resumes with the response as the gate's output", async () => {
     const runtime = build();
-    const spec = { goal: "g", steps: [{ id: "g", kind: "gate", inputs: { question: "Proceed?", kind: "approval" } }] };
+    const spec = {
+      goal: "g",
+      steps: [{ id: "g", kind: "gate", inputs: { question: "Proceed?", kind: "approval" } }],
+    };
     const parked = await start(runtime, spec, { userId: "u" }, "wf-g1");
     expect(parked.status).toBe("gate");
     expect(parked.correlationKey).toBe("g");
 
-    await runtime.resume("wf-g1", { eventType: GATE_SIGNAL, payload: { approved: true, note: "ok" } });
+    await runtime.resume("wf-g1", {
+      eventType: GATE_SIGNAL,
+      payload: { approved: true, note: "ok" },
+    });
     const done = await settle(runtime, "wf-g1");
     expect(done.status).toBe("completed");
     expect(done.output?.ok).toBe(true);

@@ -16,7 +16,7 @@ export async function addComment(input: {
      VALUES ($1, $2, $3, $4, $5) RETURNING created_at`,
     [id, input.dashboardId, input.componentId, input.authorId, input.body]
   );
-  const author = await appDb.query(`SELECT name FROM app.users WHERE id = $1`, [input.authorId]);
+  const author = await appDb.query("SELECT name FROM app.users WHERE id = $1", [input.authorId]);
   return {
     id,
     componentId: input.componentId,
@@ -48,11 +48,11 @@ export async function listComments(dashboardId: string): Promise<CommentInfo[]> 
 
 export async function resolveComment(id: string, resolved: boolean): Promise<void> {
   await appDb.query(
-    `UPDATE app.comments SET resolved = $2, resolved_at = CASE WHEN $2 THEN now() ELSE NULL END WHERE id = $1`,
+    "UPDATE app.comments SET resolved = $2, resolved_at = CASE WHEN $2 THEN now() ELSE NULL END WHERE id = $1",
     [id, resolved]
   );
 }
 
 export async function deleteComment(id: string): Promise<void> {
-  await appDb.query(`DELETE FROM app.comments WHERE id = $1`, [id]);
+  await appDb.query("DELETE FROM app.comments WHERE id = $1", [id]);
 }

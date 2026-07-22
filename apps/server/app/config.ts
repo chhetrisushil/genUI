@@ -1,9 +1,14 @@
 import { defineConfig } from "@loom/app";
+import type { EffectRuntime } from "@loom/effect-runtime";
 import { type ChildSupervisor, superviseChildren } from "@loom/orchestration";
 import { registerMcpInvoke } from "@loom/plugin-mcp";
 import { PostgresTimerStore, postgresStorage } from "@loom/plugin-postgres";
 import { registerSandboxEval } from "@loom/plugin-sandbox";
-import type { EffectRuntime } from "@loom/effect-runtime";
+import { registerAgentRunEffect } from "./agents/execute";
+import { capabilityChildFlows } from "./capabilities/registry";
+import { onLoomEvent } from "./http/progress";
+import { notifyExecution } from "./http/settle";
+import { registerLlmEffects } from "./llm/effects";
 import {
   flowModules,
   projectionModules,
@@ -12,13 +17,8 @@ import {
   toolModules,
 } from "./loom.gen";
 import { middleware } from "./middleware";
-import { registerLlmEffects } from "./llm/effects";
-import { onLoomEvent } from "./http/progress";
-import { notifyExecution } from "./http/settle";
 import { LOOM_DB_URL } from "./store/db";
 import { llm, mcpClient, scripts } from "./wiring";
-import { capabilityChildFlows } from "./capabilities/registry";
-import { registerAgentRunEffect } from "./agents/execute";
 
 // The composition root: durable Postgres event log (branching on, for forks
 // and time-travel), durable timers (the tool-watch cron), and the four effect
@@ -37,6 +37,7 @@ export let effectRuntime: EffectRuntime | undefined;
 // child's output. It needs `app.runtime`, which defineConfig creates — so it is
 // assigned just below, and onEvent reads it by closure. Safe: no event fires
 // before defineConfig returns.
+// biome-ignore lint/style/useConst: declared here, assigned once below after defineConfig(); onEvent reads it by closure.
 let childSupervisor: ChildSupervisor | undefined;
 
 // NOTE: main.ts runs migratePostgresStores BEFORE importing this module.

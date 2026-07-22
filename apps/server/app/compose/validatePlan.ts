@@ -1,14 +1,14 @@
 import type { CanonicalDataShape } from "@genui/shared";
 import { TypedFailure } from "@loom/core";
+import { fanout$ } from "@loom/orchestration";
 import { mcpInvoke$ } from "@loom/plugin-mcp";
 import { sandboxEval$ } from "@loom/plugin-sandbox";
 import type { ExecutionContext } from "@loom/workflow-runtime";
-import { fanout$ } from "@loom/orchestration";
 import type { ToolInfo } from "../wiring";
 import { ensureScript } from "../wiring";
+import { SHAPE_FOR_TYPE } from "./catalogue";
 import { type PrivateExecutionManifest, resolveParams, selectWaves } from "./manifest";
 import { planToArtifacts } from "./publicLayout";
-import { SHAPE_FOR_TYPE } from "./catalogue";
 import { builtinReshape } from "./reshapers";
 import { CanonicalDataShapeSchema, type ComposePlan } from "./validate";
 
@@ -78,7 +78,9 @@ export async function validatePlan(
       expectedSchemaHash: node.expectedSchemaHash,
     }));
     try {
-      const outs = await fanout$(ctx, mcpInvoke$(`sample${attemptTag}#w${w}`), inputs, { limit: 4 });
+      const outs = await fanout$(ctx, mcpInvoke$(`sample${attemptTag}#w${w}`), inputs, {
+        limit: 4,
+      });
       wave.forEach((node, i) => raw.set(node.id, outs[i]));
     } catch (err) {
       if (err instanceof TypedFailure) {
@@ -103,7 +105,9 @@ export async function validatePlan(
   if (scriptNodes.length > 0) {
     let scriptShaped: unknown[] = [];
     try {
-      scriptShaped = await fanout$(ctx, sandboxEval$(`vshape${attemptTag}`), scriptInputs, { limit: 4 });
+      scriptShaped = await fanout$(ctx, sandboxEval$(`vshape${attemptTag}`), scriptInputs, {
+        limit: 4,
+      });
     } catch {
       // The batch aborts on the FIRST failing script, losing the results of
       // siblings that DID succeed — so re-run each script in isolation. An
@@ -118,7 +122,10 @@ export async function validatePlan(
       scriptShaped = [];
       for (const [i, node] of scriptNodes.entries()) {
         try {
-          scriptShaped[i] = await ctx.run(sandboxEval$(`vshape${attemptTag}#${i}`), scriptInputs[i]);
+          scriptShaped[i] = await ctx.run(
+            sandboxEval$(`vshape${attemptTag}#${i}`),
+            scriptInputs[i]
+          );
         } catch (evalErr) {
           scriptShaped[i] = undefined;
           failuresFor(node.componentId).push(

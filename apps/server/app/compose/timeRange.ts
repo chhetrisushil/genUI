@@ -26,7 +26,10 @@ export function resolveRange(
   if (tr.from && tr.to) return { fromIso: tr.from, toIso: tr.to };
   if (tr.preset) {
     const days = PRESET_DAYS[tr.preset] ?? 30;
-    return { fromIso: new Date(now.getTime() - days * DAY_MS).toISOString(), toIso: now.toISOString() };
+    return {
+      fromIso: new Date(now.getTime() - days * DAY_MS).toISOString(),
+      toIso: now.toISOString(),
+    };
   }
   return undefined;
 }
@@ -44,7 +47,9 @@ export function presetForDays(days: number): TimeRangePreset {
 /** Derive the dashboard's default window from its manifest's time tokens: the
  * widest past-offset among "$now-Nx" params, mapped to the covering preset.
  * Returns undefined when no widget is time-bound (⇒ no picker is shown). */
-export function deriveDefaultRange(nodes: { params: Record<string, unknown> }[]): TimeRange | undefined {
+export function deriveDefaultRange(
+  nodes: { params: Record<string, unknown> }[]
+): TimeRange | undefined {
   let maxDays = 0;
   let found = false;
   const scan = (v: unknown): void => {

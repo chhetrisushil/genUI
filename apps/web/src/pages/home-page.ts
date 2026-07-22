@@ -1,9 +1,9 @@
+import type { DashboardSummary } from "@genui/shared";
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, state } from "lit/decorators.js";
-import type { DashboardSummary } from "@genui/shared";
+import { watch } from "../lib/signal-controller.js";
 import { go } from "../router.js";
 import { client, session, showToast } from "../state.js";
-import { watch } from "../lib/signal-controller.js";
 
 const EXAMPLE_PROMPTS = [
   "Show me sales trends vs inventory levels over the last week",
@@ -293,8 +293,9 @@ export class HomePage extends LitElement {
           <button @click=${() => this.openReportForm()}>📋 Report form</button>
           <button @click=${() => this.openWizard()}>🧭 Report wizard</button>
         </div>
-        ${this.mode === "prompt"
-          ? html`<div class="promptbox">
+        ${
+          this.mode === "prompt"
+            ? html`<div class="promptbox">
               <textarea
                 placeholder="e.g. Show me sales trends vs inventory levels over the last week"
                 .value=${this.prompt}
@@ -311,7 +312,7 @@ export class HomePage extends LitElement {
                 ${this.generating ? "Generating…" : "Generate"}
               </button>
             </div>`
-          : html`<div class="promptbox prd">
+            : html`<div class="promptbox prd">
               <textarea
                 class="doc"
                 placeholder="Paste a product requirements document, or drop a .md/.txt file here. The agent grounds the dashboard in the requirements it describes."
@@ -324,32 +325,42 @@ export class HomePage extends LitElement {
               <button class="gen-btn" ?disabled=${this.generating || this.document.trim().length < 20} @click=${() => this.generate()}>
                 ${this.generating ? "Generating…" : "Generate from PRD"}
               </button>
-            </div>`}
-        ${this.generating
-          ? html`<div class="stage"><span class="dot"></span>${this.stage || GENERATION_STAGES[0]}…</div>`
-          : this.mode === "prompt"
-            ? html`<div class="chips">
+            </div>`
+        }
+        ${
+          this.generating
+            ? html`<div class="stage"><span class="dot"></span>${this.stage || GENERATION_STAGES[0]}…</div>`
+            : this.mode === "prompt"
+              ? html`<div class="chips">
                 ${EXAMPLE_PROMPTS.map(
-                  (p) => html`<span class="chip" @click=${() => { this.prompt = p; void this.generate(); }}>${p}</span>`
+                  (p) =>
+                    html`<span class="chip" @click=${() => {
+                      this.prompt = p;
+                      void this.generate();
+                    }}>${p}</span>`
                 )}
               </div>`
-            : html`<div class="chips"><span class="chip" @click=${() => (this.document = SAMPLE_PRD)}>Load a sample PRD</span></div>`}
+              : html`<div class="chips"><span class="chip" @click=${() => (this.document = SAMPLE_PRD)}>Load a sample PRD</span></div>`
+        }
       </div>
 
       <div class="gallery">
         <h2>Your workspaces</h2>
-        ${this.dashboards.length === 0
-          ? html`<div class="empty">Nothing yet — generate your first dashboard above.</div>`
-          : html`<div class="cards">
+        ${
+          this.dashboards.length === 0
+            ? html`<div class="empty">Nothing yet — generate your first dashboard above.</div>`
+            : html`<div class="cards">
               ${this.dashboards.map(
                 (d) => html`
                   <div class="card" @click=${() => go(`/d/${d.id}`)}>
                     <div class="title">${d.title}</div>
                     <div class="meta">
-                      ${d.published
-                        ? html`<span class="badge published">Published</span>
+                      ${
+                        d.published
+                          ? html`<span class="badge published">Published</span>
                             ${d.hasUnpublishedChanges ? html`<span class="badge changes">unpublished edits</span>` : nothing}`
-                        : html`<span class="badge draft">Draft</span>`}
+                          : html`<span class="badge draft">Draft</span>`
+                      }
                       <span>v${d.checkpointCount}</span>
                       <span>${new Date(d.updatedAt).toLocaleDateString()}</span>
                     </div>
@@ -366,7 +377,8 @@ export class HomePage extends LitElement {
                   </div>
                 `
               )}
-            </div>`}
+            </div>`
+        }
       </div>
     `;
   }

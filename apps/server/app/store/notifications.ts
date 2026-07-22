@@ -1,6 +1,6 @@
 import type { NotificationInfo, NotificationType } from "@genui/shared";
-import { appDb, newId } from "./db";
 import { type A2UIPatch, capturePatches, foldSurface } from "../surface/a2ui";
+import { appDb, newId } from "./db";
 
 // ── Notifications feed as an A2UI durable surface ────────────────────────────
 // Each user has a "notifications" surface (an ordered A2UI patch log): new
@@ -20,7 +20,7 @@ interface NotifSurfaceState {
 
 async function persist(target: string, patches: A2UIPatch[]): Promise<void> {
   for (const p of patches) {
-    await appDb.query(`INSERT INTO app.notification_patches (target, patch) VALUES ($1, $2)`, [
+    await appDb.query("INSERT INTO app.notification_patches (target, patch) VALUES ($1, $2)", [
       target,
       JSON.stringify(p),
     ]);
@@ -79,7 +79,7 @@ export async function listNotifications(userId: string): Promise<NotificationInf
  * bell-open — otherwise the per-user patch log grew purely from reads. */
 async function getReadAt(userId: string): Promise<string | undefined> {
   const { rows } = await appDb.query(
-    `SELECT read_at FROM app.notification_reads WHERE user_id = $1`,
+    "SELECT read_at FROM app.notification_reads WHERE user_id = $1",
     [userId]
   );
   const at = rows[0]?.read_at;

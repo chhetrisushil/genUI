@@ -49,7 +49,7 @@ const runner: FlowRunner<RepairFlowInput, RepairFlowOutput> = async (ctx, input)
 
   let lastError = "";
   for (const attempt of [0, 1]) {
-    let res = (await ctx.run(
+    const res = (await ctx.run(
       llmStep$<RepairLlmInput>(`repair@a${attempt}`, LLM_REPAIR),
       attempt === 0 ? base : { ...base, previousError: { error: lastError, raw: "" } }
     )) as LlmParsed<RepairOutput>;

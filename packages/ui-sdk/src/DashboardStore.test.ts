@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
 import type { NotificationInfo, PublicLayoutSchema } from "@genui/shared";
+import { describe, expect, it } from "vitest";
 import { DashboardStore } from "./DashboardStore.js";
 
 // Minimal fakes: applyOps only touches client.patchLayout on this path.

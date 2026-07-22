@@ -1,5 +1,5 @@
-import { useCallback, useSyncExternalStore } from "react";
 import type { HydrationController, HydrationState } from "@genui/ui-sdk";
+import { useCallback, useSyncExternalStore } from "react";
 
 // ── The loom showcase, in three lines ────────────────────────────────────────
 //
@@ -14,17 +14,11 @@ import type { HydrationController, HydrationState } from "@genui/ui-sdk";
 // getSnapshot returns the projection slice, whose reference is stable when
 // unchanged (identity guard + shared IDLE constant in hydrationProjection.ts) —
 // precisely the invariant useSyncExternalStore needs to avoid render loops.
-export function useHydrationState(
-  hydration: HydrationController,
-  handle: string
-): HydrationState {
+export function useHydrationState(hydration: HydrationController, handle: string): HydrationState {
   const subscribe = useCallback(
     (onChange: () => void) => hydration.stateFor(handle).subscribe(onChange),
     [hydration, handle]
   );
-  const getSnapshot = useCallback(
-    () => hydration.stateFor(handle).get(),
-    [hydration, handle]
-  );
+  const getSnapshot = useCallback(() => hydration.stateFor(handle).get(), [hydration, handle]);
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }

@@ -44,6 +44,9 @@ export function canManage(a: AccessLevel): boolean {
   return a === "owner";
 }
 
-export function requireAccess(cond: boolean, message = "you don't have access to this dashboard"): void {
+export function requireAccess(
+  cond: boolean,
+  message = "you don't have access to this dashboard"
+): void {
   if (!cond) throw new UserFacingError(message, 403);
 }

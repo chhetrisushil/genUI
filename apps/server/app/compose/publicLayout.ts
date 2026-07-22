@@ -13,9 +13,7 @@ import type { ComposePlan, PlannedComponent } from "./validate";
 export function normalizePositions(components: PlannedComponent[]): PlannedComponent[] {
   const placed: { x: number; y: number; w: number; h: number }[] = [];
   const overlaps = (a: { x: number; y: number; w: number; h: number }) =>
-    placed.some(
-      (b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
-    );
+    placed.some((b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h);
   return [...components]
     .sort((a, b) => a.position.y - b.position.y || a.position.x - b.position.x)
     .map((c) => {

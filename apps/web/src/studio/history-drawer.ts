@@ -1,7 +1,7 @@
-import { LitElement, css, html, nothing } from "lit";
-import { customElement, property } from "lit/decorators.js";
 import type { CheckpointDetail, CheckpointKind } from "@genui/shared";
 import { hideTooltip, showTooltip } from "@genui/widgets-lit";
+import { LitElement, css, html, nothing } from "lit";
+import { customElement, property } from "lit/decorators.js";
 
 // The version-history scrubber: one dot per checkpoint (sized/colored by
 // kind), click to preview. Emits `select-checkpoint` {checkpoint|null},

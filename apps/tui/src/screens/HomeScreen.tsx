@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
+import type { CanonicalDataShape, DashboardSummary } from "@genui/shared";
 import { Box, Text, useInput } from "ink";
-import TextInput from "ink-text-input";
 import SelectInput from "ink-select-input";
 import Spinner from "ink-spinner";
-import type { CanonicalDataShape, DashboardSummary } from "@genui/shared";
-import { theme } from "../theme.js";
+import TextInput from "ink-text-input";
+import { useEffect, useMemo, useState } from "react";
 import { useServices } from "../context.js";
+import { theme } from "../theme.js";
 
 type Focus = "prompt" | "list";
 
@@ -128,7 +128,7 @@ export function HomeScreen(): React.ReactElement {
             <Spinner type="dots" /> loading…
           </Text>
         ) : items.length === 0 ? (
-          <Text color={theme.dim}>  (none yet — generate one above)</Text>
+          <Text color={theme.dim}> (none yet — generate one above)</Text>
         ) : (
           <Box marginLeft={2}>
             <SelectInput

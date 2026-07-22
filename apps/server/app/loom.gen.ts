@@ -16,9 +16,7 @@ import * as _a2 from "./agents/tools";
 
 export const agentModules = [_a0, _a1, _a2];
 
-
 export const toolModules = [];
-
 
 export const skillModules = [];
 
@@ -26,8 +24,6 @@ import * as _sc0 from "./schedules/tool-watch";
 
 export const scheduleModules = [_sc0];
 
-
 export const memoryModules = [];
-
 
 export const projectionModules = [];

@@ -1,6 +1,14 @@
-import { describe, expect, it } from "vitest";
 import type { UIComponent } from "@genui/shared";
-import { computeBands, computeRects, gridMetrics, hitTest, nextFocus, spanWidth, widgetRows } from "./grid.js";
+import { describe, expect, it } from "vitest";
+import {
+  computeBands,
+  computeRects,
+  gridMetrics,
+  hitTest,
+  nextFocus,
+  spanWidth,
+  widgetRows,
+} from "./grid.js";
 
 function comp(id: string, x: number, y: number, w = 4, h = 2): UIComponent {
   return { id, type: "metric_card", position: { x, y, w, h }, priority: "P1" };
@@ -14,7 +22,12 @@ describe("computeBands", () => {
   });
 
   it("starts a new band at a clean horizontal cut", () => {
-    const bands = computeBands([comp("a", 0, 0), comp("b", 6, 0), comp("c", 0, 2), comp("d", 6, 2)]);
+    const bands = computeBands([
+      comp("a", 0, 0),
+      comp("b", 6, 0),
+      comp("c", 0, 2),
+      comp("d", 6, 2),
+    ]);
     expect(bands).toHaveLength(2);
     expect(bands[0]!.map((c) => c.id)).toEqual(["a", "b"]);
     expect(bands[1]!.map((c) => c.id)).toEqual(["c", "d"]);

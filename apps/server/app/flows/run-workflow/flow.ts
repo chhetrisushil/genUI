@@ -4,10 +4,15 @@ import { mcpInvoke$ } from "@loom/plugin-mcp";
 import type { ExecutionContext, FlowRunner, RegisteredFlow } from "@loom/workflow-runtime";
 import { z } from "zod";
 import { agentRunStep$ } from "../../agents/execute";
-import { GATE_SIGNAL } from "../../human/effects";
 import { capabilityFlowId } from "../../capabilities/registry";
-import { type WorkflowSpec, type WorkflowStep, WorkflowSpecSchema, resolveStepInputs } from "../../compose/workflow";
+import {
+  type WorkflowSpec,
+  WorkflowSpecSchema,
+  type WorkflowStep,
+  resolveStepInputs,
+} from "../../compose/workflow";
 import { topoWaves } from "../../dag/executor";
+import { GATE_SIGNAL } from "../../human/effects";
 
 // ── run-workflow — the task-DAG interpreter (declarative spine) ──────────────
 // Walks a WorkflowSpec in dependency waves and executes each step by kind:
@@ -66,7 +71,8 @@ async function runStep(
       // inputs.prompt (template-resolvable from prior outputs).
       if (step.ref === undefined) throw new Error(`agent step "${step.id}" requires a ref`);
       const prompt = typeof inputs.prompt === "string" ? inputs.prompt : undefined;
-      if (prompt === undefined) throw new Error(`agent step "${step.id}" requires an inputs.prompt`);
+      if (prompt === undefined)
+        throw new Error(`agent step "${step.id}" requires an inputs.prompt`);
       return ctx.run(agentRunStep$(step.id), { agentId: step.ref, prompt, context });
     }
     case "gate":

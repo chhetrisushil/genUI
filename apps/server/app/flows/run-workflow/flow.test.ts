@@ -1,8 +1,8 @@
 import { capability$ } from "@loom/capability";
 import { EffectRuntime } from "@loom/effect-runtime";
 import { InMemoryAsyncEventStore } from "@loom/event-runtime";
-import { InMemoryAsyncSnapshotStore } from "@loom/snapshot-runtime";
 import { type ChildSupervisor, superviseChildren } from "@loom/orchestration";
+import { InMemoryAsyncSnapshotStore } from "@loom/snapshot-runtime";
 import { type FlowRunner, type RegisteredFlow, WorkflowRuntime } from "@loom/workflow-runtime";
 import { beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -85,7 +85,10 @@ async function run(spec: unknown, context: Record<string, unknown>): Promise<Run
 describe("run-workflow — capability step via awaitChild", () => {
   it("spawns the capability's child flow and merges context + inputs", async () => {
     const out = await run(
-      { goal: "g", steps: [{ id: "a", kind: "capability", ref: "echo-cap", inputs: { msg: "hi" } }] },
+      {
+        goal: "g",
+        steps: [{ id: "a", kind: "capability", ref: "echo-cap", inputs: { msg: "hi" } }],
+      },
       { userId: "u" }
     );
     expect(out.ok).toBe(true);

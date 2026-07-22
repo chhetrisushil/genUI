@@ -7,7 +7,7 @@ describe("fmtNum", () => {
     expect(fmtNum(1500)).toBe("1.5k");
     expect(fmtNum(2_300_000)).toBe("2.3M");
     expect(fmtNum(4_100_000_000)).toBe("4.1B");
-    expect(fmtNum(3.14159)).toBe("3.14");
+    expect(fmtNum(Math.PI)).toBe("3.14");
   });
 });
 

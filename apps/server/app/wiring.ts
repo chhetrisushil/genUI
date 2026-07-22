@@ -1,9 +1,9 @@
 import type { LlmProvider } from "@loom/llm";
 import { InMemoryContentStore } from "@loom/plugin-content";
 import { McpClient } from "@loom/plugin-mcp";
-import { env } from "./store/db";
-import { GeminiJsonProvider } from "./llm/provider";
 import { FallbackProvider, OfflineLlmProvider } from "./llm/offline";
+import { GeminiJsonProvider } from "./llm/provider";
+import { env } from "./store/db";
 
 // Shared singletons wired across config.ts (effect registration), flows, and
 // the HTTP layer. The McpClient is lazy (no connection until first RPC), so
@@ -35,7 +35,9 @@ export const offlineForced = process.env.GENUI_LLM_OFFLINE === "1" || !gemini.ha
 export const llm: LlmProvider = offlineForced
   ? new OfflineLlmProvider()
   : new FallbackProvider(gemini, new OfflineLlmProvider(), (err) =>
-      console.warn(`[genui] Gemini unavailable, using offline fallback: ${String(err).slice(0, 160)}`)
+      console.warn(
+        `[genui] Gemini unavailable, using offline fallback: ${String(err).slice(0, 160)}`
+      )
     );
 
 export async function ensureScript(source: string): Promise<{ __loomContent: string }> {
@@ -63,9 +65,6 @@ export async function listToolInfo(): Promise<ToolInfo[]> {
 /** Tool documentation block for the composer/refiner prompts. */
 export function formatToolDocs(tools: ToolInfo[]): string {
   return tools
-    .map(
-      (t) =>
-        `### ${t.name}\n${t.description}\nINPUT SCHEMA: ${JSON.stringify(t.inputSchema)}`
-    )
+    .map((t) => `### ${t.name}\n${t.description}\nINPUT SCHEMA: ${JSON.stringify(t.inputSchema)}`)
     .join("\n\n");
 }

@@ -54,7 +54,10 @@ export class DashboardStore {
   replaceProgress(text: string): void {
     this.chat.update((c) => {
       const withoutProgress = c.filter((e) => e.kind !== "progress");
-      return [...withoutProgress, { id: `m${++this.chatSeq}`, author: "system" as const, kind: "progress" as const, text }];
+      return [
+        ...withoutProgress,
+        { id: `m${++this.chatSeq}`, author: "system" as const, kind: "progress" as const, text },
+      ];
     });
   }
 
@@ -118,7 +121,10 @@ export class DashboardStore {
         author: "system",
         kind: "tool_discovered",
         text: `🧭 New capability available: ${tool}${p.description ? ` — ${String(p.description)}` : ""}. Ask me to use it, or:`,
-        action: { label: `Add a ${tool} widget`, prompt: `Add a widget using the new ${tool} capability` },
+        action: {
+          label: `Add a ${tool} widget`,
+          prompt: `Add a widget using the new ${tool} capability`,
+        },
       });
     } else if (n.type === "tool_changed") {
       this.addChat({

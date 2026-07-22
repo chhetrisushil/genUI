@@ -1,6 +1,6 @@
+import type { CanonicalDataShape } from "@genui/shared";
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property } from "lit/decorators.js";
-import type { CanonicalDataShape } from "@genui/shared";
 
 @customElement("gx-status-card")
 export class GxStatusCard extends LitElement {

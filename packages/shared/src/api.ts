@@ -193,7 +193,13 @@ export interface RefineResponse {
 export type LayoutOp =
   | { op: "move"; componentId: string; x: number; y: number }
   | { op: "resize"; componentId: string; x: number; y: number; w: number; h: number }
-  | { op: "configure"; componentId: string; config: Record<string, unknown>; title?: string; priority?: HydrationPriority }
+  | {
+      op: "configure";
+      componentId: string;
+      config: Record<string, unknown>;
+      title?: string;
+      priority?: HydrationPriority;
+    }
   | { op: "remove"; componentId: string };
 
 export interface PatchLayoutRequest {

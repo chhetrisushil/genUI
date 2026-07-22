@@ -51,7 +51,10 @@ const DEFAULT_COMPONENTS = [
     dataPlan: {
       tool: "inventory.levels",
       params: {
-        skus: ["{{nodes.top_products.output.rows[0].sku}}", "{{nodes.top_products.output.rows[1].sku}}"],
+        skus: [
+          "{{nodes.top_products.output.rows[0].sku}}",
+          "{{nodes.top_products.output.rows[1].sku}}",
+        ],
       },
       dependsOn: ["top_products"],
       reshapeScript:
@@ -77,7 +80,11 @@ const DEFAULT_COMPONENTS = [
     position: { x: 6, y: 4, w: 6, h: 4 },
     priority: "P1",
     config: {},
-    dataPlan: { tool: "sales.revenue_by_region", params: { from: "$now-30d", to: "$now" }, dependsOn: [] },
+    dataPlan: {
+      tool: "sales.revenue_by_region",
+      params: { from: "$now-30d", to: "$now" },
+      dependsOn: [],
+    },
   },
   {
     id: "top_products",
@@ -87,7 +94,11 @@ const DEFAULT_COMPONENTS = [
     position: { x: 0, y: 8, w: 12, h: 4 },
     priority: "P2",
     config: {},
-    dataPlan: { tool: "sales.top_products", params: { from: "$now-30d", to: "$now", limit: 8 }, dependsOn: [] },
+    dataPlan: {
+      tool: "sales.top_products",
+      params: { from: "$now-30d", to: "$now", limit: 8 },
+      dependsOn: [],
+    },
   },
 ];
 
@@ -131,7 +142,10 @@ export class OfflineLlmProvider implements LlmProvider {
       ...request.messages.filter((m) => m.role === "system").map((m) => m.content),
       request.system ?? "",
     ].join("\n");
-    const user = request.messages.filter((m) => m.role !== "system").map((m) => m.content).join("\n");
+    const user = request.messages
+      .filter((m) => m.role !== "system")
+      .map((m) => m.content)
+      .join("\n");
 
     // Wizard planner → a generic multi-step wizard plan (offline stand-in for
     // the LLM's authored wizard). Checked FIRST: WIZARD_SYSTEM also contains
@@ -149,8 +163,22 @@ export class OfflineLlmProvider implements LlmProvider {
             form: {
               submitLabel: "Next",
               fields: [
-                { name: "metric", label: "Primary metric", kind: "select", required: true, default: "revenue", options: ["revenue", "orders", "inventory levels", "top products"] },
-                { name: "timeframe", label: "Timeframe", kind: "select", required: true, default: "last 30 days", options: ["last 7 days", "last 30 days", "last 90 days"] },
+                {
+                  name: "metric",
+                  label: "Primary metric",
+                  kind: "select",
+                  required: true,
+                  default: "revenue",
+                  options: ["revenue", "orders", "inventory levels", "top products"],
+                },
+                {
+                  name: "timeframe",
+                  label: "Timeframe",
+                  kind: "select",
+                  required: true,
+                  default: "last 30 days",
+                  options: ["last 7 days", "last 30 days", "last 90 days"],
+                },
               ],
             },
           },
@@ -161,7 +189,13 @@ export class OfflineLlmProvider implements LlmProvider {
             form: {
               submitLabel: "Generate report",
               fields: [
-                { name: "regions", label: "Regions", kind: "multiselect", required: true, options: ["NA", "EMEA", "APAC", "LATAM"] },
+                {
+                  name: "regions",
+                  label: "Regions",
+                  kind: "multiselect",
+                  required: true,
+                  options: ["NA", "EMEA", "APAC", "LATAM"],
+                },
               ],
             },
           },
@@ -192,12 +226,36 @@ export class OfflineLlmProvider implements LlmProvider {
                 form: {
                   submitLabel: "Generate dashboard",
                   fields: [
-                    { name: "metric", label: "Focus metric", kind: "select", required: true, default: "revenue", options: ["revenue", "orders", "inventory levels", "top products"] },
-                    { name: "timeframe", label: "Timeframe", kind: "select", required: true, default: "last 30 days", options: ["last 7 days", "last 30 days", "last 90 days"] },
-                    { name: "region", label: "Region", kind: "select", default: "all regions", options: ["all regions", "NA", "EMEA", "APAC", "LATAM"] },
+                    {
+                      name: "metric",
+                      label: "Focus metric",
+                      kind: "select",
+                      required: true,
+                      default: "revenue",
+                      options: ["revenue", "orders", "inventory levels", "top products"],
+                    },
+                    {
+                      name: "timeframe",
+                      label: "Timeframe",
+                      kind: "select",
+                      required: true,
+                      default: "last 30 days",
+                      options: ["last 7 days", "last 30 days", "last 90 days"],
+                    },
+                    {
+                      name: "region",
+                      label: "Region",
+                      kind: "select",
+                      default: "all regions",
+                      options: ["all regions", "NA", "EMEA", "APAC", "LATAM"],
+                    },
                   ],
                 },
-                submit: { label: "Generate dashboard", promptTemplate: "A dashboard focused on {{metric}} for {{region}} over the {{timeframe}}" },
+                submit: {
+                  label: "Generate dashboard",
+                  promptTemplate:
+                    "A dashboard focused on {{metric}} for {{region}} over the {{timeframe}}",
+                },
               },
             },
           ],
@@ -211,15 +269,28 @@ export class OfflineLlmProvider implements LlmProvider {
     }
 
     if (/refinement agent/.test(system)) {
-      const planMatch = /CURRENT DASHBOARD PLAN:\n(\{[\s\S]*?\})\n\n(?:WIDGET CATALOGUE|AVAILABLE)/.exec(user);
-      const plan = planMatch ? (JSON.parse(planMatch[1]) as { components: unknown[] }) : { components: DEFAULT_COMPONENTS };
+      const planMatch =
+        /CURRENT DASHBOARD PLAN:\n(\{[\s\S]*?\})\n\n(?:WIDGET CATALOGUE|AVAILABLE)/.exec(user);
+      const plan = planMatch
+        ? (JSON.parse(planMatch[1]) as { components: unknown[] })
+        : { components: DEFAULT_COMPONENTS };
       const instruction = (/USER INSTRUCTION: ([^\n]*)/.exec(user)?.[1] ?? "").toLowerCase();
       const components = plan.components as Array<Record<string, any>>;
       if (/emea|region/.test(instruction)) {
         const regional = new Set([
-          "sales.revenue_timeseries", "sales.summary", "sales.top_products", "inventory.levels", "inventory.timeseries",
+          "sales.revenue_timeseries",
+          "sales.summary",
+          "sales.top_products",
+          "inventory.levels",
+          "inventory.timeseries",
         ]);
-        const region = /emea/.test(instruction) ? "EMEA" : /apac/.test(instruction) ? "APAC" : /latam/.test(instruction) ? "LATAM" : "NA";
+        const region = /emea/.test(instruction)
+          ? "EMEA"
+          : /apac/.test(instruction)
+            ? "APAC"
+            : /latam/.test(instruction)
+              ? "LATAM"
+              : "NA";
         return reply({
           summary: `Filtered widgets to ${region}. ${OFFLINE_NOTE}`,
           components: components.map((c) =>

@@ -1,6 +1,11 @@
+import type {
+  AuthoringBinding,
+  ComponentType,
+  ToolCatalogEntry,
+  WidgetVariant,
+} from "@genui/shared";
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
-import type { AuthoringBinding, ComponentType, ToolCatalogEntry, WidgetVariant } from "@genui/shared";
 import { go } from "../router.js";
 import { client, showToast } from "../state.js";
 
@@ -9,7 +14,13 @@ import { client, showToast } from "../state.js";
 // title. The server builds B as a detached checkpoint and reuses the whole
 // experiment pipeline. Emits `close`.
 
-const TYPES: ComponentType[] = ["timeseries_chart", "bar_chart", "metric_card", "data_table", "status_card"];
+const TYPES: ComponentType[] = [
+  "timeseries_chart",
+  "bar_chart",
+  "metric_card",
+  "data_table",
+  "status_card",
+];
 
 @customElement("widget-experiment-dialog")
 export class WidgetExperimentDialog extends LitElement {
@@ -59,7 +70,9 @@ export class WidgetExperimentDialog extends LitElement {
   render() {
     const b = this.binding;
     return html`
-      <div class="backdrop" @click=${(e: Event) => { if (e.target === e.currentTarget) this.close(); }}>
+      <div class="backdrop" @click=${(e: Event) => {
+        if (e.target === e.currentTarget) this.close();
+      }}>
         <div class="dialog">
           <h2>A/B test this widget</h2>
           <div class="sub">Serve two versions of “${b?.title}” to live traffic and compare a goal. The rest of the dashboard stays identical.</div>
@@ -112,7 +125,12 @@ export class WidgetExperimentDialog extends LitElement {
       showToast("Params must be valid JSON", true);
       return;
     }
-    const variant: WidgetVariant = { type: this.bType, tool: this.bTool, params, title: this.bTitle };
+    const variant: WidgetVariant = {
+      type: this.bType,
+      tool: this.bTool,
+      params,
+      title: this.bTitle,
+    };
     this.working = true;
     try {
       const exp = await client.createWidgetExperiment(this.dashboardId, {

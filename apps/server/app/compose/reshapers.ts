@@ -20,8 +20,18 @@ const BUILTINS: Record<string, Reshaper> = {
     return {
       type: "timeseries",
       series: [
-        { label: "Revenue", unit: "USD", axis: "left", points: buckets.map((b) => ({ timestamp: String(b.ts), value: cents(b.gross_cents) })) },
-        { label: "Orders", unit: "orders", axis: "right", points: buckets.map((b) => ({ timestamp: String(b.ts), value: num(b.order_count) })) },
+        {
+          label: "Revenue",
+          unit: "USD",
+          axis: "left",
+          points: buckets.map((b) => ({ timestamp: String(b.ts), value: cents(b.gross_cents) })),
+        },
+        {
+          label: "Orders",
+          unit: "orders",
+          axis: "right",
+          points: buckets.map((b) => ({ timestamp: String(b.ts), value: num(b.order_count) })),
+        },
       ],
     };
   },
@@ -30,8 +40,18 @@ const BUILTINS: Record<string, Reshaper> = {
     return {
       type: "timeseries",
       series: [
-        { label: "Stock on hand", unit: "units", axis: "left", points: buckets.map((b) => ({ timestamp: String(b.ts), value: num(b.total_qty) })) },
-        { label: "Low-stock items", unit: "count", axis: "right", points: buckets.map((b) => ({ timestamp: String(b.ts), value: num(b.low_stock_count) })) },
+        {
+          label: "Stock on hand",
+          unit: "units",
+          axis: "left",
+          points: buckets.map((b) => ({ timestamp: String(b.ts), value: num(b.total_qty) })),
+        },
+        {
+          label: "Low-stock items",
+          unit: "count",
+          axis: "right",
+          points: buckets.map((b) => ({ timestamp: String(b.ts), value: num(b.low_stock_count) })),
+        },
       ],
     };
   },
@@ -48,22 +68,45 @@ const BUILTINS: Record<string, Reshaper> = {
   "sales.revenue_by_region|bar_chart": (raw) => ({
     type: "bars",
     unit: "USD",
-    bars: (((raw as Raw).rows as Raw[]) ?? []).map((r) => ({ label: String(r.region_name ?? r.region), value: cents(r.gross_cents) })),
+    bars: (((raw as Raw).rows as Raw[]) ?? []).map((r) => ({
+      label: String(r.region_name ?? r.region),
+      value: cents(r.gross_cents),
+    })),
   }),
   "sales.top_products|data_table": (raw) => ({
     type: "table",
     columns: ["SKU", "Product", "Category", "Units", "Revenue"],
-    rows: (((raw as Raw).rows as Raw[]) ?? []).map((r) => [String(r.sku), String(r.name), String(r.category), num(r.units), cents(r.gross_cents)]),
+    rows: (((raw as Raw).rows as Raw[]) ?? []).map((r) => [
+      String(r.sku),
+      String(r.name),
+      String(r.category),
+      num(r.units),
+      cents(r.gross_cents),
+    ]),
   }),
   "inventory.levels|data_table": (raw) => ({
     type: "table",
     columns: ["SKU", "Product", "Warehouse", "Region", "Qty", "Reorder at"],
-    rows: (((raw as Raw).items as Raw[]) ?? []).slice(0, 20).map((i) => [String(i.sku), String(i.name), String(i.warehouse), String(i.region), num(i.qty), num(i.reorder_point)]),
+    rows: (((raw as Raw).items as Raw[]) ?? [])
+      .slice(0, 20)
+      .map((i) => [
+        String(i.sku),
+        String(i.name),
+        String(i.warehouse),
+        String(i.region),
+        num(i.qty),
+        num(i.reorder_point),
+      ]),
   }),
   "products.list|data_table": (raw) => ({
     type: "table",
     columns: ["SKU", "Product", "Category", "Unit price"],
-    rows: (((raw as Raw).products as Raw[]) ?? []).map((p) => [String(p.sku), String(p.name), String(p.category), cents(p.unit_price_cents)]),
+    rows: (((raw as Raw).products as Raw[]) ?? []).map((p) => [
+      String(p.sku),
+      String(p.name),
+      String(p.category),
+      cents(p.unit_price_cents),
+    ]),
   }),
   "regions.list|data_table": (raw) => ({
     type: "table",

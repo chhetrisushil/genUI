@@ -1,6 +1,6 @@
+import type { CodegenResult, CodegenTarget } from "@genui/shared";
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
-import type { CodegenResult, CodegenTarget } from "@genui/shared";
 import { client, showToast } from "../state.js";
 
 // Legacy code generation (Flow 2 §3.3): compile the blueprint to standalone
@@ -39,7 +39,9 @@ export class CodegenDialog extends LitElement {
   render() {
     const f = this.result?.files[this.activeFile];
     return html`
-      <div class="backdrop" @click=${(e: Event) => { if (e.target === e.currentTarget) this.close(); }}>
+      <div class="backdrop" @click=${(e: Event) => {
+        if (e.target === e.currentTarget) this.close();
+      }}>
         <div class="dialog">
           <header>
             <h2>Generate frontend code</h2>
@@ -51,25 +53,30 @@ export class CodegenDialog extends LitElement {
             <button class="btn primary" ?disabled=${this.working} @click=${() => this.generate()}>${this.working ? "Compiling…" : "Compile"}</button>
           </header>
           <div class="body">
-            ${this.result
-              ? html`
+            ${
+              this.result
+                ? html`
                   <div class="files">
                     ${this.result.files.map(
-                      (file, i) => html`<div class="file ${i === this.activeFile ? "on" : ""}" @click=${() => (this.activeFile = i)}>${file.path}</div>`
+                      (file, i) =>
+                        html`<div class="file ${i === this.activeFile ? "on" : ""}" @click=${() => (this.activeFile = i)}>${file.path}</div>`
                     )}
                   </div>
                   <pre>${f?.contents}</pre>
                 `
-              : html`<div class="empty">Compile the blueprint into code that runs without the GenUI runtime.<br />For legacy apps that can't host the dynamic runtime.</div>`}
+                : html`<div class="empty">Compile the blueprint into code that runs without the GenUI runtime.<br />For legacy apps that can't host the dynamic runtime.</div>`
+            }
           </div>
           ${this.result ? html`<div class="summary">📦 ${this.result.summary}</div>` : nothing}
           <footer>
-            ${this.result
-              ? html`
+            ${
+              this.result
+                ? html`
                   <button class="btn" @click=${() => this.download()}>Download ${f?.path.split("/").pop()}</button>
                   <button class="btn primary" @click=${() => this.submitCl()}>Submit as changelist →</button>
                 `
-              : nothing}
+                : nothing
+            }
             <button class="btn" @click=${() => this.close()}>Close</button>
           </footer>
         </div>

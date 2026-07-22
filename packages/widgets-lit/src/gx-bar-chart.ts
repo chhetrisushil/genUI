@@ -1,6 +1,6 @@
+import type { CanonicalDataShape } from "@genui/shared";
 import { LitElement, css, html, nothing, svg } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
-import type { CanonicalDataShape } from "@genui/shared";
 import { SERIES_COLORS, formatValue, linearScale, niceTicks } from "./charts/svg.js";
 
 const M = { top: 10, right: 12, bottom: 24, left: 46 };
@@ -70,7 +70,8 @@ export class GxBarChart extends LitElement {
           ${ticks.map((t) => svg`<line x1=${M.left} x2=${M.left + innerW} y1=${sy(t)} y2=${sy(t)} />`)}
         </g>
         ${ticks.map(
-          (t) => svg`<text x=${M.left - 6} y=${sy(t) + 3} text-anchor="end">${formatValue(t)}</text>`
+          (t) =>
+            svg`<text x=${M.left - 6} y=${sy(t) + 3} text-anchor="end">${formatValue(t)}</text>`
         )}
         ${bars.map((b, i) => {
           const x = M.left + band * i + (band - barW) / 2;

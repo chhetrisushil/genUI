@@ -1,6 +1,6 @@
 import { Box, Text } from "ink";
-import { theme } from "../theme.js";
 import { KEYMAP } from "../keymap.js";
+import { theme } from "../theme.js";
 
 // Full-screen cheatsheet rendered from the single keymap source of truth.
 export function HelpOverlay(): React.ReactElement {

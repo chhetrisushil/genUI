@@ -1,15 +1,29 @@
-import { describe, expect, it } from "vitest";
-import { render } from "ink-testing-library";
 import type { HydrateRequest, HydrationResponse, PublicLayoutSchema } from "@genui/shared";
 import { HydrationController } from "@genui/ui-sdk";
+import { render } from "ink-testing-library";
+import { describe, expect, it } from "vitest";
 import { CanvasGrid } from "./CanvasGrid.js";
 
 const layout: PublicLayoutSchema = {
   blueprintId: "bp",
   title: "Ops",
   components: [
-    { id: "c1", type: "metric_card", title: "Alpha", position: { x: 0, y: 0, w: 4, h: 2 }, opaqueHandle: "A", priority: "P0" },
-    { id: "c2", type: "metric_card", title: "Beta", position: { x: 4, y: 0, w: 4, h: 2 }, opaqueHandle: "B", priority: "P0" },
+    {
+      id: "c1",
+      type: "metric_card",
+      title: "Alpha",
+      position: { x: 0, y: 0, w: 4, h: 2 },
+      opaqueHandle: "A",
+      priority: "P0",
+    },
+    {
+      id: "c2",
+      type: "metric_card",
+      title: "Beta",
+      position: { x: 4, y: 0, w: 4, h: 2 },
+      opaqueHandle: "B",
+      priority: "P0",
+    },
   ],
 };
 
@@ -32,7 +46,13 @@ describe("CanvasGrid (Ink bridge over the loom hydration projection)", () => {
   it("each widget hydrates via its own slice and renders its value", async () => {
     const hydration = new HydrationController(transport, "dash");
     const { lastFrame } = render(
-      <CanvasGrid layout={layout} hydration={hydration} termCols={120} focusedId="c1" refineContextId={null} />
+      <CanvasGrid
+        layout={layout}
+        hydration={hydration}
+        termCols={120}
+        focusedId="c1"
+        refineContextId={null}
+      />
     );
     await tick();
     const frame = lastFrame() ?? "";
@@ -45,7 +65,13 @@ describe("CanvasGrid (Ink bridge over the loom hydration projection)", () => {
   it("updating one handle updates only its widget's value; the other survives", async () => {
     const hydration = new HydrationController(transport, "dash");
     const { lastFrame } = render(
-      <CanvasGrid layout={layout} hydration={hydration} termCols={120} focusedId="c1" refineContextId={null} />
+      <CanvasGrid
+        layout={layout}
+        hydration={hydration}
+        termCols={120}
+        focusedId="c1"
+        refineContextId={null}
+      />
     );
     await tick();
     hydration.seed({ A: { type: "metric", value: 999 } });

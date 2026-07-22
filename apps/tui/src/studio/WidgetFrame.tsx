@@ -1,15 +1,15 @@
-import { memo, useEffect } from "react";
-import { Box, Text } from "ink";
-import Spinner from "ink-spinner";
 import type { CanonicalDataShape, UIComponent } from "@genui/shared";
 import type { HydrationController, HydrationState } from "@genui/ui-sdk";
-import { theme } from "../theme.js";
+import { Box, Text } from "ink";
+import Spinner from "ink-spinner";
+import { memo, useEffect } from "react";
 import { useHydrationState } from "../hooks/useHydrationState.js";
+import { theme } from "../theme.js";
+import { BarsWidget } from "./widgets/BarsWidget.js";
 import { MetricWidget } from "./widgets/MetricWidget.js";
 import { StatusWidget } from "./widgets/StatusWidget.js";
-import { BarsWidget } from "./widgets/BarsWidget.js";
-import { TimeseriesWidget } from "./widgets/TimeseriesWidget.js";
 import { TableWidget } from "./widgets/TableWidget.js";
+import { TimeseriesWidget } from "./widgets/TimeseriesWidget.js";
 
 export interface WidgetFrameProps {
   component: UIComponent;

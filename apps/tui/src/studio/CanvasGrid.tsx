@@ -1,8 +1,9 @@
-import { useEffect } from "react";
-import { Box, Text } from "ink";
 import { type PublicLayoutSchema, type UIComponent, groupByView } from "@genui/shared";
 import type { HydrationController } from "@genui/ui-sdk";
+import { Box, Text } from "ink";
+import { useEffect } from "react";
 import { theme } from "../theme.js";
+import { WidgetFrame } from "./WidgetFrame.js";
 import {
   type Rect,
   bandColumns,
@@ -13,7 +14,6 @@ import {
   widgetBodyRows,
   widgetRows,
 } from "./grid.js";
-import { WidgetFrame } from "./WidgetFrame.js";
 
 export interface CanvasGridProps {
   layout: PublicLayoutSchema;
@@ -40,6 +40,7 @@ export function CanvasGrid({
   const m = gridMetrics(termCols);
 
   // Report deterministic widget rectangles so StudioScreen can map clicks.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: depend on the metric fields actually read (m.colUnit/m.singleColumn), not the freshly-computed `m` object which changes every render.
   useEffect(() => {
     onRects?.(computeRects(layout.components, m));
   }, [onRects, layout, m.colUnit, m.singleColumn]);
@@ -88,7 +89,11 @@ export function CanvasGrid({
               {columns.map((col, ci) => {
                 const colW = Math.max(...col.map((c) => spanWidth(c.position.w, m)));
                 return (
-                  <Box key={ci} flexDirection="column" marginRight={ci < columns.length - 1 ? m.gap : 0}>
+                  <Box
+                    key={ci}
+                    flexDirection="column"
+                    marginRight={ci < columns.length - 1 ? m.gap : 0}
+                  >
                     {col.map((c) => frame(c, colW))}
                   </Box>
                 );
@@ -120,7 +125,11 @@ export function CanvasGrid({
       {groups.map((g) =>
         g.components.length === 0 ? null : (
           <Box key={g.view.id} flexDirection="column" marginBottom={1}>
-            {g.view.title ? <Text bold color={theme.text}>{g.view.title}</Text> : null}
+            {g.view.title ? (
+              <Text bold color={theme.text}>
+                {g.view.title}
+              </Text>
+            ) : null}
             {g.view.kind === "grid" ? gridSection(g.components) : stackSection(g.components)}
           </Box>
         )

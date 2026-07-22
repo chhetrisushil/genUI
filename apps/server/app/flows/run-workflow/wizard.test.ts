@@ -1,10 +1,10 @@
+import type { FormSpec } from "@genui/shared";
 import { EffectRuntime } from "@loom/effect-runtime";
 import { InMemoryAsyncEventStore } from "@loom/event-runtime";
-import { InMemoryAsyncSnapshotStore } from "@loom/snapshot-runtime";
 import { type ChildSupervisor, superviseChildren } from "@loom/orchestration";
+import { InMemoryAsyncSnapshotStore } from "@loom/snapshot-runtime";
 import { WorkflowRuntime } from "@loom/workflow-runtime";
 import { describe, expect, it } from "vitest";
-import type { FormSpec } from "@genui/shared";
 import { collectWizardValues, wizardSpec } from "../../compose/wizard";
 import { GATE_SIGNAL } from "../../human/effects";
 import { RunWorkflowFlow } from "./flow";
@@ -29,14 +29,23 @@ function build(): WorkflowRuntime {
 
 type Settled =
   | { status: "gate"; correlationKey?: string }
-  | { status: "completed"; output?: { ok: boolean; steps: { id: string; status: "SUCCESS" | "ERROR"; output?: unknown }[] } };
+  | {
+      status: "completed";
+      output?: {
+        ok: boolean;
+        steps: { id: string; status: "SUCCESS" | "ERROR"; output?: unknown }[];
+      };
+    };
 
 async function settle(runtime: WorkflowRuntime, id: string): Promise<Settled> {
   for (let i = 0; i < 400; i++) {
     const s = await runtime.loadState(id);
     if (s) {
       if (s.status === "completed" || s.status === "failed" || s.status === "cancelled") {
-        return { status: "completed", output: s.variables._output as Settled extends { output?: infer O } ? O : never };
+        return {
+          status: "completed",
+          output: s.variables._output as Settled extends { output?: infer O } ? O : never,
+        };
       }
       if (s.status === "suspended" && s.suspendedOn?.on === GATE_SIGNAL) {
         return { status: "gate", correlationKey: s.suspendedOn.correlationKey };
@@ -80,7 +89,10 @@ describe("run-workflow — multi-step wizard (durable gate chain)", () => {
     expect((at as { correlationKey?: string }).correlationKey).toBe("detail");
 
     // Submit the final step → completes.
-    await runtime.resume("wiz-seq", { eventType: GATE_SIGNAL, payload: { reportTitle: "Q3 EMEA" } });
+    await runtime.resume("wiz-seq", {
+      eventType: GATE_SIGNAL,
+      payload: { reportTitle: "Q3 EMEA" },
+    });
     at = await settle(runtime, "wiz-seq");
     expect(at.status).toBe("completed");
 

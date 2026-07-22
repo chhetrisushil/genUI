@@ -1,6 +1,6 @@
+import type { AuthoringBinding, AuthoringView } from "@genui/shared";
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
-import type { AuthoringBinding, AuthoringView } from "@genui/shared";
 
 // ── Execution-plan panel ─────────────────────────────────────────────────────
 // Visualizes the deterministic execution plan behind a dashboard: the DAG that
@@ -79,7 +79,9 @@ export class ExecutionPlanPanel extends LitElement {
     const nodes = this.view?.components ?? [];
     const waves = computeWaves(nodes);
     return html`
-      <div class="backdrop" @click=${(e: Event) => { if (e.target === e.currentTarget) this.close(); }}>
+      <div class="backdrop" @click=${(e: Event) => {
+        if (e.target === e.currentTarget) this.close();
+      }}>
         <div class="dialog">
           <header>
             <h2>Execution plan</h2>
@@ -94,9 +96,10 @@ export class ExecutionPlanPanel extends LitElement {
             <span><b>Wave N</b> = runs in parallel after prior waves</span>
           </div>
           <div class="flow">
-            ${nodes.length === 0
-              ? html`<div class="empty">No execution plan (empty dashboard).</div>`
-              : html`<div class="waves">
+            ${
+              nodes.length === 0
+                ? html`<div class="empty">No execution plan (empty dashboard).</div>`
+                : html`<div class="waves">
                   ${waves.map(
                     (wave, i) => html`
                       ${i > 0 ? html`<div class="arrow">→</div>` : nothing}
@@ -106,7 +109,8 @@ export class ExecutionPlanPanel extends LitElement {
                       </div>
                     `
                   )}
-                </div>`}
+                </div>`
+            }
           </div>
         </div>
       </div>
@@ -128,16 +132,20 @@ export class ExecutionPlanPanel extends LitElement {
           <span class="chip ${n.priority.toLowerCase()}">${n.priority}</span>
           <span class="chip" style="background:var(--gx-panel-2);color:var(--gx-text-dim)">${n.requiredShape}</span>
         </div>
-        ${n.dependsOn.length > 0
-          ? html`<div class="dep" style="margin-top:6px">depends on <b>${n.dependsOn.join(", ")}</b></div>`
-          : nothing}
-        ${open
-          ? html`
+        ${
+          n.dependsOn.length > 0
+            ? html`<div class="dep" style="margin-top:6px">depends on <b>${n.dependsOn.join(", ")}</b></div>`
+            : nothing
+        }
+        ${
+          open
+            ? html`
               <pre>params ${JSON.stringify(n.params, null, 1)}</pre>
               ${n.reshape === "script" ? html`<pre>reshape ${n.reshapeScript}</pre>` : html`<div class="pin">reshape: built-in mapping for ${n.tool} → ${n.type}</div>`}
               <div class="pin">schema pin: ${n.expectedSchemaHash || "(none)"}</div>
             `
-          : nothing}
+            : nothing
+        }
       </div>
     `;
   }

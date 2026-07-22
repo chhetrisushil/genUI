@@ -1,9 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  WorkflowSpecSchema,
-  resolveStepInputs,
-  singleStepDashboardSpec,
-} from "./workflow";
+import { WorkflowSpecSchema, resolveStepInputs, singleStepDashboardSpec } from "./workflow";
 
 describe("WorkflowSpecSchema", () => {
   it("defaults inputs/dependsOn and accepts a valid spec", () => {

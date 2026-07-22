@@ -1,6 +1,6 @@
-import { Client } from "pg";
 import { randomUUID } from "node:crypto";
 import type { ServerEvent } from "@genui/shared";
+import { Client } from "pg";
 import { appDb } from "../store/db";
 
 // ── Cross-instance event bus (Postgres LISTEN/NOTIFY) ────────────────────────
@@ -89,11 +89,13 @@ export async function publish(env: BusPayload): Promise<void> {
   if (!enabled) return;
   const payload = JSON.stringify({ ...env, origin: INSTANCE_ID } satisfies BusEnvelope);
   if (payload.length > MAX_PAYLOAD) {
-    console.warn(`[bus] event too large for cross-instance delivery (${payload.length}b) — local only`);
+    console.warn(
+      `[bus] event too large for cross-instance delivery (${payload.length}b) — local only`
+    );
     return;
   }
   try {
-    await appDb.query(`SELECT pg_notify($1, $2)`, [CHANNEL, payload]);
+    await appDb.query("SELECT pg_notify($1, $2)", [CHANNEL, payload]);
   } catch (err) {
     console.error("[bus] publish failed:", err);
   }

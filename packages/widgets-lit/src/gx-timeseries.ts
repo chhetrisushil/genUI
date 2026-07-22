@@ -1,6 +1,6 @@
+import type { CanonicalDataShape, TimeseriesSeries } from "@genui/shared";
 import { LitElement, css, html, nothing, svg } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
-import type { CanonicalDataShape, TimeseriesSeries } from "@genui/shared";
 import {
   SERIES_COLORS,
   extent,
@@ -122,14 +122,16 @@ export class GxTimeseries extends LitElement {
 
     return html`
       <div class="wrap">
-        ${series.length > 1
-          ? html`<div class="legend">
+        ${
+          series.length > 1
+            ? html`<div class="legend">
               ${series.map(
                 (s, i) =>
                   html`<span><span class="swatch" style="background:${colorFor(s, i)}"></span>${s.label}${s.axis === "right" ? " (R)" : ""}</span>`
               )}
             </div>`
-          : nothing}
+            : nothing
+        }
         <div class="chart">
           <svg
             width=${w}
@@ -147,7 +149,8 @@ export class GxTimeseries extends LitElement {
             </g>
             <g class="axis">
               ${yTicks.map(
-                (t) => svg`<text x=${M.left - 6} y=${syL(t) + 3} text-anchor="end">${formatValue(t)}</text>`
+                (t) =>
+                  svg`<text x=${M.left - 6} y=${syL(t) + 3} text-anchor="end">${formatValue(t)}</text>`
               )}
               ${yTicksR.map(
                 (t) =>
@@ -164,16 +167,20 @@ export class GxTimeseries extends LitElement {
               return svg`<path d=${linePath(pts)} fill="none" stroke=${colorFor(s, i)}
                 stroke-width="2" stroke-linejoin="round" stroke-linecap="round" />`;
             })}
-            ${hover !== null && hover < n
-              ? svg`
+            ${
+              hover !== null && hover < n
+                ? svg`
                 <line x1=${sx(hover)} x2=${sx(hover)} y1=${M.top} y2=${M.top + innerH}
                   stroke="var(--gx-text-dim, #8b949e)" stroke-dasharray="3,3" stroke-width="1"/>
                 ${series.map((s, i) => {
                   const sy = s.axis === "right" ? syR : syL;
                   const p = s.points[hover];
-                  return p ? svg`<circle cx=${sx(hover)} cy=${sy(p.value)} r="3.5" fill=${colorFor(s, i)} />` : nothing;
+                  return p
+                    ? svg`<circle cx=${sx(hover)} cy=${sy(p.value)} r="3.5" fill=${colorFor(s, i)} />`
+                    : nothing;
                 })}`
-              : nothing}
+                : nothing
+            }
           </svg>
         </div>
       </div>
@@ -210,7 +217,10 @@ export class GxTimeseries extends LitElement {
 }
 
 function escapeHtml(s: string): string {
-  return s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c] ?? c);
+  return s.replace(
+    /[&<>"]/g,
+    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c] ?? c
+  );
 }
 
 declare global {

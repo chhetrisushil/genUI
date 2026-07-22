@@ -58,5 +58,9 @@ export function onLoomEvent(event: EventEnvelope): void {
   // Dedup by the tracked (parent) id so child steps don't replay a stage.
   if (stage === undefined || lastStage.get(resolved.id) === stage) return;
   lastStage.set(resolved.id, stage);
-  pushEvent(resolved.reg.userId, { kind: "generation_progress", requestId: resolved.reg.requestId, stage });
+  pushEvent(resolved.reg.userId, {
+    kind: "generation_progress",
+    requestId: resolved.reg.requestId,
+    stage,
+  });
 }

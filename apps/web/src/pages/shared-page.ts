@@ -1,7 +1,7 @@
-import { LitElement, css, html, nothing } from "lit";
-import { customElement, property, state } from "lit/decorators.js";
 import type { SharedViewResponse } from "@genui/shared";
 import { HydrationController } from "@genui/ui-sdk";
+import { LitElement, css, html, nothing } from "lit";
+import { customElement, property, state } from "lit/decorators.js";
 import { go } from "../router.js";
 import { client, showToast } from "../state.js";
 import "../studio/canvas-grid.js";
@@ -101,7 +101,8 @@ export class SharedPage extends LitElement {
   }
 
   render() {
-    if (this.missing) return html`<div class="missing">This share link doesn't exist (or you need to log in).</div>`;
+    if (this.missing)
+      return html`<div class="missing">This share link doesn't exist (or you need to log in).</div>`;
     const v = this.view;
     if (!v) return nothing;
     return html`
@@ -109,16 +110,20 @@ export class SharedPage extends LitElement {
         <strong>${v.layout.title}</strong>
         <span class="dim">shared by ${v.sharedBy}</span>
         <span class="mode ${v.mode}">
-          ${v.mode === "live"
-            ? v.access === "edit"
-              ? "LIVE · CO-AUTHOR — edit with your permissions"
-              : "LIVE · REVIEW — executed with your permissions"
-            : `SNAPSHOT — frozen ${new Date(v.sharedAt).toLocaleString()}`}
+          ${
+            v.mode === "live"
+              ? v.access === "edit"
+                ? "LIVE · CO-AUTHOR — edit with your permissions"
+                : "LIVE · REVIEW — executed with your permissions"
+              : `SNAPSHOT — frozen ${new Date(v.sharedAt).toLocaleString()}`
+          }
         </span>
         <span class="spacer"></span>
-        ${v.access === "edit"
-          ? html`<button class="fork" @click=${() => go(`/d/${v.dashboardId}?share=${this.token}`)}>✎ Open co-author editor</button>`
-          : nothing}
+        ${
+          v.access === "edit"
+            ? html`<button class="fork" @click=${() => go(`/d/${v.dashboardId}?share=${this.token}`)}>✎ Open co-author editor</button>`
+            : nothing
+        }
         <button class="fork alt" @click=${() => this.fork()}>⑂ Fork & Remix</button>
       </div>
       <canvas-grid

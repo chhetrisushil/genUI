@@ -1,6 +1,6 @@
+import type { CommentInfo, UIComponent } from "@genui/shared";
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
-import type { CommentInfo, UIComponent } from "@genui/shared";
 
 // Schema-driven review comments. Comments are keyed by componentId, so the
 // panel groups them under the widget's current title even after the layout is
@@ -140,7 +140,7 @@ export class CommentsPanel extends LitElement {
     const titleOf = (cid: string | null) =>
       cid === null
         ? "General"
-        : (this.components.find((c) => c.id === cid)?.title ?? `(removed widget)`);
+        : (this.components.find((c) => c.id === cid)?.title ?? "(removed widget)");
     const groups = new Map<string | null, CommentInfo[]>();
     for (const c of this.comments) {
       const key = c.componentId;
@@ -157,10 +157,11 @@ export class CommentsPanel extends LitElement {
         <button class="x" @click=${() => this.dispatchEvent(new CustomEvent("close", { bubbles: true, composed: true }))}>✕</button>
       </header>
       <div class="list">
-        ${this.comments.length === 0
-          ? html`<div class="empty">No comments yet. Click a widget, then leave a note — it follows the widget if the layout changes.</div>`
-          : [...groups.entries()].map(
-              ([cid, list]) => html`
+        ${
+          this.comments.length === 0
+            ? html`<div class="empty">No comments yet. Click a widget, then leave a note — it follows the widget if the layout changes.</div>`
+            : [...groups.entries()].map(
+                ([cid, list]) => html`
                 <div>
                   <div class="group-title" @click=${() => cid && this.dispatchEvent(new CustomEvent("focus-widget", { detail: cid, bubbles: true, composed: true }))}>
                     📌 ${titleOf(cid)}
@@ -181,7 +182,8 @@ export class CommentsPanel extends LitElement {
                   )}
                 </div>
               `
-            )}
+              )
+        }
       </div>
       <div class="composer">
         <div class="target">
@@ -201,7 +203,11 @@ export class CommentsPanel extends LitElement {
     const body = this.draft.trim();
     if (!body) return;
     this.dispatchEvent(
-      new CustomEvent("add-comment", { detail: { componentId: this.focusedComponent, body }, bubbles: true, composed: true })
+      new CustomEvent("add-comment", {
+        detail: { componentId: this.focusedComponent, body },
+        bubbles: true,
+        composed: true,
+      })
     );
     this.draft = "";
   }

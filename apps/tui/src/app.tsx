@@ -1,11 +1,11 @@
-import { useMemo } from "react";
-import { useApp } from "ink";
 import type { CanonicalDataShape, UserInfo } from "@genui/shared";
 import { type GenUIClient, createSignal } from "@genui/ui-sdk";
-import { type Screen, ServicesContext, type Services } from "./context.js";
+import { useApp } from "ink";
+import { useMemo } from "react";
+import { type Screen, type Services, ServicesContext } from "./context.js";
 import { useSignal } from "./hooks/useSignal.js";
-import { LoginScreen } from "./screens/LoginScreen.js";
 import { HomeScreen } from "./screens/HomeScreen.js";
+import { LoginScreen } from "./screens/LoginScreen.js";
 import { StudioScreen } from "./screens/StudioScreen.js";
 
 export function App({
@@ -20,6 +20,7 @@ export function App({
 }): React.ReactElement {
   const { exit } = useApp();
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: services (signals) are created once for the app's lifetime; re-running on client/user/initialDashboardId change would reset all UI state.
   const services: Services = useMemo(() => {
     const initial: Screen = user
       ? initialDashboardId

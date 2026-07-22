@@ -20,18 +20,20 @@ export function linearScale(domain: [number, number], range: [number, number]): 
 
 /** 4-6 "nice" ticks covering [min, max]. */
 export function niceTicks(min: number, max: number, count = 5): number[] {
-  if (min === max) {
-    if (min === 0) return [0, 1];
-    min = min > 0 ? 0 : min * 2;
-    max = max > 0 ? max * 1.2 : 0;
+  let lo = min;
+  let hi = max;
+  if (lo === hi) {
+    if (lo === 0) return [0, 1];
+    lo = lo > 0 ? 0 : lo * 2;
+    hi = hi > 0 ? hi * 1.2 : 0;
   }
-  const span = max - min;
+  const span = hi - lo;
   const step0 = span / count;
   const mag = 10 ** Math.floor(Math.log10(step0));
   const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => span / s <= count) ?? mag * 10;
-  const start = Math.ceil(min / step) * step;
+  const start = Math.ceil(lo / step) * step;
   const ticks: number[] = [];
-  for (let v = start; v <= max + step / 1e6; v += step) ticks.push(Math.round(v * 1e9) / 1e9);
+  for (let v = start; v <= hi + step / 1e6; v += step) ticks.push(Math.round(v * 1e9) / 1e9);
   return ticks;
 }
 

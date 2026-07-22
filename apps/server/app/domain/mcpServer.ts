@@ -41,7 +41,13 @@ export function startDomainMcpServer(
       if (size > MAX_MCP_BODY) {
         tooBig = true;
         res.writeHead(413, { "content-type": "application/json" });
-        res.end(JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32000, message: "request too large" } }));
+        res.end(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: null,
+            error: { code: -32000, message: "request too large" },
+          })
+        );
         req.destroy();
         return;
       }
@@ -65,11 +71,13 @@ export function startDomainMcpServer(
             // rawOutputDoc rides the tool description so the layout composer
             // (and any MCP client) learns raw shapes without a side channel.
             result = {
-              tools: [...tools.values()].map(({ name, description, inputSchema, rawOutputDoc }) => ({
-                name,
-                description: `${description}\nRAW OUTPUT SAMPLE: ${rawOutputDoc}`,
-                inputSchema,
-              })),
+              tools: [...tools.values()].map(
+                ({ name, description, inputSchema, rawOutputDoc }) => ({
+                  name,
+                  description: `${description}\nRAW OUTPUT SAMPLE: ${rawOutputDoc}`,
+                  inputSchema,
+                })
+              ),
             };
           } else if (body.method === "tools/call") {
             const name = body.params?.name as string;

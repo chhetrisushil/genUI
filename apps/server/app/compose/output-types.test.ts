@@ -171,7 +171,10 @@ describe("static widgets (note)", () => {
   });
 
   it("accepts a note with config.text and no dataPlan", () => {
-    const plan = ComposePlanSchema.parse({ summary: "s", components: [noteComp("intro", "Hello.")] });
+    const plan = ComposePlanSchema.parse({
+      summary: "s",
+      components: [noteComp("intro", "Hello.")],
+    });
     expect(plan.components[0].dataPlan).toBeUndefined();
     expect(plan.components[0].config.text).toBe("Hello.");
   });
@@ -186,7 +189,17 @@ describe("static widgets (note)", () => {
     expect(() =>
       ComposePlanSchema.parse({
         summary: "s",
-        components: [{ id: "m", type: "metric_card", title: "T", role: "what", position: { x: 0, y: 0, w: 3, h: 2 }, priority: "P1", config: {} }],
+        components: [
+          {
+            id: "m",
+            type: "metric_card",
+            title: "T",
+            role: "what",
+            position: { x: 0, y: 0, w: 3, h: 2 },
+            priority: "P1",
+            config: {},
+          },
+        ],
       })
     ).toThrow();
   });
@@ -231,7 +244,10 @@ describe("form widgets", () => {
 
   it("rejects a form with no fields", () => {
     expect(() =>
-      ComposePlanSchema.parse({ summary: "s", components: [formComp({ form: { fields: [] }, submit: { promptTemplate: "x" } })] })
+      ComposePlanSchema.parse({
+        summary: "s",
+        components: [formComp({ form: { fields: [] }, submit: { promptTemplate: "x" } })],
+      })
     ).toThrow();
   });
 

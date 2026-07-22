@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
 import { type FormField, validateForm } from "@genui/shared";
+import { describe, expect, it } from "vitest";
 
 // The shared form validator (used identically by the web client and the server
 // as the authoritative gate). Covers required, the new field kinds, and each
@@ -43,29 +43,39 @@ describe("validateForm", () => {
   });
 
   it("enforces date min/max lexicographically (ISO dates)", () => {
-    const fields = [field({ name: "d", kind: "date", label: "D", min: "2026-01-01", max: "2026-12-31" })];
+    const fields = [
+      field({ name: "d", kind: "date", label: "D", min: "2026-01-01", max: "2026-12-31" }),
+    ];
     expect(validateForm(fields, { d: "2026-06-15" })).toEqual([]);
     expect(validateForm(fields, { d: "2025-12-31" })[0].message).toContain("on or after");
     expect(validateForm(fields, { d: "2027-01-01" })[0].message).toContain("on or before");
   });
 
   it("enforces text length and pattern, tolerating a bad pattern", () => {
-    expect(validateForm([field({ name: "t", kind: "text", label: "T", minLength: 3 })], { t: "ab" })[0].message).toContain(
-      "at least 3"
-    );
-    expect(validateForm([field({ name: "t", kind: "text", label: "T", maxLength: 3 })], { t: "abcd" })[0].message).toContain(
-      "at most 3"
-    );
     expect(
-      validateForm([field({ name: "t", kind: "text", label: "T", pattern: "^[0-9]+$" })], { t: "12a" })[0].message
+      validateForm([field({ name: "t", kind: "text", label: "T", minLength: 3 })], { t: "ab" })[0]
+        .message
+    ).toContain("at least 3");
+    expect(
+      validateForm([field({ name: "t", kind: "text", label: "T", maxLength: 3 })], { t: "abcd" })[0]
+        .message
+    ).toContain("at most 3");
+    expect(
+      validateForm([field({ name: "t", kind: "text", label: "T", pattern: "^[0-9]+$" })], {
+        t: "12a",
+      })[0].message
     ).toContain("expected format");
     // An invalid author-supplied regex must never throw or block.
-    expect(validateForm([field({ name: "t", kind: "text", pattern: "(" })], { t: "anything" })).toEqual([]);
+    expect(
+      validateForm([field({ name: "t", kind: "text", pattern: "(" })], { t: "anything" })
+    ).toEqual([]);
   });
 
   it("rejects a choice outside a select/multiselect's options", () => {
     const fields = [field({ name: "s", kind: "multiselect", label: "S", options: ["x", "y"] })];
-    expect(validateForm(fields, { s: ["x", "z"] })[0].message).toContain('"z" is not a valid option');
+    expect(validateForm(fields, { s: ["x", "z"] })[0].message).toContain(
+      '"z" is not a valid option'
+    );
     expect(validateForm(fields, { s: ["x", "y"] })).toEqual([]);
   });
 });

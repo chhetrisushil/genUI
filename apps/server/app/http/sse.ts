@@ -62,7 +62,11 @@ function writeTo(userId: string, res: http.ServerResponse, line: string): void {
 }
 
 /** Deliver an event to this instance's local SSE connections. */
-function deliverLocal(mode: "user" | "broadcast" | "except", target: string | null, event: ServerEvent): void {
+function deliverLocal(
+  mode: "user" | "broadcast" | "except",
+  target: string | null,
+  event: ServerEvent
+): void {
   const line = `data: ${JSON.stringify(event)}\n\n`;
   if (mode === "user") {
     if (target === null) return;
@@ -99,7 +103,8 @@ export function applyRemoteSse(env: Extract<BusEnvelope, { t: "sse" }>): void {
 function ensureHeartbeat(): void {
   if (heartbeat !== undefined) return;
   heartbeat = setInterval(() => {
-    for (const [uid, set] of clientsByUser) for (const res of [...set]) writeTo(uid, res, ":ping\n\n");
+    for (const [uid, set] of clientsByUser)
+      for (const res of [...set]) writeTo(uid, res, ":ping\n\n");
   }, HEARTBEAT_MS);
   heartbeat.unref?.(); // don't keep the process alive for the heartbeat alone
 }

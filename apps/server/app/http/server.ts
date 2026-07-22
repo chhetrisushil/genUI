@@ -30,7 +30,12 @@ function serveStatic(res: http.ServerResponse, urlPath: string): void {
       fs.readFile(path.join(distDir, "index.html"), (err2, html) => {
         if (err2) {
           res.writeHead(404, { "content-type": "application/json" });
-          res.end(JSON.stringify({ error: "web app not built — use `pnpm dev` (Vite) or run `pnpm --filter @genui/web build`" }));
+          res.end(
+            JSON.stringify({
+              error:
+                "web app not built — use `pnpm dev` (Vite) or run `pnpm --filter @genui/web build`",
+            })
+          );
           return;
         }
         res.writeHead(200, { "content-type": "text/html" });

@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
 import type { HydrateRequest, HydrationResponse } from "@genui/shared";
+import { describe, expect, it, vi } from "vitest";
 import { BATCH_WINDOW_MS, HydrationController } from "./HydrationController.js";
 
 function okTransport(calls: HydrateRequest[]) {

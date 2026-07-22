@@ -1,8 +1,8 @@
-import { describe, expect, it } from "vitest";
 import type { FormSpec } from "@genui/shared";
-import { WorkflowSpecSchema } from "./workflow";
+import { describe, expect, it } from "vitest";
 import { WizardPlanSchema } from "./validate";
 import { type WizardStep, collectWizardValues, wizardSpec } from "./wizard";
+import { WorkflowSpecSchema } from "./workflow";
 
 const form = (name: string): FormSpec => ({ fields: [{ name, label: name, kind: "text" }] });
 
@@ -70,11 +70,31 @@ describe("WizardPlanSchema (LLM-authored wizard)", () => {
         id: "scope",
         title: "Focus",
         question: "What to measure?",
-        form: { fields: [{ name: "channel", label: "Channel", kind: "select", options: ["email", "ads"], required: true }] },
+        form: {
+          fields: [
+            {
+              name: "channel",
+              label: "Channel",
+              kind: "select",
+              options: ["email", "ads"],
+              required: true,
+            },
+          ],
+        },
       },
       {
         id: "when",
-        form: { fields: [{ name: "timeframe", label: "Timeframe", kind: "select", options: ["7d", "30d"], required: true }] },
+        form: {
+          fields: [
+            {
+              name: "timeframe",
+              label: "Timeframe",
+              kind: "select",
+              options: ["7d", "30d"],
+              required: true,
+            },
+          ],
+        },
       },
     ],
   };
@@ -89,7 +109,10 @@ describe("WizardPlanSchema (LLM-authored wizard)", () => {
   });
 
   it("caps the wizard at 5 steps and each form at 8 fields", () => {
-    const sixSteps = { ...validPlan, steps: Array.from({ length: 6 }, (_, i) => ({ ...validPlan.steps[0], id: `s${i}` })) };
+    const sixSteps = {
+      ...validPlan,
+      steps: Array.from({ length: 6 }, (_, i) => ({ ...validPlan.steps[0], id: `s${i}` })),
+    };
     expect(WizardPlanSchema.safeParse(sixSteps).success).toBe(false);
   });
 });

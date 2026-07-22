@@ -66,7 +66,14 @@ const sleep = (ms: number, signal?: AbortSignal): Promise<void> =>
   new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(new Error("aborted"));
     const t = setTimeout(resolve, ms);
-    signal?.addEventListener("abort", () => { clearTimeout(t); reject(new Error("aborted")); }, { once: true });
+    signal?.addEventListener(
+      "abort",
+      () => {
+        clearTimeout(t);
+        reject(new Error("aborted"));
+      },
+      { once: true }
+    );
   });
 
 /** Parse Retry-After (seconds or HTTP date) and the body's retryDelay ("5s"). */
@@ -96,10 +103,13 @@ export class GeminiJsonProvider implements LlmProvider {
     this.model = config.model ?? process.env.GENUI_GEMINI_MODEL ?? "gemini-2.5-flash";
     // GENUI_GEMINI_BASE_URL: test/dev override (e.g. a scripted mock server).
     this.baseUrl =
-      config.baseUrl ?? process.env.GENUI_GEMINI_BASE_URL ?? "https://generativelanguage.googleapis.com";
+      config.baseUrl ??
+      process.env.GENUI_GEMINI_BASE_URL ??
+      "https://generativelanguage.googleapis.com";
     this.maxRetries = config.maxRetries ?? 3;
     this.maxTotalWaitMs = config.maxTotalWaitMs ?? 30_000;
-    this.requestTimeoutMs = config.requestTimeoutMs ?? Number(process.env.GENUI_LLM_TIMEOUT_MS ?? 60_000);
+    this.requestTimeoutMs =
+      config.requestTimeoutMs ?? Number(process.env.GENUI_LLM_TIMEOUT_MS ?? 60_000);
   }
 
   get modelName(): string {
@@ -188,13 +198,22 @@ export class GeminiJsonProvider implements LlmProvider {
         // (name + index) so replay stays stable and AgentRunner can correlate
         // each tool result back to its call.
         const toolCalls: LlmToolCall[] = parts
-          .filter((p): p is GeminiPart & { functionCall: NonNullable<GeminiPart["functionCall"]> } =>
-            p.functionCall !== undefined
+          .filter(
+            (p): p is GeminiPart & { functionCall: NonNullable<GeminiPart["functionCall"]> } =>
+              p.functionCall !== undefined
           )
-          .map((p, i) => ({ id: `${p.functionCall.name}-${i}`, name: p.functionCall.name, input: p.functionCall.args ?? {} }));
+          .map((p, i) => ({
+            id: `${p.functionCall.name}-${i}`,
+            name: p.functionCall.name,
+            input: p.functionCall.args ?? {},
+          }));
         // functionCall parts signal tool_use even though Gemini reports STOP.
         const stopReason: LlmResponse["stopReason"] =
-          toolCalls.length > 0 ? "tool_use" : candidate?.finishReason === "MAX_TOKENS" ? "max_tokens" : "end_turn";
+          toolCalls.length > 0
+            ? "tool_use"
+            : candidate?.finishReason === "MAX_TOKENS"
+              ? "max_tokens"
+              : "end_turn";
         return {
           content,
           ...(toolCalls.length > 0 && { toolCalls }),
