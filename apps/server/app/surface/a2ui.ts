@@ -1,10 +1,10 @@
 import {
-  type A2UIEmitter,
-  type A2UIPatch,
-  type A2UISurfaceState,
-  applyA2UIPatches,
-  createA2UIEmitter,
-} from "@loom/a2ui";
+  type SurfaceEmitter as A2UIEmitter,
+  type SurfacePatch as A2UIPatch,
+  type SurfaceState as A2UISurfaceState,
+  applySurfacePatches,
+  createSurfaceEmitter,
+} from "@loom/agent-surface";
 
 // ── Shared A2UI durable-surface mechanics ────────────────────────────────────
 // Both the chat and the notifications feed are modeled as A2UI surfaces: an
@@ -15,7 +15,7 @@ import {
 /** Run an emitter build and capture the A2UI patches it produces (synchronous). */
 export function capturePatches(surface: string, build: (ui: A2UIEmitter) => void): A2UIPatch[] {
   const patches: A2UIPatch[] = [];
-  const ui = createA2UIEmitter((_type, payload) => {
+  const ui = createSurfaceEmitter((_type, payload) => {
     patches.push(...(payload as { patches: A2UIPatch[] }).patches);
   }, surface);
   build(ui);
@@ -24,7 +24,7 @@ export function capturePatches(surface: string, build: (ui: A2UIEmitter) => void
 
 /** Fold an ordered patch list into surface state. */
 export function foldSurface(patches: A2UIPatch[]): A2UISurfaceState {
-  return applyA2UIPatches({}, patches);
+  return applySurfacePatches({}, patches);
 }
 
 export type { A2UIPatch };

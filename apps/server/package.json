@@ -10,7 +10,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@loom/a2ui": "link:../../../loom/packages/a2ui",
+    "@loom/agent-surface": "link:../../../loom/packages/agent-surface",
     "@loom/agent": "link:../../../loom/packages/agent",
     "@loom/app": "link:../../../loom/packages/app",
     "@loom/capability": "link:../../../loom/packages/capability",
