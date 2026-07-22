@@ -35,6 +35,14 @@ function a2uiViewOf(config: Record<string, unknown>): A2UIView | undefined {
   return undefined;
 }
 
+/** A user component's sandboxed render code (config.a2uiCode), if present — runs
+ * in the null-origin gx-sandbox. */
+function a2uiCodeOf(config: Record<string, unknown>): string | undefined {
+  return typeof config.a2uiCode === "string" && config.a2uiCode.length > 0
+    ? config.a2uiCode
+    : undefined;
+}
+
 type DragKind = "move" | "resize";
 
 @customElement("widget-frame")
@@ -357,8 +365,12 @@ export class WidgetFrame extends LitElement {
     // Static widget (no opaque handle): a declarative A2UI view, an interactive
     // form (config.form), or inline text (config.text). Never hydrates.
     if (this.component.opaqueHandle === undefined) {
+      // A user component's render definition (injected server-side): a declarative
+      // A2UI tree or sandboxed code, bound to its static config data.
       const view = a2uiViewOf(cfg);
       if (view) return this.renderA2ui(view, cfg.a2uiData ?? {});
+      const code = a2uiCodeOf(cfg);
+      if (code) return this.renderSandbox(code, cfg.a2uiData ?? {});
       if (cfg.form !== undefined) return this.renderFormComponent();
       const text = typeof cfg.text === "string" ? cfg.text : "";
       return html`<div style="padding:8px 4px; white-space:pre-wrap; line-height:1.55; color:var(--gx-text);">${text}</div>`;
@@ -369,8 +381,8 @@ export class WidgetFrame extends LitElement {
     const data = h.data;
     // Dispatch via the client renderer registry (open, runtime-extensible): a
     // registered type renders through its custom element; a type with no
-    // renderer but a declarative A2UI view falls back to the generic
-    // interpreter; anything else is genuinely unknown.
+    // renderer but a declarative A2UI view / sandboxed code (a user component)
+    // renders generically; anything else is genuinely unknown.
     const tag = rendererTag(this.component.type);
     if (tag) {
       const el = unsafeStatic(tag);
@@ -378,11 +390,17 @@ export class WidgetFrame extends LitElement {
     }
     const view = a2uiViewOf(cfg);
     if (view) return this.renderA2ui(view, data);
+    const code = a2uiCodeOf(cfg);
+    if (code) return this.renderSandbox(code, data);
     return html`<div class="error">unknown widget type</div>`;
   }
 
   private renderA2ui(view: A2UIView, data: unknown) {
     return html`<gx-a2ui-view .view=${view} .data=${data}></gx-a2ui-view>`;
+  }
+
+  private renderSandbox(code: string, data: unknown) {
+    return html`<gx-sandbox .code=${code} .data=${data}></gx-sandbox>`;
   }
 
   private renderFormComponent() {

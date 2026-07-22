@@ -1,5 +1,6 @@
 import type { PublicLayoutSchema, UIComponent } from "@genui/shared";
 import type { CheckpointRecord } from "../store/dashboards";
+import { widgetEntryFor } from "./catalogue";
 import type { ManifestNode, PrivateExecutionManifest } from "./manifest";
 import type { ComposePlan, PlannedComponent } from "./validate";
 
@@ -31,6 +32,32 @@ export function normalizePositions(components: PlannedComponent[]): PlannedCompo
 export interface ComposedArtifacts {
   layout: PublicLayoutSchema;
   manifest: PrivateExecutionManifest;
+}
+
+/**
+ * Enrich a layout for serving: inject each USER component's render definition
+ * into its config so the client can draw it (built-ins render via native
+ * elements and are untouched). Keyed on the dashboard OWNER — a shared/experiment
+ * viewer still sees the owner's component, per the owner-scoped catalogue. Pure;
+ * returns a shallow copy, leaving the stored layout unchanged so a later edit to
+ * a component definition reflects on next serve.
+ *
+ * A declarative component's tree lands at `config.a2uiView`; sandboxed code lands
+ * at `config.a2uiCode`. The Phase-2 `widget-frame` renders `a2uiView` already;
+ * `a2uiCode` routes to the Phase-3a sandbox.
+ */
+export function injectUserRender(layout: PublicLayoutSchema, ownerId: string): PublicLayoutSchema {
+  let touched = false;
+  const components = layout.components.map((c) => {
+    const render = widgetEntryFor(ownerId, c.type)?.render;
+    if (!render) return c;
+    touched = true;
+    const config = { ...(c.config ?? {}) };
+    if (render.kind === "declarative") config.a2uiView = render.view;
+    else config.a2uiCode = render.code;
+    return { ...c, config };
+  });
+  return touched ? { ...layout, components } : layout;
 }
 
 /**

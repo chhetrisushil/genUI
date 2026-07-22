@@ -76,6 +76,7 @@ export function toCatalogueEntry(input: UserComponentInput): CatalogueEntry {
     defaultSize: input.defaultSize,
     viewKinds: input.viewKinds,
     static: isStatic,
+    render: input.render,
   };
 }
 
