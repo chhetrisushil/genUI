@@ -1,4 +1,5 @@
 import type { CanonicalDataShape, CheckpointDetail } from "@genui/shared";
+import { deepEqual } from "@genui/shared";
 import { DashboardStore, HydrationController, createSignal } from "@genui/ui-sdk";
 import { Box, Text, useInput } from "ink";
 import { useEffect, useMemo, useRef } from "react";
@@ -98,9 +99,15 @@ export function StudioScreen({ dashboardId }: { dashboardId: string }): React.Re
       if (e.kind === "checkpoint_created" && e.dashboardId === dashboardId) {
         void (async () => {
           if (store.viewingCheckpoint.get() != null) return; // previewing history
+          // Our own refine applies a targeted update; skip its checkpoint echo
+          // (an invalidateAll here would re-hydrate the whole dashboard and
+          // flicker). The equality check covers the moment the refine lands.
+          if (store.busy.get()) return;
           try {
             const res = await client.getDashboard(dashboardId);
-            if (JSON.stringify(res.layout) !== JSON.stringify(store.layout.get())) {
+            // Order-insensitive (jsonb reorders keys) — a plain stringify compare
+            // always differs and would re-hydrate the whole dashboard.
+            if (!deepEqual(res.layout, store.layout.get())) {
               store.layout.set(res.layout);
               hydration.invalidateAll();
             }
