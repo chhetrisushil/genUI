@@ -13,12 +13,12 @@ importers:
       '@genui/shared':
         specifier: workspace:*
         version: link:../../packages/shared
-      '@loom/a2ui':
-        specifier: link:../../../loom/packages/a2ui
-        version: link:../../../loom/packages/a2ui
       '@loom/agent':
         specifier: link:../../../loom/packages/agent
         version: link:../../../loom/packages/agent
+      '@loom/agent-surface':
+        specifier: link:../../../loom/packages/agent-surface
+        version: link:../../../loom/packages/agent-surface
       '@loom/app':
         specifier: link:../../../loom/packages/app
         version: link:../../../loom/packages/app
