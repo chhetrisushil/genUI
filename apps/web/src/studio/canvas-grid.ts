@@ -1,6 +1,3 @@
-import { LitElement, css, html, nothing } from "lit";
-import { customElement, property, state } from "lit/decorators.js";
-import { repeat } from "lit/directives/repeat.js";
 import {
   type AuthoringBinding,
   type CanonicalDataShape,
@@ -11,6 +8,9 @@ import {
   groupByView,
 } from "@genui/shared";
 import type { HydrationController, HydrationState } from "@genui/ui-sdk";
+import { LitElement, css, html, nothing } from "lit";
+import { customElement, property, state } from "lit/decorators.js";
+import { repeat } from "lit/directives/repeat.js";
 import "./widget-frame.js";
 import type { CellMetrics } from "./widget-frame.js";
 
@@ -265,11 +265,13 @@ export class CanvasGrid extends LitElement {
           (g) => html`
             <section class="view view-${g.view.kind}">
               ${g.view.title ? html`<h3 class="view-title">${g.view.title}</h3>` : nothing}
-              ${g.view.kind === "grid"
-                ? this.renderGrid(g.components)
-                : g.view.kind === "wizard"
-                  ? this.renderWizard(g.view.id, g.components)
-                  : this.renderStack(g.components)}
+              ${
+                g.view.kind === "grid"
+                  ? this.renderGrid(g.components)
+                  : g.view.kind === "wizard"
+                    ? this.renderWizard(g.view.id, g.components)
+                    : this.renderStack(g.components)
+              }
             </section>
           `
         )}
@@ -298,21 +300,28 @@ export class CanvasGrid extends LitElement {
   private renderGrid(components: UIComponent[]) {
     return html`
       <div class="grid ${this.editMode ? "edit" : ""}" @drag-preview=${this.onDragPreview}>
-        ${components.length === 0
-          ? html`<div class="empty">No widgets — ask the agent to add some.</div>`
-          : nothing}
-        ${repeat(components, (c) => c.id, (c) =>
-          this.widget(
-            c,
-            `grid-column: ${c.position.x + 1} / span ${Math.min(c.position.w, 12 - c.position.x)}; grid-row: ${c.position.y + 1} / span ${c.position.h};`
-          )
+        ${
+          components.length === 0
+            ? html`<div class="empty">No widgets — ask the agent to add some.</div>`
+            : nothing
+        }
+        ${repeat(
+          components,
+          (c) => c.id,
+          (c) =>
+            this.widget(
+              c,
+              `grid-column: ${c.position.x + 1} / span ${Math.min(c.position.w, 12 - c.position.x)}; grid-row: ${c.position.y + 1} / span ${c.position.h};`
+            )
         )}
-        ${this.ghost
-          ? html`<div
+        ${
+          this.ghost
+            ? html`<div
               class="ghost"
               style="grid-column: ${this.ghost.x + 1} / span ${this.ghost.w}; grid-row: ${this.ghost.y + 1} / span ${this.ghost.h};"
             ></div>`
-          : nothing}
+            : nothing
+        }
       </div>
     `;
   }
@@ -322,9 +331,15 @@ export class CanvasGrid extends LitElement {
   private renderStack(components: UIComponent[]) {
     return html`
       <div class="stack">
-        ${components.length === 0
-          ? html`<div class="empty">No content.</div>`
-          : repeat(components, (c) => c.id, (c) => this.widget(c, ""))}
+        ${
+          components.length === 0
+            ? html`<div class="empty">No content.</div>`
+            : repeat(
+                components,
+                (c) => c.id,
+                (c) => this.widget(c, "")
+              )
+        }
       </div>
     `;
   }
@@ -347,9 +362,11 @@ export class CanvasGrid extends LitElement {
         <div class="wizard-body">${this.widget(current, "")}</div>
         <div class="wizard-nav">
           <button class="ghost" ?disabled=${idx === 0} @click=${() => this.setWizardStep(viewId, idx - 1)}>Back</button>
-          ${last
-            ? nothing
-            : html`<button @click=${() => this.setWizardStep(viewId, idx + 1)}>Next</button>`}
+          ${
+            last
+              ? nothing
+              : html`<button @click=${() => this.setWizardStep(viewId, idx + 1)}>Next</button>`
+          }
         </div>
       </div>
     `;

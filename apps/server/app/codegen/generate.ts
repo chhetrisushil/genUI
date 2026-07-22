@@ -262,13 +262,25 @@ function BarChart({ shape }: { shape: Extract<CanonicalDataShape, { type: "bars"
 }
 
 function escapeHtml(s: string): string {
-  return s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c] ?? c);
+  return s.replace(
+    /[&<>"]/g,
+    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c] ?? c
+  );
 }
 function slug(s: string): string {
-  return s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "dashboard";
+  return (
+    s
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "")
+      .slice(0, 40) || "dashboard"
+  );
 }
 function pascal(s: string): string {
-  return (s.match(/[a-z0-9]+/gi) ?? ["Dashboard"]).map((w) => w[0].toUpperCase() + w.slice(1)).join("").slice(0, 40);
+  return (s.match(/[a-z0-9]+/gi) ?? ["Dashboard"])
+    .map((w) => w[0].toUpperCase() + w.slice(1))
+    .join("")
+    .slice(0, 40);
 }
 
 export type { CodegenFile };

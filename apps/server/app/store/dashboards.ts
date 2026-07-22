@@ -7,8 +7,8 @@ import type {
   PublicLayoutSchema,
 } from "@genui/shared";
 import type { PrivateExecutionManifest } from "../compose/manifest";
-import { appDb, newId } from "./db";
 import { UserFacingError } from "../errors";
+import { appDb, newId } from "./db";
 
 export interface CheckpointRecord {
   id: string;
@@ -30,9 +30,10 @@ function toSummary(r: Record<string, unknown>): DashboardSummary {
     updatedAt: new Date(r.updated_at as string).toISOString(),
     checkpointCount: Number(r.checkpoint_count ?? 0),
     published,
-    hasUnpublishedChanges:
-      published && r.published_checkpoint_id !== r.current_checkpoint_id,
-    ...(r.published_at != null && { publishedAt: new Date(r.published_at as string).toISOString() }),
+    hasUnpublishedChanges: published && r.published_checkpoint_id !== r.current_checkpoint_id,
+    ...(r.published_at != null && {
+      publishedAt: new Date(r.published_at as string).toISOString(),
+    }),
   };
 }
 
@@ -45,10 +46,9 @@ export async function listDashboards(ownerId: string): Promise<DashboardSummary[
   return rows.map(toSummary);
 }
 
-export async function getDashboard(id: string): Promise<
-  | (DashboardSummary & { currentCheckpointId: string; forkedFrom?: string })
-  | undefined
-> {
+export async function getDashboard(
+  id: string
+): Promise<(DashboardSummary & { currentCheckpointId: string; forkedFrom?: string }) | undefined> {
   const { rows } = await appDb.query(
     `SELECT d.*, (SELECT count(*) FROM app.checkpoints c WHERE c.dashboard_id = d.id) AS checkpoint_count
        FROM app.dashboards d WHERE d.id = $1`,
@@ -71,14 +71,14 @@ export async function createDashboard(input: {
 }): Promise<string> {
   const id = input.id ?? newId("dash");
   await appDb.query(
-    `INSERT INTO app.dashboards (id, owner_id, title, forked_from) VALUES ($1, $2, $3, $4)`,
+    "INSERT INTO app.dashboards (id, owner_id, title, forked_from) VALUES ($1, $2, $3, $4)",
     [id, input.ownerId, input.title, input.forkedFrom ?? null]
   );
   return id;
 }
 
 export async function renameDashboard(id: string, title: string): Promise<void> {
-  await appDb.query(`UPDATE app.dashboards SET title = $2, updated_at = now() WHERE id = $1`, [
+  await appDb.query("UPDATE app.dashboards SET title = $2, updated_at = now() WHERE id = $1", [
     id,
     title,
   ]);
@@ -103,7 +103,7 @@ export async function setPublished(
 }
 
 export async function deleteDashboard(id: string): Promise<void> {
-  await appDb.query(`DELETE FROM app.dashboards WHERE id = $1`, [id]);
+  await appDb.query("DELETE FROM app.dashboards WHERE id = $1", [id]);
 }
 
 /** Append a checkpoint. Advances the dashboard head unless advanceHead=false
@@ -134,7 +134,7 @@ export async function saveCheckpoint(input: {
     // Lock the dashboard row: serializes concurrent checkpoint writers so seq
     // allocation is race-free, and lets us compare-and-set the head atomically.
     const { rows: dashRows } = await client.query(
-      `SELECT current_checkpoint_id FROM app.dashboards WHERE id = $1 FOR UPDATE`,
+      "SELECT current_checkpoint_id FROM app.dashboards WHERE id = $1 FOR UPDATE",
       [input.dashboardId]
     );
     if (dashRows.length === 0) {
@@ -151,7 +151,7 @@ export async function saveCheckpoint(input: {
       }
     }
     const { rows } = await client.query(
-      `SELECT coalesce(max(seq), -1) + 1 AS seq FROM app.checkpoints WHERE dashboard_id = $1`,
+      "SELECT coalesce(max(seq), -1) + 1 AS seq FROM app.checkpoints WHERE dashboard_id = $1",
       [input.dashboardId]
     );
     const seq = Number(rows[0].seq);
@@ -192,7 +192,7 @@ export async function saveCheckpoint(input: {
 }
 
 export async function getCheckpoint(id: string): Promise<CheckpointRecord | undefined> {
-  const { rows } = await appDb.query(`SELECT * FROM app.checkpoints WHERE id = $1`, [id]);
+  const { rows } = await appDb.query("SELECT * FROM app.checkpoints WHERE id = $1", [id]);
   const r = rows[0];
   if (!r) return undefined;
   return {
@@ -251,7 +251,7 @@ export async function saveSnapshot(input: {
 }): Promise<string> {
   const id = newId("snap");
   await appDb.query(
-    `INSERT INTO app.snapshots (id, dashboard_id, checkpoint_id, data, scope_regions) VALUES ($1, $2, $3, $4, $5)`,
+    "INSERT INTO app.snapshots (id, dashboard_id, checkpoint_id, data, scope_regions) VALUES ($1, $2, $3, $4, $5)",
     [id, input.dashboardId, input.checkpointId, JSON.stringify(input.data), input.scopeRegions]
   );
   return id;
@@ -264,11 +264,15 @@ export async function getSnapshot(
   | undefined
 > {
   const { rows } = await appDb.query(
-    `SELECT data, created_at, scope_regions FROM app.snapshots WHERE id = $1`,
+    "SELECT data, created_at, scope_regions FROM app.snapshots WHERE id = $1",
     [id]
   );
   const r = rows[0];
   return r
-    ? { data: r.data, createdAt: new Date(r.created_at).toISOString(), scopeRegions: r.scope_regions ?? null }
+    ? {
+        data: r.data,
+        createdAt: new Date(r.created_at).toISOString(),
+        scopeRegions: r.scope_regions ?? null,
+      }
     : undefined;
 }

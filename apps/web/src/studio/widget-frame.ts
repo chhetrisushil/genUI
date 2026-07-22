@@ -1,5 +1,3 @@
-import { LitElement, css, html, nothing } from "lit";
-import { customElement, property, state } from "lit/decorators.js";
 import type {
   AuthoringBinding,
   FormComponentConfig,
@@ -9,6 +7,8 @@ import type {
   UIComponent,
 } from "@genui/shared";
 import type { HydrationState } from "@genui/ui-sdk";
+import { LitElement, css, html, nothing } from "lit";
+import { customElement, property, state } from "lit/decorators.js";
 import { collectFieldValues, fieldErrorMap, formFieldStyles, renderField } from "./form-fields.js";
 
 // The widget chrome: title bar, WHAT/priority tags, loading/error states, and
@@ -296,29 +296,45 @@ export class WidgetFrame extends LitElement {
         ${c.role === "what" ? html`<span class="tag what">PRIMARY</span>` : nothing}
         ${this.selected ? html`<span class="selected-tag">IN CHAT</span>` : nothing}
         <span class="title">${c.title ?? c.id}</span>
-        ${this.hydration.status === "ready" && this.hydration.repaired
-          ? html`<span class="tag repaired" title="The data mapping was auto-repaired after a backend change">REPAIRED</span>`
-          : nothing}
+        ${
+          this.hydration.status === "ready" && this.hydration.repaired
+            ? html`<span class="tag repaired" title="The data mapping was auto-repaired after a backend change">REPAIRED</span>`
+            : nothing
+        }
         <span class="spacer"></span>
-        ${this.commentsMode || this.commentCount > 0
-          ? html`<button
+        ${
+          this.commentsMode || this.commentCount > 0
+            ? html`<button
               class="pin ${this.commentCount > 0 ? "has" : ""}"
               title="Comment on this widget"
               @pointerdown=${(e: Event) => e.stopPropagation()}
-              @click=${(e: Event) => { e.stopPropagation(); this.dispatchEvent(new CustomEvent("open-comments", { detail: c.id, bubbles: true, composed: true })); }}
+              @click=${(e: Event) => {
+                e.stopPropagation();
+                this.dispatchEvent(
+                  new CustomEvent("open-comments", { detail: c.id, bubbles: true, composed: true })
+                );
+              }}
             >💬${this.commentCount > 0 ? html` ${this.commentCount}` : ""}</button>`
-          : nothing}
-        ${this.editMode
-          ? html`<span class="actions">
-              <button title="Configure" @click=${(e: Event) => { e.stopPropagation(); this.configOpen = !this.configOpen; }} @pointerdown=${(e: Event) => e.stopPropagation()}>⚙</button>
+            : nothing
+        }
+        ${
+          this.editMode
+            ? html`<span class="actions">
+              <button title="Configure" @click=${(e: Event) => {
+                e.stopPropagation();
+                this.configOpen = !this.configOpen;
+              }} @pointerdown=${(e: Event) => e.stopPropagation()}>⚙</button>
               <button title="Remove" @pointerdown=${(e: Event) => e.stopPropagation()} @click=${() => this.emitOp({ op: "remove", componentId: c.id })}>✕</button>
             </span>`
-          : nothing}
+            : nothing
+        }
       </div>
       <div class="body">${this.renderBody()}</div>
-      ${this.editMode
-        ? html`<div class="handle se" @pointerdown=${(e: PointerEvent) => this.startDrag(e, "resize")}></div>`
-        : nothing}
+      ${
+        this.editMode
+          ? html`<div class="handle se" @pointerdown=${(e: PointerEvent) => this.startDrag(e, "resize")}></div>`
+          : nothing
+      }
       ${this.configOpen ? this.renderConfig() : nothing}
     `;
   }
@@ -387,12 +403,14 @@ export class WidgetFrame extends LitElement {
     const c = this.component;
     return html`
       <div class="popover" @pointerdown=${(e: Event) => e.stopPropagation()}>
-        ${this.binding
-          ? html`<div class="tabs">
+        ${
+          this.binding
+            ? html`<div class="tabs">
               <button class=${this.configTab === "widget" ? "on" : ""} @click=${() => (this.configTab = "widget")}>Widget</button>
               <button class=${this.configTab === "data" ? "on" : ""} @click=${() => this.openDataTab()}>Data source</button>
             </div>`
-          : nothing}
+            : nothing
+        }
         ${this.binding && this.configTab === "data" ? this.renderDataTab() : this.renderWidgetTab(c)}
       </div>
     `;
@@ -437,13 +455,27 @@ export class WidgetFrame extends LitElement {
     try {
       params = this.remapParams.trim().length > 0 ? JSON.parse(this.remapParams) : {};
     } catch {
-      this.dispatchEvent(new CustomEvent("remap-error", { detail: "Parameters must be valid JSON", bubbles: true, composed: true }));
+      this.dispatchEvent(
+        new CustomEvent("remap-error", {
+          detail: "Parameters must be valid JSON",
+          bubbles: true,
+          composed: true,
+        })
+      );
       return;
     }
     this.remapping = true;
     this.dispatchEvent(
       new CustomEvent("remap", {
-        detail: { componentId: this.component.id, tool: this.remapTool, params, done: () => { this.remapping = false; this.configOpen = false; } },
+        detail: {
+          componentId: this.component.id,
+          tool: this.remapTool,
+          params,
+          done: () => {
+            this.remapping = false;
+            this.configOpen = false;
+          },
+        },
         bubbles: true,
         composed: true,
       })
@@ -478,14 +510,25 @@ export class WidgetFrame extends LitElement {
           <option value="P1" ?selected=${c.priority === "P1"}>P1 — batched</option>
           <option value="P2" ?selected=${c.priority === "P2"}>P2 — lazy (on scroll)</option>
         </select>
-        ${this.binding
-          ? html`<button
+        ${
+          this.binding
+            ? html`<button
               style="width:100%; margin-top:10px; background:rgba(52,211,153,.12); border:1px solid rgba(52,211,153,.4); color:#34d399; border-radius:6px; padding:6px; cursor:pointer; font:inherit; font-weight:600; font-size:12px"
-              @click=${() => { this.configOpen = false; this.dispatchEvent(new CustomEvent("ab-test-widget", { detail: this.component.id, bubbles: true, composed: true })); }}
+              @click=${() => {
+                this.configOpen = false;
+                this.dispatchEvent(
+                  new CustomEvent("ab-test-widget", {
+                    detail: this.component.id,
+                    bubbles: true,
+                    composed: true,
+                  })
+                );
+              }}
             >
               🧪 A/B test this widget
             </button>`
-          : nothing}
+            : nothing
+        }
         <label style="margin-top:8px">
           <button
             style="width:100%; background:var(--gx-panel); border:1px solid var(--gx-border); color:var(--gx-text); border-radius:6px; padding:5px; cursor:pointer"

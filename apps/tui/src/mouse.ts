@@ -18,6 +18,7 @@ type Handler = (e: MouseEvent) => void;
 const handlers = new Set<Handler>();
 let attached: ((buf: Buffer) => void) | null = null;
 
+// biome-ignore lint/suspicious/noControlCharactersInRegex: ESC (\x1b) is required to match ANSI SGR mouse-report escape sequences.
 const SGR = /\x1b\[<(\d+);(\d+);(\d+)([Mm])/g;
 
 function parse(chunk: Buffer): void {

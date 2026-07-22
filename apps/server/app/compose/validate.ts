@@ -207,9 +207,7 @@ export const CanonicalDataShapeSchema = z.discriminatedUnion("type", [
 ]);
 
 /** LLM step results carry success or a parse failure the flow can retry on. */
-export type LlmParsed<T> =
-  | { ok: true; value: T }
-  | { ok: false; error: string; raw: string };
+export type LlmParsed<T> = { ok: true; value: T } | { ok: false; error: string; raw: string };
 
 export function parseWith<S extends z.ZodTypeAny>(schema: S, raw: string): LlmParsed<z.output<S>> {
   const stripped = raw
@@ -220,7 +218,11 @@ export function parseWith<S extends z.ZodTypeAny>(schema: S, raw: string): LlmPa
     const parsed = JSON.parse(stripped) as unknown;
     const result = schema.safeParse(parsed);
     if (result.success) return { ok: true, value: result.data };
-    return { ok: false, error: JSON.stringify(result.error.issues).slice(0, 2000), raw: stripped.slice(0, 4000) };
+    return {
+      ok: false,
+      error: JSON.stringify(result.error.issues).slice(0, 2000),
+      raw: stripped.slice(0, 4000),
+    };
   } catch (err) {
     return { ok: false, error: `invalid JSON: ${String(err)}`, raw: stripped.slice(0, 4000) };
   }

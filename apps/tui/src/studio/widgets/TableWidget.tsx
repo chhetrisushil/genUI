@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
-import { Box, Text, useInput } from "ink";
 import type { CanonicalDataShape } from "@genui/shared";
+import { Box, Text, useInput } from "ink";
+import { useEffect, useState } from "react";
 import { theme } from "../../theme.js";
 import { cellText, fitColumns, pad } from "./shape-format.js";
 

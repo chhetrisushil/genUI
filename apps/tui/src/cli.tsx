@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-import { render } from "ink";
 import { GenUIClient } from "@genui/ui-sdk";
+import { render } from "ink";
 import { App } from "./app.js";
 import { MOUSE_DISABLE, MOUSE_ENABLE } from "./mouse.js";
 

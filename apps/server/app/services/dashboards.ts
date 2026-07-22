@@ -15,35 +15,40 @@ import type {
 } from "@genui/shared";
 import { validateForm } from "@genui/shared";
 import type { LoomApp } from "@loom/app";
-import { transientHydrate } from "../hydrate/transient";
-import { deriveDefaultRange, resolveRange } from "../compose/timeRange";
-import type { GenerateOutput } from "../flows/generate-dashboard/flow";
-import type { RefineFlowOutput } from "../flows/refine-dashboard/flow";
-import type { RepairFlowOutput } from "../flows/repair-manifest/flow";
-import type { RemapOutput } from "../flows/remap-component/flow";
-import type { RunWorkflowInput, RunWorkflowOutput } from "../flows/run-workflow/flow";
-import { RunWorkflowFlow } from "../flows/run-workflow/flow";
-import { SINGLE_STEP_ID, type WorkflowSpec, singleStepDashboardSpec, singleStepSpec } from "../compose/workflow";
-import { type WizardStep, collectWizardValues, wizardSpec } from "../compose/wizard";
-import { GATE_SIGNAL } from "../human/effects";
-import { waitForExecutionChange } from "../http/settle";
+import { appendChatMessage } from "../chat/surface";
+import { SHAPE_FOR_TYPE } from "../compose/catalogue";
 import type { PrivateExecutionManifest } from "../compose/manifest";
 import { resolveParams } from "../compose/manifest";
-import { SHAPE_FOR_TYPE } from "../compose/catalogue";
 import { planFromCheckpoint } from "../compose/publicLayout";
+import { deriveDefaultRange, resolveRange } from "../compose/timeRange";
+import { WizardPlanSchema, parseWith } from "../compose/validate";
+import { type WizardStep, collectWizardValues, wizardSpec } from "../compose/wizard";
+import {
+  SINGLE_STEP_ID,
+  type WorkflowSpec,
+  singleStepDashboardSpec,
+  singleStepSpec,
+} from "../compose/workflow";
+import { UserFacingError } from "../errors";
+import type { GenerateOutput } from "../flows/generate-dashboard/flow";
+import type { RefineFlowOutput } from "../flows/refine-dashboard/flow";
+import type { RemapOutput } from "../flows/remap-component/flow";
+import type { RepairFlowOutput } from "../flows/repair-manifest/flow";
+import type { RunWorkflowInput, RunWorkflowOutput } from "../flows/run-workflow/flow";
+import { RunWorkflowFlow } from "../flows/run-workflow/flow";
+import { trackExecution, untrackExecution } from "../http/progress";
+import { waitForExecutionChange } from "../http/settle";
+import { pushEvent, pushEventExcept } from "../http/sse";
+import { GATE_SIGNAL } from "../human/effects";
+import { transientHydrate } from "../hydrate/transient";
+import { WIZARD_SYSTEM } from "../llm/prompts";
 import { tryDeterministicRefine } from "../refine/deterministic";
-import { appendChatMessage } from "../chat/surface";
 import * as store from "../store/dashboards";
+import { newId } from "../store/db";
 import { addNotification } from "../store/notifications";
 import { createShare, getShare } from "../store/shares";
 import { getUser } from "../store/users";
-import { newId } from "../store/db";
-import { pushEvent, pushEventExcept } from "../http/sse";
-import { trackExecution, untrackExecution } from "../http/progress";
 import { listToolInfo, llm } from "../wiring";
-import { WizardPlanSchema, parseWith } from "../compose/validate";
-import { WIZARD_SYSTEM } from "../llm/prompts";
-import { UserFacingError } from "../errors";
 
 export { UserFacingError };
 
@@ -54,7 +59,6 @@ let app: LoomApp;
 export function bindApp(a: LoomApp): void {
   app = a;
 }
-
 
 function notifyCheckpoint(userId: string, dashboardId: string, ckpt: CheckpointInfo): void {
   const event = { kind: "checkpoint_created" as const, dashboardId, checkpoint: ckpt };
@@ -99,11 +103,9 @@ export async function runWorkflowSpec(
   executionId: string
 ): Promise<WorkflowRunResult> {
   const input: RunWorkflowInput = { spec, context };
-  await app.runtime.start(
-    RunWorkflowFlow as Parameters<LoomApp["runtime"]["start"]>[0],
-    input,
-    { executionId }
-  );
+  await app.runtime.start(RunWorkflowFlow as Parameters<LoomApp["runtime"]["start"]>[0], input, {
+    executionId,
+  });
   return settleWorkflow(executionId, spec);
 }
 
@@ -149,7 +151,12 @@ const ASK_FORM: FormSpec = {
       default: "last 30 days",
       required: true,
     },
-    { name: "focus", label: "Anything specific to focus on? (optional)", kind: "text", placeholder: "e.g. EMEA region, a product category" },
+    {
+      name: "focus",
+      label: "Anything specific to focus on? (optional)",
+      kind: "text",
+      placeholder: "e.g. EMEA region, a product category",
+    },
   ],
 };
 
@@ -198,7 +205,11 @@ async function surfaceGate(
     author: "system",
     kind: result.kind === "approval" ? "approval" : "clarification",
     text: result.question ?? "Please respond to continue.",
-    gate: { executionId, gateId: result.gateId ?? "gate", ...(result.form && { form: result.form }) },
+    gate: {
+      executionId,
+      gateId: result.gateId ?? "gate",
+      ...(result.form && { form: result.form }),
+    },
   });
   return {
     status: "gate",
@@ -275,7 +286,9 @@ async function settleWorkflow(
           status: "gate",
           executionId,
           gateId,
-          ...(typeof gateStep?.inputs.question === "string" && { question: gateStep.inputs.question }),
+          ...(typeof gateStep?.inputs.question === "string" && {
+            question: gateStep.inputs.question,
+          }),
           ...(typeof gateStep?.inputs.kind === "string" && { kind: gateStep.inputs.kind }),
           ...(gateStep?.inputs.form !== undefined && { form: gateStep.inputs.form as FormSpec }),
         };
@@ -348,7 +361,10 @@ export async function generateDashboard(
       author: "user",
       text: document ? "📄 Generated from a PRD" : prompt,
     });
-    await appendChatMessage(dashboardId, { author: "agent", text: out.summary ?? "Dashboard generated." });
+    await appendChatMessage(dashboardId, {
+      author: "agent",
+      text: out.summary ?? "Dashboard generated.",
+    });
     return {
       dashboardId,
       layout,
@@ -368,7 +384,9 @@ export async function generateDashboard(
 
 /** Fill {{fieldName}} placeholders in a template with the submitted values. */
 function resolveTemplate(template: string, values: Record<string, unknown>): string {
-  return template.replace(/\{\{\s*(\w+)\s*\}\}/g, (_, k: string) => String(values[k] ?? "").trim()).trim();
+  return template
+    .replace(/\{\{\s*(\w+)\s*\}\}/g, (_, k: string) => String(values[k] ?? "").trim())
+    .trim();
 }
 
 export async function submitForm(
@@ -588,8 +606,10 @@ async function advanceWizard(
   result: WorkflowRunResult
 ): Promise<WizardResponse> {
   if (result.status === "gate") {
-    const view = result.gateId !== undefined ? wizardStepView(executionId, result.gateId) : undefined;
-    if (view === undefined) throw new UserFacingError("wizard session expired — please restart the wizard");
+    const view =
+      result.gateId !== undefined ? wizardStepView(executionId, result.gateId) : undefined;
+    if (view === undefined)
+      throw new UserFacingError("wizard session expired — please restart the wizard");
     return { status: "step", view };
   }
   // Completed: assemble every step's answers into the generation prompt. An LLM
@@ -600,8 +620,17 @@ async function advanceWizard(
     ? resolveTemplate(session.promptTemplate, values)
     : reportWizardPrompt(values);
   wizardSessions.delete(executionId);
-  const gen = await generateDashboard(userId, prompt || "a sales & inventory overview", newId("req"));
-  return { status: "done", dashboardId: gen.dashboardId, layout: gen.layout, agentSummary: gen.agentSummary };
+  const gen = await generateDashboard(
+    userId,
+    prompt || "a sales & inventory overview",
+    newId("req")
+  );
+  return {
+    status: "done",
+    dashboardId: gen.dashboardId,
+    layout: gen.layout,
+    agentSummary: gen.agentSummary,
+  };
 }
 
 /** Start the report wizard and park on its first form step. With a `prompt`, the
@@ -677,7 +706,13 @@ export async function refineDashboard(
   // layout ops and need NO LLM. A clicked widget resolves "this"/"it".
   const mechanical = tryDeterministicRefine(head.layout, instruction, targetComponentId);
   if (mechanical) {
-    const applied = await applyLayoutOps(dashboardId, userId, mechanical.ops, instruction, "prompt");
+    const applied = await applyLayoutOps(
+      dashboardId,
+      userId,
+      mechanical.ops,
+      instruction,
+      "prompt"
+    );
     await recordConversation(mechanical.summary);
     return {
       layout: applied.layout,
@@ -806,7 +841,10 @@ export async function hydrate(req: HydrateRequest, viewerId: string): Promise<Hy
       const result = await runWorkflowSpec(spec, {}, `rep-${newId("x")}`);
       const repair =
         result.status === "completed"
-          ? (stepOutput<RepairFlowOutput>(result.output) ?? { ok: false, error: "repair did not complete" })
+          ? (stepOutput<RepairFlowOutput>(result.output) ?? {
+              ok: false,
+              error: "repair did not complete",
+            })
           : { ok: false, error: "repair did not complete" };
       return { drift, repair };
     })
@@ -852,7 +890,12 @@ export async function hydrate(req: HydrateRequest, viewerId: string): Promise<Hy
       return {
         componentId: r.componentId,
         opaqueHandle: r.opaqueHandle,
-        status: res.status === "SUCCESS" ? (repairedHandles.has(r.opaqueHandle) ? ("REPAIRED" as const) : ("SUCCESS" as const)) : ("ERROR" as const),
+        status:
+          res.status === "SUCCESS"
+            ? repairedHandles.has(r.opaqueHandle)
+              ? ("REPAIRED" as const)
+              : ("SUCCESS" as const)
+            : ("ERROR" as const),
         ...(res.data !== undefined && { data: res.data }),
         ...(res.error !== undefined && { error: res.error }),
       };
@@ -890,7 +933,8 @@ export async function hydrate(req: HydrateRequest, viewerId: string): Promise<Hy
       payload: { dashboardId: checkpoint.dashboardId, tools, checkpointId: ckpt.id },
     });
     pushEvent(dashboardOwner ?? null, { kind: "notification", notification });
-    if (dashboardOwner !== undefined) notifyCheckpoint(dashboardOwner, checkpoint.dashboardId, ckpt);
+    if (dashboardOwner !== undefined)
+      notifyCheckpoint(dashboardOwner, checkpoint.dashboardId, ckpt);
     // Persist the repair note on the durable chat surface so it survives reload.
     await appendChatMessage(checkpoint.dashboardId, {
       author: "system",
@@ -907,7 +951,11 @@ export async function hydrateAll(
   checkpoint: store.CheckpointRecord,
   userId: string
 ): Promise<Record<string, CanonicalDataShape>> {
-  const out = await transientHydrate({ userId, nowIso: new Date().toISOString(), nodes: checkpoint.manifest.nodes });
+  const out = await transientHydrate({
+    userId,
+    nowIso: new Date().toISOString(),
+    nodes: checkpoint.manifest.nodes,
+  });
   const data: Record<string, CanonicalDataShape> = {};
   for (const r of out.results) {
     if (r.status === "SUCCESS" && r.data !== undefined) data[r.handle] = r.data;
@@ -1041,7 +1089,14 @@ export async function shareDashboard(
   if (!head) throw new UserFacingError("dashboard not found", 404);
   if (mode === "live") {
     // Snapshot is always review-only; live can grant review or edit (co-author).
-    return createShare({ dashboardId, mode, access, checkpointId: head.id, createdBy: userId, ...(expiresInSeconds !== undefined && { expiresInSeconds }) });
+    return createShare({
+      dashboardId,
+      mode,
+      access,
+      checkpointId: head.id,
+      createdBy: userId,
+      ...(expiresInSeconds !== undefined && { expiresInSeconds }),
+    });
   }
   // Snapshot: freeze the sharer's data into the link, tagged with the sharer's
   // region scope so a recipient can only open it if their regions cover it.
@@ -1094,7 +1149,9 @@ export async function unpublishDashboard(dashboardId: string): Promise<{ publish
 
 // ── No-code data-source remapping (Flow 2 §3.1) ──────────────────────────────
 
-export async function authoringView(dashboardId: string): Promise<import("@genui/shared").AuthoringView> {
+export async function authoringView(
+  dashboardId: string
+): Promise<import("@genui/shared").AuthoringView> {
   const head = await store.getHead(dashboardId);
   if (!head) throw new UserFacingError("dashboard not found", 404);
   const nodeByComponent = new Map(head.manifest.nodes.map((n) => [n.componentId, n]));
@@ -1144,12 +1201,7 @@ export async function remapComponent(
   if (!toolInfo) throw new UserFacingError(`unknown tool "${tool}"`, 400);
 
   const now = new Date();
-  const args = resolveParams(
-    { ...node, tool, params, dependsOn: [] },
-    new Map(),
-    userId,
-    now
-  );
+  const args = resolveParams({ ...node, tool, params, dependsOn: [] }, new Map(), userId, now);
 
   const remapResult = await runWorkflowSpec(
     singleStepSpec(`remap ${componentId} → ${tool}`, "remap-component", {
@@ -1244,7 +1296,9 @@ export async function buildWidgetVariantCheckpoint(
       `variant-${newId("x")}`
     );
     const out =
-      variantResult.status === "completed" ? stepOutput<RemapOutput>(variantResult.output) : undefined;
+      variantResult.status === "completed"
+        ? stepOutput<RemapOutput>(variantResult.output)
+        : undefined;
     if (out === undefined || !out.ok) {
       throw new UserFacingError(out?.error ?? "couldn't build the variant widget");
     }
@@ -1278,4 +1332,3 @@ export async function buildWidgetVariantCheckpoint(
   });
   return { variantACheckpointId: head.id, variantBCheckpointId: ckptB.id };
 }
-

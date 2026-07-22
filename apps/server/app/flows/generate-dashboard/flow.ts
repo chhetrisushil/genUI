@@ -2,8 +2,8 @@ import type { CanonicalDataShape, PublicLayoutSchema } from "@genui/shared";
 import { flow$ } from "@loom/core";
 import type { FlowRunner, RegisteredFlow } from "@loom/workflow-runtime";
 import { z } from "zod";
-import type { PrivateExecutionManifest } from "../../compose/manifest";
 import { catalogueDoc } from "../../compose/catalogue";
+import type { PrivateExecutionManifest } from "../../compose/manifest";
 import type { GeneratePlan, LlmParsed } from "../../compose/validate";
 import { validatePlan } from "../../compose/validatePlan";
 import { type GenerateLlmInput, LLM_GENERATE, llmStep$ } from "../../llm/effects";
@@ -62,10 +62,13 @@ const runner: FlowRunner<GenerateInput, GenerateOutput> = async (ctx, input) => 
       genInput
     )) as LlmParsed<GeneratePlan>;
     if (!planRes.ok) {
-      planRes = (await ctx.run(llmStep$<GenerateLlmInput>(`generate@a${attempt}#retry`, LLM_GENERATE), {
-        ...genInput,
-        previousError: { error: planRes.error, raw: planRes.raw },
-      })) as LlmParsed<GeneratePlan>;
+      planRes = (await ctx.run(
+        llmStep$<GenerateLlmInput>(`generate@a${attempt}#retry`, LLM_GENERATE),
+        {
+          ...genInput,
+          previousError: { error: planRes.error, raw: planRes.raw },
+        }
+      )) as LlmParsed<GeneratePlan>;
     }
     if (!planRes.ok) {
       lastError = planRes.error;

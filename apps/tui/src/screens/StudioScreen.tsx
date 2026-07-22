@@ -1,27 +1,21 @@
-import { useEffect, useMemo, useRef } from "react";
-import { Box, Text, useInput } from "ink";
 import type { CanonicalDataShape, CheckpointDetail } from "@genui/shared";
 import { DashboardStore, HydrationController, createSignal } from "@genui/ui-sdk";
-import { theme } from "../theme.js";
-import {
-  type Studio,
-  StudioContext,
-  createStudioUi,
-  useServices,
-  useStudio,
-} from "../context.js";
+import { Box, Text, useInput } from "ink";
+import { useEffect, useMemo, useRef } from "react";
+import { type Studio, StudioContext, createStudioUi, useServices, useStudio } from "../context.js";
+import { useMouse } from "../hooks/useMouse.js";
 import { useSignal } from "../hooks/useSignal.js";
 import { useTerminalSize } from "../hooks/useTerminalSize.js";
-import { useMouse } from "../hooks/useMouse.js";
-import { type Rect, computeBands, hitTest, nextFocus } from "../studio/grid.js";
 import { CanvasGrid } from "../studio/CanvasGrid.js";
 import { ChatPanel } from "../studio/ChatPanel.js";
-import { HistoryDrawer } from "../studio/HistoryDrawer.js";
 import { HelpOverlay } from "../studio/HelpOverlay.js";
+import { HistoryDrawer } from "../studio/HistoryDrawer.js";
 import { StatusLine } from "../studio/StatusLine.js";
 import { TopBar } from "../studio/TopBar.js";
-import { cyclePreset } from "../studio/timerange.js";
 import { EDIT_LABEL, cyclePriorityOp, moveOp, resizeOp } from "../studio/edit-ops.js";
+import { type Rect, computeBands, hitTest, nextFocus } from "../studio/grid.js";
+import { cyclePreset } from "../studio/timerange.js";
+import { theme } from "../theme.js";
 
 // On-screen offsets used to translate mouse clicks into canvas coordinates. These
 // mirror the fixed layout: a 38-col chat panel on the left, a 3-row top bar, and
@@ -165,7 +159,7 @@ function StudioBody(): React.ReactElement {
     if (store.busy.get()) return;
     const ctx = ui.refineContext.get();
     const ctxTitle = ctx
-      ? store.layout.get()?.components.find((c) => c.id === ctx)?.title ?? undefined
+      ? (store.layout.get()?.components.find((c) => c.id === ctx)?.title ?? undefined)
       : undefined;
     store.addChat({ author: "user", text: prompt, ...(ctxTitle && { context: ctxTitle }) });
     ui.refineContext.set(null);
@@ -210,7 +204,9 @@ function StudioBody(): React.ReactElement {
   const viewCheckpoint = (ckpt: CheckpointDetail | null): void => {
     store.viewingCheckpoint.set(ckpt);
     historyHydration.set(
-      ckpt ? new HydrationController((req) => client.hydrate(req), dashboardId, undefined, ckpt.id) : null
+      ckpt
+        ? new HydrationController((req) => client.hydrate(req), dashboardId, undefined, ckpt.id)
+        : null
     );
   };
 
@@ -223,7 +219,11 @@ function StudioBody(): React.ReactElement {
       await store.refreshCheckpoints(dashboardId);
       store.addChat({ author: "system", text: `Restored v${ckpt.seq} as a new checkpoint` });
     } catch (err) {
-      store.addChat({ author: "system", kind: "error", text: err instanceof Error ? err.message : String(err) });
+      store.addChat({
+        author: "system",
+        kind: "error",
+        text: err instanceof Error ? err.message : String(err),
+      });
     }
   };
 
@@ -232,7 +232,11 @@ function StudioBody(): React.ReactElement {
       const res = await client.forkCheckpoint(dashboardId, ckpt.id);
       services.navigate({ name: "studio", dashboardId: res.dashboardId });
     } catch (err) {
-      store.addChat({ author: "system", kind: "error", text: err instanceof Error ? err.message : String(err) });
+      store.addChat({
+        author: "system",
+        kind: "error",
+        text: err instanceof Error ? err.message : String(err),
+      });
     }
   };
 
@@ -321,7 +325,8 @@ function StudioBody(): React.ReactElement {
       if (key.rightArrow) return void applyEdit(moveOp(focused, "right"));
       if (key.upArrow) return void applyEdit(moveOp(focused, "up"));
       if (key.downArrow) return void applyEdit(moveOp(focused, "down"));
-      if (input === "x" || key.delete) return void applyEdit({ op: "remove", componentId: focused.id });
+      if (input === "x" || key.delete)
+        return void applyEdit({ op: "remove", componentId: focused.id });
       if (input === "p") return void applyEdit(cyclePriorityOp(focused));
       return;
     }
@@ -349,7 +354,9 @@ function StudioBody(): React.ReactElement {
         const d = e.dir === "down" ? 1 : -1;
         ui.historySel.set(Math.max(0, Math.min(checkpoints.length - 1, historySel + d)));
       } else if (pane === "canvas" && !viewing) {
-        ui.focus.set(nextFocus(computeBands(comps), ui.focus.get(), e.dir === "down" ? "next" : "prev"));
+        ui.focus.set(
+          nextFocus(computeBands(comps), ui.focus.get(), e.dir === "down" ? "next" : "prev")
+        );
       }
       return;
     }
@@ -381,7 +388,7 @@ function StudioBody(): React.ReactElement {
   }
 
   const contextTitle = refineContext
-    ? layout.components.find((c) => c.id === refineContext)?.title ?? null
+    ? (layout.components.find((c) => c.id === refineContext)?.title ?? null)
     : null;
   const bodyRows = 20;
 

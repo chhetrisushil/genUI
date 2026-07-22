@@ -1,8 +1,8 @@
-import { createContext, useContext } from "react";
 import type { TimeRange, UserInfo } from "@genui/shared";
 import { type Signal, createSignal } from "@genui/ui-sdk";
 import type { DashboardStore, HydrationController } from "@genui/ui-sdk";
 import type { GenUIClient } from "@genui/ui-sdk";
+import { createContext, useContext } from "react";
 
 export type Screen = { name: "login" } | { name: "home" } | { name: "studio"; dashboardId: string };
 export type Pane = "canvas" | "chat" | "history" | "help";

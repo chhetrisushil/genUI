@@ -1,8 +1,8 @@
-import { useState } from "react";
-import { Box, Text } from "ink";
-import TextInput from "ink-text-input";
-import Spinner from "ink-spinner";
 import type { ChatEntry } from "@genui/ui-sdk";
+import { Box, Text } from "ink";
+import Spinner from "ink-spinner";
+import TextInput from "ink-text-input";
+import { useState } from "react";
 import { theme } from "../theme.js";
 
 function authorColor(e: ChatEntry): string {
@@ -79,18 +79,11 @@ export function ChatPanel({
           ))
         )}
       </Box>
-      {contextTitle ? (
-        <Text color={theme.accent}>✎ scoped: {contextTitle}</Text>
-      ) : null}
+      {contextTitle ? <Text color={theme.accent}>✎ scoped: {contextTitle}</Text> : null}
       <Box>
         <Text color={active ? theme.accent : theme.dim}>{busy ? "… " : "» "}</Text>
         {active && !busy ? (
-          <TextInput
-            value={value}
-            onChange={setValue}
-            onSubmit={submit}
-            placeholder="refine…"
-          />
+          <TextInput value={value} onChange={setValue} onSubmit={submit} placeholder="refine…" />
         ) : (
           <Text color={theme.dim}>{busy ? "working…" : "press c to chat"}</Text>
         )}

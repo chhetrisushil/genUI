@@ -1,5 +1,5 @@
-import { Box, Text } from "ink";
 import type { CanonicalDataShape } from "@genui/shared";
+import { Box, Text } from "ink";
 import { theme } from "../../theme.js";
 import { fmtNum, pad, sparkline } from "./shape-format.js";
 

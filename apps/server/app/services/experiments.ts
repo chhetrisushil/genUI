@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type {
   CreateExperimentRequest,
   CreateWidgetExperimentRequest,
@@ -5,9 +6,8 @@ import type {
   ExperimentSummary,
   ServeVariantResponse,
 } from "@genui/shared";
-import { createHash } from "node:crypto";
-import * as expStore from "../store/experiments";
 import { getCheckpoint } from "../store/dashboards";
+import * as expStore from "../store/experiments";
 import { UserFacingError, buildWidgetVariantCheckpoint } from "./dashboards";
 
 // Native A/B testing (Flow 2 §3.2): two checkpoints of a dashboard as variants
@@ -96,10 +96,7 @@ function bucketOf(experimentId: string, userKey: string): number {
 
 /** Sticky variant assignment for a user (bucket once, stable thereafter). Does
  * NOT load the (large) checkpoint payload — used by the conversion path. */
-async function stickyVariant(
-  exp: expStore.ExperimentRecord,
-  userKey: string
-): Promise<"A" | "B"> {
+async function stickyVariant(exp: expStore.ExperimentRecord, userKey: string): Promise<"A" | "B"> {
   const assigned: "A" | "B" = bucketOf(exp.id, userKey) < exp.split ? "B" : "A"; // split = % to B
   return expStore.assignVariant(exp.id, userKey, assigned);
 }

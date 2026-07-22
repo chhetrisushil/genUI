@@ -1,6 +1,6 @@
+import type { CheckpointDetail, ExperimentResults, ExperimentSummary } from "@genui/shared";
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
-import type { CheckpointDetail, ExperimentResults, ExperimentSummary } from "@genui/shared";
 import { client, showToast } from "../state.js";
 
 // Native A/B testing (Flow 2 §3.2): push two checkpoints as variants A/B, then
@@ -46,7 +46,10 @@ export class ExperimentDialog extends LitElement {
 
   connectedCallback(): void {
     super.connectedCallback();
-    const generates = this.checkpoints.filter((c) => c.kind === "generate" || c.kind === "prompt" || c.kind === "remap" || c.kind === "visual");
+    const generates = this.checkpoints.filter(
+      (c) =>
+        c.kind === "generate" || c.kind === "prompt" || c.kind === "remap" || c.kind === "visual"
+    );
     this.variantA = this.checkpoints[0]?.id ?? "";
     this.variantB = this.checkpoints[this.checkpoints.length - 1]?.id ?? "";
     void generates;
@@ -68,7 +71,9 @@ export class ExperimentDialog extends LitElement {
 
   render() {
     return html`
-      <div class="backdrop" @click=${(e: Event) => { if (e.target === e.currentTarget) this.close(); }}>
+      <div class="backdrop" @click=${(e: Event) => {
+        if (e.target === e.currentTarget) this.close();
+      }}>
         <div class="dialog">
           <h2>A/B experiments</h2>
           <div class="sub">Serve two blueprint versions to live traffic and compare a conversion goal.</div>
@@ -109,10 +114,13 @@ export class ExperimentDialog extends LitElement {
       <div class="exp">
         <h3>
           ${e.name}
-          <span class="serve" @click=${() => { location.hash = `/x/${e.id}`; }}>open live view ↗</span>
+          <span class="serve" @click=${() => {
+            location.hash = `/x/${e.id}`;
+          }}>open live view ↗</span>
         </h3>
-        ${r
-          ? html`<div class="bars">
+        ${
+          r
+            ? html`<div class="bars">
                 ${r.variants.map(
                   (v) => html`<div class="variant">
                     <div class="vlabel"><span>Variant ${v.variant}${r.leader === v.variant ? html` <span class="win">▲ leader</span>` : ""}</span><span>${v.conversions}/${v.exposures} · ${(v.rate * 100).toFixed(1)}%</span></div>
@@ -121,7 +129,8 @@ export class ExperimentDialog extends LitElement {
                 )}
               </div>
               <div class="lift">${r.liftPct == null ? "Awaiting data…" : html`B vs A lift: <b class=${r.liftPct >= 0 ? "win" : ""}>${r.liftPct >= 0 ? "+" : ""}${r.liftPct}%</b>`}</div>`
-          : html`<div class="sub">no data yet</div>`}
+            : html`<div class="sub">no data yet</div>`
+        }
       </div>
     `;
   }

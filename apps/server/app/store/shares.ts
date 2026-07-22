@@ -30,7 +30,16 @@ export async function createShare(input: {
   await appDb.query(
     `INSERT INTO app.share_links (token, dashboard_id, mode, access, checkpoint_id, snapshot_id, created_by, expires_at)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-    [token, input.dashboardId, input.mode, input.access, input.checkpointId, input.snapshotId ?? null, input.createdBy, expiresAt]
+    [
+      token,
+      input.dashboardId,
+      input.mode,
+      input.access,
+      input.checkpointId,
+      input.snapshotId ?? null,
+      input.createdBy,
+      expiresAt,
+    ]
   );
   return token;
 }
@@ -38,7 +47,7 @@ export async function createShare(input: {
 export async function getShare(token: string): Promise<ShareRecord | undefined> {
   // Expired links read as not-found (and are pruned opportunistically).
   const { rows } = await appDb.query(
-    `SELECT * FROM app.share_links WHERE token = $1 AND (expires_at IS NULL OR expires_at > now())`,
+    "SELECT * FROM app.share_links WHERE token = $1 AND (expires_at IS NULL OR expires_at > now())",
     [token]
   );
   const r = rows[0];
@@ -79,7 +88,7 @@ export async function listShares(dashboardId: string): Promise<ShareRecord[]> {
  * revoke a token belonging to a different dashboard. */
 export async function revokeShare(dashboardId: string, token: string): Promise<boolean> {
   const { rowCount } = await appDb.query(
-    `DELETE FROM app.share_links WHERE token = $1 AND dashboard_id = $2`,
+    "DELETE FROM app.share_links WHERE token = $1 AND dashboard_id = $2",
     [token, dashboardId]
   );
   return (rowCount ?? 0) > 0;

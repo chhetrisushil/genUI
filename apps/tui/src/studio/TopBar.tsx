@@ -1,7 +1,7 @@
-import { Box, Text } from "ink";
 import type { TimeRange } from "@genui/shared";
-import { theme } from "../theme.js";
+import { Box, Text } from "ink";
 import type { Mode, Pane } from "../context.js";
+import { theme } from "../theme.js";
 import { PRESETS, activePreset } from "./timerange.js";
 
 export function timeRangeLabel(range: TimeRange | undefined): string {
@@ -34,7 +34,7 @@ function TimeRangeBar({ range }: { range: TimeRange | undefined }): React.ReactE
         </Text>
       ))}
       {custom ? <Text color={theme.warning}> {timeRangeLabel(range)}</Text> : null}
-      <Text color={theme.dim}>  (t)</Text>
+      <Text color={theme.dim}> (t)</Text>
     </Box>
   );
 }
@@ -67,7 +67,7 @@ export function TopBar({
       </Text>
       {viewingSeq != null ? <Text color={theme.warning}> · v{viewingSeq}</Text> : null}
       {busy ? <Text color={theme.accent}> · working…</Text> : null}
-      <Text>  </Text>
+      <Text> </Text>
       <TimeRangeBar range={range} />
       <Box flexGrow={1} />
       <Text color={pane === "canvas" ? theme.accent : theme.dim}>canvas</Text>
@@ -75,7 +75,7 @@ export function TopBar({
       <Text color={pane === "chat" ? theme.accent : theme.dim}>chat</Text>
       <Text color={theme.dim}> · </Text>
       <Text color={pane === "history" ? theme.accent : theme.dim}>history</Text>
-      <Text color={theme.dim}>  ? help</Text>
+      <Text color={theme.dim}> ? help</Text>
     </Box>
   );
 }

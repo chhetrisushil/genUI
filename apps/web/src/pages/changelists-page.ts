@@ -1,6 +1,6 @@
+import type { ChangelistInfo } from "@genui/shared";
 import { LitElement, css, html } from "lit";
 import { customElement, state } from "lit/decorators.js";
-import type { ChangelistInfo } from "@genui/shared";
 import { go } from "../router.js";
 import { client, showToast } from "../state.js";
 
@@ -48,7 +48,8 @@ export class ChangelistsPage extends LitElement {
     try {
       const { changelists } = await client.listChangelists();
       this.changelists = changelists;
-      if (this.active) this.active = changelists.find((c) => c.id === this.active?.id) ?? changelists[0] ?? null;
+      if (this.active)
+        this.active = changelists.find((c) => c.id === this.active?.id) ?? changelists[0] ?? null;
       else this.active = changelists[0] ?? null;
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), true);
@@ -61,10 +62,16 @@ export class ChangelistsPage extends LitElement {
         <span class="back" @click=${() => go("/")}>← workspaces</span>
         <h1>Changelists</h1>
         <div class="sub">Generated-code CLs routed to owning teams for CI/CD.</div>
-        ${this.changelists.length === 0
-          ? html`<div class="sub">No changelists yet. Generate code from a dashboard's Author menu and submit it.</div>`
-          : this.changelists.map(
-              (cl) => html`<div class="cl ${this.active?.id === cl.id ? "on" : ""}" @click=${() => { this.active = cl; this.activeFile = 0; }}>
+        ${
+          this.changelists.length === 0
+            ? html`<div class="sub">No changelists yet. Generate code from a dashboard's Author menu and submit it.</div>`
+            : this.changelists.map(
+                (
+                  cl
+                ) => html`<div class="cl ${this.active?.id === cl.id ? "on" : ""}" @click=${() => {
+                  this.active = cl;
+                  this.activeFile = 0;
+                }}>
                 <div class="t">${cl.title}</div>
                 <div class="row">
                   <span class="badge ${cl.status}">${cl.status}</span>
@@ -72,7 +79,8 @@ export class ChangelistsPage extends LitElement {
                   <span>${cl.files.length} files</span>
                 </div>
               </div>`
-            )}
+              )
+        }
       </div>
       ${this.active ? this.renderDetail(this.active) : html`<div class="empty">Select a changelist</div>`}
     `;
@@ -86,9 +94,11 @@ export class ChangelistsPage extends LitElement {
           <h2>${cl.title}</h2>
           <span class="badge ${cl.status}">${cl.status}</span>
           <span class="spacer"></span>
-          ${cl.status === "open"
-            ? html`<button class="act" @click=${() => this.merge(cl.id)}>Approve &amp; merge</button>`
-            : html`<span style="color:#4ade80;font-size:12px">✓ merged to ${cl.team}</span>`}
+          ${
+            cl.status === "open"
+              ? html`<button class="act" @click=${() => this.merge(cl.id)}>Approve &amp; merge</button>`
+              : html`<span style="color:#4ade80;font-size:12px">✓ merged to ${cl.team}</span>`
+          }
         </div>
         <div class="files">
           ${cl.files.map((file, i) => html`<button class=${i === this.activeFile ? "on" : ""} @click=${() => (this.activeFile = i)}>${file.path}</button>`)}

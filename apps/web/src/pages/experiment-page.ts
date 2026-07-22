@@ -1,7 +1,7 @@
-import { LitElement, css, html, nothing } from "lit";
-import { customElement, property, state } from "lit/decorators.js";
 import type { ServeVariantResponse } from "@genui/shared";
 import { HydrationController } from "@genui/ui-sdk";
+import { LitElement, css, html, nothing } from "lit";
+import { customElement, property, state } from "lit/decorators.js";
 import { go } from "../router.js";
 import { client, showToast } from "../state.js";
 import "../studio/canvas-grid.js";
@@ -66,7 +66,10 @@ export class ExperimentPage extends LitElement {
         <strong>${s.layout.title}</strong>
         <span class="pill ${s.variant.toLowerCase()}">Variant ${s.variant}</span>
         <span class="dim">visitor</span>
-        <input .value=${this.visitor} @change=${(e: Event) => { this.visitor = (e.target as HTMLInputElement).value; void this.load(); }} />
+        <input .value=${this.visitor} @change=${(e: Event) => {
+          this.visitor = (e.target as HTMLInputElement).value;
+          void this.load();
+        }} />
         <button @click=${() => this.reroll()}>New visitor</button>
         <span class="spacer"></span>
         <span class="dim">goal:</span>

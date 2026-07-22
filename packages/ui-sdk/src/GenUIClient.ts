@@ -20,8 +20,8 @@ import type {
   LoginResponse,
   NotificationInfo,
   PatchLayoutRequest,
-  PublishResponse,
   PublicLayoutSchema,
+  PublishResponse,
   RefineResponse,
   RemapRequest,
   RemapResponse,
@@ -144,10 +144,17 @@ export class GenUIClient {
     requestId: string,
     componentId?: string
   ): Promise<RefineResponse & CanonicalResults> {
-    return this.request("POST", `/api/dashboards/${dashboardId}/refine`, { prompt, requestId, componentId });
+    return this.request("POST", `/api/dashboards/${dashboardId}/refine`, {
+      prompt,
+      requestId,
+      componentId,
+    });
   }
 
-  patchLayout(dashboardId: string, body: PatchLayoutRequest): Promise<{ layout: PublicLayoutSchema; checkpointId: string }> {
+  patchLayout(
+    dashboardId: string,
+    body: PatchLayoutRequest
+  ): Promise<{ layout: PublicLayoutSchema; checkpointId: string }> {
     return this.request("PATCH", `/api/dashboards/${dashboardId}/layout`, body);
   }
 
@@ -166,7 +173,10 @@ export class GenUIClient {
     executionId: string,
     payload: { cancel?: boolean; values?: Record<string, unknown> }
   ): Promise<AskResponse> {
-    return this.request("POST", `/api/dashboards/${dashboardId}/respond`, { executionId, ...payload });
+    return this.request("POST", `/api/dashboards/${dashboardId}/respond`, {
+      executionId,
+      ...payload,
+    });
   }
 
   listCheckpoints(dashboardId: string): Promise<{ checkpoints: CheckpointDetail[] }> {
@@ -177,8 +187,14 @@ export class GenUIClient {
     return this.request("GET", `/api/dashboards/${dashboardId}/chat`);
   }
 
-  restoreCheckpoint(dashboardId: string, checkpointId: string): Promise<{ layout: PublicLayoutSchema; checkpointId: string }> {
-    return this.request("POST", `/api/dashboards/${dashboardId}/checkpoints/${checkpointId}/restore`);
+  restoreCheckpoint(
+    dashboardId: string,
+    checkpointId: string
+  ): Promise<{ layout: PublicLayoutSchema; checkpointId: string }> {
+    return this.request(
+      "POST",
+      `/api/dashboards/${dashboardId}/checkpoints/${checkpointId}/restore`
+    );
   }
 
   forkCheckpoint(dashboardId: string, checkpointId: string): Promise<ForkResponse> {
@@ -200,7 +216,11 @@ export class GenUIClient {
     return this.request("GET", `/api/dashboards/${dashboardId}/authoring`);
   }
   remap(dashboardId: string, componentId: string, body: RemapRequest): Promise<RemapResponse> {
-    return this.request("POST", `/api/dashboards/${dashboardId}/components/${componentId}/remap`, body);
+    return this.request(
+      "POST",
+      `/api/dashboards/${dashboardId}/components/${componentId}/remap`,
+      body
+    );
   }
   listComments(dashboardId: string): Promise<{ comments: CommentInfo[] }> {
     return this.request("GET", `/api/dashboards/${dashboardId}/comments`);
@@ -208,8 +228,15 @@ export class GenUIClient {
   addComment(dashboardId: string, componentId: string | null, body: string): Promise<CommentInfo> {
     return this.request("POST", `/api/dashboards/${dashboardId}/comments`, { componentId, body });
   }
-  resolveComment(dashboardId: string, commentId: string, resolved: boolean): Promise<{ ok: boolean }> {
-    return this.request("POST", `/api/dashboards/${dashboardId}/comments/${commentId}/${resolved ? "resolve" : "reopen"}`);
+  resolveComment(
+    dashboardId: string,
+    commentId: string,
+    resolved: boolean
+  ): Promise<{ ok: boolean }> {
+    return this.request(
+      "POST",
+      `/api/dashboards/${dashboardId}/comments/${commentId}/${resolved ? "resolve" : "reopen"}`
+    );
   }
   deleteComment(dashboardId: string, commentId: string): Promise<{ ok: boolean }> {
     return this.request("DELETE", `/api/dashboards/${dashboardId}/comments/${commentId}`);
@@ -220,25 +247,38 @@ export class GenUIClient {
   createExperiment(dashboardId: string, body: CreateExperimentRequest): Promise<ExperimentSummary> {
     return this.request("POST", `/api/dashboards/${dashboardId}/experiments`, body);
   }
-  createWidgetExperiment(dashboardId: string, body: CreateWidgetExperimentRequest): Promise<ExperimentSummary> {
+  createWidgetExperiment(
+    dashboardId: string,
+    body: CreateWidgetExperimentRequest
+  ): Promise<ExperimentSummary> {
     return this.request("POST", `/api/dashboards/${dashboardId}/widget-experiments`, body);
   }
   experimentResults(experimentId: string): Promise<ExperimentResults> {
     return this.request("GET", `/api/experiments/${experimentId}/results`);
   }
   serveVariant(experimentId: string, userKey: string): Promise<ServeVariantResponse> {
-    return this.request("GET", `/api/experiments/${experimentId}/serve?user=${encodeURIComponent(userKey)}`);
+    return this.request(
+      "GET",
+      `/api/experiments/${experimentId}/serve?user=${encodeURIComponent(userKey)}`
+    );
   }
   convertExperiment(experimentId: string, userKey: string): Promise<{ ok: boolean }> {
     return this.request("POST", `/api/experiments/${experimentId}/convert`, { user: userKey });
   }
-  setExperimentStatus(experimentId: string, status: "running" | "stopped"): Promise<{ ok: boolean }> {
+  setExperimentStatus(
+    experimentId: string,
+    status: "running" | "stopped"
+  ): Promise<{ ok: boolean }> {
     return this.request("POST", `/api/experiments/${experimentId}/status`, { status });
   }
   codegen(dashboardId: string, target: CodegenTarget): Promise<CodegenResult> {
     return this.request("POST", `/api/dashboards/${dashboardId}/codegen`, { target });
   }
-  createChangelist(dashboardId: string, target: CodegenTarget, team: string): Promise<ChangelistInfo> {
+  createChangelist(
+    dashboardId: string,
+    target: CodegenTarget,
+    team: string
+  ): Promise<ChangelistInfo> {
     return this.request("POST", `/api/dashboards/${dashboardId}/changelists`, { target, team });
   }
   listChangelists(): Promise<{ changelists: ChangelistInfo[] }> {

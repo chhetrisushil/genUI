@@ -32,14 +32,18 @@ export function validateForm(fields: FormField[], values: Record<string, unknown
           add(f.name, `${f.label} must be a number.`);
           break;
         }
-        if (f.min !== undefined && n < Number(f.min)) add(f.name, `${f.label} must be ${f.min} or more.`);
-        if (f.max !== undefined && n > Number(f.max)) add(f.name, `${f.label} must be ${f.max} or less.`);
+        if (f.min !== undefined && n < Number(f.min))
+          add(f.name, `${f.label} must be ${f.min} or more.`);
+        if (f.max !== undefined && n > Number(f.max))
+          add(f.name, `${f.label} must be ${f.max} or less.`);
         break;
       }
       case "date": {
         const s = String(raw);
-        if (f.min !== undefined && s < String(f.min)) add(f.name, `${f.label} must be on or after ${f.min}.`);
-        if (f.max !== undefined && s > String(f.max)) add(f.name, `${f.label} must be on or before ${f.max}.`);
+        if (f.min !== undefined && s < String(f.min))
+          add(f.name, `${f.label} must be on or after ${f.min}.`);
+        if (f.max !== undefined && s > String(f.max))
+          add(f.name, `${f.label} must be on or before ${f.max}.`);
         break;
       }
       case "select":
@@ -62,7 +66,8 @@ export function validateForm(fields: FormField[], values: Record<string, unknown
         }
         if (f.pattern !== undefined) {
           try {
-            if (!new RegExp(f.pattern).test(s)) add(f.name, `${f.label} is not in the expected format.`);
+            if (!new RegExp(f.pattern).test(s))
+              add(f.name, `${f.label} is not in the expected format.`);
           } catch {
             /* an invalid author-supplied pattern never blocks submission */
           }
@@ -77,7 +82,10 @@ export function validateForm(fields: FormField[], values: Record<string, unknown
 
 /** Collapse validateForm's list into a field→first-message map (for UI keyed by
  * field name). */
-export function fieldErrorMap(fields: FormField[], values: Record<string, unknown>): Record<string, string> {
+export function fieldErrorMap(
+  fields: FormField[],
+  values: Record<string, unknown>
+): Record<string, string> {
   const map: Record<string, string> = {};
   for (const e of validateForm(fields, values)) if (!(e.field in map)) map[e.field] = e.message;
   return map;

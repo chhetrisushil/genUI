@@ -1,5 +1,5 @@
-import { Box, Text } from "ink";
 import type { CanonicalDataShape } from "@genui/shared";
+import { Box, Text } from "ink";
 import { levelColor, theme } from "../../theme.js";
 
 type Status = Extract<CanonicalDataShape, { type: "status" }>;

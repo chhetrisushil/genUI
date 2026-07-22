@@ -50,5 +50,11 @@ export const AGENT_TOOL_SPECS: AgentToolSpec[] = [
 ];
 
 export const AGENT_TOOLS: ToolDefinition[] = AGENT_TOOL_SPECS.map((t) =>
-  tool$({ id: t.id, name: t.id, description: t.description, inputSchema: anyInput, outputSchema: anyOutput })
+  tool$({
+    id: t.id,
+    name: t.id,
+    description: t.description,
+    inputSchema: anyInput,
+    outputSchema: anyOutput,
+  })
 );

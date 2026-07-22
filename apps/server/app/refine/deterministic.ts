@@ -23,12 +23,20 @@ const TYPE_WORDS: Record<string, string[]> = {
 
 /** Score how well a component matches the instruction's target phrase. */
 function matchComponent(components: UIComponent[], instruction: string): UIComponent | null {
-  const words = instruction.toLowerCase().replace(/[^a-z0-9 ]/g, " ").split(/\s+/).filter(Boolean);
+  const words = instruction
+    .toLowerCase()
+    .replace(/[^a-z0-9 ]/g, " ")
+    .split(/\s+/)
+    .filter(Boolean);
   const wordSet = new Set(words);
   let best: UIComponent | null = null;
   let bestScore = 0;
   for (const c of components) {
-    const titleWords = (c.title ?? c.id).toLowerCase().replace(/[^a-z0-9 ]/g, " ").split(/\s+/).filter((w) => w.length > 2);
+    const titleWords = (c.title ?? c.id)
+      .toLowerCase()
+      .replace(/[^a-z0-9 ]/g, " ")
+      .split(/\s+/)
+      .filter((w) => w.length > 2);
     let score = titleWords.reduce((n, w) => (wordSet.has(w) ? n + 2 : n), 0);
     // A widget-type keyword ("chart", "table") is a weak signal.
     if ((TYPE_WORDS[c.type] ?? []).some((kw) => instruction.toLowerCase().includes(kw))) score += 1;
@@ -38,7 +46,11 @@ function matchComponent(components: UIComponent[], instruction: string): UICompo
     }
   }
   // If exactly one component and the instruction clearly targets "it/this", accept.
-  if (best === null && components.length === 1 && /\b(it|this|that|the widget|the chart|the table)\b/.test(instruction.toLowerCase())) {
+  if (
+    best === null &&
+    components.length === 1 &&
+    /\b(it|this|that|the widget|the chart|the table)\b/.test(instruction.toLowerCase())
+  ) {
     return components[0];
   }
   return bestScore >= 2 ? best : null;
@@ -54,7 +66,8 @@ function matchComponent(components: UIComponent[], instruction: string): UICompo
 // keeps the deterministic path confined to true widget-level layout edits.
 
 /** Unambiguous "part of a widget" nouns — their presence alone means an internal edit. */
-const WIDGET_PART = /\b(columns?|fields?|series|ax[ei]s|legends?|grid ?lines?|slices?|segments?|data ?points?|rows?|ticks?|dimensions?)\b/;
+const WIDGET_PART =
+  /\b(columns?|fields?|series|ax[ei]s|legends?|grid ?lines?|slices?|segments?|data ?points?|rows?|ticks?|dimensions?)\b/;
 /** Nouns that are a widget part only when scoped to a container (a "metric" can
  * be a whole widget OR one series of a chart; "bar"/"line" likewise). */
 const PART_LIKE = /\b(metrics?|lines?|bars?|categor(?:y|ies)|values?|labels?)\b/;
@@ -70,7 +83,9 @@ function targetsWidgetInternals(instr: string): boolean {
   const removeFromContainer =
     /\b(remove|delete|drop|take out|exclude|omit|strip|without)\b/.test(instr) &&
     /\b(from|out of)\b/.test(instr) &&
-    !/\b(from|out of)\s+(the\s+)?(view|dashboard|canvas|page|screen|layout|board|report)\b/.test(instr);
+    !/\b(from|out of)\s+(the\s+)?(view|dashboard|canvas|page|screen|layout|board|report)\b/.test(
+      instr
+    );
   // A part-like noun tied to a container ("the units metric in the chart").
   const partInContainer = PART_LIKE.test(instr) && /\b(from|in|on|within|of|out of)\b/.test(instr);
   return removeFromContainer || partInContainer;
@@ -82,9 +97,15 @@ function targetsWidgetInternals(instr: string): boolean {
 function looksLikeDataOrAddChange(instr: string): boolean {
   return (
     /\b(add|create|insert|append|include|show me|also show|display)\b/.test(instr) ||
-    /\bfilter\b|\b(only|just|for|in)\s+(the\s+)?(na|emea|apac|latam)\b|\b(na|emea|apac|latam)\s+only\b/.test(instr) ||
-    /\b(by|per|split by|group by|broken down by|grouped by)\s+(region|category|product|warehouse|week|day|month)\b/.test(instr) ||
-    /\blast\s+(week|month|day|year|quarter|\d)|\b(this|previous)\s+(week|month|quarter|year)\b/.test(instr) ||
+    /\bfilter\b|\b(only|just|for|in)\s+(the\s+)?(na|emea|apac|latam)\b|\b(na|emea|apac|latam)\s+only\b/.test(
+      instr
+    ) ||
+    /\b(by|per|split by|group by|broken down by|grouped by)\s+(region|category|product|warehouse|week|day|month)\b/.test(
+      instr
+    ) ||
+    /\blast\s+(week|month|day|year|quarter|\d)|\b(this|previous)\s+(week|month|quarter|year)\b/.test(
+      instr
+    ) ||
     /\b(compare|forecast|instead of|swap)\b|\bchange\b.*\bto a\b/.test(instr)
   );
 }
@@ -101,7 +122,11 @@ export function tryDeterministicRefine(
   const instr = instruction.trim().toLowerCase();
   if (instr.length === 0) return null;
   // Questions ("why is revenue down", "what changed") are analysis → LLM.
-  if (/^(why|what|how|which|explain|tell me|describe|analy[sz]e|is |are |can you (tell|explain))/.test(instr)) {
+  if (
+    /^(why|what|how|which|explain|tell me|describe|analy[sz]e|is |are |can you (tell|explain))/.test(
+      instr
+    )
+  ) {
     return null;
   }
   // Data/content/add changes are the LLM's job.
@@ -133,7 +158,9 @@ export function tryDeterministicRefine(
   }
 
   // ── RENAME ──────────────────────────────────────────────────────────────
-  const renameM = /(?:rename|call|title|relabel)\b.*?\bto\s+["“]?(.+?)["”]?$/.exec(instruction.trim());
+  const renameM = /(?:rename|call|title|relabel)\b.*?\bto\s+["“]?(.+?)["”]?$/.exec(
+    instruction.trim()
+  );
   if (renameM && /\b(rename|title|relabel|call)\b/.test(instr)) {
     const target = matchComponent(components, instr.replace(/\bto\s+.*$/, "")) ?? preferred;
     const newTitle = renameM[1].trim().replace(/["“”]/g, "");
@@ -163,7 +190,10 @@ export function tryDeterministicRefine(
   // ── RESIZE ──────────────────────────────────────────────────────────────
   const bigger = /\b(bigger|larger|enlarge|expand|grow|wider|taller)\b/.test(instr);
   const smaller = /\b(smaller|shrink|narrower|shorter|reduce|tinier)\b/.test(instr);
-  const fullWidth = /\b(full[- ]?width|full width|across|span the (page|width|row)|whole (row|width))\b/.test(instr);
+  const fullWidth =
+    /\b(full[- ]?width|full width|across|span the (page|width|row)|whole (row|width))\b/.test(
+      instr
+    );
   if (bigger || smaller || fullWidth) {
     const target = pick(instr);
     if (!target) return null;
@@ -179,7 +209,8 @@ export function tryDeterministicRefine(
       if (!hOnly) p.w = clamp(p.w + dw, 2, 12 - p.x);
       if (!wOnly) p.h = clamp(p.h + dh, 2, 10);
     }
-    if (p.w === target.position.w && p.h === target.position.h && p.x === target.position.x) return null;
+    if (p.w === target.position.w && p.h === target.position.h && p.x === target.position.x)
+      return null;
     return {
       ops: [{ op: "resize", componentId: target.id, x: p.x, y: p.y, w: p.w, h: p.h }],
       summary: `Made "${target.title ?? target.id}" ${fullWidth ? "full-width" : bigger ? "larger" : "smaller"}.`,
@@ -194,7 +225,8 @@ export function tryDeterministicRefine(
     if (!target) return null;
     const p = { ...target.position };
     if (/\btop\b/.test(instr)) p.y = 0;
-    else if (/\bbottom\b/.test(instr)) p.y = Math.min(MAX_ROW, Math.max(0, ...components.map((c) => c.position.y + c.position.h)));
+    else if (/\bbottom\b/.test(instr))
+      p.y = Math.min(MAX_ROW, Math.max(0, ...components.map((c) => c.position.y + c.position.h)));
     else if (/\bup\b/.test(instr)) p.y = Math.max(0, p.y - 2);
     else if (/\bdown\b/.test(instr)) p.y = p.y + 2;
     else if (/\bleft\b/.test(instr)) p.x = Math.max(0, p.x - 3);

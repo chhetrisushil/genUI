@@ -15,7 +15,7 @@ export interface ToolBaseline {
 }
 
 export async function listBaselines(): Promise<ToolBaseline[]> {
-  const { rows } = await appDb.query(`SELECT * FROM app.tool_baselines`);
+  const { rows } = await appDb.query("SELECT * FROM app.tool_baselines");
   return rows.map((r) => ({
     toolName: r.tool_name,
     schemaHash: r.schema_hash,
@@ -57,5 +57,5 @@ export async function bumpMiss(toolName: string): Promise<number> {
 }
 
 export async function removeBaseline(toolName: string): Promise<void> {
-  await appDb.query(`DELETE FROM app.tool_baselines WHERE tool_name = $1`, [toolName]);
+  await appDb.query("DELETE FROM app.tool_baselines WHERE tool_name = $1", [toolName]);
 }

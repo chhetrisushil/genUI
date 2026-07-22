@@ -1,6 +1,6 @@
+import type { CanonicalDataShape } from "@genui/shared";
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property } from "lit/decorators.js";
-import type { CanonicalDataShape } from "@genui/shared";
 import { formatValue } from "./charts/svg.js";
 
 @customElement("gx-metric-card")
@@ -59,11 +59,13 @@ export class GxMetricCard extends LitElement {
         <div>
           <span class="value">${formatValue(d.value)}</span>
           ${d.unit ? html`<span class="unit">${d.unit}</span>` : nothing}
-          ${delta !== null
-            ? html`<span class="delta ${delta >= 0 ? "up" : "down"}"
+          ${
+            delta !== null
+              ? html`<span class="delta ${delta >= 0 ? "up" : "down"}"
                 >${delta >= 0 ? "▲" : "▼"} ${Math.abs(delta).toFixed(1)}%</span
               >`
-            : nothing}
+              : nothing
+          }
         </div>
         ${d.label ? html`<div class="label">${d.label}</div>` : nothing}
       </div>

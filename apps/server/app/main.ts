@@ -1,12 +1,12 @@
-import { Pool } from "pg";
 import { migratePostgresStores } from "@loom/plugin-postgres";
+import { Pool } from "pg";
 import { startDomainMcpServer } from "./domain/mcpServer";
+import { applyRevocation, initAuth } from "./http/auth";
+import { startBus, stopBus } from "./http/bus";
+import { applyRemoteSse, closeAllClients } from "./http/sse";
 import { DOMAIN_DB_URL, LOOM_DB_URL, appDb, closePools, domainDb } from "./store/db";
 import { allowedRegions } from "./store/users";
 import { MCP_PORT, gemini, mcpClient } from "./wiring";
-import { applyRemoteSse, closeAllClients } from "./http/sse";
-import { applyRevocation, initAuth } from "./http/auth";
-import { startBus, stopBus } from "./http/bus";
 
 // Boot order matters:
 //   1. migrate loom's store tables (events/snapshots/refs/timers/…)
@@ -41,7 +41,9 @@ async function main(): Promise<void> {
 
     await appDb.query("SELECT 1 FROM app.users LIMIT 1");
     const { rows } = await domainDb.query("SELECT count(*)::int AS n FROM orders");
-    console.log(`[genui] domain seed OK (${rows[0].n} orders in ${DOMAIN_DB_URL.split("@").pop()})`);
+    console.log(
+      `[genui] domain seed OK (${rows[0].n} orders in ${DOMAIN_DB_URL.split("@").pop()})`
+    );
   } catch (err) {
     // AggregateError carries an empty .message; surface the nested code instead.
     const first = (err as { errors?: unknown[] })?.errors?.[0];
@@ -52,14 +54,11 @@ async function main(): Promise<void> {
     if (isUnreachable(err)) {
       const target = LOOM_DB_URL.split("@").pop();
       console.error(
-        `[genui] Postgres unreachable at ${target} (${detail}).\n` +
-          "        Start the local database: `pnpm db:local:start`\n" +
-          "        (or point DATABASE_URL_LOOM / DATABASE_URL_DOMAIN at a running instance)."
+        `[genui] Postgres unreachable at ${target} (${detail}).\n        Start the local database: \`pnpm db:local:start\`\n        (or point DATABASE_URL_LOOM / DATABASE_URL_DOMAIN at a running instance).`
       );
     } else {
       console.error(
-        `[genui] database not ready (${detail}).\n` +
-          "        Run `pnpm db:setup` first (creates the genui role, databases, tables, and seed)."
+        `[genui] database not ready (${detail}).\n        Run \`pnpm db:setup\` first (creates the genui role, databases, tables, and seed).`
       );
     }
     process.exit(1);

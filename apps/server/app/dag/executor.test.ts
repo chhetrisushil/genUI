@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { topoWaves } from "./executor";
 import { selectWaves } from "../compose/manifest";
 import type { ManifestNode } from "../compose/manifest";
+import { topoWaves } from "./executor";
 
 const n = (id: string, dependsOn: string[] = []) => ({ id, dependsOn });
 

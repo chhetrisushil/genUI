@@ -1,5 +1,3 @@
-import { LitElement, css, html, nothing } from "lit";
-import { customElement, property, state } from "lit/decorators.js";
 import type {
   AccessLevel,
   AuthoringBinding,
@@ -7,10 +5,12 @@ import type {
   CheckpointDetail,
   CommentInfo,
   LayoutOp,
-  ToolCatalogEntry,
   TimeRange,
+  ToolCatalogEntry,
 } from "@genui/shared";
 import { DashboardStore, HydrationController } from "@genui/ui-sdk";
+import { LitElement, css, html, nothing } from "lit";
+import { customElement, property, state } from "lit/decorators.js";
 import { watch } from "../lib/signal-controller.js";
 import { go } from "../router.js";
 import { client, session, showToast } from "../state.js";
@@ -263,7 +263,8 @@ export class StudioPage extends LitElement {
     );
     this.unsubEvents = client.onEvent((e) => {
       this.store.handleServerEvent(e);
-      if (e.kind === "comment_added" && e.dashboardId === this.dashboardId) void this.loadComments();
+      if (e.kind === "comment_added" && e.dashboardId === this.dashboardId)
+        void this.loadComments();
       // Live multi-viewer chat sync: a co-author's exchange on this dashboard.
       if (e.kind === "chat_message" && e.dashboardId === this.dashboardId) {
         this.store.appendServerMessage(e.message);
@@ -393,7 +394,14 @@ export class StudioPage extends LitElement {
     }
   }
 
-  private async onRemap(e: CustomEvent<{ componentId: string; tool: string; params: Record<string, unknown>; done: () => void }>): Promise<void> {
+  private async onRemap(
+    e: CustomEvent<{
+      componentId: string;
+      tool: string;
+      params: Record<string, unknown>;
+      done: () => void;
+    }>
+  ): Promise<void> {
     const { componentId, tool, params, done } = e.detail;
     try {
       const res = await client.remap(this.dashboardId, componentId, { tool, params });
@@ -409,7 +417,9 @@ export class StudioPage extends LitElement {
     }
   }
 
-  private async onAddComment(e: CustomEvent<{ componentId: string | null; body: string }>): Promise<void> {
+  private async onAddComment(
+    e: CustomEvent<{ componentId: string | null; body: string }>
+  ): Promise<void> {
     await client.addComment(this.dashboardId, e.detail.componentId, e.detail.body);
     await this.loadComments();
   }
@@ -437,7 +447,8 @@ export class StudioPage extends LitElement {
   }
 
   render() {
-    if (this.notFound) return html`<div class="missing">Dashboard not found, or you don't have access.</div>`;
+    if (this.notFound)
+      return html`<div class="missing">Dashboard not found, or you don't have access.</div>`;
     const viewing = this.store?.viewingCheckpoint.get() ?? null;
     const layout = viewing?.layout ?? this.store?.layout.get() ?? null;
     const checkpoints = this.store?.checkpoints.get() ?? [];
@@ -455,38 +466,51 @@ export class StudioPage extends LitElement {
           <button class=${this.mode === "preview" ? "active" : ""} @click=${() => (this.mode = "preview")}>Preview</button>
           ${this.canEdit ? html`<button class=${this.mode === "edit" ? "active" : ""} @click=${() => (this.mode = "edit")}>Edit</button>` : nothing}
         </div>
-        ${layout?.timeRange && !viewing
-          ? html`<gx-time-range-picker
+        ${
+          layout?.timeRange && !viewing
+            ? html`<gx-time-range-picker
               .value=${this.selectedRange ?? layout.timeRange}
               @time-range-change=${(e: CustomEvent<TimeRange>) => this.onTimeRange(e.detail)}
             ></gx-time-range-picker>`
-          : nothing}
+            : nothing
+        }
         <span class="spacer"></span>
         <button class="btn ${this.commentsOpen ? "on" : ""}" @click=${() => (this.commentsOpen = !this.commentsOpen)}>
           💬 ${this.comments.filter((c) => !c.resolved).length || ""}
         </button>
         <button class="btn" @click=${() => (this.historyOpen = !this.historyOpen)}>⏱ History</button>
-        ${this.canEdit
-          ? html`<button class="btn" @click=${() => { this.planOpen = true; void this.loadAuthoring(); }}>⚡ Plan</button>`
-          : nothing}
-        ${this.canEdit
-          ? html`<div class="menu">
+        ${
+          this.canEdit
+            ? html`<button class="btn" @click=${() => {
+                this.planOpen = true;
+                void this.loadAuthoring();
+              }}>⚡ Plan</button>`
+            : nothing
+        }
+        ${
+          this.canEdit
+            ? html`<div class="menu">
               <button class="btn" @click=${() => (this.menuOpen = !this.menuOpen)}>Author ▾</button>
-              ${this.menuOpen
-                ? html`<div class="dropdown" @click=${() => (this.menuOpen = false)}>
+              ${
+                this.menuOpen
+                  ? html`<div class="dropdown" @click=${() => (this.menuOpen = false)}>
                     <div class="hint">Edit mode → click a widget's ⚙ → Data source to repoint it (no code).</div>
                     <button @click=${() => (this.experimentsOpen = true)}>A/B test this dashboard</button>
                     <button @click=${() => (this.codegenOpen = true)}>Generate frontend code…</button>
                   </div>`
-                : nothing}
+                  : nothing
+              }
             </div>`
-          : nothing}
-        ${this.isOwner
-          ? html`<button class="btn ${this.published ? "published" : ""}" @click=${() => this.publishToggle()}>
+            : nothing
+        }
+        ${
+          this.isOwner
+            ? html`<button class="btn ${this.published ? "published" : ""}" @click=${() => this.publishToggle()}>
                 ${this.published ? (this.unpublishedChanges ? "Publish changes" : "Published ✓") : "Publish"}
               </button>
               <button class="btn primary" @click=${() => (this.shareOpen = true)}>Share</button>`
-          : nothing}
+            : nothing
+        }
       </div>
       <div class="body">
         <chat-panel
@@ -496,19 +520,30 @@ export class StudioPage extends LitElement {
           .contextTitle=${this.refineContext ? (layout?.components.find((c) => c.id === this.refineContext)?.title ?? null) : null}
           @refine=${(e: CustomEvent<{ prompt: string }>) => this.refine(e.detail.prompt)}
           @ask=${(e: CustomEvent<{ question: string }>) => this.ask(e.detail.question)}
-          @gate-respond=${(e: CustomEvent<{ executionId: string; cancel?: boolean; values?: Record<string, unknown> }>) =>
-            this.respondGate(e.detail.executionId, { ...(e.detail.cancel !== undefined && { cancel: e.detail.cancel }), ...(e.detail.values !== undefined && { values: e.detail.values }) })}
+          @gate-respond=${(
+            e: CustomEvent<{
+              executionId: string;
+              cancel?: boolean;
+              values?: Record<string, unknown>;
+            }>
+          ) =>
+            this.respondGate(e.detail.executionId, {
+              ...(e.detail.cancel !== undefined && { cancel: e.detail.cancel }),
+              ...(e.detail.values !== undefined && { values: e.detail.values }),
+            })}
           @clear-context=${() => (this.refineContext = null)}
         ></chat-panel>
         <div class="canvas-col">
-          ${viewing
-            ? html`<div class="banner">
+          ${
+            viewing
+              ? html`<div class="banner">
                 Viewing v${viewing.seq} of ${checkpoints.length - 1} — read-only
                 ${this.canEdit ? html`<button @click=${() => this.restore(viewing)}>Restore this version</button>` : nothing}
                 <button @click=${() => this.fork(viewing)}>Fork from here</button>
                 <button @click=${() => this.viewCheckpoint(null)}>Back to latest</button>
               </div>`
-            : nothing}
+              : nothing
+          }
           <canvas-grid
             .layout=${layout}
             .hydration=${viewing ? this.historyHydration : this.hydration}
@@ -523,22 +558,29 @@ export class StudioPage extends LitElement {
             @layout-op=${(e: CustomEvent<LayoutOp>) => this.applyOp(e.detail)}
             @remap=${(e: CustomEvent<{ componentId: string; tool: string; params: Record<string, unknown>; done: () => void }>) => this.onRemap(e)}
             @remap-error=${(e: CustomEvent<string>) => showToast(e.detail, true)}
-            @open-comments=${(e: CustomEvent<string>) => { this.commentsOpen = true; this.focusedComponent = e.detail; }}
+            @open-comments=${(e: CustomEvent<string>) => {
+              this.commentsOpen = true;
+              this.focusedComponent = e.detail;
+            }}
             @ab-test-widget=${(e: CustomEvent<string>) => this.openAbTest(e.detail)}
-            @form-submit=${(e: CustomEvent<{ promptTemplate: string; values: Record<string, unknown> }>) =>
-              this.submitFormWidget(e.detail.promptTemplate, e.detail.values)}
+            @form-submit=${(
+              e: CustomEvent<{ promptTemplate: string; values: Record<string, unknown> }>
+            ) => this.submitFormWidget(e.detail.promptTemplate, e.detail.values)}
           ></canvas-grid>
-          ${this.historyOpen
-            ? html`<history-drawer
+          ${
+            this.historyOpen
+              ? html`<history-drawer
                 .checkpoints=${checkpoints}
                 .viewing=${viewing}
                 @select-checkpoint=${(e: CustomEvent<CheckpointDetail | null>) =>
                   this.viewCheckpoint(e.detail)}
               ></history-drawer>`
-            : nothing}
+              : nothing
+          }
         </div>
-        ${this.commentsOpen
-          ? html`<comments-panel
+        ${
+          this.commentsOpen
+            ? html`<comments-panel
               .comments=${this.comments}
               .components=${layout?.components ?? []}
               .focusedComponent=${this.focusedComponent}
@@ -548,28 +590,39 @@ export class StudioPage extends LitElement {
               @focus-widget=${(e: CustomEvent<string | null>) => (this.focusedComponent = e.detail)}
               @close=${() => (this.commentsOpen = false)}
             ></comments-panel>`
-          : nothing}
+            : nothing
+        }
       </div>
-      ${this.shareOpen
-        ? html`<share-dialog .dashboardId=${this.dashboardId} @close=${() => (this.shareOpen = false)}></share-dialog>`
-        : nothing}
-      ${this.codegenOpen
-        ? html`<codegen-dialog .dashboardId=${this.dashboardId} @close=${() => (this.codegenOpen = false)}></codegen-dialog>`
-        : nothing}
-      ${this.experimentsOpen
-        ? html`<experiment-dialog .dashboardId=${this.dashboardId} .checkpoints=${checkpoints} @close=${() => (this.experimentsOpen = false)}></experiment-dialog>`
-        : nothing}
-      ${this.planOpen
-        ? html`<execution-plan-panel .view=${this.authoringView} @close=${() => (this.planOpen = false)}></execution-plan-panel>`
-        : nothing}
-      ${this.abTestComponent && this.bindings.get(this.abTestComponent)
-        ? html`<widget-experiment-dialog
+      ${
+        this.shareOpen
+          ? html`<share-dialog .dashboardId=${this.dashboardId} @close=${() => (this.shareOpen = false)}></share-dialog>`
+          : nothing
+      }
+      ${
+        this.codegenOpen
+          ? html`<codegen-dialog .dashboardId=${this.dashboardId} @close=${() => (this.codegenOpen = false)}></codegen-dialog>`
+          : nothing
+      }
+      ${
+        this.experimentsOpen
+          ? html`<experiment-dialog .dashboardId=${this.dashboardId} .checkpoints=${checkpoints} @close=${() => (this.experimentsOpen = false)}></experiment-dialog>`
+          : nothing
+      }
+      ${
+        this.planOpen
+          ? html`<execution-plan-panel .view=${this.authoringView} @close=${() => (this.planOpen = false)}></execution-plan-panel>`
+          : nothing
+      }
+      ${
+        this.abTestComponent && this.bindings.get(this.abTestComponent)
+          ? html`<widget-experiment-dialog
             .dashboardId=${this.dashboardId}
             .binding=${this.bindings.get(this.abTestComponent)}
             .catalog=${this.catalog}
             @close=${() => (this.abTestComponent = null)}
           ></widget-experiment-dialog>`
-        : nothing}
+          : nothing
+      }
     `;
   }
 
@@ -588,12 +641,21 @@ export class StudioPage extends LitElement {
     const contextTitle = context
       ? (this.store.layout.get()?.components.find((c) => c.id === context)?.title ?? undefined)
       : undefined;
-    this.store.addChat({ author: "user", text: prompt, ...(contextTitle && { context: contextTitle }) });
+    this.store.addChat({
+      author: "user",
+      text: prompt,
+      ...(contextTitle && { context: contextTitle }),
+    });
     this.refineContext = null; // consumed
     this.store.busy.set(true);
     this.store.replaceProgress("Thinking");
     try {
-      const res = await client.refine(this.dashboardId, prompt, `req_${Date.now()}`, context ?? undefined);
+      const res = await client.refine(
+        this.dashboardId,
+        prompt,
+        `req_${Date.now()}`,
+        context ?? undefined
+      );
       this.store.clearProgress();
       this.store.layout.set(res.layout);
       // Deterministic layout-only edits keep their data — skip the refetch.
@@ -624,7 +686,11 @@ export class StudioPage extends LitElement {
       const { messages } = await client.getChat(this.dashboardId); // shows the gate
       this.store.seedChat(messages);
     } catch (err) {
-      this.store.addChat({ author: "system", kind: "error", text: err instanceof Error ? err.message : String(err) });
+      this.store.addChat({
+        author: "system",
+        kind: "error",
+        text: err instanceof Error ? err.message : String(err),
+      });
     } finally {
       this.store.busy.set(false);
     }
@@ -646,7 +712,11 @@ export class StudioPage extends LitElement {
       this.store.seedChat(messages);
     } catch (err) {
       this.store.clearProgress();
-      this.store.addChat({ author: "system", kind: "error", text: err instanceof Error ? err.message : String(err) });
+      this.store.addChat({
+        author: "system",
+        kind: "error",
+        text: err instanceof Error ? err.message : String(err),
+      });
     } finally {
       this.store.busy.set(false);
     }
@@ -683,7 +753,10 @@ export class StudioPage extends LitElement {
 
   /** A form output component was submitted: generate a dashboard from the values
    * and navigate to it. */
-  private async submitFormWidget(promptTemplate: string, values: Record<string, unknown>): Promise<void> {
+  private async submitFormWidget(
+    promptTemplate: string,
+    values: Record<string, unknown>
+  ): Promise<void> {
     showToast("Generating your dashboard…");
     try {
       const res = await client.submitForm(promptTemplate, values, `req_${Date.now()}`);

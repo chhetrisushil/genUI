@@ -1,6 +1,6 @@
+import type { TimeRange, TimeRangePreset } from "@genui/shared";
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
-import type { TimeRange, TimeRangePreset } from "@genui/shared";
 
 // A dashboard-level time-range control. Presets cover the common windows; the
 // Custom option reveals two date inputs. Emits `time-range-change` with a
@@ -101,13 +101,15 @@ export class GxTimeRangePicker extends LitElement {
           Custom
         </button>
       </div>
-      ${this.customOpen
-        ? html`<span class="custom">
+      ${
+        this.customOpen
+          ? html`<span class="custom">
             <input type="date" .value=${this.dateStr(this.value?.from)} @change=${this.onFrom} aria-label="From" />
             <span>→</span>
             <input type="date" .value=${this.dateStr(this.value?.to)} @change=${this.onToDate} aria-label="To" />
           </span>`
-        : nothing}
+          : nothing
+      }
     `;
   }
 
@@ -145,7 +147,11 @@ export class GxTimeRangePicker extends LitElement {
 
   private emit(range: TimeRange): void {
     this.dispatchEvent(
-      new CustomEvent<TimeRange>("time-range-change", { detail: range, bubbles: true, composed: true })
+      new CustomEvent<TimeRange>("time-range-change", {
+        detail: range,
+        bubbles: true,
+        composed: true,
+      })
     );
   }
 }

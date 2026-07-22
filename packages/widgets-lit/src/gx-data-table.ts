@@ -1,6 +1,6 @@
+import type { CanonicalDataShape } from "@genui/shared";
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
-import type { CanonicalDataShape } from "@genui/shared";
 import { formatValue } from "./charts/svg.js";
 
 /** Cap DOM rows so a tool returning tens of thousands of rows can't build
@@ -144,12 +144,14 @@ export class GxDataTable extends LitElement {
           )}
         </tbody>
       </table>
-      ${shown < total
-        ? html`<div class="more">
+      ${
+        shown < total
+          ? html`<div class="more">
             Showing ${shown.toLocaleString()} of ${total.toLocaleString()} rows
             <button @click=${this.showMore}>Show ${Math.min(ROW_STEP, total - shown)} more</button>
           </div>`
-        : nothing}
+          : nothing
+      }
     `;
   }
 

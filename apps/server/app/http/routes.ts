@@ -11,21 +11,21 @@ import type {
   ShareRequest,
   SharedViewResponse,
 } from "@genui/shared";
+import { getChat } from "../chat/surface";
+import type { DomainMcpServer } from "../domain/mcpServer";
+import * as access from "../services/access";
+import * as codegen from "../services/codegen";
 import * as svc from "../services/dashboards";
 import { UserFacingError } from "../services/dashboards";
-import * as access from "../services/access";
 import * as experiments from "../services/experiments";
-import * as codegen from "../services/codegen";
+import * as comments from "../store/comments";
 import * as store from "../store/dashboards";
+import { newId } from "../store/db";
+import { addNotification, listNotifications, markNotificationsRead } from "../store/notifications";
 import { getShare, listShares, revokeShare } from "../store/shares";
 import { getUser, listUsers, setPasswordHash } from "../store/users";
-import { listNotifications, markNotificationsRead, addNotification } from "../store/notifications";
-import * as comments from "../store/comments";
-import { getChat } from "../chat/surface";
-import { newId } from "../store/db";
-import { login, userIdFor, isAdmin, revoke, tokenOf, hashPassword, AUTH_MODE } from "./auth";
-import { addClient, removeClient, pushEvent } from "./sse";
-import type { DomainMcpServer } from "../domain/mcpServer";
+import { AUTH_MODE, hashPassword, isAdmin, login, revoke, tokenOf, userIdFor } from "./auth";
+import { addClient, pushEvent, removeClient } from "./sse";
 
 export interface RouteContext {
   mcp: DomainMcpServer;
@@ -164,7 +164,8 @@ export function createApiRouter(
         if (!isAdmin(userId)) return json(res, 403, { error: "admin only" });
         const body = (await parseBody(req)) as { password?: string };
         const pw = String(body.password ?? "");
-        if (pw.length < 8) return json(res, 400, { error: "password must be at least 8 characters" });
+        if (pw.length < 8)
+          return json(res, 400, { error: "password must be at least 8 characters" });
         const ok = await setPasswordHash(setPwMatch[1], hashPassword(pw));
         if (!ok) return json(res, 404, { error: "user not found" });
         json(res, 200, { ok: true });
@@ -203,7 +204,9 @@ export function createApiRouter(
       return handle(async () => json(res, 200, { dashboards: await store.listDashboards(userId) }));
     }
     if (method === "GET" && path === "/api/changelists") {
-      return handle(async () => json(res, 200, { changelists: await codegen.listChangelists(userId) }));
+      return handle(async () =>
+        json(res, 200, { changelists: await codegen.listChangelists(userId) })
+      );
     }
 
     if (method === "POST" && path === "/api/generate") {
@@ -241,8 +244,18 @@ export function createApiRouter(
           values?: Record<string, unknown>;
           requestId?: string;
         };
-        if (typeof body.promptTemplate !== "string") return json(res, 400, { error: "missing promptTemplate" });
-        json(res, 200, await svc.submitForm(userId, body.promptTemplate, body.values ?? {}, body.requestId ?? newId("req")));
+        if (typeof body.promptTemplate !== "string")
+          return json(res, 400, { error: "missing promptTemplate" });
+        json(
+          res,
+          200,
+          await svc.submitForm(
+            userId,
+            body.promptTemplate,
+            body.values ?? {},
+            body.requestId ?? newId("req")
+          )
+        );
       });
     }
 
@@ -251,7 +264,10 @@ export function createApiRouter(
     if (method === "POST" && path === "/api/wizards/new") {
       return handle(async () => {
         const body = (await parseBody(req)) as { prompt?: string };
-        const prompt = typeof body.prompt === "string" && body.prompt.trim().length > 0 ? body.prompt : undefined;
+        const prompt =
+          typeof body.prompt === "string" && body.prompt.trim().length > 0
+            ? body.prompt
+            : undefined;
         json(res, 200, await svc.startWizard(userId, prompt));
       });
     }
@@ -262,8 +278,16 @@ export function createApiRouter(
           cancel?: boolean;
           values?: Record<string, unknown>;
         };
-        if (typeof body.executionId !== "string") return json(res, 400, { error: "missing executionId" });
-        json(res, 200, await svc.respondWizard(userId, body.executionId, { cancel: body.cancel, values: body.values }));
+        if (typeof body.executionId !== "string")
+          return json(res, 400, { error: "missing executionId" });
+        json(
+          res,
+          200,
+          await svc.respondWizard(userId, body.executionId, {
+            cancel: body.cancel,
+            values: body.values,
+          })
+        );
       });
     }
 
@@ -273,7 +297,11 @@ export function createApiRouter(
         // Access gate: the caller must own the dashboard or hold a valid share
         // for it. Without this, any logged-in user could hydrate — and force
         // drift-repair writes onto — a dashboard they don't own by guessing its id.
-        const level = await access.resolveAccess(userId, body.dashboardId, body.shareToken ?? shareToken);
+        const level = await access.resolveAccess(
+          userId,
+          body.dashboardId,
+          body.shareToken ?? shareToken
+        );
         access.requireAccess(access.canView(level), "dashboard not found");
         json(res, 200, await svc.hydrate(body, userId));
       });
@@ -325,7 +353,10 @@ export function createApiRouter(
         const level = await experimentAccess(expStatusMatch[1]);
         access.requireAccess(access.canEdit(level));
         const body = (await parseBody(req)) as { status?: "running" | "stopped" };
-        await experiments.setStatus(expStatusMatch[1], body.status === "stopped" ? "stopped" : "running");
+        await experiments.setStatus(
+          expStatusMatch[1],
+          body.status === "stopped" ? "stopped" : "running"
+        );
         json(res, 200, { ok: true });
       });
     }
@@ -424,7 +455,12 @@ export function createApiRouter(
       const level = await access.resolveAccess(userId, dashboardId, shareToken);
 
       const notifyComment = async (componentId: string | null, body: string) => {
-        const comment = await comments.addComment({ dashboardId, componentId, authorId: userId, body });
+        const comment = await comments.addComment({
+          dashboardId,
+          componentId,
+          authorId: userId,
+          body,
+        });
         const dash = await store.getDashboard(dashboardId);
         pushEvent(dash?.ownerId ?? null, { kind: "comment_added", dashboardId, comment });
         if (dash && dash.ownerId !== userId) {
@@ -469,14 +505,33 @@ export function createApiRouter(
           const body = (await parseBody(req)) as RefineRequest & { requestId?: string };
           const instruction = String(body.prompt ?? "").trim();
           if (instruction.length === 0) return json(res, 400, { error: "missing prompt" });
-          json(res, 200, await svc.refineDashboard(dashboardId, userId, instruction, body.requestId ?? newId("req"), body.componentId));
+          json(
+            res,
+            200,
+            await svc.refineDashboard(
+              dashboardId,
+              userId,
+              instruction,
+              body.requestId ?? newId("req"),
+              body.componentId
+            )
+          );
         });
       }
       if (method === "PATCH" && rest === "/layout") {
         return handle(async () => {
           access.requireAccess(access.canEdit(level));
           const body = (await parseBody(req)) as PatchLayoutRequest;
-          json(res, 200, await svc.applyLayoutOps(dashboardId, userId, body.ops ?? [], body.label ?? "Layout edited"));
+          json(
+            res,
+            200,
+            await svc.applyLayoutOps(
+              dashboardId,
+              userId,
+              body.ops ?? [],
+              body.label ?? "Layout edited"
+            )
+          );
         });
       }
       // Ask the data-analyst agent a question — parks on an approval gate first.
@@ -498,11 +553,16 @@ export function createApiRouter(
             cancel?: boolean;
             values?: Record<string, unknown>;
           };
-          if (typeof body.executionId !== "string") return json(res, 400, { error: "missing executionId" });
-          json(res, 200, await svc.respondAsk(dashboardId, body.executionId, {
-            ...(body.cancel !== undefined && { cancel: body.cancel }),
-            ...(body.values !== undefined && { values: body.values }),
-          }));
+          if (typeof body.executionId !== "string")
+            return json(res, 400, { error: "missing executionId" });
+          json(
+            res,
+            200,
+            await svc.respondAsk(dashboardId, body.executionId, {
+              ...(body.cancel !== undefined && { cancel: body.cancel }),
+              ...(body.values !== undefined && { values: body.values }),
+            })
+          );
         });
       }
       if (method === "GET" && rest === "/checkpoints") {
@@ -542,16 +602,31 @@ export function createApiRouter(
           const body = (await parseBody(req)) as ShareRequest;
           const mode = body.mode === "snapshot" ? "snapshot" : "live";
           const shareAccess = body.access === "edit" ? "edit" : "review";
-          const ttl = typeof body.expiresInSeconds === "number" && body.expiresInSeconds > 0 ? body.expiresInSeconds : undefined;
+          const ttl =
+            typeof body.expiresInSeconds === "number" && body.expiresInSeconds > 0
+              ? body.expiresInSeconds
+              : undefined;
           const token = await svc.shareDashboard(dashboardId, userId, mode, shareAccess, ttl);
-          json(res, 200, { token, url: `/s/${token}`, mode, access: mode === "snapshot" ? "review" : shareAccess });
+          json(res, 200, {
+            token,
+            url: `/s/${token}`,
+            mode,
+            access: mode === "snapshot" ? "review" : shareAccess,
+          });
         });
       }
       if (method === "GET" && rest === "/shares") {
         return handle(async () => {
           access.requireAccess(access.canManage(level));
           const shares = await listShares(dashboardId);
-          json(res, 200, { shares: shares.map((s) => ({ token: s.token, mode: s.mode, access: s.access, createdAt: s.createdAt })) });
+          json(res, 200, {
+            shares: shares.map((s) => ({
+              token: s.token,
+              mode: s.mode,
+              access: s.access,
+              createdAt: s.createdAt,
+            })),
+          });
         });
       }
       const shareRevokeMatch = /^\/shares\/([^/]+)$/.exec(rest);
@@ -591,7 +666,17 @@ export function createApiRouter(
           access.requireAccess(access.canEdit(level));
           const body = (await parseBody(req)) as RemapRequest;
           if (!body.tool) return json(res, 400, { error: "missing tool" });
-          json(res, 200, await svc.remapComponent(dashboardId, userId, remapMatch[1], body.tool, body.params ?? {}));
+          json(
+            res,
+            200,
+            await svc.remapComponent(
+              dashboardId,
+              userId,
+              remapMatch[1],
+              body.tool,
+              body.params ?? {}
+            )
+          );
         });
       }
 
@@ -645,7 +730,9 @@ export function createApiRouter(
       if (method === "POST" && rest === "/widget-experiments") {
         return handle(async () => {
           access.requireAccess(access.canEdit(level));
-          const body = (await parseBody(req)) as import("@genui/shared").CreateWidgetExperimentRequest;
+          const body = (await parseBody(req)) as import(
+            "@genui/shared"
+          ).CreateWidgetExperimentRequest;
           json(res, 200, await experiments.createWidgetExperiment(dashboardId, userId, body));
         });
       }
@@ -664,7 +751,11 @@ export function createApiRouter(
           access.requireAccess(access.canEdit(level));
           const body = (await parseBody(req)) as { target?: string; team?: string };
           const target = body.target === "react" ? "react" : "html";
-          json(res, 200, await codegen.createChangelist(dashboardId, userId, target, body.team ?? "web-platform"));
+          json(
+            res,
+            200,
+            await codegen.createChangelist(dashboardId, userId, target, body.team ?? "web-platform")
+          );
         });
       }
     }

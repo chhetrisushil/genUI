@@ -1,14 +1,32 @@
-import { describe, expect, it } from "vitest";
 import type { PublicLayoutSchema } from "@genui/shared";
+import { describe, expect, it } from "vitest";
 import { tryDeterministicRefine } from "./deterministic";
 
 const layout: PublicLayoutSchema = {
   blueprintId: "d",
   title: "T",
   components: [
-    { id: "rev", type: "timeseries_chart", title: "Revenue trend", position: { x: 0, y: 0, w: 8, h: 4 }, priority: "P0" },
-    { id: "top", type: "data_table", title: "Top products", position: { x: 0, y: 4, w: 6, h: 4 }, priority: "P1" },
-    { id: "reg", type: "bar_chart", title: "Revenue by region", position: { x: 6, y: 4, w: 6, h: 4 }, priority: "P1" },
+    {
+      id: "rev",
+      type: "timeseries_chart",
+      title: "Revenue trend",
+      position: { x: 0, y: 0, w: 8, h: 4 },
+      priority: "P0",
+    },
+    {
+      id: "top",
+      type: "data_table",
+      title: "Top products",
+      position: { x: 0, y: 4, w: 6, h: 4 },
+      priority: "P1",
+    },
+    {
+      id: "reg",
+      type: "bar_chart",
+      title: "Revenue by region",
+      position: { x: 6, y: 4, w: 6, h: 4 },
+      priority: "P1",
+    },
   ],
 };
 

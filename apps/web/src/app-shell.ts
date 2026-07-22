@@ -229,9 +229,11 @@ export class GenuiApp extends LitElement {
                     : html`<experiment-page .experimentId=${r.experimentId}></experiment-page>`
         )}
       </main>
-      ${toast.get()
-        ? html`<div class="toast ${toast.get()?.error ? "error" : ""}">${toast.get()?.text}</div>`
-        : nothing}
+      ${
+        toast.get()
+          ? html`<div class="toast ${toast.get()?.error ? "error" : ""}">${toast.get()?.text}</div>`
+          : nothing
+      }
     `;
   }
 

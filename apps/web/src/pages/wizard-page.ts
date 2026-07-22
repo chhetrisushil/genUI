@@ -1,9 +1,14 @@
+import type { WizardStepView } from "@genui/shared";
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
-import type { WizardStepView } from "@genui/shared";
 import { go } from "../router.js";
 import { client, showToast } from "../state.js";
-import { collectFieldValues, fieldErrorMap, formFieldStyles, renderField } from "../studio/form-fields.js";
+import {
+  collectFieldValues,
+  fieldErrorMap,
+  formFieldStyles,
+  renderField,
+} from "../studio/form-fields.js";
 
 // The report wizard: a guided, multi-step form that walks the user through
 // scope → segment → detail, then generates a dashboard from the assembled

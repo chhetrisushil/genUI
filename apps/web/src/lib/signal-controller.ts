@@ -1,5 +1,5 @@
-import type { ReactiveController, ReactiveControllerHost } from "lit";
 import type { Signal } from "@genui/ui-sdk";
+import type { ReactiveController, ReactiveControllerHost } from "lit";
 
 /** Bridge ui-sdk signals into Lit's reactive update cycle. */
 export class SignalWatcher implements ReactiveController {

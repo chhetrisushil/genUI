@@ -1,5 +1,5 @@
-import { Box, Text } from "ink";
 import type { CheckpointDetail, CheckpointKind } from "@genui/shared";
+import { Box, Text } from "ink";
 import { theme } from "../theme.js";
 
 const KIND_ICON: Record<CheckpointKind, string> = {
@@ -60,9 +60,7 @@ export function HistoryDrawer({
             );
           })
       )}
-      {active ? (
-        <Text color={theme.dim}>↑↓ select · ⏎ preview · R restore · F fork</Text>
-      ) : null}
+      {active ? <Text color={theme.dim}>↑↓ select · ⏎ preview · R restore · F fork</Text> : null}
     </Box>
   );
 }

@@ -76,7 +76,10 @@ function sparkline(values: number[]): string {
   const span = max - min || 1;
   return values
     .map((v) => {
-      const idx = Math.min(SPARK_TICKS.length - 1, Math.floor(((v - min) / span) * (SPARK_TICKS.length - 1)));
+      const idx = Math.min(
+        SPARK_TICKS.length - 1,
+        Math.floor(((v - min) / span) * (SPARK_TICKS.length - 1))
+      );
       return SPARK_TICKS[idx];
     })
     .join("");

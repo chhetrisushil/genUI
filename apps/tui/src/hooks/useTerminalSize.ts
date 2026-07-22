@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
 import { useStdout } from "ink";
+import { useEffect, useState } from "react";
 
 export interface TermSize {
   cols: number;
@@ -16,8 +16,7 @@ export function useTerminalSize(): TermSize {
   }));
 
   useEffect(() => {
-    const onResize = (): void =>
-      setSize({ cols: stdout.columns ?? 80, rows: stdout.rows ?? 24 });
+    const onResize = (): void => setSize({ cols: stdout.columns ?? 80, rows: stdout.rows ?? 24 });
     stdout.on("resize", onResize);
     onResize();
     return () => {

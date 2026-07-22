@@ -1,13 +1,13 @@
 import { TypedFailure } from "@loom/core";
+import type { EffectRuntime } from "@loom/effect-runtime";
 import { MCP_INVOKE_TOOL_ID } from "@loom/plugin-mcp";
 import { SANDBOX_TOOL_ID } from "@loom/plugin-sandbox";
-import type { EffectRuntime } from "@loom/effect-runtime";
 import { resolveParams, selectWaves } from "../compose/manifest";
-import { CanonicalDataShapeSchema } from "../compose/validate";
 import { builtinReshape } from "../compose/reshapers";
+import { CanonicalDataShapeSchema } from "../compose/validate";
 import { effectRuntime } from "../config";
-import { ensureScript } from "../wiring";
 import type { HydrateInput, HydrateOutput, NodeResult } from "../flows/hydrate-blueprint/flow";
+import { ensureScript } from "../wiring";
 
 // ── Transient (non-durable) hydration ────────────────────────────────────────
 // Hydration is a READ: it walks the immutable manifest DAG, fetches live data,
@@ -29,7 +29,11 @@ import type { HydrateInput, HydrateOutput, NodeResult } from "../flows/hydrate-b
 const CONCURRENCY = 4; // matches the durable flow's fanout$ limit
 
 /** Concurrency-limited map (mirrors fanout$'s bounded parallelism). */
-async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T, i: number) => Promise<R>): Promise<R[]> {
+async function mapLimit<T, R>(
+  items: T[],
+  limit: number,
+  fn: (item: T, i: number) => Promise<R>
+): Promise<R[]> {
   const results = new Array<R>(items.length);
   let cursor = 0;
   const worker = async (): Promise<void> => {
@@ -56,7 +60,10 @@ export async function transientHydrate(
 
   const now = new Date(input.nowIso);
   const manifest = { nodes: input.nodes };
-  const waves = selectWaves(manifest, input.nodes.map((n) => n.outputHandle));
+  const waves = selectWaves(
+    manifest,
+    input.nodes.map((n) => n.outputHandle)
+  );
 
   const raw = new Map<string, unknown>();
   const nodeError = new Map<string, string>();
@@ -84,7 +91,10 @@ export async function transientHydrate(
             observedHash: payload.observedHash,
           });
           // Benign pin move: re-run accepting the observed hash (args unchanged).
-          raw.set(node.id, await execMcp({ ...invokeInput, expectedSchemaHash: payload.observedHash }));
+          raw.set(
+            node.id,
+            await execMcp({ ...invokeInput, expectedSchemaHash: payload.observedHash })
+          );
         } else if (err instanceof TypedFailure) {
           nodeError.set(node.id, `${err.channel}: ${JSON.stringify(err.payload)}`);
         } else {
@@ -131,22 +141,35 @@ export async function transientHydrate(
     if (node.reshape.script) return scriptShapedById.get(node.id);
     try {
       const built = builtinReshape(node.tool, node.componentType, raw.get(node.id));
-      if (built === undefined) throw new Error(`no built-in reshaper for ${node.tool} → ${node.componentType}`);
+      if (built === undefined)
+        throw new Error(`no built-in reshaper for ${node.tool} → ${node.componentType}`);
       return built;
     } catch (e) {
-      reshapeDrift.push({ nodeId: node.id, tool: node.tool, oldScript: "", rawSample: raw.get(node.id), error: String(e) });
+      reshapeDrift.push({
+        nodeId: node.id,
+        tool: node.tool,
+        oldScript: "",
+        rawSample: raw.get(node.id),
+        error: String(e),
+      });
       return undefined;
     }
   });
 
   fetched.forEach((node, i) => {
     if (shaped[i] === undefined) {
-      if (!reshapeDrift.some((d) => d.nodeId === node.id)) nodeError.set(node.id, "reshape produced no output");
+      if (!reshapeDrift.some((d) => d.nodeId === node.id))
+        nodeError.set(node.id, "reshape produced no output");
       return;
     }
     const parsed = CanonicalDataShapeSchema.safeParse(shaped[i]);
     if (parsed.success) {
-      results.push({ nodeId: node.id, handle: node.outputHandle, status: "SUCCESS", data: parsed.data });
+      results.push({
+        nodeId: node.id,
+        handle: node.outputHandle,
+        status: "SUCCESS",
+        data: parsed.data,
+      });
     } else {
       reshapeDrift.push({
         nodeId: node.id,

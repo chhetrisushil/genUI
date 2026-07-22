@@ -1,4 +1,9 @@
-import type { HydrateRequest, HydrationResponse, PublicLayoutSchema, UIComponent } from "@genui/shared";
+import type {
+  HydrateRequest,
+  HydrationResponse,
+  PublicLayoutSchema,
+  UIComponent,
+} from "@genui/shared";
 import { HydrationController } from "@genui/ui-sdk";
 import { describe, expect, it } from "vitest";
 import { TerminalRenderer } from "./TerminalRenderer.js";
@@ -65,7 +70,14 @@ describe("TerminalRenderer", () => {
       blueprintId: "bp3",
       title: "Doc",
       components: [
-        { id: "intro", type: "note", title: "Intro", position: { x: 0, y: 0, w: 12, h: 2 }, priority: "P2", config: { text: "The quick brown fox." } },
+        {
+          id: "intro",
+          type: "note",
+          title: "Intro",
+          position: { x: 0, y: 0, w: 12, h: 2 },
+          priority: "P2",
+          config: { text: "The quick brown fox." },
+        },
         widget("c1", "A", "Alpha"),
       ],
     };

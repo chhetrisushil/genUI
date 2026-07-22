@@ -24,12 +24,18 @@ export interface DomainTool {
 
 const ALL_REGIONS = ["NA", "EMEA", "APAC", "LATAM"];
 
-function schema(properties: Record<string, unknown>, required: string[] = []): Record<string, unknown> {
+function schema(
+  properties: Record<string, unknown>,
+  required: string[] = []
+): Record<string, unknown> {
   return {
     type: "object",
     properties: {
       ...properties,
-      __user: { type: "string", description: "reserved: injected by the runtime, never set by plans" },
+      __user: {
+        type: "string",
+        description: "reserved: injected by the runtime, never set by plans",
+      },
     },
     ...(required.length > 0 && { required }),
   };
@@ -45,7 +51,8 @@ async function effectiveRegions(
   regions: RegionResolver
 ): Promise<string[]> {
   const allowed = await regions(typeof args.__user === "string" ? args.__user : undefined);
-  const requested = typeof args.region === "string" && args.region.length > 0 ? [args.region] : ALL_REGIONS;
+  const requested =
+    typeof args.region === "string" && args.region.length > 0 ? [args.region] : ALL_REGIONS;
   const effective = requested.filter((r) => allowed.includes(r));
   return effective.length > 0 ? effective : ["__none__"];
 }
@@ -63,7 +70,11 @@ export function makeDomainTools(): DomainTool[] {
       inputSchema: schema(
         {
           ...timeRangeProps,
-          granularity: { type: "string", enum: ["hour", "day", "week"], description: "bucket size" },
+          granularity: {
+            type: "string",
+            enum: ["hour", "day", "week"],
+            description: "bucket size",
+          },
           region: { type: "string", enum: ALL_REGIONS, description: "optional region filter" },
           category: { type: "string", description: "optional product category filter" },
         },
@@ -170,7 +181,8 @@ export function makeDomainTools(): DomainTool[] {
     },
     {
       name: "sales.revenue_by_region",
-      description: "Gross revenue per region for a period (the user only sees regions they may access).",
+      description:
+        "Gross revenue per region for a period (the user only sees regions they may access).",
       inputSchema: schema({ ...timeRangeProps }, ["from", "to"]),
       rawOutputDoc:
         '{ "rows": [ { "region": "EMEA", "region_name": "Europe, Middle East & Africa", "gross_cents": 8900000 } ] }',
@@ -204,7 +216,8 @@ export function makeDomainTools(): DomainTool[] {
       async run(args, pool, regions) {
         const eff = await effectiveRegions(args, regions);
         const category = str(args.category);
-        const skus = Array.isArray(args.skus) && args.skus.length > 0 ? (args.skus as string[]) : null;
+        const skus =
+          Array.isArray(args.skus) && args.skus.length > 0 ? (args.skus as string[]) : null;
         const { rows } = await pool.query(
           `SELECT DISTINCT ON (s.warehouse_id, s.product_id)
                   p.sku, p.name, p.category, w.name AS warehouse, w.region_id AS region,
@@ -284,7 +297,7 @@ export function makeDomainTools(): DomainTool[] {
       inputSchema: schema({}),
       rawOutputDoc: '{ "regions": [ { "id": "EMEA", "name": "Europe, Middle East & Africa" } ] }',
       async run(_args, pool) {
-        const { rows } = await pool.query(`SELECT id, name FROM regions ORDER BY id`);
+        const { rows } = await pool.query("SELECT id, name FROM regions ORDER BY id");
         return { regions: rows };
       },
     },

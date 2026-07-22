@@ -1,6 +1,6 @@
+import type { ShareAccess, ShareMode } from "@genui/shared";
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
-import type { ShareAccess, ShareMode } from "@genui/shared";
 import { client, showToast } from "../state.js";
 
 // Share dialog: Live (viewers re-execute with their own permissions) vs
@@ -107,23 +107,23 @@ export class ShareDialog extends LitElement {
 
   render() {
     return html`
-      <div class="backdrop" @click=${(e: Event) => { if (e.target === e.currentTarget) this.close(); }}>
+      <div class="backdrop" @click=${(e: Event) => {
+        if (e.target === e.currentTarget) this.close();
+      }}>
         <div class="dialog">
           <h2>Share dashboard</h2>
-          ${(
-            [
-              {
-                mode: "live" as const,
-                name: "Live blueprint",
-                desc: "Viewers re-execute the blueprint with THEIR permissions — same dashboard, their data. Bob will only see EMEA.",
-              },
-              {
-                mode: "snapshot" as const,
-                name: "Frozen snapshot",
-                desc: "Freeze the data you see right now into the link — ideal for pointing at a specific anomaly. Identical for every viewer.",
-              },
-            ]
-          ).map(
+          ${([
+            {
+              mode: "live" as const,
+              name: "Live blueprint",
+              desc: "Viewers re-execute the blueprint with THEIR permissions — same dashboard, their data. Bob will only see EMEA.",
+            },
+            {
+              mode: "snapshot" as const,
+              name: "Frozen snapshot",
+              desc: "Freeze the data you see right now into the link — ideal for pointing at a specific anomaly. Identical for every viewer.",
+            },
+          ]).map(
             (o) => html`
               <label class="option ${this.mode === o.mode ? "active" : ""}" @click=${() => (this.mode = o.mode)}>
                 <input type="radio" name="mode" .checked=${this.mode === o.mode} />
@@ -134,8 +134,9 @@ export class ShareDialog extends LitElement {
               </label>
             `
           )}
-          ${this.mode === "live"
-            ? html`<div style="margin-top:6px">
+          ${
+            this.mode === "live"
+              ? html`<div style="margin-top:6px">
                 <div style="font-size:11px;color:var(--gx-text-dim);margin-bottom:6px">Recipient can</div>
                 <div style="display:flex;gap:8px">
                   <label class="option ${this.accessLevel === "review" ? "active" : ""}" style="flex:1;margin:0" @click=${() => (this.accessLevel = "review")}>
@@ -148,13 +149,16 @@ export class ShareDialog extends LitElement {
                   </label>
                 </div>
               </div>`
-            : nothing}
-          ${this.url
-            ? html`<div class="link">
-                <input readonly .value=${location.origin + "/#" + this.url} />
+              : nothing
+          }
+          ${
+            this.url
+              ? html`<div class="link">
+                <input readonly .value=${`${location.origin}/#${this.url}`} />
                 <button class="primary" @click=${() => this.copy()}>Copy</button>
               </div>`
-            : nothing}
+              : nothing
+          }
           <div class="actions">
             <button @click=${() => this.close()}>Close</button>
             <button class="primary" ?disabled=${this.working} @click=${() => this.create()}>
@@ -169,7 +173,11 @@ export class ShareDialog extends LitElement {
   private async create(): Promise<void> {
     this.working = true;
     try {
-      const res = await client.share(this.dashboardId, this.mode, this.mode === "live" ? this.accessLevel : "review");
+      const res = await client.share(
+        this.dashboardId,
+        this.mode,
+        this.mode === "live" ? this.accessLevel : "review"
+      );
       this.url = res.url;
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), true);

@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import type { UserInfo } from "@genui/shared";
 import { Box, Text, useInput } from "ink";
 import SelectInput from "ink-select-input";
 import Spinner from "ink-spinner";
-import type { UserInfo } from "@genui/shared";
-import { theme } from "../theme.js";
+import { useEffect, useMemo, useState } from "react";
 import { useServices } from "../context.js";
+import { theme } from "../theme.js";
 
 // The RBAC demo lever, mirrored from the web app-shell: pick who you are, then
 // every request carries that identity. /api/users is public in open auth mode,
@@ -74,7 +74,9 @@ export function LoginScreen(): React.ReactElement {
             <Spinner type="dots" /> loading users…
           </Text>
         ) : items.length === 0 ? (
-          <Text color={theme.critical}>No users found — has the database been seeded (pnpm db:setup)?</Text>
+          <Text color={theme.critical}>
+            No users found — has the database been seeded (pnpm db:setup)?
+          </Text>
         ) : (
           <SelectInput items={items} onSelect={(item) => void pick(item.value)} />
         )}

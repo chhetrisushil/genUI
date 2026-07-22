@@ -1,6 +1,6 @@
+import { type FormField, fieldErrorMap } from "@genui/shared";
 import { type TemplateResult, css, html, nothing } from "lit";
 import { ifDefined } from "lit/directives/if-defined.js";
-import { type FormField, fieldErrorMap } from "@genui/shared";
 
 // Shared form-field rendering + value collection, used by every form surface —
 // the report wizard, the "ask the analyst" clarification gate (chat-panel), and
@@ -136,9 +136,11 @@ export function renderField(f: FormField, error?: string): TemplateResult {
   const checkbox = f.kind === "checkbox";
   return html`
     <label class="ff ${checkbox ? "ff-check" : ""} ${error ? "invalid" : ""}">
-      ${checkbox
-        ? html`${control}<span class="ff-label">${f.label}${f.required ? " *" : ""}</span>`
-        : html`<span class="ff-label">${f.label}${f.required ? " *" : ""}</span>${control}`}
+      ${
+        checkbox
+          ? html`${control}<span class="ff-label">${f.label}${f.required ? " *" : ""}</span>`
+          : html`<span class="ff-label">${f.label}${f.required ? " *" : ""}</span>${control}`
+      }
       ${error ? html`<span class="ff-error">${error}</span>` : nothing}
     </label>
   `;
@@ -149,7 +151,9 @@ export function renderField(f: FormField, error?: string): TemplateResult {
 export function collectFieldValues(root: ParentNode, fields: FormField[]): Record<string, unknown> {
   const values: Record<string, unknown> = {};
   for (const f of fields) {
-    const el = root.querySelector<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(`[name="${f.name}"]`);
+    const el = root.querySelector<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(
+      `[name="${f.name}"]`
+    );
     if (f.kind === "multiselect" && el instanceof HTMLSelectElement) {
       values[f.name] = Array.from(el.selectedOptions).map((o) => o.value);
     } else if (f.kind === "checkbox" && el instanceof HTMLInputElement) {

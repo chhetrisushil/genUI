@@ -110,7 +110,7 @@ registerWidget({
   type: "note",
   canonicalShape: "",
   static: true,
-  shape: `no data — put the text in config.text (plain text, short paragraphs)`,
+  shape: "no data — put the text in config.text (plain text, short paragraphs)",
   goodFor:
     "a narrative paragraph, heading, caption, or takeaway written by you — NO tool, NO reshapeScript; set config.text",
   defaultSize: { w: 12, h: 2 },
@@ -124,7 +124,7 @@ registerWidget({
   type: "form",
   canonicalShape: "",
   static: true,
-  shape: `no data — config.form (FormSpec fields) + config.submit ({ promptTemplate })`,
+  shape: "no data — config.form (FormSpec fields) + config.submit ({ promptTemplate })",
   goodFor:
     "an interactive form the user fills to generate a report — config.form.fields + config.submit.promptTemplate; NO tool, NO reshapeScript",
   defaultSize: { w: 12, h: 6 },

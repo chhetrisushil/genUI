@@ -1,6 +1,6 @@
+import type { ChatEntry } from "@genui/ui-sdk";
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property } from "lit/decorators.js";
-import type { ChatEntry } from "@genui/ui-sdk";
 import { collectFieldValues, fieldErrorMap, formFieldStyles, renderField } from "./form-fields.js";
 
 // The conversation panel: user prompts, agent change-summaries, system cards
@@ -228,12 +228,14 @@ export class ChatPanel extends LitElement {
       <div class="feed">
         ${this.entries.map((e) => this.renderEntry(e))}
       </div>
-      ${this.contextTitle
-        ? html`<div class="context-chip">
+      ${
+        this.contextTitle
+          ? html`<div class="context-chip">
             <span>↳ referencing <b>${this.contextTitle}</b></span>
             <button title="Clear" @click=${() => this.dispatchEvent(new CustomEvent("clear-context", { bubbles: true, composed: true }))}>✕</button>
           </div>`
-        : nothing}
+          : nothing
+      }
       <div class="composer">
         <textarea
           placeholder=${this.contextTitle ? `Change "${this.contextTitle}"…` : this.placeholder}
@@ -257,7 +259,9 @@ export class ChatPanel extends LitElement {
     const question = ta?.value.trim() ?? "";
     if (question.length === 0 || this.busy) return;
     if (ta) ta.value = "";
-    this.dispatchEvent(new CustomEvent("ask", { detail: { question }, bubbles: true, composed: true }));
+    this.dispatchEvent(
+      new CustomEvent("ask", { detail: { question }, bubbles: true, composed: true })
+    );
   }
 
   private renderEntry(e: ChatEntry) {
@@ -273,25 +277,31 @@ export class ChatPanel extends LitElement {
     return html`
       <div class="msg system ${e.kind ?? ""}">
         ${e.text}
-        ${e.gate?.form
-          ? this.renderForm(e.gate)
-          : e.gate
-            ? html`<div class="action">
+        ${
+          e.gate?.form
+            ? this.renderForm(e.gate)
+            : e.gate
+              ? html`<div class="action">
                 <button @click=${() => this.dispatchGate(e.gate!.executionId, { values: {} })}>Approve</button>
                 <button class="ghost" @click=${() => this.dispatchGate(e.gate!.executionId, { cancel: true })}>Reject</button>
               </div>`
-            : e.action
-              ? html`<div class="action">
+              : e.action
+                ? html`<div class="action">
                   <button
                     @click=${() =>
                       this.dispatchEvent(
-                        new CustomEvent("refine", { detail: { prompt: e.action?.prompt }, bubbles: true, composed: true })
+                        new CustomEvent("refine", {
+                          detail: { prompt: e.action?.prompt },
+                          bubbles: true,
+                          composed: true,
+                        })
                       )}
                   >
                     ${e.action.label}
                   </button>
                 </div>`
-              : nothing}
+                : nothing
+        }
       </div>
     `;
   }
@@ -329,9 +339,16 @@ export class ChatPanel extends LitElement {
     this.dispatchGate(gate.executionId, { values });
   }
 
-  private dispatchGate(executionId: string, payload: { cancel?: boolean; values?: Record<string, unknown> }): void {
+  private dispatchGate(
+    executionId: string,
+    payload: { cancel?: boolean; values?: Record<string, unknown> }
+  ): void {
     this.dispatchEvent(
-      new CustomEvent("gate-respond", { detail: { executionId, ...payload }, bubbles: true, composed: true })
+      new CustomEvent("gate-respond", {
+        detail: { executionId, ...payload },
+        bubbles: true,
+        composed: true,
+      })
     );
   }
 
@@ -340,7 +357,9 @@ export class ChatPanel extends LitElement {
     const prompt = ta?.value.trim() ?? "";
     if (prompt.length === 0 || this.busy) return;
     if (ta) ta.value = "";
-    this.dispatchEvent(new CustomEvent("refine", { detail: { prompt }, bubbles: true, composed: true }));
+    this.dispatchEvent(
+      new CustomEvent("refine", { detail: { prompt }, bubbles: true, composed: true })
+    );
   }
 }
 

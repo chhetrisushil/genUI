@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
 import type { UIComponent } from "@genui/shared";
+import { describe, expect, it } from "vitest";
 import { cyclePriorityOp, moveOp, resizeOp } from "./edit-ops.js";
 import { cyclePreset } from "./timerange.js";
 

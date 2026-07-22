@@ -38,26 +38,40 @@ export async function createExperiment(input: {
     `INSERT INTO app.experiments
        (id, name, dashboard_id, goal, split, variant_a_checkpoint, variant_b_checkpoint, created_by, scope, component_id)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING *`,
-    [id, input.name, input.dashboardId, input.goal, input.split, input.variantACheckpoint, input.variantBCheckpoint, input.createdBy, input.scope ?? "dashboard", input.componentId ?? null]
+    [
+      id,
+      input.name,
+      input.dashboardId,
+      input.goal,
+      input.split,
+      input.variantACheckpoint,
+      input.variantBCheckpoint,
+      input.createdBy,
+      input.scope ?? "dashboard",
+      input.componentId ?? null,
+    ]
   );
   return toSummary(rows[0]);
 }
 
 export async function getExperiment(id: string): Promise<ExperimentRecord | undefined> {
-  const { rows } = await appDb.query(`SELECT * FROM app.experiments WHERE id = $1`, [id]);
+  const { rows } = await appDb.query("SELECT * FROM app.experiments WHERE id = $1", [id]);
   return rows[0] ? toSummary(rows[0]) : undefined;
 }
 
 export async function listExperiments(dashboardId: string): Promise<ExperimentRecord[]> {
   const { rows } = await appDb.query(
-    `SELECT * FROM app.experiments WHERE dashboard_id = $1 ORDER BY created_at DESC`,
+    "SELECT * FROM app.experiments WHERE dashboard_id = $1 ORDER BY created_at DESC",
     [dashboardId]
   );
   return rows.map(toSummary);
 }
 
-export async function setExperimentStatus(id: string, status: "running" | "stopped"): Promise<void> {
-  await appDb.query(`UPDATE app.experiments SET status = $2 WHERE id = $1`, [id, status]);
+export async function setExperimentStatus(
+  id: string,
+  status: "running" | "stopped"
+): Promise<void> {
+  await appDb.query("UPDATE app.experiments SET status = $2 WHERE id = $1", [id, status]);
 }
 
 /** Sticky assignment: first exposure buckets the user; later calls return the same variant. */
@@ -91,11 +105,11 @@ export async function recordConversion(
 export async function variantResults(experimentId: string): Promise<VariantResult[]> {
   const exp = await getExperiment(experimentId);
   const { rows: exposures } = await appDb.query(
-    `SELECT variant, count(*)::int AS n FROM app.experiment_exposures WHERE experiment_id = $1 GROUP BY variant`,
+    "SELECT variant, count(*)::int AS n FROM app.experiment_exposures WHERE experiment_id = $1 GROUP BY variant",
     [experimentId]
   );
   const { rows: conversions } = await appDb.query(
-    `SELECT variant, count(*)::int AS n FROM app.experiment_conversions WHERE experiment_id = $1 GROUP BY variant`,
+    "SELECT variant, count(*)::int AS n FROM app.experiment_conversions WHERE experiment_id = $1 GROUP BY variant",
     [experimentId]
   );
   const expByVariant = new Map(exposures.map((r) => [r.variant, r.n]));

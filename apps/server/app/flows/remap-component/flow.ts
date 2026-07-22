@@ -52,7 +52,10 @@ const runner: FlowRunner<RemapInput, RemapOutput> = async (ctx, input) => {
   } catch (err) {
     return {
       ok: false,
-      error: err instanceof TypedFailure ? `${err.channel}: ${JSON.stringify(err.payload)}` : String(err),
+      error:
+        err instanceof TypedFailure
+          ? `${err.channel}: ${JSON.stringify(err.payload)}`
+          : String(err),
     };
   }
 
@@ -95,10 +98,15 @@ const runner: FlowRunner<RemapInput, RemapOutput> = async (ctx, input) => {
       return { ok: true, reshapeScript: res.value.reshapeScript, data: parsed.data };
     } catch (err) {
       lastError =
-        err instanceof TypedFailure ? `sandbox: ${err.channel} ${JSON.stringify(err.payload)}` : String(err);
+        err instanceof TypedFailure
+          ? `sandbox: ${err.channel} ${JSON.stringify(err.payload)}`
+          : String(err);
     }
   }
-  return { ok: false, error: `couldn't map ${input.tool} to this widget: ${lastError.slice(0, 300)}` };
+  return {
+    ok: false,
+    error: `couldn't map ${input.tool} to this widget: ${lastError.slice(0, 300)}`,
+  };
 };
 
 export const RemapComponentFlow: RegisteredFlow = {

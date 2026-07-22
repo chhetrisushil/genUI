@@ -5,13 +5,9 @@ import { mcpInvoke$ } from "@loom/plugin-mcp";
 import { sandboxEval$ } from "@loom/plugin-sandbox";
 import type { FlowRunner, RegisteredFlow } from "@loom/workflow-runtime";
 import { z } from "zod";
-import {
-  type ManifestNode,
-  resolveParams,
-  selectWaves,
-} from "../../compose/manifest";
-import { CanonicalDataShapeSchema } from "../../compose/validate";
+import { type ManifestNode, resolveParams, selectWaves } from "../../compose/manifest";
 import { builtinReshape } from "../../compose/reshapers";
+import { CanonicalDataShapeSchema } from "../../compose/validate";
 import { ensureScript } from "../../wiring";
 
 // ── hydrate-blueprint — the LLM-free interpreter (vision §2.1, §8) ───────────
@@ -44,7 +40,13 @@ export interface NodeResult {
 export interface HydrateOutput {
   results: NodeResult[];
   inputDrift: { nodeId: string; tool: string; expectedSchemaHash: string; observedHash: string }[];
-  reshapeDrift: { nodeId: string; tool: string; oldScript: string; rawSample: unknown; error: string }[];
+  reshapeDrift: {
+    nodeId: string;
+    tool: string;
+    oldScript: string;
+    rawSample: unknown;
+    error: string;
+  }[];
 }
 
 const runner: FlowRunner<HydrateInput, HydrateOutput> = async (ctx, input) => {
@@ -131,7 +133,10 @@ const runner: FlowRunner<HydrateInput, HydrateOutput> = async (ctx, input) => {
             tool: node.tool,
             oldScript: node.reshape.script ?? "",
             rawSample: raw.get(node.id),
-            error: evalErr instanceof TypedFailure ? `${evalErr.channel}: ${JSON.stringify(evalErr.payload)}` : String(evalErr),
+            error:
+              evalErr instanceof TypedFailure
+                ? `${evalErr.channel}: ${JSON.stringify(evalErr.payload)}`
+                : String(evalErr),
           });
         }
       }
@@ -143,12 +148,19 @@ const runner: FlowRunner<HydrateInput, HydrateOutput> = async (ctx, input) => {
     if (node.reshape.script) return scriptShapedById.get(node.id);
     try {
       const built = builtinReshape(node.tool, node.componentType, raw.get(node.id));
-      if (built === undefined) throw new Error(`no built-in reshaper for ${node.tool} → ${node.componentType}`);
+      if (built === undefined)
+        throw new Error(`no built-in reshaper for ${node.tool} → ${node.componentType}`);
       return built;
     } catch (e) {
       // A built-in mapping that no longer fits the raw shape → drift-repair
       // writes a script (oldScript empty: repair authors one from scratch).
-      reshapeDrift.push({ nodeId: node.id, tool: node.tool, oldScript: "", rawSample: raw.get(node.id), error: String(e) });
+      reshapeDrift.push({
+        nodeId: node.id,
+        tool: node.tool,
+        oldScript: "",
+        rawSample: raw.get(node.id),
+        error: String(e),
+      });
       return undefined;
     }
   });
@@ -162,7 +174,12 @@ const runner: FlowRunner<HydrateInput, HydrateOutput> = async (ctx, input) => {
     }
     const parsed = CanonicalDataShapeSchema.safeParse(shaped[i]);
     if (parsed.success) {
-      results.push({ nodeId: node.id, handle: node.outputHandle, status: "SUCCESS", data: parsed.data });
+      results.push({
+        nodeId: node.id,
+        handle: node.outputHandle,
+        status: "SUCCESS",
+        data: parsed.data,
+      });
     } else {
       reshapeDrift.push({
         nodeId: node.id,

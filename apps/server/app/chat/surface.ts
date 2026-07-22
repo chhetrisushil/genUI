@@ -1,6 +1,6 @@
 import type { ChatMessage } from "@genui/shared";
-import { appDb, newId } from "../store/db";
 import { pushEventExcept } from "../http/sse";
+import { appDb, newId } from "../store/db";
 import { type A2UIPatch, capturePatches, foldSurface } from "../surface/a2ui";
 
 // ── A2UI durable chat surface (per dashboard) ────────────────────────────────
@@ -29,7 +29,7 @@ export async function appendChatMessage(
   const full: ChatMessage = { ...message, id: message.id ?? newId("msg") };
   const patches = capturePatches(SURFACE, (ui) => ui.append("messages", full));
   for (const p of patches) {
-    await appDb.query(`INSERT INTO app.chat_patches (dashboard_id, patch) VALUES ($1, $2)`, [
+    await appDb.query("INSERT INTO app.chat_patches (dashboard_id, patch) VALUES ($1, $2)", [
       dashboardId,
       JSON.stringify(p),
     ]);

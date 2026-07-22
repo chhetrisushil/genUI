@@ -25,7 +25,8 @@ function parse(): Route {
   const exp = /^\/x\/([^/?]+)/.exec(pathPart);
   if (exp) return { page: "experiment", experimentId: exp[1] };
   if (pathPart === "/changelists") return { page: "changelists" };
-  if (pathPart === "/wizard") return { page: "wizard", ...(query.get("p") && { prompt: query.get("p") as string }) };
+  if (pathPart === "/wizard")
+    return { page: "wizard", ...(query.get("p") && { prompt: query.get("p") as string }) };
   return { page: "home" };
 }
 

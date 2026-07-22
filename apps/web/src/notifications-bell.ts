@@ -1,8 +1,8 @@
+import type { NotificationInfo } from "@genui/shared";
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, state } from "lit/decorators.js";
-import type { NotificationInfo } from "@genui/shared";
-import { client } from "./state.js";
 import { go } from "./router.js";
+import { client } from "./state.js";
 
 // A header notifications bell: shows the unread count and a dropdown of recent
 // capability/repair/comment notifications. Fed by the same feed the chat uses —
@@ -20,7 +20,10 @@ function describe(n: NotificationInfo): { icon: string; text: string } {
     case "tool_removed":
       return { icon: "⚠️", text: `${tool} was removed` };
     case "drift_repaired":
-      return { icon: "🔧", text: `Auto-repaired data mapping (${String((p.tools as string[] | undefined)?.join(", ") ?? "")})` };
+      return {
+        icon: "🔧",
+        text: `Auto-repaired data mapping (${String((p.tools as string[] | undefined)?.join(", ") ?? "")})`,
+      };
     case "comment_added":
       return { icon: "💬", text: `New comment from ${String(p.by ?? "someone")}` };
     default:
@@ -201,15 +204,17 @@ export class NotificationsBell extends LitElement {
       <button class="bell" title="Notifications" @click=${() => this.toggle()}>
         🔔${this.unread > 0 ? html`<span class="badge">${this.unread > 9 ? "9+" : this.unread}</span>` : nothing}
       </button>
-      ${this.open
-        ? html`<div class="panel">
+      ${
+        this.open
+          ? html`<div class="panel">
             <div class="head">Notifications</div>
-            ${this.items.length === 0
-              ? html`<div class="empty">No notifications yet. You'll hear about new backend capabilities and auto-repairs here.</div>`
-              : this.items.slice(0, 30).map((n) => {
-                  const d = describe(n);
-                  const clickable = this.dashOf(n) !== undefined;
-                  return html`<div
+            ${
+              this.items.length === 0
+                ? html`<div class="empty">No notifications yet. You'll hear about new backend capabilities and auto-repairs here.</div>`
+                : this.items.slice(0, 30).map((n) => {
+                    const d = describe(n);
+                    const clickable = this.dashOf(n) !== undefined;
+                    return html`<div
                     class="item ${n.read ? "" : "unread"} ${clickable ? "clickable" : ""}"
                     title=${clickable ? "Open dashboard" : ""}
                     @click=${() => this.onItem(n)}
@@ -221,9 +226,11 @@ export class NotificationsBell extends LitElement {
                     </div>
                     ${clickable ? html`<span class="go">→</span>` : nothing}
                   </div>`;
-                })}
+                  })
+            }
           </div>`
-        : nothing}
+          : nothing
+      }
     `;
   }
 }
