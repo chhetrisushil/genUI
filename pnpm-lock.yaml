@@ -53,6 +53,9 @@ importers:
       '@loom/planner':
         specifier: link:../../../loom/packages/planner
         version: link:../../../loom/packages/planner
+      '@loom/plugin-a2ui':
+        specifier: link:../../../loom/plugins/a2ui
+        version: link:../../../loom/plugins/a2ui
       '@loom/plugin-content':
         specifier: link:../../../loom/plugins/content
         version: link:../../../loom/plugins/content

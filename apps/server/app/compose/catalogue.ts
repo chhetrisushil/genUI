@@ -1,4 +1,5 @@
 import type { ViewKind } from "@genui/shared";
+import { type A2UICatalog, type CatalogComponentSchema, defineCatalog } from "@loom/plugin-a2ui";
 
 // ── The widget registry ──────────────────────────────────────────────────────
 // The source of truth for what the client can render, which CanonicalDataShape
@@ -6,6 +7,17 @@ import type { ViewKind } from "@genui/shared";
 // REGISTERED (open set) rather than a closed union, so new output types can be
 // added here without a shared-package change. The 5 built-ins register at load;
 // SHAPE_FOR_TYPE and CATALOGUE are kept for existing importers.
+//
+// Each entry ALSO declares an A2UI (Google Agent-to-UI v1.0) component schema —
+// `component` type + a JSON-Schema `properties` vocabulary. That schema is the
+// portable contract for a catalogue component: the same document drives the
+// A2UI egress bridge (any A2UI-compliant client can render a genUI dashboard)
+// and, for user-registered components, the client renderer. genUI's own render
+// path still binds by opaque handle → CanonicalDataShape; the A2UI schema is the
+// declarative *description* of a component, not a second data plane.
+
+/** The catalog id genUI publishes on the A2UI wire (`createSurface.catalogId`). */
+export const GENUI_CATALOG_ID = "genui.widgets.v1";
 
 export interface CatalogueEntry {
   type: string;
@@ -21,6 +33,13 @@ export interface CatalogueEntry {
   /** A STATIC widget carries its content inline (config.text) and has NO dataPlan,
    * no tool, no opaque handle — it never hydrates. The unlock for doc/prose output. */
   static?: boolean;
+  /**
+   * The A2UI catalog schema for this component's props. Optional: a widget
+   * registered without one (e.g. a bare third-party `registerWidget`) gets a
+   * minimal derived schema (`a2uiSchemaFor`) so the catalog is always complete —
+   * A2UI requires every emitted `component` type to resolve in the catalog.
+   */
+  a2ui?: CatalogComponentSchema;
 }
 
 const REGISTRY = new Map<string, CatalogueEntry>();
@@ -33,6 +52,15 @@ export const SHAPE_FOR_TYPE: Record<string, string> = {};
 export function registerWidget(entry: CatalogueEntry): void {
   REGISTRY.set(entry.type, entry);
   SHAPE_FOR_TYPE[entry.type] = entry.canonicalShape;
+}
+
+/** Remove a widget type from the registry. Returns whether it was present.
+ * Needed for runtime-registered (user) components — when one is deleted, its type
+ * must stop resolving in the catalog, validation, and composer prompt. Built-ins
+ * are never removed at runtime; this is the inverse of `registerWidget`. */
+export function unregisterWidget(type: string): boolean {
+  delete SHAPE_FOR_TYPE[type];
+  return REGISTRY.delete(type);
 }
 
 export function widgetEntry(type: string): CatalogueEntry | undefined {
@@ -61,6 +89,40 @@ export function allWidgets(): CatalogueEntry[] {
   return [...REGISTRY.values()];
 }
 
+// ── A2UI catalog projection ──────────────────────────────────────────────────
+// The registry, expressed as a single A2UI catalog document. This is the
+// portable contract Phase-2 client renderers and the Phase-4 egress bridge both
+// read. `data` is the canonical-shape payload genUI hydrates and binds into a
+// widget; A2UI models it as a JSON-Pointer binding, so a compliant client can
+// render the same tree.
+
+const CANONICAL_DATA_PROP = { $ref: "genui_types.json#/CanonicalDataShape" } as const;
+const DYNAMIC_STRING = { $ref: "common_types.json#/DynamicString" } as const;
+
+/**
+ * The A2UI schema for a widget — its declared schema, or a minimal derived one
+ * (data widgets expose a bound `data` prop; static widgets an opaque `config`)
+ * so a widget registered without an explicit schema still resolves in the catalog.
+ */
+export function a2uiSchemaFor(entry: CatalogueEntry): CatalogComponentSchema {
+  if (entry.a2ui) return entry.a2ui;
+  return {
+    component: { const: entry.type },
+    properties: entry.static
+      ? { config: { type: "object" } }
+      : { title: DYNAMIC_STRING, data: CANONICAL_DATA_PROP },
+  };
+}
+
+/** Assemble the whole registry into one A2UI catalog document. */
+export function a2uiCatalog(): A2UICatalog {
+  const components: Record<string, CatalogComponentSchema> = {};
+  for (const entry of REGISTRY.values()) {
+    components[entry.type] = a2uiSchemaFor(entry);
+  }
+  return defineCatalog({ id: GENUI_CATALOG_ID, components });
+}
+
 // ── Built-in widgets ─────────────────────────────────────────────────────────
 registerWidget({
   type: "timeseries_chart",
@@ -70,6 +132,10 @@ registerWidget({
     "trends over time; supports multiple series and a dual axis (set axis:'right' on a series with a different unit, e.g. revenue vs stock units)",
   defaultSize: { w: 8, h: 4 },
   viewKinds: ["grid", "stack", "doc"],
+  a2ui: {
+    component: { const: "timeseries_chart" },
+    properties: { title: DYNAMIC_STRING, data: CANONICAL_DATA_PROP },
+  },
 });
 registerWidget({
   type: "bar_chart",
@@ -78,6 +144,10 @@ registerWidget({
   goodFor: "categorical comparisons (revenue by region, units by category)",
   defaultSize: { w: 4, h: 4 },
   viewKinds: ["grid", "stack", "doc"],
+  a2ui: {
+    component: { const: "bar_chart" },
+    properties: { title: DYNAMIC_STRING, data: CANONICAL_DATA_PROP },
+  },
 });
 registerWidget({
   type: "metric_card",
@@ -86,6 +156,10 @@ registerWidget({
   goodFor: "one headline number with an optional % delta vs previous period",
   defaultSize: { w: 3, h: 2 },
   viewKinds: ["grid", "stack", "doc"],
+  a2ui: {
+    component: { const: "metric_card" },
+    properties: { title: DYNAMIC_STRING, data: CANONICAL_DATA_PROP },
+  },
 });
 registerWidget({
   type: "data_table",
@@ -94,6 +168,10 @@ registerWidget({
   goodFor: "ranked lists and detail rows (top products, low-stock items)",
   defaultSize: { w: 6, h: 4 },
   viewKinds: ["grid", "stack", "doc"],
+  a2ui: {
+    component: { const: "data_table" },
+    properties: { title: DYNAMIC_STRING, data: CANONICAL_DATA_PROP },
+  },
 });
 registerWidget({
   type: "status_card",
@@ -102,6 +180,10 @@ registerWidget({
   goodFor: "a judgement/alert derived from the data (stockout risk, anomaly callout)",
   defaultSize: { w: 3, h: 2 },
   viewKinds: ["grid", "stack", "doc"],
+  a2ui: {
+    component: { const: "status_card" },
+    properties: { title: DYNAMIC_STRING, data: CANONICAL_DATA_PROP },
+  },
 });
 
 // A STATIC prose/note block: model-authored text (config.text), no data source.
@@ -115,6 +197,10 @@ registerWidget({
     "a narrative paragraph, heading, caption, or takeaway written by you — NO tool, NO reshapeScript; set config.text",
   defaultSize: { w: 12, h: 2 },
   viewKinds: ["doc", "stack", "form", "wizard", "grid"],
+  a2ui: {
+    component: { const: "note" },
+    properties: { text: DYNAMIC_STRING },
+  },
 });
 
 // A STATIC interactive form (form-as-output): config.form (fields) + config.submit
@@ -129,6 +215,13 @@ registerWidget({
     "an interactive form the user fills to generate a report — config.form.fields + config.submit.promptTemplate; NO tool, NO reshapeScript",
   defaultSize: { w: 12, h: 6 },
   viewKinds: ["form", "wizard", "stack", "doc", "grid"],
+  a2ui: {
+    component: { const: "form" },
+    properties: {
+      form: { $ref: "genui_types.json#/FormSpec" },
+      submit: { $ref: "genui_types.json#/FormSubmit" },
+    },
+  },
 });
 
 /** Back-compat array view of the registry (built-ins + any later registrations). */
