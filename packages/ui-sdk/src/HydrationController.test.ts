@@ -90,3 +90,44 @@ describe("HydrationController priority batching", () => {
     vi.useRealTimers();
   });
 });
+
+describe("HydrationController.seed (targeted refine update)", () => {
+  const shape = (v: number) => ({ type: "metric" as const, value: v });
+
+  it("seeds an idle handle straight to ready (no skeleton)", () => {
+    const hc = new HydrationController(okTransport([]), "d");
+    hc.seed({ OPQ_001: shape(1) });
+    const s = hc.stateFor("OPQ_001").get();
+    expect(s.status).toBe("ready");
+    expect(s.status === "ready" && s.data).toEqual(shape(1));
+  });
+
+  it("SKIPS a handle whose data is unchanged (widget must not re-render)", () => {
+    const hc = new HydrationController(okTransport([]), "d");
+    hc.seed({ OPQ_001: shape(1) });
+    const before = hc.stateFor("OPQ_001").get();
+    hc.seed({ OPQ_001: shape(1) }); // same data
+    // Reference-identical: no set happened, so no subscriber would fire.
+    expect(hc.stateFor("OPQ_001").get()).toBe(before);
+  });
+
+  it("UPDATES a handle whose data changed", () => {
+    const hc = new HydrationController(okTransport([]), "d");
+    hc.seed({ OPQ_001: shape(1) });
+    const before = hc.stateFor("OPQ_001").get();
+    hc.seed({ OPQ_001: shape(2) });
+    const after = hc.stateFor("OPQ_001").get();
+    expect(after).not.toBe(before);
+    expect(after.status === "ready" && after.data).toEqual(shape(2));
+  });
+
+  it("only touches the changed handle in a multi-widget seed", () => {
+    const hc = new HydrationController(okTransport([]), "d");
+    hc.seed({ OPQ_001: shape(1), OPQ_002: shape(9) });
+    const a0 = hc.stateFor("OPQ_001").get();
+    const b0 = hc.stateFor("OPQ_002").get();
+    hc.seed({ OPQ_001: shape(1), OPQ_002: shape(10) }); // only OPQ_002 changed
+    expect(hc.stateFor("OPQ_001").get()).toBe(a0); // untouched
+    expect(hc.stateFor("OPQ_002").get()).not.toBe(b0); // updated
+  });
+});

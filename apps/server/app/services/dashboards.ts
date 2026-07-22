@@ -1,5 +1,6 @@
 import type {
   CanonicalDataShape,
+  ChatMessage,
   CheckpointInfo,
   FormSpec,
   GenerateResponse,
@@ -687,20 +688,17 @@ export async function refineDashboard(
     : undefined;
 
   const contextTitle = targetComponent?.title ?? undefined;
-  // Live multi-viewer sync: other viewers of this dashboard (e.g. a co-author on
-  // a shared draft) see the exchange live; the acting user already has it.
-  const recordConversation = async (agentText: string): Promise<void> => {
-    await appendChatMessage(
-      dashboardId,
-      { author: "user", text: instruction, ...(contextTitle && { context: contextTitle }) },
-      { broadcastExcept: userId }
-    );
-    await appendChatMessage(
-      dashboardId,
-      { author: "agent", text: agentText },
-      { broadcastExcept: userId }
-    );
-  };
+  // Chat is server-authoritative + broadcast to every surface (the acting tab
+  // included). Post the user's message NOW — before the (possibly slow) LLM work
+  // — so it echoes on all surfaces immediately; the agent's reply follows once
+  // the refine resolves.
+  await appendChatMessage(dashboardId, {
+    author: "user",
+    text: instruction,
+    ...(contextTitle && { context: contextTitle }),
+  });
+  const recordAgent = (agentText: string): Promise<ChatMessage> =>
+    appendChatMessage(dashboardId, { author: "agent", text: agentText });
 
   // Fast path: mechanical tweaks (resize/move/remove/rename/priority) map to
   // layout ops and need NO LLM. A clicked widget resolves "this"/"it".
@@ -713,7 +711,7 @@ export async function refineDashboard(
       instruction,
       "prompt"
     );
-    await recordConversation(mechanical.summary);
+    await recordAgent(mechanical.summary);
     return {
       layout: applied.layout,
       checkpointId: applied.checkpointId,
@@ -759,7 +757,7 @@ export async function refineDashboard(
       expectedHeadId: head.id,
     });
     notifyCheckpoint(userId, dashboardId, ckpt);
-    await recordConversation(out.summary ?? "Updated.");
+    await recordAgent(out.summary ?? "Updated.");
     return {
       layout,
       checkpointId: ckpt.id,

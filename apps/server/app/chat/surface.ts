@@ -1,5 +1,5 @@
 import type { ChatMessage } from "@genui/shared";
-import { pushEventExcept } from "../http/sse";
+import { pushEvent } from "../http/sse";
 import { appDb, newId } from "../store/db";
 import { type A2UIPatch, capturePatches, foldSurface } from "../surface/a2ui";
 
@@ -17,14 +17,16 @@ interface ChatSurfaceState {
   messages?: ChatMessage[];
 }
 
-/** Append a message to a dashboard's chat surface (durable). When
- * `broadcastExcept` is set, the message is also pushed live over SSE to every
- * OTHER connected viewer of the dashboard (multi-viewer sync); the originator
- * already sees it locally, so they're excluded. */
+/** Append a message to a dashboard's chat surface (durable) and push it live over
+ * SSE to EVERY connected viewer — including the acting user's own other tabs, so
+ * the conversation stays in sync across all active surfaces. Clients filter by
+ * dashboardId and dedupe by message id (a reconnect/refetch can't double-post),
+ * so the chat is server-authoritative: surfaces render it purely from this feed
+ * rather than from local optimism. `broadcast: false` opts out (durable only). */
 export async function appendChatMessage(
   dashboardId: string,
   message: Omit<ChatMessage, "id"> & { id?: string },
-  opts: { broadcastExcept?: string } = {}
+  opts: { broadcast?: boolean } = {}
 ): Promise<ChatMessage> {
   const full: ChatMessage = { ...message, id: message.id ?? newId("msg") };
   const patches = capturePatches(SURFACE, (ui) => ui.append("messages", full));
@@ -34,8 +36,11 @@ export async function appendChatMessage(
       JSON.stringify(p),
     ]);
   }
-  if (opts.broadcastExcept !== undefined) {
-    pushEventExcept(opts.broadcastExcept, { kind: "chat_message", dashboardId, message: full });
+  if (opts.broadcast !== false) {
+    // Broadcast to all (userId null): the acting user's sibling tabs get it too —
+    // per-user SSE can't exclude just the originating connection, and the client
+    // dedupes by id anyway.
+    pushEvent(null, { kind: "chat_message", dashboardId, message: full });
   }
   return full;
 }

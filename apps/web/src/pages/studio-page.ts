@@ -646,17 +646,12 @@ export class StudioPage extends LitElement {
   private async refine(prompt: string): Promise<void> {
     if (this.store.busy.get()) return;
     const context = this.refineContext;
-    const contextTitle = context
-      ? (this.store.layout.get()?.components.find((c) => c.id === context)?.title ?? undefined)
-      : undefined;
-    this.store.addChat({
-      author: "user",
-      text: prompt,
-      ...(contextTitle && { context: contextTitle }),
-    });
     this.refineContext = null; // consumed
     this.store.busy.set(true);
     this.store.replaceProgress("Thinking");
+    // Chat is server-authoritative: the server posts the user's message + the
+    // agent's reply and broadcasts both to every surface (this tab included),
+    // deduped by id — so we don't echo locally.
     try {
       const res = await client.refine(
         this.dashboardId,
@@ -666,12 +661,13 @@ export class StudioPage extends LitElement {
       );
       this.store.clearProgress();
       this.store.layout.set(res.layout);
-      // Deterministic layout-only edits keep their data — skip the refetch.
-      if (!res.dataUnchanged) {
-        this.hydration.invalidateAll();
-        if (res.data) this.hydration.seed(res.data as Record<string, CanonicalDataShape>);
+      // Targeted update: seed the fresh data straight to "ready" (no invalidate →
+      // no dashboard-wide skeleton flash). seed() skips handles whose data is
+      // unchanged, so only the edited widget(s) actually re-render. A deterministic
+      // layout-only edit keeps its data entirely (dataUnchanged).
+      if (!res.dataUnchanged && res.data) {
+        this.hydration.seed(res.data as Record<string, CanonicalDataShape>);
       }
-      this.store.addChat({ author: "agent", text: res.agentSummary });
       await this.store.refreshCheckpoints(this.dashboardId);
     } catch (err) {
       this.store.clearProgress();

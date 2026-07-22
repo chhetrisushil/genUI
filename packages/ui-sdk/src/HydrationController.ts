@@ -77,9 +77,14 @@ export class HydrationController {
     return this.projection.view(handle);
   }
 
-  /** Seed data already delivered out-of-band (generation returns first paint). */
+  /** Seed data already delivered out-of-band (generation first paint, or a
+   * refine's fresh data). A handle whose data is unchanged is skipped, so its
+   * widget doesn't re-render/re-animate — a refine that touches one widget only
+   * updates that widget, not the whole dashboard. */
   seed(data: Record<string, CanonicalDataShape>): void {
     for (const [handle, shape] of Object.entries(data)) {
+      const cur = this.projection.get(handle);
+      if (cur.status === "ready" && sameData(cur.data, shape)) continue;
       this.projection.set(handle, { status: "ready", data: shape });
     }
   }
@@ -161,4 +166,10 @@ export class HydrationController {
       }
     }
   }
+}
+
+/** Structural equality of two canonical shapes — cheap enough (shapes are small)
+ * and lets `seed` skip a handle whose data didn't actually change. */
+function sameData(a: CanonicalDataShape, b: CanonicalDataShape): boolean {
+  return a === b || JSON.stringify(a) === JSON.stringify(b);
 }
