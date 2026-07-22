@@ -8,6 +8,7 @@ import type {
   TimeRange,
   ToolCatalogEntry,
 } from "@genui/shared";
+import { deepEqual } from "@genui/shared";
 import { DashboardStore, HydrationController } from "@genui/ui-sdk";
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
@@ -291,9 +292,20 @@ export class StudioPage extends LitElement {
    * (e.g. our own just-applied edit) or while previewing a historical checkpoint. */
   private async syncFromHead(): Promise<void> {
     if (this.store.viewingCheckpoint.get() != null) return;
+    // Our OWN refine is mid-flight and applies a targeted update (keyed layout +
+    // seeded data for just the changed widgets). The server also broadcasts our
+    // refine's checkpoint_created back to us; handling it here would invalidateAll
+    // and re-hydrate the WHOLE dashboard — undoing the targeted update and
+    // flashing every widget. Skip while busy; once the refine lands, store.layout
+    // matches head and the equality guard below makes this a no-op anyway.
+    if (this.store.busy.get()) return;
     try {
       const res = await client.getDashboard(this.dashboardId);
-      if (JSON.stringify(res.layout) === JSON.stringify(this.store.layout.get())) return;
+      // Order-insensitive: the reloaded head comes from Postgres jsonb with keys
+      // reordered vs the layout we already hold (set from a mutation's response),
+      // so a plain JSON.stringify compare always differs and would re-hydrate the
+      // whole dashboard needlessly. Skip when it's really our own current head.
+      if (deepEqual(res.layout, this.store.layout.get())) return;
       this.store.layout.set(res.layout);
       this.hydration.invalidateAll();
       await this.store.refreshCheckpoints(this.dashboardId);
