@@ -7,8 +7,9 @@ import type {
   LayoutOp,
   TimeRange,
   ToolCatalogEntry,
+  UIComponent,
 } from "@genui/shared";
-import { deepEqual } from "@genui/shared";
+import { deepEqual, tryColumnProjection } from "@genui/shared";
 import { DashboardStore, HydrationController } from "@genui/ui-sdk";
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
@@ -658,6 +659,14 @@ export class StudioPage extends LitElement {
   private async refine(prompt: string): Promise<void> {
     if (this.store.busy.get()) return;
     const context = this.refineContext;
+    // Deterministic client-side sub-widget edit (prototype): a table-column
+    // hide/show is a config-only projection over already-hydrated data — apply it
+    // instantly (no LLM, no re-fetch) instead of a full refine. Falls through when
+    // it isn't a confident, unambiguous column edit.
+    if (await this.tryLocalColumnRefine(prompt, context)) {
+      this.refineContext = null;
+      return;
+    }
     this.refineContext = null; // consumed
     this.store.busy.set(true);
     this.store.replaceProgress("Thinking");
@@ -691,6 +700,45 @@ export class StudioPage extends LitElement {
     } finally {
       this.store.busy.set(false);
     }
+  }
+
+  /**
+   * Prototype: a deterministic, LLM-free table-column hide/show. Matches the
+   * instruction against a table's ACTUAL column names (from its hydrated data);
+   * on a confident, unambiguous single match it applies a config-only projection
+   * (`hiddenColumns`) via the visual-edit op path — instant, no re-fetch, works
+   * offline. Returns false (→ fall back to the LLM refine) whenever it isn't sure:
+   * no clicked table, not ready, no/ambiguous column match.
+   */
+  private async tryLocalColumnRefine(prompt: string, contextId: string | null): Promise<boolean> {
+    const layout = this.store.layout.get();
+    if (!layout) return false;
+    const tables = layout.components.filter(
+      (c) => c.type === "data_table" && c.opaqueHandle !== undefined
+    );
+    // A clicked table scopes the edit; otherwise consider every table but only
+    // act when EXACTLY ONE matches confidently (else it's ambiguous → LLM).
+    const candidates = contextId ? tables.filter((c) => c.id === contextId) : tables;
+    const matches: { comp: UIComponent; hiddenColumns: string[]; summary: string }[] = [];
+    for (const comp of candidates) {
+      const state = this.hydration.stateFor(comp.opaqueHandle as string).get();
+      if (state.status !== "ready" || state.data.type !== "table") continue;
+      const currentHidden = Array.isArray(comp.config?.hiddenColumns)
+        ? (comp.config?.hiddenColumns as string[])
+        : [];
+      const proj = tryColumnProjection(prompt, state.data.columns, currentHidden);
+      if (proj) matches.push({ comp, ...proj });
+    }
+    if (matches.length !== 1) return false;
+    const { comp, hiddenColumns, summary } = matches[0];
+    this.store.addChat({ author: "user", text: prompt });
+    await this.store.applyOps(
+      this.dashboardId,
+      [{ op: "configure", componentId: comp.id, config: { hiddenColumns } }],
+      summary
+    );
+    this.store.addChat({ author: "agent", text: summary });
+    return true;
   }
 
   /** Ask the data-analyst agent — the server posts an approval gate to the chat. */
