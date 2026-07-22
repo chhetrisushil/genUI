@@ -130,7 +130,7 @@ function StudioBody(): React.ReactElement {
   const services = useServices();
   const { client } = services;
   const { dashboardId, store, hydration, ui, historyHydration } = useStudio();
-  const { cols } = useTerminalSize();
+  const { cols, rows } = useTerminalSize();
 
   const layoutSig = useSignal(store.layout);
   const viewing = useSignal(store.viewingCheckpoint);
@@ -390,10 +390,15 @@ function StudioBody(): React.ReactElement {
   const contextTitle = refineContext
     ? (layout.components.find((c) => c.id === refineContext)?.title ?? null)
     : null;
-  const bodyRows = 20;
+  // Keep the whole frame within the terminal height. Ink full-clears + repaints
+  // (a visible flash) on every render once the frame OVERFLOWS the viewport — a
+  // refine fires many rapid re-renders (progress events + the chat spinner), so
+  // an overflowing frame flickers badly. Sizing the body to the terminal (and
+  // capping the outer box height) keeps Ink on its incremental-diff path.
+  const bodyRows = Math.max(6, rows - 5);
 
   return (
-    <Box flexDirection="column">
+    <Box flexDirection="column" height={rows}>
       <TopBar
         title={viewing ? `${store.layout.get()?.title ?? ""}` : layout.title}
         mode={mode}
