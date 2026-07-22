@@ -6,14 +6,14 @@ import type { LlmProvider } from "@loom/llm";
 import { z } from "zod";
 import {
   type ComposePlan,
-  ComposePlanSchema,
   type GeneratePlan,
-  GeneratePlanSchema,
   type IntentSpec,
   IntentSpecSchema,
   type LlmParsed,
   type RepairOutput,
   RepairOutputSchema,
+  composePlanSchema,
+  generatePlanSchema,
   parseWith,
 } from "../compose/validate";
 import {
@@ -50,6 +50,8 @@ export interface GenerateLlmInput extends Retryable {
   catalogue: string;
   toolDocs: string;
   nowIso: string;
+  /** Owner whose registered components the plan may draw from (validation scope). */
+  ownerId?: string;
 }
 export interface IntentInput extends Retryable {
   prompt: string;
@@ -60,6 +62,8 @@ export interface ComposeInput extends Retryable {
   catalogue: string;
   toolDocs: string;
   nowIso: string;
+  /** Owner whose registered components the composed plan may draw from. */
+  ownerId?: string;
 }
 export interface RefineInput extends Retryable {
   currentPlanJson: string;
@@ -67,6 +71,8 @@ export interface RefineInput extends Retryable {
   catalogue: string;
   toolDocs: string;
   nowIso: string;
+  /** Owner whose registered components the refined plan may draw from. */
+  ownerId?: string;
 }
 export interface RepairInput extends Retryable {
   tool: string;
@@ -101,7 +107,7 @@ export function registerLlmEffects(fx: EffectRuntime, provider: LlmProvider): vo
         ],
         temperature: 0.2,
       }),
-      parseResponse: (res) => parseWith(GeneratePlanSchema, res.content),
+      parseResponse: (res, input) => parseWith(generatePlanSchema(input.ownerId), res.content),
     })
   );
 
@@ -143,7 +149,7 @@ export function registerLlmEffects(fx: EffectRuntime, provider: LlmProvider): vo
         ],
         temperature: 0.2,
       }),
-      parseResponse: (res) => parseWith(ComposePlanSchema, res.content),
+      parseResponse: (res, input) => parseWith(composePlanSchema(input.ownerId), res.content),
     })
   );
 
@@ -167,7 +173,7 @@ export function registerLlmEffects(fx: EffectRuntime, provider: LlmProvider): vo
         ],
         temperature: 0.2,
       }),
-      parseResponse: (res) => parseWith(ComposePlanSchema, res.content),
+      parseResponse: (res, input) => parseWith(composePlanSchema(input.ownerId), res.content),
     })
   );
 

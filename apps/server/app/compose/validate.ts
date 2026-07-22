@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { isKnownWidget, isStaticWidget } from "./catalogue";
+import { isKnownWidgetFor, isStaticWidgetFor } from "./catalogue";
 
 // ── Zod gates for every LLM output ───────────────────────────────────────────
 // Gemini's JSON is disciplined (responseMimeType) but never trusted: each
@@ -84,81 +84,104 @@ export const WizardPlanSchema = z.object({
 });
 export type WizardPlan = z.infer<typeof WizardPlanSchema>;
 
-export const PlannedComponentSchema = z
-  .object({
-    id: z.string().regex(/^[a-z][a-z0-9_-]{0,30}$/),
-    // Open widget type: any registered widget (compose/catalogue.ts), not a fixed
-    // union — so new output types need no schema change here.
-    type: z.string().refine(isKnownWidget, { message: "unknown widget type" }),
-    title: z.string().min(1).max(80),
-    role: z.enum(["what", "why"]),
-    position: PositionSchema,
-    /** Optional view membership (omit ⇒ the default grid view). */
-    viewId: z.string().optional(),
-    priority: z.enum(["P0", "P1", "P2"]),
-    config: z.record(z.unknown()).default({}),
-    /** Absent for a STATIC widget (its content is in config.text). */
-    dataPlan: z
-      .object({
-        tool: z.string(),
-        params: z.record(z.unknown()).default({}),
-        dependsOn: z.array(z.string()).default([]),
-        // Optional: omit when a built-in reshaper covers this tool→widget mapping.
-        reshapeScript: z.string().min(1).optional(),
-      })
-      .optional(),
-  })
-  .superRefine((c, ctx) => {
-    const isStatic = isStaticWidget(c.type);
-    if (isStatic) {
-      // A static widget carries inline content, not a data source: a note's
-      // config.text or a form's config.form.
-      const hasText = typeof c.config.text === "string" && c.config.text.trim().length > 0;
-      const hasForm = c.config.form !== undefined;
-      if (!hasText && !hasForm) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          message: `static widget "${c.id}" (${c.type}) needs config.text or config.form`,
-          path: ["config"],
-        });
-      } else if (hasForm) {
-        // Validate the form's shape so its fields + submit template are usable.
-        const parsed = FormComponentConfigSchema.safeParse(c.config);
-        if (!parsed.success) {
+/**
+ * The planned-component schema, scoped to an owner: the `type` gate and the
+ * static-vs-data discrimination resolve against the built-ins PLUS that owner's
+ * registered components. `ownerId === undefined` ⇒ built-ins only. Built as a
+ * factory (not a constant) so the owner's catalogue is consulted at parse time;
+ * the LLM effects build it per request from the recorded ownerId.
+ */
+export function plannedComponentSchema(ownerId?: string) {
+  return z
+    .object({
+      id: z.string().regex(/^[a-z][a-z0-9_-]{0,30}$/),
+      // Open widget type: any registered widget (compose/catalogue.ts), not a
+      // fixed union — so new output types need no schema change here.
+      type: z
+        .string()
+        .refine((t) => isKnownWidgetFor(ownerId, t), { message: "unknown widget type" }),
+      title: z.string().min(1).max(80),
+      role: z.enum(["what", "why"]),
+      position: PositionSchema,
+      /** Optional view membership (omit ⇒ the default grid view). */
+      viewId: z.string().optional(),
+      priority: z.enum(["P0", "P1", "P2"]),
+      config: z.record(z.unknown()).default({}),
+      /** Absent for a STATIC widget (its content is in config.text). */
+      dataPlan: z
+        .object({
+          tool: z.string(),
+          params: z.record(z.unknown()).default({}),
+          dependsOn: z.array(z.string()).default([]),
+          // Optional: omit when a built-in reshaper covers this tool→widget mapping.
+          reshapeScript: z.string().min(1).optional(),
+        })
+        .optional(),
+    })
+    .superRefine((c, ctx) => {
+      const isStatic = isStaticWidgetFor(ownerId, c.type);
+      if (isStatic) {
+        // A static widget carries inline content, not a data source: a note's
+        // config.text or a form's config.form.
+        const hasText = typeof c.config.text === "string" && c.config.text.trim().length > 0;
+        const hasForm = c.config.form !== undefined;
+        if (!hasText && !hasForm) {
           ctx.addIssue({
             code: z.ZodIssueCode.custom,
-            message: `form widget "${c.id}" has an invalid config.form/config.submit: ${JSON.stringify(parsed.error.issues).slice(0, 300)}`,
+            message: `static widget "${c.id}" (${c.type}) needs config.text or config.form`,
             path: ["config"],
           });
+        } else if (hasForm) {
+          // Validate the form's shape so its fields + submit template are usable.
+          const parsed = FormComponentConfigSchema.safeParse(c.config);
+          if (!parsed.success) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              message: `form widget "${c.id}" has an invalid config.form/config.submit: ${JSON.stringify(parsed.error.issues).slice(0, 300)}`,
+              path: ["config"],
+            });
+          }
         }
+      } else if (c.dataPlan === undefined) {
+        // A data widget must name a tool.
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `widget "${c.id}" (${c.type}) needs a dataPlan`,
+          path: ["dataPlan"],
+        });
       }
-    } else if (c.dataPlan === undefined) {
-      // A data widget must name a tool.
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: `widget "${c.id}" (${c.type}) needs a dataPlan`,
-        path: ["dataPlan"],
-      });
-    }
-  });
+    });
+}
+
+/** Built-ins-only planned-component schema (back-compat for existing importers). */
+export const PlannedComponentSchema = plannedComponentSchema();
 export type PlannedComponent = z.infer<typeof PlannedComponentSchema>;
 
-export const ComposePlanSchema = z.object({
-  summary: z.string().min(1).max(600),
-  components: z.array(PlannedComponentSchema).min(1).max(10),
-  /** Optional views: group components into forms/wizards/docs/extra grids. Omit
-   * for a plain dashboard (one implicit grid). Components reference a view by id. */
-  views: z
-    .array(z.object({ id: z.string(), kind: ViewKindSchema, title: z.string().optional() }))
-    .max(8)
-    .optional(),
-});
+/** The compose-plan schema, scoped to an owner (see `plannedComponentSchema`). */
+export function composePlanSchema(ownerId?: string) {
+  return z.object({
+    summary: z.string().min(1).max(600),
+    components: z.array(plannedComponentSchema(ownerId)).min(1).max(10),
+    /** Optional views: group components into forms/wizards/docs/extra grids. Omit
+     * for a plain dashboard (one implicit grid). Components reference a view by id. */
+    views: z
+      .array(z.object({ id: z.string(), kind: ViewKindSchema, title: z.string().optional() }))
+      .max(8)
+      .optional(),
+  });
+}
+
+export const ComposePlanSchema = composePlanSchema();
 export type ComposePlan = z.infer<typeof ComposePlanSchema>;
 
 /** The merged generate call emits the title too (no separate intent step). */
-export const GeneratePlanSchema = ComposePlanSchema.extend({
-  title: z.string().min(1).max(120),
-});
+export function generatePlanSchema(ownerId?: string) {
+  return composePlanSchema(ownerId).extend({
+    title: z.string().min(1).max(120),
+  });
+}
+
+export const GeneratePlanSchema = generatePlanSchema();
 export type GeneratePlan = z.infer<typeof GeneratePlanSchema>;
 
 export const RepairOutputSchema = z.object({

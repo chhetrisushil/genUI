@@ -6,7 +6,7 @@ import { sandboxEval$ } from "@loom/plugin-sandbox";
 import type { ExecutionContext } from "@loom/workflow-runtime";
 import type { ToolInfo } from "../wiring";
 import { ensureScript } from "../wiring";
-import { SHAPE_FOR_TYPE } from "./catalogue";
+import { shapeFor } from "./catalogue";
 import { type PrivateExecutionManifest, resolveParams, selectWaves } from "./manifest";
 import { planToArtifacts } from "./publicLayout";
 import { builtinReshape } from "./reshapers";
@@ -159,7 +159,7 @@ export async function validatePlan(
       );
       return;
     }
-    const expected = component ? SHAPE_FOR_TYPE[component.type] : undefined;
+    const expected = component ? shapeFor(userId, component.type) : undefined;
     if (expected !== undefined && parsed.data.type !== expected) {
       failuresFor(node.componentId).push(
         `component "${node.componentId}": widget type ${component?.type} needs shape "${expected}" but the script returned "${parsed.data.type}"`

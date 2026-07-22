@@ -2,7 +2,7 @@ import type { CanonicalDataShape, PublicLayoutSchema } from "@genui/shared";
 import { flow$ } from "@loom/core";
 import type { FlowRunner, RegisteredFlow } from "@loom/workflow-runtime";
 import { z } from "zod";
-import { catalogueDoc } from "../../compose/catalogue";
+import { catalogueDocFor } from "../../compose/catalogue";
 import type { PrivateExecutionManifest } from "../../compose/manifest";
 import type { ComposePlan, LlmParsed } from "../../compose/validate";
 import { validatePlan } from "../../compose/validatePlan";
@@ -38,9 +38,10 @@ const runner: FlowRunner<RefineFlowInput, RefineFlowOutput> = async (ctx, input)
   const base: RefineLlmInput = {
     currentPlanJson: input.currentPlanJson,
     instruction: input.instruction,
-    catalogue: catalogueDoc(),
+    catalogue: catalogueDocFor(input.userId),
     toolDocs: formatToolDocs(input.tools),
     nowIso: input.nowIso,
+    ownerId: input.userId,
   };
 
   let lastError = "";

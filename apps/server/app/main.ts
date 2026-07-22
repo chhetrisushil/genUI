@@ -75,6 +75,12 @@ async function main(): Promise<void> {
   const { bindApp } = await import("./services/dashboards");
   bindApp(app);
 
+  // Fold every stored user-registered component back into the owner-scoped
+  // catalogue registry, so the composer can use them from the first request.
+  const { loadUserComponentsIntoRegistry } = await import("./services/userComponents");
+  const componentCount = await loadUserComponentsIntoRegistry();
+  if (componentCount > 0) console.log(`[genui] loaded ${componentCount} user component(s)`);
+
   // Load durable token revocations; when clustered, subscribe to the cross-
   // instance bus so SSE events, generation progress, and revocations reach the
   // replica holding each user's connection.

@@ -138,5 +138,19 @@ export async function migrateAppTables(pool: Pool): Promise<void> {
     -- The changelist list view filters by creator and sorts by recency.
     CREATE INDEX IF NOT EXISTS idx_changelists_creator
       ON app.changelists (created_by, created_at DESC);
+
+    -- User-registered ("bring your own") components: an owner-scoped catalogue
+    -- the agent composes with. Loaded into the in-memory per-owner registry at
+    -- boot and on each write. definition holds the full UserComponentInput
+    -- (render tree/code, dataShape, sizing, goodFor). One type per owner.
+    CREATE TABLE IF NOT EXISTS app.user_components (
+      id         text PRIMARY KEY,
+      owner_id   text NOT NULL REFERENCES app.users(id) ON DELETE CASCADE,
+      type       text NOT NULL,
+      definition jsonb NOT NULL,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      updated_at timestamptz NOT NULL DEFAULT now(),
+      UNIQUE (owner_id, type)
+    );
   `);
 }
