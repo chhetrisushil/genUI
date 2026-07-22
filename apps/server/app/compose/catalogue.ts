@@ -1,4 +1,4 @@
-import type { ViewKind } from "@genui/shared";
+import type { UserComponentRender, ViewKind } from "@genui/shared";
 import { type A2UICatalog, type CatalogComponentSchema, defineCatalog } from "@loom/plugin-a2ui";
 
 // ── The widget registry ──────────────────────────────────────────────────────
@@ -40,6 +40,12 @@ export interface CatalogueEntry {
    * A2UI requires every emitted `component` type to resolve in the catalog.
    */
   a2ui?: CatalogComponentSchema;
+  /**
+   * How a USER-registered component draws itself (a declarative A2UI view or
+   * sandboxed code). Absent for built-ins, which render via native gx-* elements.
+   * Injected into the served layout's config so the client can draw the component.
+   */
+  render?: UserComponentRender;
 }
 
 const REGISTRY = new Map<string, CatalogueEntry>();

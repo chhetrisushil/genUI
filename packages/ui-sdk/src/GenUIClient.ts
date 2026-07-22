@@ -31,6 +31,8 @@ import type {
   ShareMode,
   ShareResponse,
   SharedViewResponse,
+  UserComponentInfo,
+  UserComponentInput,
   UserInfo,
   WizardResponse,
 } from "@genui/shared";
@@ -86,6 +88,19 @@ export class GenUIClient {
 
   listDashboards(): Promise<{ dashboards: DashboardSummary[] }> {
     return this.request("GET", "/api/dashboards");
+  }
+
+  // ── User-registered components (owner-scoped BYO catalogue) ──────────────
+  listComponents(): Promise<{ components: UserComponentInfo[] }> {
+    return this.request("GET", "/api/components");
+  }
+
+  createComponent(input: UserComponentInput): Promise<{ component: UserComponentInfo }> {
+    return this.request("POST", "/api/components", input);
+  }
+
+  deleteComponent(type: string): Promise<{ ok: boolean }> {
+    return this.request("DELETE", `/api/components/${type}`);
   }
 
   getDashboard(id: string): Promise<DashboardDetail> {

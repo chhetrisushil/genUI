@@ -20,6 +20,7 @@ import "../studio/history-drawer.js";
 import "../studio/share-dialog.js";
 import "../studio/comments-panel.js";
 import "../studio/codegen-dialog.js";
+import "../studio/components-dialog.js";
 import "../studio/experiment-dialog.js";
 import "../studio/execution-plan-panel.js";
 import "../studio/widget-experiment-dialog.js";
@@ -48,6 +49,7 @@ export class StudioPage extends LitElement {
   @state() private bindings = new Map<string, AuthoringBinding>();
   @state() private catalog: ToolCatalogEntry[] = [];
   @state() private codegenOpen = false;
+  @state() private componentsOpen = false;
   @state() private experimentsOpen = false;
   @state() private planOpen = false;
   @state() private authoringView: AuthoringView | null = null;
@@ -497,6 +499,7 @@ export class StudioPage extends LitElement {
                     <div class="hint">Edit mode → click a widget's ⚙ → Data source to repoint it (no code).</div>
                     <button @click=${() => (this.experimentsOpen = true)}>A/B test this dashboard</button>
                     <button @click=${() => (this.codegenOpen = true)}>Generate frontend code…</button>
+                    <button @click=${() => (this.componentsOpen = true)}>Manage components…</button>
                   </div>`
                   : nothing
               }
@@ -596,6 +599,11 @@ export class StudioPage extends LitElement {
       ${
         this.shareOpen
           ? html`<share-dialog .dashboardId=${this.dashboardId} @close=${() => (this.shareOpen = false)}></share-dialog>`
+          : nothing
+      }
+      ${
+        this.componentsOpen
+          ? html`<components-dialog @close=${() => (this.componentsOpen = false)}></components-dialog>`
           : nothing
       }
       ${

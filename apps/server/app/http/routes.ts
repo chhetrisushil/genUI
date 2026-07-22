@@ -12,6 +12,7 @@ import type {
   SharedViewResponse,
 } from "@genui/shared";
 import { getChat } from "../chat/surface";
+import { injectUserRender } from "../compose/publicLayout";
 import type { DomainMcpServer } from "../domain/mcpServer";
 import * as access from "../services/access";
 import * as codegen from "../services/codegen";
@@ -422,7 +423,9 @@ export function createApiRouter(
         const sharer = await getUser(share.createdBy);
         const response: SharedViewResponse = {
           dashboardId: share.dashboardId,
-          layout: checkpoint.layout,
+          // The sharer owns any user components in this layout — inject their
+          // render defs so the recipient can draw them.
+          layout: injectUserRender(checkpoint.layout, share.createdBy),
           mode: share.mode,
           access: share.mode === "snapshot" ? "review" : share.access,
           title: checkpoint.layout.title,
@@ -503,7 +506,8 @@ export function createApiRouter(
           const meta = await store.getDashboard(dashboardId);
           const head = await store.getHead(dashboardId);
           if (!meta || !head) return json(res, 404, { error: "dashboard not found" });
-          json(res, 200, { layout: head.layout, meta, access: level });
+          const layout = injectUserRender(head.layout, meta.ownerId);
+          json(res, 200, { layout, meta, access: level });
         });
       }
       if (method === "DELETE" && rest === "") {
