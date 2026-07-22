@@ -1,4 +1,5 @@
 import type {
+  A2UIView,
   AuthoringBinding,
   FormComponentConfig,
   GridPosition,
@@ -7,8 +8,10 @@ import type {
   UIComponent,
 } from "@genui/shared";
 import type { HydrationState } from "@genui/ui-sdk";
+import { rendererTag } from "@genui/widgets-lit";
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
+import { html as staticHtml, unsafeStatic } from "lit/static-html.js";
 import { collectFieldValues, fieldErrorMap, formFieldStyles, renderField } from "./form-fields.js";
 
 // The widget chrome: title bar, WHAT/priority tags, loading/error states, and
@@ -20,6 +23,16 @@ export interface CellMetrics {
   colWidth: number;
   rowHeight: number;
   gap: number;
+}
+
+/** A component's declarative A2UI view (config.a2uiView), if it carries a
+ * well-formed one — the render path for a type with no bespoke element. */
+function a2uiViewOf(config: Record<string, unknown>): A2UIView | undefined {
+  const v = config.a2uiView;
+  if (v !== null && typeof v === "object" && Array.isArray((v as A2UIView).nodes)) {
+    return v as A2UIView;
+  }
+  return undefined;
 }
 
 type DragKind = "move" | "resize";
@@ -340,10 +353,12 @@ export class WidgetFrame extends LitElement {
   }
 
   private renderBody() {
-    // Static widget (no opaque handle): an interactive form (config.form) or
-    // inline text (config.text). Never hydrates.
+    const cfg = this.component.config ?? {};
+    // Static widget (no opaque handle): a declarative A2UI view, an interactive
+    // form (config.form), or inline text (config.text). Never hydrates.
     if (this.component.opaqueHandle === undefined) {
-      const cfg = this.component.config ?? {};
+      const view = a2uiViewOf(cfg);
+      if (view) return this.renderA2ui(view, cfg.a2uiData ?? {});
       if (cfg.form !== undefined) return this.renderFormComponent();
       const text = typeof cfg.text === "string" ? cfg.text : "";
       return html`<div style="padding:8px 4px; white-space:pre-wrap; line-height:1.55; color:var(--gx-text);">${text}</div>`;
@@ -352,20 +367,22 @@ export class WidgetFrame extends LitElement {
     if (h.status === "error") return html`<div class="error">⚠ ${h.error}</div>`;
     if (h.status !== "ready") return html`<div class="skeleton"></div>`;
     const data = h.data;
-    switch (this.component.type) {
-      case "timeseries_chart":
-        return html`<gx-timeseries .data=${data}></gx-timeseries>`;
-      case "bar_chart":
-        return html`<gx-bar-chart .data=${data}></gx-bar-chart>`;
-      case "metric_card":
-        return html`<gx-metric-card .data=${data}></gx-metric-card>`;
-      case "data_table":
-        return html`<gx-data-table .data=${data}></gx-data-table>`;
-      case "status_card":
-        return html`<gx-status-card .data=${data}></gx-status-card>`;
-      default:
-        return html`<div class="error">unknown widget type</div>`;
+    // Dispatch via the client renderer registry (open, runtime-extensible): a
+    // registered type renders through its custom element; a type with no
+    // renderer but a declarative A2UI view falls back to the generic
+    // interpreter; anything else is genuinely unknown.
+    const tag = rendererTag(this.component.type);
+    if (tag) {
+      const el = unsafeStatic(tag);
+      return staticHtml`<${el} .data=${data}></${el}>`;
     }
+    const view = a2uiViewOf(cfg);
+    if (view) return this.renderA2ui(view, data);
+    return html`<div class="error">unknown widget type</div>`;
+  }
+
+  private renderA2ui(view: A2UIView, data: unknown) {
+    return html`<gx-a2ui-view .view=${view} .data=${data}></gx-a2ui-view>`;
   }
 
   private renderFormComponent() {
