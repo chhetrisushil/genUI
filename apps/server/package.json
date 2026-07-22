@@ -25,6 +25,7 @@
     "@loom/projection-runtime": "link:../../../loom/packages/projection-runtime",
     "@loom/orchestration": "link:../../../loom/packages/orchestration",
     "@loom/llm": "link:../../../loom/packages/llm",
+    "@loom/plugin-a2ui": "link:../../../loom/plugins/a2ui",
     "@loom/plugin-mcp": "link:../../../loom/plugins/mcp",
     "@loom/plugin-sandbox": "link:../../../loom/plugins/sandbox",
     "@loom/plugin-content": "link:../../../loom/plugins/content",
