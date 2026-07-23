@@ -449,5 +449,9 @@ export type ServerEvent =
   | { kind: "notification"; notification: NotificationInfo }
   | { kind: "checkpoint_created"; dashboardId: string; checkpoint: CheckpointInfo }
   | { kind: "generation_progress"; requestId: string; stage: string }
+  // Terminal signal for a tracked generation (settled = completed OR failed),
+  // pushed to the acting user's surfaces so a stuck progress bubble is cleared
+  // even on failure, where no chat_message/checkpoint_created is ever broadcast.
+  | { kind: "generation_settled"; requestId: string }
   | { kind: "comment_added"; dashboardId: string; comment: CommentInfo }
   | { kind: "chat_message"; dashboardId: string; message: ChatMessage };

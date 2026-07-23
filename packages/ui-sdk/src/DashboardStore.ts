@@ -137,6 +137,12 @@ export class DashboardStore {
       this.surfaceNotification(event.notification);
     } else if (event.kind === "generation_progress") {
       this.replaceProgress(event.stage);
+    } else if (event.kind === "generation_settled") {
+      // The generation ended — drop any progress bubble. On success the agent's
+      // reply already cleared it (see appendServerMessage); this covers the
+      // failure path, where no reply/checkpoint is broadcast, so passive
+      // same-user surfaces would otherwise keep showing "Thinking…".
+      this.clearProgress();
     }
   }
 
