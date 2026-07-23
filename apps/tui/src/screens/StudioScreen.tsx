@@ -109,7 +109,23 @@ export function StudioScreen({ dashboardId }: { dashboardId: string }): React.Re
             // always differs and would re-hydrate the whole dashboard.
             if (!deepEqual(res.layout, store.layout.get())) {
               store.layout.set(res.layout);
-              hydration.invalidateAll();
+              // Silent refresh, NOT invalidateAll: another surface's edit must
+              // re-fetch data (handles are positional, so the same handle can
+              // now map to different data), but invalidateAll drops every widget
+              // to a skeleton — a whole-canvas flash that flickers the terminal.
+              // refresh() keeps current data on screen and repaints only the
+              // widgets whose data actually changed.
+              await hydration.refresh(
+                res.layout.components
+                  .filter(
+                    (c): c is typeof c & { opaqueHandle: string } => c.opaqueHandle !== undefined
+                  )
+                  .map((c) => ({
+                    componentId: c.id,
+                    opaqueHandle: c.opaqueHandle,
+                    priority: c.priority,
+                  }))
+              );
             }
             await store.refreshCheckpoints(dashboardId);
           } catch {
