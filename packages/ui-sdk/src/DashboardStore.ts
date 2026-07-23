@@ -46,8 +46,16 @@ export class DashboardStore {
   }
 
   /** Append a message pushed live from the server (multi-viewer sync), deduped
-   * by id so a reconnect/re-delivery can't double-post. */
+   * by id so a reconnect/re-delivery can't double-post. The agent's reply is the
+   * terminal signal of a generation: on the ordered SSE stream it strictly
+   * follows every generation_progress event, so clearing progress here drops any
+   * transient "Thinking…/Composing…" entry that a late progress frame re-added
+   * after the initiating surface's own clearProgress() — which races the separate
+   * HTTP response and can fire early, leaving the loading text stuck. Doing it
+   * here is surface-agnostic: it also clears the entry on passive same-user
+   * surfaces (e.g. the TUI) that see the progress stream but never ran refine(). */
   appendServerMessage(message: ChatEntry): void {
+    if (message.author === "agent") this.clearProgress();
     this.chat.update((c) => (c.some((m) => m.id === message.id) ? c : [...c, message]));
   }
 

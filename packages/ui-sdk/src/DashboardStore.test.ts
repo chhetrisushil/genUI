@@ -39,6 +39,29 @@ describe("DashboardStore — notification bell", () => {
   });
 });
 
+describe("DashboardStore — progress lifecycle", () => {
+  it("clears a lingering progress entry when the agent reply lands (late-SSE race)", () => {
+    const store = makeStore(async () => ({ layout: layout("x") }));
+    // The initiating surface's clearProgress() ran on the HTTP response...
+    store.clearProgress();
+    // ...then a buffered generation_progress SSE frame re-adds a progress entry.
+    store.handleServerEvent({ kind: "generation_progress", requestId: "r1", stage: "Wiring data" });
+    expect(store.chat.get().filter((e) => e.kind === "progress")).toHaveLength(1);
+    // The agent's reply is strictly last on the SSE stream — it clears progress.
+    store.appendServerMessage({ id: "a1", author: "agent", text: "Updated." });
+    const chat = store.chat.get();
+    expect(chat.filter((e) => e.kind === "progress")).toHaveLength(0);
+    expect(chat.at(-1)).toMatchObject({ id: "a1", author: "agent" });
+  });
+
+  it("keeps progress while a user/system message interleaves (not the terminal signal)", () => {
+    const store = makeStore(async () => ({ layout: layout("x") }));
+    store.replaceProgress("Thinking");
+    store.appendServerMessage({ id: "u1", author: "user", text: "make it blue" });
+    expect(store.chat.get().filter((e) => e.kind === "progress")).toHaveLength(1);
+  });
+});
+
 describe("DashboardStore — optimistic applyOps", () => {
   it("rolls back to the prior layout on failure when nothing newer intervened", async () => {
     const store = makeStore(async () => {
