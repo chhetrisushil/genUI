@@ -60,6 +60,14 @@ describe("DashboardStore — progress lifecycle", () => {
     store.appendServerMessage({ id: "u1", author: "user", text: "make it blue" });
     expect(store.chat.get().filter((e) => e.kind === "progress")).toHaveLength(1);
   });
+
+  it("clears progress on generation_settled (failure path — no agent reply arrives)", () => {
+    const store = makeStore(async () => ({ layout: layout("x") }));
+    store.handleServerEvent({ kind: "generation_progress", requestId: "r1", stage: "Composing" });
+    expect(store.chat.get().filter((e) => e.kind === "progress")).toHaveLength(1);
+    store.handleServerEvent({ kind: "generation_settled", requestId: "r1" });
+    expect(store.chat.get().filter((e) => e.kind === "progress")).toHaveLength(0);
+  });
 });
 
 describe("DashboardStore — optimistic applyOps", () => {

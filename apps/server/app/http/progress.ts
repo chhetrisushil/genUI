@@ -18,6 +18,15 @@ export function trackExecution(executionId: string, userId: string, requestId: s
 }
 
 export function untrackExecution(executionId: string): void {
+  const reg = registry.get(executionId);
+  if (reg !== undefined) {
+    // Terminal signal to the acting user's surfaces: the generation settled
+    // (completed OR failed). On success the agent's reply already cleared the
+    // progress bubble everywhere; this is what clears it on a FAILED generation,
+    // where no agent chat_message or checkpoint_created is ever broadcast — so
+    // without it the "Thinking…" text lingers on passive same-user surfaces.
+    pushEvent(reg.userId, { kind: "generation_settled", requestId: reg.requestId });
+  }
   registry.delete(executionId);
   lastStage.delete(executionId); // else this map grows one entry per execution
 }
