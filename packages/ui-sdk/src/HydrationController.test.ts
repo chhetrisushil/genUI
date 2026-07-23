@@ -131,3 +131,117 @@ describe("HydrationController.seed (targeted refine update)", () => {
     expect(hc.stateFor("OPQ_002").get()).not.toBe(b0); // updated
   });
 });
+
+describe("HydrationController.refresh (cross-surface silent re-fetch)", () => {
+  const shape = (v: number) => ({ type: "metric" as const, value: v });
+  // A transport that returns caller-chosen data per handle, and records calls.
+  const dataTransport = (byHandle: Record<string, number>, calls: HydrateRequest[] = []) => ({
+    calls,
+    transport: async (req: HydrateRequest): Promise<HydrationResponse> => {
+      calls.push(req);
+      return {
+        batchId: req.batchId,
+        results: req.requests.map((r) => ({
+          componentId: r.componentId,
+          opaqueHandle: r.opaqueHandle,
+          status: "SUCCESS" as const,
+          data: shape(byHandle[r.opaqueHandle] ?? 0),
+        })),
+      };
+    },
+  });
+
+  const reqs = (...handles: string[]) =>
+    handles.map((h) => ({ componentId: h, opaqueHandle: h, priority: "P1" as const }));
+
+  it("re-fetches and updates a handle whose data changed on the server", async () => {
+    const t = dataTransport({ OPQ_001: 2 });
+    const hc = new HydrationController(t.transport, "d");
+    hc.seed({ OPQ_001: shape(1) }); // currently showing 1
+    await hc.refresh(reqs("OPQ_001"));
+    const s = hc.stateFor("OPQ_001").get();
+    expect(s.status === "ready" && s.data).toEqual(shape(2));
+  });
+
+  it("does NOT drop a handle to a skeleton — data stays ready throughout", async () => {
+    let resolveFetch: (() => void) | undefined;
+    const gate = new Promise<void>((r) => {
+      resolveFetch = r;
+    });
+    const hc = new HydrationController(async (req: HydrateRequest): Promise<HydrationResponse> => {
+      await gate;
+      return {
+        batchId: req.batchId,
+        results: req.requests.map((r) => ({
+          componentId: r.componentId,
+          opaqueHandle: r.opaqueHandle,
+          status: "SUCCESS" as const,
+          data: shape(2),
+        })),
+      };
+    }, "d");
+    hc.seed({ OPQ_001: shape(1) });
+    const pending = hc.refresh(reqs("OPQ_001"));
+    // Mid-flight: still ready with the OLD data (no idle/loading flash).
+    expect(hc.stateFor("OPQ_001").get().status).toBe("ready");
+    resolveFetch?.();
+    await pending;
+    expect(hc.stateFor("OPQ_001").get().status).toBe("ready");
+  });
+
+  it("SKIPS a handle whose data is unchanged (widget must not re-render)", async () => {
+    const t = dataTransport({ OPQ_001: 1 });
+    const hc = new HydrationController(t.transport, "d");
+    hc.seed({ OPQ_001: shape(1) });
+    const before = hc.stateFor("OPQ_001").get();
+    await hc.refresh(reqs("OPQ_001")); // server returns the same value
+    expect(hc.stateFor("OPQ_001").get()).toBe(before); // reference-identical: no set
+  });
+
+  it("only repaints the changed handle across a multi-widget refresh", async () => {
+    const t = dataTransport({ OPQ_001: 1, OPQ_002: 10 });
+    const hc = new HydrationController(t.transport, "d");
+    hc.seed({ OPQ_001: shape(1), OPQ_002: shape(9) });
+    const a0 = hc.stateFor("OPQ_001").get();
+    const b0 = hc.stateFor("OPQ_002").get();
+    await hc.refresh(reqs("OPQ_001", "OPQ_002"));
+    expect(hc.stateFor("OPQ_001").get()).toBe(a0); // unchanged → untouched
+    expect(hc.stateFor("OPQ_002").get()).not.toBe(b0); // changed → repainted
+  });
+
+  it("keeps stale data on a transient fetch failure (no error flash)", async () => {
+    const hc = new HydrationController(async () => {
+      throw new Error("network down");
+    }, "d");
+    hc.seed({ OPQ_001: shape(1) });
+    const before = hc.stateFor("OPQ_001").get();
+    await hc.refresh(reqs("OPQ_001"));
+    expect(hc.stateFor("OPQ_001").get()).toBe(before); // still showing good data
+  });
+
+  it("does not surface an error over a handle that already has good data", async () => {
+    const hc = new HydrationController(
+      async (req: HydrateRequest): Promise<HydrationResponse> => ({
+        batchId: req.batchId,
+        results: req.requests.map((r) => ({
+          componentId: r.componentId,
+          opaqueHandle: r.opaqueHandle,
+          status: "ERROR" as const,
+          error: "boom",
+        })),
+      }),
+      "d"
+    );
+    hc.seed({ OPQ_001: shape(1) });
+    await hc.refresh(reqs("OPQ_001"));
+    expect(hc.stateFor("OPQ_001").get().status).toBe("ready"); // kept, not error
+  });
+
+  it("no-ops on an empty request list", async () => {
+    const calls: HydrateRequest[] = [];
+    const t = dataTransport({}, calls);
+    const hc = new HydrationController(t.transport, "d");
+    await hc.refresh([]);
+    expect(calls).toHaveLength(0);
+  });
+});

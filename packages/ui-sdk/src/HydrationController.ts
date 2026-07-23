@@ -127,22 +127,60 @@ export class HydrationController {
     }
   }
 
+  /** Silent whole-dashboard refresh, for when ANOTHER surface edited the
+   * dashboard (a cross-surface `checkpoint_created`). Opaque handles are
+   * positional (OPQ_001…), so the same handle can now map to different data —
+   * we must re-fetch — but unlike invalidateAll we do NOT drop each handle to
+   * idle first. Existing data stays on screen through the fetch, then only
+   * handles whose data actually changed repaint (same diff as `seed`). That
+   * avoids the whole-canvas skeleton flash, which flickers the terminal. A
+   * newly-added widget (idle handle) still shows its own loading state, driven
+   * by its frame's request(); a transient fetch failure keeps the stale data
+   * rather than flashing an error over a widget that already has good data. */
+  async refresh(requests: PendingRequest[]): Promise<void> {
+    if (requests.length === 0) return;
+    let res: HydrationResponse;
+    try {
+      res = await this.transport(this.manifest(`r${++this.batchSeq}_${Date.now()}`, requests));
+    } catch {
+      return; // transient — keep showing current data
+    }
+    for (const result of res.results) {
+      const cur = this.projection.get(result.opaqueHandle);
+      if ((result.status === "SUCCESS" || result.status === "REPAIRED") && result.data) {
+        const repaired = result.status === "REPAIRED";
+        if (cur.status === "ready" && !repaired && sameData(cur.data, result.data)) continue;
+        this.projection.set(result.opaqueHandle, { status: "ready", data: result.data, repaired });
+      } else if (cur.status !== "ready") {
+        // Only surface an error if there's no good data already on screen to keep.
+        this.projection.set(result.opaqueHandle, {
+          status: "error",
+          error: result.error ?? "hydration failed",
+        });
+      }
+    }
+  }
+
+  /** Build the HydrationManifest POST body shared by flush() and refresh(). */
+  private manifest(batchId: string, requests: PendingRequest[]): HydrateRequest {
+    return {
+      dashboardId: this.dashboardId,
+      ...(this.shareToken !== undefined && { shareToken: this.shareToken }),
+      ...(this.checkpointId !== undefined && { checkpointId: this.checkpointId }),
+      ...(this.timeRange !== undefined && { timeRange: this.timeRange }),
+      batchId,
+      requests: requests.map((r) => ({
+        componentId: r.componentId,
+        opaqueHandle: r.opaqueHandle,
+        priority: r.priority,
+      })),
+    };
+  }
+
   private async flush(batch: PendingRequest[]): Promise<void> {
     if (batch.length === 0) return;
-    const batchId = `b${++this.batchSeq}_${Date.now()}`;
     try {
-      const res = await this.transport({
-        dashboardId: this.dashboardId,
-        ...(this.shareToken !== undefined && { shareToken: this.shareToken }),
-        ...(this.checkpointId !== undefined && { checkpointId: this.checkpointId }),
-        ...(this.timeRange !== undefined && { timeRange: this.timeRange }),
-        batchId,
-        requests: batch.map((r) => ({
-          componentId: r.componentId,
-          opaqueHandle: r.opaqueHandle,
-          priority: r.priority,
-        })),
-      });
+      const res = await this.transport(this.manifest(`b${++this.batchSeq}_${Date.now()}`, batch));
       for (const result of res.results) {
         if ((result.status === "SUCCESS" || result.status === "REPAIRED") && result.data) {
           this.projection.set(result.opaqueHandle, {
