@@ -40,6 +40,8 @@ export class HydrationController {
   private batchSeq = 0;
   /** Picker-driven window override; sent with every hydrate request when set. */
   private timeRange?: TimeRange;
+  /** Control-panel filter overrides (param → value); sent with every request. */
+  private params?: Record<string, string | string[]>;
 
   constructor(
     private readonly transport: HydrateTransport,
@@ -59,6 +61,7 @@ export class HydrationController {
     this.lazy.clear();
     this.projection.retarget(dashboardId);
     this.timeRange = undefined;
+    this.params = undefined;
     if (this.timer !== undefined) clearTimeout(this.timer);
     this.timer = undefined;
   }
@@ -68,6 +71,15 @@ export class HydrationController {
    * carries this window as the token override. */
   setTimeRange(range: TimeRange | undefined): void {
     this.timeRange = range;
+    this.invalidateAll();
+  }
+
+  /** Set the dashboard's control-panel filters (param → value) and re-hydrate every
+   * widget for them. Each override reaches only the widgets whose dataPlan declares
+   * that param (server-side); an empty map clears all filters. Same in-place data
+   * refresh as the time-range picker. */
+  setParams(params: Record<string, string | string[]> | undefined): void {
+    this.params = params && Object.keys(params).length > 0 ? params : undefined;
     this.invalidateAll();
   }
 
@@ -168,6 +180,7 @@ export class HydrationController {
       ...(this.shareToken !== undefined && { shareToken: this.shareToken }),
       ...(this.checkpointId !== undefined && { checkpointId: this.checkpointId }),
       ...(this.timeRange !== undefined && { timeRange: this.timeRange }),
+      ...(this.params !== undefined && { params: this.params }),
       batchId,
       requests: requests.map((r) => ({
         componentId: r.componentId,

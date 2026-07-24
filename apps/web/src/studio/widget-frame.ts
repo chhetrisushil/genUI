@@ -1,6 +1,7 @@
 import type {
   A2UIView,
   AuthoringBinding,
+  ControlsComponentConfig,
   FormComponentConfig,
   GridPosition,
   HydrationPriority,
@@ -66,6 +67,8 @@ export class WidgetFrame extends LitElement {
   @state() private remapping = false;
   /** Inline validation errors for a form output component (field → message). */
   @state() private formErrors: Record<string, string> = {};
+  /** Inline validation errors for a control-panel component (field → message). */
+  @state() private controlErrors: Record<string, string> = {};
 
   static styles = [
     formFieldStyles,
@@ -211,6 +214,31 @@ export class WidgetFrame extends LitElement {
       font-weight: 600;
       cursor: pointer;
       margin-top: 2px;
+    }
+    /* Interactive control panel: a horizontal filter/parameter bar. */
+    .controls-widget {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      gap: 12px;
+      padding: 10px 8px 4px;
+    }
+    .controls-widget .controls-fields {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      flex: 1;
+    }
+    .controls-widget .form-submit {
+      background: var(--gx-accent);
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      padding: 8px 16px;
+      font: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
     }
     .handle {
       position: absolute;
@@ -373,6 +401,7 @@ export class WidgetFrame extends LitElement {
       const code = a2uiCodeOf(cfg);
       if (code) return this.renderSandbox(code, cfg.a2uiData ?? {});
       if (cfg.form !== undefined) return this.renderFormComponent();
+      if (cfg.controls !== undefined) return this.renderControlsComponent();
       const text = typeof cfg.text === "string" ? cfg.text : "";
       return html`<div style="padding:8px 4px; white-space:pre-wrap; line-height:1.55; color:var(--gx-text);">${text}</div>`;
     }
@@ -432,6 +461,48 @@ export class WidgetFrame extends LitElement {
     this.dispatchEvent(
       new CustomEvent("form-submit", {
         detail: { promptTemplate: cfg.submit.promptTemplate, values },
+        bubbles: true,
+        composed: true,
+      })
+    );
+  }
+
+  // ── Control panel: a filter/parameter form that re-hydrates the dashboard in
+  // place. Each field's name is the tool PARAM it sets; submitting dispatches the
+  // collected values as an override map (studio + embed call hydration.setParams).
+  private renderControlsComponent() {
+    const cfg = this.component.config as unknown as ControlsComponentConfig;
+    return html`
+      <div class="controls-widget">
+        <div class="controls-fields">
+          ${cfg.controls.fields.map((f) => renderField(f, this.controlErrors[f.name]))}
+        </div>
+        <button class="form-submit" @click=${(e: Event) => this.submitControlsComponent(e, cfg)}>
+          ${cfg.submitLabel ?? cfg.controls.submitLabel ?? "Apply"}
+        </button>
+      </div>
+    `;
+  }
+
+  private submitControlsComponent(e: Event, cfg: ControlsComponentConfig): void {
+    const root = (e.target as HTMLElement).closest(".controls-widget");
+    if (!root) return;
+    const values = collectFieldValues(root, cfg.controls.fields);
+    const errors = fieldErrorMap(cfg.controls.fields, values);
+    if (Object.keys(errors).length > 0) {
+      this.controlErrors = errors;
+      return;
+    }
+    this.controlErrors = {};
+    // Coerce to the param-override wire shape (string | string[]); a checkbox maps
+    // to its string form so it can bind to a boolean-ish tool param.
+    const params: Record<string, string | string[]> = {};
+    for (const [k, v] of Object.entries(values)) {
+      params[k] = Array.isArray(v) ? v : String(v);
+    }
+    this.dispatchEvent(
+      new CustomEvent("controls-change", {
+        detail: { params },
         bubbles: true,
         composed: true,
       })
