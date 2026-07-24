@@ -44,6 +44,11 @@ let childSupervisor: ChildSupervisor | undefined;
 // NOTE: main.ts runs migratePostgresStores BEFORE importing this module.
 export const app = defineConfig({
   storage: postgresStorage({ url: LOOM_DB_URL, branching: true }),
+  // Determinism gate: loom analyzes every registered flow for nondeterminism
+  // (Date.now/Math.random leaking into recorded steps) and loop-identity issues,
+  // warning at boot. "warn" surfaces findings without failing startup — durable
+  // replay depends on deterministic flows, so regressions get caught early.
+  verify: "warn",
   flowModules,
   // Agents are invoked as run-workflow "agent" steps (via the agent.run effect),
   // not through A2A/A2UI, so their definitions are NOT passed to defineConfig —
