@@ -34,7 +34,29 @@ function toSummary(r: Record<string, unknown>): DashboardSummary {
     ...(r.published_at != null && {
       publishedAt: new Date(r.published_at as string).toISOString(),
     }),
+    totalTokens: {
+      input: Number(r.total_input_tokens ?? 0),
+      output: Number(r.total_output_tokens ?? 0),
+    },
   };
+}
+
+/** Add an op's token usage to a dashboard's cumulative total and return the new
+ * total. Zero deltas are a no-op (the deterministic no-LLM refine path). */
+export async function addTokenUsage(
+  dashboardId: string,
+  usage: { input: number; output: number }
+): Promise<{ input: number; output: number }> {
+  const { rows } = await appDb.query(
+    `UPDATE app.dashboards
+       SET total_input_tokens = total_input_tokens + $2,
+           total_output_tokens = total_output_tokens + $3
+     WHERE id = $1
+     RETURNING total_input_tokens, total_output_tokens`,
+    [dashboardId, Math.max(0, Math.round(usage.input)), Math.max(0, Math.round(usage.output))]
+  );
+  const r = rows[0];
+  return { input: Number(r?.total_input_tokens ?? 0), output: Number(r?.total_output_tokens ?? 0) };
 }
 
 export async function listDashboards(ownerId: string): Promise<DashboardSummary[]> {

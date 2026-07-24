@@ -33,6 +33,8 @@ export interface DashboardSummary {
   /** True when the head has advanced past the published checkpoint. */
   hasUnpublishedChanges: boolean;
   publishedAt?: string;
+  /** Cumulative LLM tokens spent on this dashboard (generation + every refine). */
+  totalTokens?: TokenUsage;
 }
 
 export interface DashboardDetail {
@@ -53,10 +55,19 @@ export interface GenerateRequest {
    * composition and the new page is created already attached to the application. */
   applicationId?: string;
 }
+/** LLM token usage (input = prompt, output = generated + thinking tokens). */
+export interface TokenUsage {
+  input: number;
+  output: number;
+}
+
 export interface GenerateResponse {
   dashboardId: string;
   layout: PublicLayoutSchema;
   agentSummary: string;
+  /** Tokens this generation consumed, and the dashboard's cumulative total. */
+  tokens?: TokenUsage;
+  totalTokens?: TokenUsage;
 }
 
 export interface RefineRequest {
@@ -205,6 +216,10 @@ export interface RefineResponse {
   /** True when only the layout changed (no data re-fetch needed) — set by the
    * deterministic no-LLM refine path so the client skips re-hydration. */
   dataUnchanged?: boolean;
+  /** Tokens this refine consumed (0 for the deterministic no-LLM path), and the
+   * dashboard's cumulative total across generation + every refine. */
+  tokens?: TokenUsage;
+  totalTokens?: TokenUsage;
 }
 
 /** LLM-free visual edits from the canvas editor. */
