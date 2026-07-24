@@ -92,6 +92,20 @@ describe("generate + dashboards + RBAC", () => {
     expect(checkpoints.length).toBeGreaterThanOrEqual(1);
   });
 
+  it("stamps each agent reply with its server response time", async () => {
+    await alice.json("POST", `/api/dashboards/${dashboardId}/refine`, {
+      prompt: "add a note summarizing the dashboard",
+      requestId: `req-time-${Date.now()}`,
+    });
+    const { messages } = await alice.json<{
+      messages: { author: string; durationMs?: number }[];
+    }>("GET", `/api/dashboards/${dashboardId}/chat`);
+    // The generation summary AND the refine reply each carry a response time.
+    const agentTimes = messages.filter((m) => m.author === "agent").map((m) => m.durationMs);
+    expect(agentTimes.length).toBeGreaterThanOrEqual(2);
+    expect(agentTimes.every((d) => typeof d === "number" && d >= 0)).toBe(true);
+  });
+
   it("generates a page WITHIN an application — attaching it and grounding on-brand", async () => {
     const app = await alice.json<{ id: string }>("POST", "/api/applications", {
       name: "Brand App",
