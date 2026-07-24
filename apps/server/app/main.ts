@@ -5,7 +5,7 @@ import { applyRevocation, initAuth } from "./http/auth";
 import { startBus, stopBus } from "./http/bus";
 import { applyRemoteSse, closeAllClients } from "./http/sse";
 import { DOMAIN_DB_URL, LOOM_DB_URL, appDb, closePools, domainDb } from "./store/db";
-import { allowedRegions } from "./store/users";
+import { cachedAllowedRegions } from "./store/users";
 import { MCP_PORT, gemini, mcpClient } from "./wiring";
 
 // Boot order matters:
@@ -64,7 +64,7 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
-  const mcp = await startDomainMcpServer(domainDb, allowedRegions, MCP_PORT);
+  const mcp = await startDomainMcpServer(domainDb, cachedAllowedRegions, MCP_PORT);
   console.log(`[genui] MCP domain server on ${mcp.url}`);
   await mcpClient.connect();
 

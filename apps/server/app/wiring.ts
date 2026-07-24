@@ -23,22 +23,42 @@ export const mcpClient = new McpClient({ transport: "http", url: MCP_URL });
  */
 export const scripts = new InMemoryContentStore();
 
-/** The live Gemini provider (kept for boot-log introspection: hasKey/model). */
-export const gemini = new GeminiJsonProvider();
+// Two provider instances so the agent and the single-shot effects get different
+// thinking budgets. Single-shot compose/refine/intent are largely mechanical JSON
+// emission (a small budget is plenty); the ReAct agent needs genuine multi-step
+// reasoning (a larger budget) — and a tighter per-attempt deadline, since a stall
+// multiplies across its iterations. Capping the budget is the dominant latency
+// lever; both are env-tunable and default to accuracy-preserving (never zero).
+
+const onFallback = (err: unknown): void =>
+  console.warn(`[genui] Gemini unavailable, using offline fallback: ${String(err).slice(0, 160)}`);
+
+/** The live Gemini provider for SINGLE-SHOT effects (also boot-log introspection:
+ * hasKey/model). Lower thinking budget — these calls are near-mechanical. */
+export const gemini = new GeminiJsonProvider({
+  thinkingBudget: Number(env("GENUI_GEMINI_THINKING_BUDGET", "512")),
+});
+
+/** The live Gemini provider for the ReAct AGENT: larger thinking budget for
+ * multi-step reasoning, tighter deadline to fail fast into the offline fallback. */
+export const agentGemini = new GeminiJsonProvider({
+  thinkingBudget: Number(env("GENUI_AGENT_THINKING_BUDGET", "2048")),
+  requestTimeoutMs: Number(env("GENUI_AGENT_LLM_TIMEOUT_MS", "30000")),
+});
 
 /**
- * The provider the effects actually use. GENUI_LLM_OFFLINE=1 forces the
+ * The providers the effects actually use. GENUI_LLM_OFFLINE=1 forces the
  * deterministic offline provider; otherwise Gemini with an offline fallback on
  * quota/network failure — so generation keeps working when the model is down.
  */
 export const offlineForced = process.env.GENUI_LLM_OFFLINE === "1" || !gemini.hasKey();
 export const llm: LlmProvider = offlineForced
   ? new OfflineLlmProvider()
-  : new FallbackProvider(gemini, new OfflineLlmProvider(), (err) =>
-      console.warn(
-        `[genui] Gemini unavailable, using offline fallback: ${String(err).slice(0, 160)}`
-      )
-    );
+  : new FallbackProvider(gemini, new OfflineLlmProvider(), onFallback);
+/** Provider for the agent effect (config.ts wires this into registerAgentRunEffect). */
+export const agentLlm: LlmProvider = offlineForced
+  ? new OfflineLlmProvider()
+  : new FallbackProvider(agentGemini, new OfflineLlmProvider(), onFallback);
 
 export async function ensureScript(source: string): Promise<{ __loomContent: string }> {
   const ref = await scripts.put(new TextEncoder().encode(source));

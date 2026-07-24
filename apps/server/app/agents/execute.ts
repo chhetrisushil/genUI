@@ -44,12 +44,50 @@ export function buildMcpAgentEffectRuntime(agent: AgentDefinition, userId: strin
   for (const tool of agent.tools) {
     fx.register(
       tool.id,
-      new ToolEffect(async (input: unknown) =>
-        mcpClient.callTool(tool.id, { ...(input as Record<string, unknown>), __user: userId })
-      )
+      new ToolEffect(async (input: unknown) => {
+        const t0 = performance.now();
+        const raw = await mcpClient.callTool(tool.id, {
+          ...(input as Record<string, unknown>),
+          __user: userId,
+        });
+        if (process.env.GENUI_LLM_TIMING === "1") {
+          console.log(`[tool] ${tool.id} ${Math.round(performance.now() - t0)}ms`);
+        }
+        // Compact the observation the model sees each iteration — the ReAct loop
+        // re-sends every prior tool result, so trimming long arrays bounds context
+        // growth (and cuts latency) without losing analytical signal.
+        return compactObservation(raw);
+      })
     );
   }
   return fx;
+}
+
+// Head+tail sample size for long result arrays. Generous enough that typical
+// analyses see the full picture; the `_truncated` marker tells the model to
+// narrow via tool params (limit/low_stock_only/skus) rather than guess.
+const ARRAY_HEAD = 30;
+const ARRAY_TAIL = 5;
+
+/** Compact a tool observation for feedback to the model: cap long arrays to a
+ * head+tail sample with a `{ _truncated: N }` marker, recursing into objects.
+ * Scalars and short arrays pass through verbatim, so summary KPIs are untouched. */
+export function compactObservation(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    const items = value.map(compactObservation);
+    if (items.length <= ARRAY_HEAD + ARRAY_TAIL) return items;
+    return [
+      ...items.slice(0, ARRAY_HEAD),
+      { _truncated: items.length - ARRAY_HEAD - ARRAY_TAIL },
+      ...items.slice(items.length - ARRAY_TAIL),
+    ];
+  }
+  if (value !== null && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>).map(([k, v]) => [k, compactObservation(v)])
+    );
+  }
+  return value;
 }
 
 export interface AgentRunInput {
@@ -62,7 +100,11 @@ export interface AgentRunEffectOptions {
   /** Build the agent's per-run tool runtime. Defaults to the MCP adapter; tests
    * inject fake tools. */
   buildToolRuntime?: (agent: AgentDefinition, userId: string) => EffectRuntime;
+  /** ReAct iteration cap (model round-trips). Default 5. */
   maxIterations?: number;
+  /** Run a turn's multiple tool calls concurrently (order preserved for replay).
+   * A number caps concurrency to protect the domain pool. Default 4. */
+  parallelTools?: boolean | number;
 }
 
 /** Register the "agent.run" effect on an EffectRuntime. Called at boot with the
@@ -73,7 +115,8 @@ export function registerAgentRunEffect(
   opts: AgentRunEffectOptions = {}
 ): void {
   const buildToolRuntime = opts.buildToolRuntime ?? buildMcpAgentEffectRuntime;
-  const maxIterations = opts.maxIterations ?? 8;
+  const maxIterations = opts.maxIterations ?? 5;
+  const parallelTools = opts.parallelTools ?? 4;
   fx.register(
     AGENT_RUN_TOOL_ID,
     new ToolEffect(async (input: unknown, ctx: EffectContext) => {
@@ -86,8 +129,18 @@ export function registerAgentRunEffect(
         provider,
         effectRuntime: buildToolRuntime(agent, userId),
         maxIterations,
+        parallelTools,
       });
+      const t0 = performance.now();
       const result = await runner.run({ prompt, context }, ctx);
+      if (process.env.GENUI_LLM_TIMING === "1") {
+        const r = result as { iterations?: number; toolCallLog?: unknown[] };
+        console.log(
+          `[agent] ${agentId} ${Math.round(performance.now() - t0)}ms iterations=${
+            r.iterations ?? "?"
+          } toolCalls=${r.toolCallLog?.length ?? "?"}`
+        );
+      }
       // Emitter bridge: when the turn belongs to a dashboard, author its answer as
       // a durable A2UI panel on that dashboard's agent surface. Loom-native emit
       // (ctx.emit → SURFACE_PATCH on this execution's log); config.ts onEvent
