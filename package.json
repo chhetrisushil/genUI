@@ -16,6 +16,7 @@
     "test:coverage": "pnpm --filter @genui/server test:coverage",
     "test:integration": "pnpm --filter @genui/server test:integration",
     "test:e2e": "playwright test --config e2e/playwright.config.ts",
+    "probe": "node scripts/prober.mjs",
     "typecheck": "pnpm -r typecheck",
     "lint": "biome check .",
     "lint:fix": "biome check --write .",
