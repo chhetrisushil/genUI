@@ -19,6 +19,8 @@ export class ConsoleAppPage extends LitElement {
   @state() private attachId = "";
   @state() private styleTokens: StyleTokens = {};
   @state() private guide = "";
+  @state() private viewerAuthRequired = false;
+  @state() private viewerSecret = "";
 
   connectedCallback(): void {
     super.connectedCallback();
@@ -43,6 +45,7 @@ export class ConsoleAppPage extends LitElement {
       );
       this.styleTokens = { ...(app.style.tokens ?? {}) };
       this.guide = app.style.guide ?? "";
+      this.viewerAuthRequired = app.viewerAuthRequired;
     } catch (e) {
       showToast(e instanceof Error ? e.message : String(e), true);
     }
@@ -93,6 +96,22 @@ export class ConsoleAppPage extends LitElement {
     }
   }
 
+  private async saveViewerAuth(): Promise<void> {
+    try {
+      await client.setApplicationViewerAuth(this.applicationId, {
+        required: this.viewerAuthRequired,
+        // Only send a new secret when one was typed (it's write-only; blank leaves
+        // the stored secret unchanged).
+        ...(this.viewerSecret.trim() !== "" && { secret: this.viewerSecret.trim() }),
+      });
+      this.viewerSecret = "";
+      showToast("Viewer access saved");
+      await this.load();
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : String(e), true);
+    }
+  }
+
   private token(key: keyof StyleTokens, label: string) {
     return html`<label class="tok">
       <span>${label}</span>
@@ -130,6 +149,8 @@ export class ConsoleAppPage extends LitElement {
     .tok { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--gx-text-dim); }
     .tok input { width: 150px; }
     textarea.guide { display: block; width: 100%; max-width: 760px; min-height: 70px; background: var(--gx-panel-2); border: 1px solid var(--gx-border); color: var(--gx-text); border-radius: 8px; padding: 8px 11px; font: inherit; margin-bottom: 12px; resize: vertical; }
+    .toggle { display: flex; align-items: center; gap: 8px; font-size: 13px; margin-bottom: 12px; cursor: pointer; }
+    input.secret { display: block; width: 100%; max-width: 420px; background: var(--gx-panel-2); border: 1px solid var(--gx-border); color: var(--gx-text); border-radius: 8px; padding: 8px 11px; font: inherit; margin-bottom: 12px; }
   `;
 
   render() {
@@ -214,6 +235,33 @@ export class ConsoleAppPage extends LitElement {
         }}
       ></textarea>
       <button @click=${() => this.saveStyle()}>Save style</button>
+
+      <h2>Viewer access</h2>
+      <p class="hint">
+        By default a published page shows every viewer the publisher's data. Enable
+        per-viewer scoping to have your app mint a signed token (with this secret) that
+        scopes each end-user to their own regions.
+      </p>
+      <label class="toggle">
+        <input
+          type="checkbox"
+          .checked=${this.viewerAuthRequired}
+          @change=${(e: Event) => {
+            this.viewerAuthRequired = (e.target as HTMLInputElement).checked;
+          }}
+        />
+        <span>Require a per-viewer token${this.viewerAuthRequired ? "" : " (off)"}</span>
+      </label>
+      <input
+        class="secret"
+        type="password"
+        placeholder="Signing secret (write-only — leave blank to keep current)"
+        .value=${this.viewerSecret}
+        @input=${(e: Event) => {
+          this.viewerSecret = (e.target as HTMLInputElement).value;
+        }}
+      />
+      <button @click=${() => this.saveViewerAuth()}>Save viewer access</button>
     `;
   }
 }
