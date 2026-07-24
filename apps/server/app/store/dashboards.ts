@@ -46,6 +46,16 @@ export async function listDashboards(ownerId: string): Promise<DashboardSummary[
   return rows.map(toSummary);
 }
 
+/** The pages (dashboards) that belong to an application, for the console. */
+export async function listPages(applicationId: string): Promise<DashboardSummary[]> {
+  const { rows } = await appDb.query(
+    `SELECT d.*, (SELECT count(*) FROM app.checkpoints c WHERE c.dashboard_id = d.id) AS checkpoint_count
+       FROM app.dashboards d WHERE d.application_id = $1 ORDER BY d.updated_at DESC`,
+    [applicationId]
+  );
+  return rows.map(toSummary);
+}
+
 export async function getDashboard(
   id: string
 ): Promise<(DashboardSummary & { currentCheckpointId: string; forkedFrom?: string }) | undefined> {
@@ -68,11 +78,13 @@ export async function createDashboard(input: {
   ownerId: string;
   title: string;
   forkedFrom?: string;
+  /** When set, the dashboard is a "page" of that application (console flow). */
+  applicationId?: string;
 }): Promise<string> {
   const id = input.id ?? newId("dash");
   await appDb.query(
-    "INSERT INTO app.dashboards (id, owner_id, title, forked_from) VALUES ($1, $2, $3, $4)",
-    [id, input.ownerId, input.title, input.forkedFrom ?? null]
+    "INSERT INTO app.dashboards (id, owner_id, title, forked_from, application_id) VALUES ($1, $2, $3, $4, $5)",
+    [id, input.ownerId, input.title, input.forkedFrom ?? null, input.applicationId ?? null]
   );
   return id;
 }

@@ -1,5 +1,7 @@
 import type {
   AgentSurfaceState,
+  Application,
+  ApplicationSummary,
   AskResponse,
   AuthoringView,
   ChangelistInfo,
@@ -20,9 +22,11 @@ import type {
   HydrationResponse,
   LayoutOp,
   LoginResponse,
+  NavItem,
   NotificationInfo,
   PatchLayoutRequest,
   PublicLayoutSchema,
+  PublicPageResponse,
   PublishResponse,
   RefineResponse,
   RemapRequest,
@@ -242,6 +246,39 @@ export class GenUIClient {
 
   share(dashboardId: string, mode: ShareMode, access?: ShareAccess): Promise<ShareResponse> {
     return this.request("POST", `/api/dashboards/${dashboardId}/share`, { mode, access });
+  }
+
+  // ── Developer console: applications, navigation, pages ──────────────────────
+  listApplications(): Promise<{ applications: ApplicationSummary[] }> {
+    return this.request("GET", "/api/applications");
+  }
+  createApplication(input: { name: string; slug: string }): Promise<{ id: string }> {
+    return this.request("POST", "/api/applications", input);
+  }
+  getApplication(id: string): Promise<Application> {
+    return this.request("GET", `/api/applications/${id}`);
+  }
+  /** Pages (dashboards) belonging to an application. */
+  listPages(applicationId: string): Promise<{ pages: DashboardSummary[] }> {
+    return this.request("GET", `/api/applications/${applicationId}/pages`);
+  }
+  /** Create an empty page in an application, then author it in the studio. */
+  createPage(applicationId: string, title: string): Promise<{ dashboardId: string }> {
+    return this.request("POST", `/api/applications/${applicationId}/pages`, { title });
+  }
+  setNav(applicationId: string, nav: NavItem[]): Promise<{ ok: boolean }> {
+    return this.request("POST", `/api/applications/${applicationId}/nav`, { nav });
+  }
+
+  // ── Public (login-free) page rendering — for the embed + external clients ────
+  getPublicPage(token: string): Promise<PublicPageResponse> {
+    return this.request("GET", `/api/public/pages/${token}`);
+  }
+  hydratePublic(
+    token: string,
+    body: { requests: HydrateRequest["requests"]; timeRange?: HydrateRequest["timeRange"] }
+  ): Promise<HydrationResponse> {
+    return this.request("POST", `/api/public/pages/${token}/hydrate`, body);
   }
 
   // ── Flow 2: developer authoring ─────────────────────────────────────────────
