@@ -1,6 +1,7 @@
-import type { ChatEntry } from "@genui/ui-sdk";
+import type { AgentPanel, ChatEntry } from "@genui/ui-sdk";
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property } from "lit/decorators.js";
+import { repeat } from "lit/directives/repeat.js";
 import { collectFieldValues, fieldErrorMap, formFieldStyles, renderField } from "./form-fields.js";
 
 // The conversation panel: user prompts, agent change-summaries, system cards
@@ -10,6 +11,9 @@ import { collectFieldValues, fieldErrorMap, formFieldStyles, renderField } from 
 @customElement("chat-panel")
 export class ChatPanel extends LitElement {
   @property({ attribute: false }) entries: ChatEntry[] = [];
+  /** A2UI answer panels the data-analyst authored (agent surface), rendered
+   * below the conversation via the generic gx-a2ui-view renderer. */
+  @property({ attribute: false }) agentPanels: AgentPanel[] = [];
   @property({ type: Boolean }) busy = false;
   @property({ type: Boolean }) autofocusInput = false;
   @property() placeholder = "Refine this dashboard…";
@@ -45,6 +49,20 @@ export class ChatPanel extends LitElement {
       font-size: 12.5px;
       line-height: 1.5;
       max-width: 95%;
+    }
+    .agent-panels {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .agent-panel {
+      align-self: stretch;
+      border-radius: 10px;
+      padding: 9px 12px;
+      font-size: 12.5px;
+      line-height: 1.5;
+      background: var(--gx-panel-2);
+      border: 1px solid var(--gx-accent-soft);
     }
     .user {
       align-self: flex-end;
@@ -227,6 +245,18 @@ export class ChatPanel extends LitElement {
     return html`
       <div class="feed">
         ${this.entries.map((e) => this.renderEntry(e))}
+        ${
+          this.agentPanels.length > 0
+            ? html`<div class="agent-panels">
+              ${repeat(
+                this.agentPanels,
+                (p) => p.id,
+                (p) =>
+                  html`<div class="agent-panel"><gx-a2ui-view .view=${p.view} .data=${{}}></gx-a2ui-view></div>`
+              )}
+            </div>`
+            : nothing
+        }
       </div>
       ${
         this.contextTitle

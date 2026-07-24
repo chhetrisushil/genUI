@@ -260,6 +260,7 @@ export class StudioPage extends LitElement {
       this,
       this.store.layout,
       this.store.chat,
+      this.store.agentPanels,
       this.store.checkpoints,
       this.store.busy,
       this.store.viewingCheckpoint,
@@ -272,6 +273,10 @@ export class StudioPage extends LitElement {
       // Live multi-viewer chat sync: a co-author's exchange on this dashboard.
       if (e.kind === "chat_message" && e.dashboardId === this.dashboardId) {
         this.store.appendServerMessage(e.message);
+      }
+      // Live agent-answer panels: the data-analyst authored/updated a surface.
+      if (e.kind === "agent_surface" && e.dashboardId === this.dashboardId) {
+        this.store.setAgentSurface(e.surface);
       }
       // Live dashboard-state sync: a new head checkpoint (this or another
       // surface / a co-author) — reload the layout + re-hydrate.
@@ -330,6 +335,9 @@ export class StudioPage extends LitElement {
       // Restore the durable conversation (A2UI chat surface) — survives reloads.
       const { messages } = await client.getChat(this.dashboardId);
       this.store.seedChat(messages);
+      // …and the durable agent-answer panels (A2UI agent surface), likewise.
+      const { surface } = await client.getAgentSurface(this.dashboardId);
+      this.store.setAgentSurface(surface);
       if (messages.length === 0) {
         this.store.addChat({
           author: "agent",
@@ -531,6 +539,7 @@ export class StudioPage extends LitElement {
       <div class="body">
         <chat-panel
           .entries=${this.store?.chat.get() ?? []}
+          .agentPanels=${this.store?.agentPanels.get() ?? []}
           .busy=${this.store?.busy.get() ?? false}
           .autofocusInput=${this.autofocusRefine}
           .contextTitle=${this.refineContext ? (layout?.components.find((c) => c.id === this.refineContext)?.title ?? null) : null}

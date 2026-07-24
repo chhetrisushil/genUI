@@ -18,6 +18,7 @@ import {
 } from "./loom.gen";
 import { middleware } from "./middleware";
 import { LOOM_DB_URL } from "./store/db";
+import { handleAgentSurfacePatch } from "./surface/agentSurface";
 import { llm, mcpClient, scripts } from "./wiring";
 
 // The composition root: durable Postgres event log (branching on, for forks
@@ -77,6 +78,10 @@ export const app = defineConfig({
     onLoomEvent(event);
     childSupervisor?.onEvent(event);
     notifyExecution(event.executionId, event.eventType);
+    // Emitter bridge: fold an agent-authored A2UI surface patch into genUI's
+    // durable per-dashboard store + broadcast it. A no-op for every non-agent
+    // surface event, so the common path stays cheap.
+    void handleAgentSurfacePatch(event);
   },
 });
 
