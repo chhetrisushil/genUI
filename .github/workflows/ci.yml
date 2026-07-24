@@ -36,10 +36,13 @@ jobs:
     env:
       # Hermetic: no live Gemini — deterministic OfflineLlmProvider.
       GENUI_LLM_OFFLINE: "1"
-      # Dedicated test DBs on the service (port 5432 here — the local dev cluster
-      # uses 5433; the harness reads TEST_DATABASE_URL_* first).
+      # Test DBs on the service (port 5432 here — the local dev cluster uses 5433).
+      # Both TEST_DATABASE_URL_* (read by the harness) and DATABASE_URL_* (read by
+      # the store/db appDb/domainDb singletons, e.g. in auth.itest) point here.
       TEST_DATABASE_URL_LOOM: postgres://genui:genui@localhost:5432/genui_loom?sslmode=disable
       TEST_DATABASE_URL_DOMAIN: postgres://genui:genui@localhost:5432/genui_domain?sslmode=disable
+      DATABASE_URL_LOOM: postgres://genui:genui@localhost:5432/genui_loom?sslmode=disable
+      DATABASE_URL_DOMAIN: postgres://genui:genui@localhost:5432/genui_domain?sslmode=disable
 
     steps:
       - name: Checkout genUI
