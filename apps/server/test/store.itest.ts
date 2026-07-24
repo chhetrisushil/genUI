@@ -1,0 +1,143 @@
+import type { PublicLayoutSchema } from "@genui/shared";
+import type { Pool } from "pg";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { PrivateExecutionManifest } from "../app/compose/manifest";
+import {
+  createDashboard,
+  deleteDashboard,
+  getCheckpoint,
+  getDashboard,
+  getHead,
+  listCheckpoints,
+  listDashboards,
+  renameDashboard,
+  saveCheckpoint,
+  setPublished,
+} from "../app/store/dashboards";
+import { createShare, getShare, revokeShare } from "../app/store/shares";
+import {
+  bumpMiss,
+  listBaselines,
+  removeBaseline,
+  upsertBaseline,
+} from "../app/store/toolBaselines";
+import { migrateLoomDb } from "./db";
+
+// Direct store integration against the real schema (loom+app tables). The store
+// modules use the appDb singleton, so we only migrate to ensure the schema +
+// seeded users exist. alice is a seeded owner (FK target).
+
+const layout: PublicLayoutSchema = { blueprintId: "bp", title: "T", components: [] };
+const manifest: PrivateExecutionManifest = { nodes: [] };
+
+let pool: Pool;
+beforeAll(async () => {
+  pool = await migrateLoomDb();
+});
+afterAll(async () => {
+  await pool?.end();
+});
+
+describe("dashboards store — lifecycle", () => {
+  it("creates, reads, renames, publishes, lists, and deletes", async () => {
+    const id = await createDashboard({ ownerId: "alice", title: "Ops board" });
+
+    const created = await getDashboard(id);
+    expect(created?.title).toBe("Ops board");
+    expect(created?.ownerId).toBe("alice");
+
+    await renameDashboard(id, "Renamed board");
+    expect((await getDashboard(id))?.title).toBe("Renamed board");
+
+    const list = await listDashboards("alice");
+    expect(list.some((d) => d.id === id)).toBe(true);
+
+    await deleteDashboard(id);
+    expect(await getDashboard(id)).toBeUndefined();
+  });
+});
+
+describe("checkpoints store", () => {
+  it("saves a head-advancing checkpoint and reads it back", async () => {
+    const dashId = await createDashboard({ ownerId: "alice", title: "Ckpt board" });
+    const ckpt = await saveCheckpoint({
+      dashboardId: dashId,
+      kind: "generate",
+      label: "initial",
+      layout,
+      manifest,
+      expectedHeadId: null, // fresh dashboard, no head yet
+    });
+
+    expect((await getHead(dashId))?.id).toBe(ckpt.id); // head advanced to it
+    expect((await listCheckpoints(dashId)).map((c) => c.id)).toContain(ckpt.id);
+    const detail = await getCheckpoint(ckpt.id);
+    expect(detail?.layout.blueprintId).toBe("bp");
+
+    // published pointer round-trips
+    await setPublished(dashId, ckpt.id);
+    expect((await getDashboard(dashId))?.published).toBe(true);
+
+    await deleteDashboard(dashId);
+  });
+});
+
+describe("shares store", () => {
+  it("creates, resolves, and revokes a share link", async () => {
+    const dashId = await createDashboard({ ownerId: "alice", title: "Share board" });
+    const ckpt = await saveCheckpoint({
+      dashboardId: dashId,
+      kind: "generate",
+      label: "s",
+      layout,
+      manifest,
+      expectedHeadId: null,
+    });
+
+    const token = await createShare({
+      dashboardId: dashId,
+      mode: "live",
+      access: "review",
+      checkpointId: ckpt.id,
+      createdBy: "alice",
+    });
+    const share = await getShare(token);
+    expect(share?.dashboardId).toBe(dashId);
+    expect(share?.access).toBe("review");
+
+    expect(await revokeShare(dashId, token)).toBe(true);
+    expect(await getShare(token)).toBeUndefined();
+
+    await deleteDashboard(dashId);
+  });
+});
+
+describe("toolBaselines store (tool-watch persistence)", () => {
+  it("upserts, lists, bumps misses, resets on re-upsert, and removes", async () => {
+    const name = `test.tool.${Date.now()}`;
+    await upsertBaseline({
+      toolName: name,
+      schemaHash: "h1",
+      description: "d",
+      sightings: 1,
+      announced: false,
+    });
+    expect((await listBaselines()).some((b) => b.toolName === name)).toBe(true);
+
+    expect(await bumpMiss(name)).toBe(1);
+    expect(await bumpMiss(name)).toBe(2);
+
+    // Re-upsert resets miss_count (the SQL sets miss_count = 0 on conflict).
+    await upsertBaseline({
+      toolName: name,
+      schemaHash: "h1",
+      description: "d",
+      sightings: 2,
+      announced: true,
+    });
+    expect((await listBaselines()).find((b) => b.toolName === name)?.missCount).toBe(0);
+
+    await removeBaseline(name);
+    expect((await listBaselines()).some((b) => b.toolName === name)).toBe(false);
+  });
+});
