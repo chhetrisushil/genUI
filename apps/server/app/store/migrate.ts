@@ -184,6 +184,8 @@ export async function migrateAppTables(pool: Pool): Promise<void> {
       created_at              timestamptz NOT NULL DEFAULT now(),
       updated_at              timestamptz NOT NULL DEFAULT now()
     );
+    -- Per-application style guide: brand render tokens ({tokens:{...}, guide:"..."}).
+    ALTER TABLE app.applications ADD COLUMN IF NOT EXISTS style jsonb NOT NULL DEFAULT '{}';
 
     -- A page = a dashboard that belongs to an application (nullable: a plain
     -- dashboard has no application). SET NULL so deleting an app orphans, not drops.

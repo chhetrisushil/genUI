@@ -1,4 +1,4 @@
-import type { Application, ApplicationSummary, NavItem } from "@genui/shared";
+import type { Application, ApplicationSummary, NavItem, StyleGuide } from "@genui/shared";
 import { appDb, newId } from "./db";
 
 // Applications — the target web app a developer builds pages for. Pages
@@ -18,7 +18,11 @@ function toSummary(r: Record<string, unknown>): ApplicationSummary {
 }
 
 function toApplication(r: Record<string, unknown>): Application {
-  return { ...toSummary(r), nav: (r.nav ?? []) as NavItem[] };
+  return {
+    ...toSummary(r),
+    nav: (r.nav ?? []) as NavItem[],
+    style: (r.style ?? {}) as StyleGuide,
+  };
 }
 
 export async function createApplication(input: {
@@ -58,4 +62,22 @@ export async function setNav(applicationId: string, nav: NavItem[]): Promise<voi
     applicationId,
     JSON.stringify(nav),
   ]);
+}
+
+/** Set an application's style guide (brand tokens + guidance). */
+export async function setStyle(applicationId: string, style: StyleGuide): Promise<void> {
+  await appDb.query("UPDATE app.applications SET style = $2, updated_at = now() WHERE id = $1", [
+    applicationId,
+    JSON.stringify(style),
+  ]);
+}
+
+/** An application's brand render tokens (for the public serving path). */
+export async function getApplicationStyleForPage(
+  applicationId: string
+): Promise<StyleGuide["tokens"] | undefined> {
+  const { rows } = await appDb.query("SELECT style FROM app.applications WHERE id = $1", [
+    applicationId,
+  ]);
+  return (rows[0]?.style as StyleGuide | undefined)?.tokens;
 }

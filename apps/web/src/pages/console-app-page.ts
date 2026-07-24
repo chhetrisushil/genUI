@@ -1,4 +1,4 @@
-import type { Application, DashboardSummary } from "@genui/shared";
+import type { Application, DashboardSummary, StyleTokens } from "@genui/shared";
 import { LitElement, css, html } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { go } from "../router.js";
@@ -17,6 +17,8 @@ export class ConsoleAppPage extends LitElement {
   @state() private navLabels: Record<string, string> = {};
   @state() private publicUrls: Record<string, string> = {};
   @state() private attachId = "";
+  @state() private styleTokens: StyleTokens = {};
+  @state() private guide = "";
 
   connectedCallback(): void {
     super.connectedCallback();
@@ -39,6 +41,8 @@ export class ConsoleAppPage extends LitElement {
       this.navLabels = Object.fromEntries(
         this.pages.map((p) => [p.id, saved.get(p.id) ?? p.title])
       );
+      this.styleTokens = { ...(app.style.tokens ?? {}) };
+      this.guide = app.style.guide ?? "";
     } catch (e) {
       showToast(e instanceof Error ? e.message : String(e), true);
     }
@@ -77,6 +81,31 @@ export class ConsoleAppPage extends LitElement {
     }
   }
 
+  private async saveStyle(): Promise<void> {
+    try {
+      await client.setApplicationStyle(this.applicationId, {
+        tokens: this.styleTokens,
+        guide: this.guide,
+      });
+      showToast("Style saved — applied to published pages");
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : String(e), true);
+    }
+  }
+
+  private token(key: keyof StyleTokens, label: string) {
+    return html`<label class="tok">
+      <span>${label}</span>
+      <input
+        placeholder="e.g. #6366f1"
+        .value=${this.styleTokens[key] ?? ""}
+        @input=${(e: Event) => {
+          this.styleTokens = { ...this.styleTokens, [key]: (e.target as HTMLInputElement).value };
+        }}
+      />
+    </label>`;
+  }
+
   static styles = css`
     :host { display: block; flex: 1; overflow-y: auto; padding: 28px 32px; }
     .back { color: var(--gx-accent); cursor: pointer; font-size: 12px; margin-bottom: 12px; display: inline-block; }
@@ -96,6 +125,11 @@ export class ConsoleAppPage extends LitElement {
     .pub { font-size: 12px; margin-top: 8px; }
     .pub a { color: var(--gx-accent); }
     .empty { color: var(--gx-text-dim); font-size: 13px; }
+    .hint { color: var(--gx-text-dim); font-size: 12px; margin: 0 0 12px; }
+    .tokens { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; max-width: 760px; }
+    .tok { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--gx-text-dim); }
+    .tok input { width: 150px; }
+    textarea.guide { display: block; width: 100%; max-width: 760px; min-height: 70px; background: var(--gx-panel-2); border: 1px solid var(--gx-border); color: var(--gx-text); border-radius: 8px; padding: 8px 11px; font: inherit; margin-bottom: 12px; resize: vertical; }
   `;
 
   render() {
@@ -160,6 +194,24 @@ export class ConsoleAppPage extends LitElement {
               <button @click=${() => this.saveNav()}>Save navigation</button>
             `
       }
+
+      <h2>Brand style</h2>
+      <p class="hint">
+        Applied live to this application's published pages (iframe + web component).
+      </p>
+      <div class="tokens">
+        ${this.token("accent", "Accent")} ${this.token("bg", "Background")}
+        ${this.token("panel", "Panel")} ${this.token("text", "Text")}
+      </div>
+      <textarea
+        class="guide"
+        placeholder="Brand / UX guidance for the composer (optional)…"
+        .value=${this.guide}
+        @input=${(e: Event) => {
+          this.guide = (e.target as HTMLTextAreaElement).value;
+        }}
+      ></textarea>
+      <button @click=${() => this.saveStyle()}>Save style</button>
     `;
   }
 }

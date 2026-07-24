@@ -10,11 +10,14 @@ import type {
   PatchLayoutRequest,
   PublicNavItem,
   PublicPageResponse,
+  StyleGuide,
+  StyleTokens,
   RefineRequest,
   RemapRequest,
   ShareRequest,
   SharedViewResponse,
 } from "@genui/shared";
+import { STYLE_TOKEN_VARS } from "@genui/shared";
 import { getChat } from "../chat/surface";
 import { injectUserRender } from "../compose/publicLayout";
 import type { DomainMcpServer } from "../domain/mcpServer";
@@ -28,8 +31,10 @@ import {
   createApplication,
   getApplication,
   getApplicationBySlug,
+  getApplicationStyleForPage,
   listApplications,
   setNav,
+  setStyle,
 } from "../store/applications";
 import * as comments from "../store/comments";
 import * as store from "../store/dashboards";
@@ -190,10 +195,15 @@ export function createApiRouter(
         const checkpoint =
           dash?.publishedCheckpointId && (await store.getCheckpoint(dash.publishedCheckpointId));
         if (!link || !checkpoint) return json(res, 404, { error: "page not found" });
+        // The page's application brand tokens, so the embed renders on-brand.
+        const style = dash.applicationId
+          ? await getApplicationStyleForPage(dash.applicationId)
+          : undefined;
         json(res, 200, {
           dashboardId: link.dashboardId,
           title: checkpoint.layout.title,
           layout: injectUserRender(checkpoint.layout, link.publisherId),
+          ...(style && { style }),
         } satisfies PublicPageResponse);
       });
     }
@@ -274,7 +284,7 @@ export function createApiRouter(
         }
       });
     }
-    const appMatch = /^\/api\/applications\/([^/]+)(\/pages|\/nav)?$/.exec(path);
+    const appMatch = /^\/api\/applications\/([^/]+)(\/pages|\/nav|\/style)?$/.exec(path);
     if (appMatch) {
       const applicationId = appMatch[1];
       const sub = appMatch[2];
@@ -301,6 +311,24 @@ export function createApiRouter(
           await requireOwnedApp();
           const body = (await parseBody(req)) as { nav?: NavItem[] };
           await setNav(applicationId, Array.isArray(body.nav) ? body.nav : []);
+          json(res, 200, { ok: true });
+        });
+      }
+      if (method === "POST" && sub === "/style") {
+        return handle(async () => {
+          await requireOwnedApp();
+          const body = (await parseBody(req)) as StyleGuide;
+          // Whitelist token keys (no arbitrary CSS-property injection) + bound values.
+          const tokens: StyleTokens = {};
+          for (const k of Object.keys(STYLE_TOKEN_VARS) as (keyof StyleTokens)[]) {
+            const v = body.tokens?.[k];
+            if (typeof v === "string" && v.length > 0 && v.length <= 64) tokens[k] = v;
+          }
+          const style: StyleGuide = {
+            tokens,
+            ...(typeof body.guide === "string" && { guide: body.guide.slice(0, 4000) }),
+          };
+          await setStyle(applicationId, style);
           json(res, 200, { ok: true });
         });
       }
