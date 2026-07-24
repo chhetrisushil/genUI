@@ -1,8 +1,14 @@
 import { pushEvent } from "../http/sse";
 import { appDb } from "../store/db";
 import { addNotification } from "../store/notifications";
-import { bumpMiss, listBaselines, removeBaseline, upsertBaseline } from "../store/toolBaselines";
-import { listToolInfo } from "../wiring";
+import {
+  type ToolBaseline,
+  bumpMiss,
+  listBaselines,
+  removeBaseline,
+  upsertBaseline,
+} from "../store/toolBaselines";
+import { type ToolInfo, listToolInfo } from "../wiring";
 
 // Proactive MCP tool change detection (vision §10): poll list_tools, fingerprint
 // each input schema (loom's jsonSchemaHash via listToolInfo), diff against the
@@ -19,13 +25,40 @@ export interface ScanSummary {
   removed: string[];
 }
 
-async function notifyAll(
-  type: "tool_discovered" | "tool_changed" | "tool_removed",
-  payload: Record<string, unknown>
-): Promise<void> {
+type NotifyType = "tool_discovered" | "tool_changed" | "tool_removed";
+type BaselineUpsert = {
+  toolName: string;
+  schemaHash: string;
+  description: string;
+  sightings: number;
+  announced: boolean;
+};
+
+/** The store / MCP / notify seams the scan state machine depends on — defaulted to
+ * the real singletons, substituted by in-memory fakes in tests so the flap-guard
+ * logic runs without a DB or a live MCP server. */
+export interface ToolWatchDeps {
+  listTools: () => Promise<ToolInfo[]>;
+  listBaselines: () => Promise<ToolBaseline[]>;
+  upsertBaseline: (b: BaselineUpsert) => Promise<void>;
+  removeBaseline: (toolName: string) => Promise<void>;
+  bumpMiss: (toolName: string) => Promise<number>;
+  notify: (type: NotifyType, payload: Record<string, unknown>) => Promise<void>;
+}
+
+async function notifyAll(type: NotifyType, payload: Record<string, unknown>): Promise<void> {
   const notification = await addNotification({ type, payload });
   pushEvent(null, { kind: "notification", notification });
 }
+
+const defaultDeps: ToolWatchDeps = {
+  listTools: listToolInfo,
+  listBaselines,
+  upsertBaseline,
+  removeBaseline,
+  bumpMiss,
+  notify: notifyAll,
+};
 
 // Advisory-lock key so only ONE replica runs a given tick — otherwise every
 // replica's cron would double-count sightings and duplicate notifications.
@@ -46,15 +79,18 @@ export async function scanTools(): Promise<ScanSummary> {
   }
 }
 
-async function runScan(): Promise<ScanSummary> {
-  const [tools, baselines] = await Promise.all([listToolInfo(), listBaselines()]);
+/** The flap-guarded diff itself: fingerprint the live tools against the baselines,
+ * emit discovered/changed/removed (with notifications), and advance the baseline
+ * counters. Free of I/O beyond its injected {@link ToolWatchDeps}. */
+export async function runScan(deps: ToolWatchDeps = defaultDeps): Promise<ScanSummary> {
+  const [tools, baselines] = await Promise.all([deps.listTools(), deps.listBaselines()]);
   const baselineByName = new Map(baselines.map((b) => [b.toolName, b]));
   const summary: ScanSummary = { discovered: [], changed: [], removed: [] };
 
   for (const tool of tools) {
     const base = baselineByName.get(tool.name);
     if (!base) {
-      await upsertBaseline({
+      await deps.upsertBaseline({
         toolName: tool.name,
         schemaHash: tool.schemaHash,
         description: tool.description,
@@ -66,7 +102,7 @@ async function runScan(): Promise<ScanSummary> {
     if (!base.announced) {
       const sightings = base.sightings + 1;
       const announce = sightings >= SIGHTINGS_TO_ANNOUNCE;
-      await upsertBaseline({
+      await deps.upsertBaseline({
         toolName: tool.name,
         schemaHash: tool.schemaHash,
         description: tool.description,
@@ -75,7 +111,7 @@ async function runScan(): Promise<ScanSummary> {
       });
       if (announce) {
         summary.discovered.push(tool.name);
-        await notifyAll("tool_discovered", {
+        await deps.notify("tool_discovered", {
           tool: tool.name,
           description: tool.description.split("\n")[0],
         });
@@ -83,7 +119,7 @@ async function runScan(): Promise<ScanSummary> {
       continue;
     }
     if (base.schemaHash !== tool.schemaHash) {
-      await upsertBaseline({
+      await deps.upsertBaseline({
         toolName: tool.name,
         schemaHash: tool.schemaHash,
         description: tool.description,
@@ -91,14 +127,14 @@ async function runScan(): Promise<ScanSummary> {
         announced: true,
       });
       summary.changed.push(tool.name);
-      await notifyAll("tool_changed", {
+      await deps.notify("tool_changed", {
         tool: tool.name,
         previousHash: base.schemaHash,
         newHash: tool.schemaHash,
       });
     } else {
       // Seen and unchanged — reset miss counter via upsert (miss_count = 0).
-      await upsertBaseline({
+      await deps.upsertBaseline({
         toolName: tool.name,
         schemaHash: tool.schemaHash,
         description: tool.description,
@@ -111,12 +147,12 @@ async function runScan(): Promise<ScanSummary> {
   const listedNames = new Set(tools.map((t) => t.name));
   for (const base of baselines) {
     if (listedNames.has(base.toolName)) continue;
-    const misses = await bumpMiss(base.toolName);
+    const misses = await deps.bumpMiss(base.toolName);
     if (misses >= MISSES_TO_REMOVE) {
-      await removeBaseline(base.toolName);
+      await deps.removeBaseline(base.toolName);
       if (base.announced) {
         summary.removed.push(base.toolName);
-        await notifyAll("tool_removed", { tool: base.toolName });
+        await deps.notify("tool_removed", { tool: base.toolName });
       }
     }
   }
