@@ -126,13 +126,19 @@ function adaptiveGranularity(fromIso: string, toIso: string): "hour" | "day" | "
  * When `range` is provided (the picker overrode the window), the "$now" anchor
  * resolves to its `toIso` and any relative-past token ("$now-Nx") to its
  * `fromIso` — so the whole dashboard re-fetches for the picked window.
+ *
+ * When `paramOverrides` is provided (a control/filter panel), each override is
+ * applied ONLY to nodes that already DECLARE that parameter — so a filter reaches
+ * every widget parameterized by it, and never injects a param a tool won't accept.
+ * A blank value (""/[]) clears the filter (the baked default is kept).
  */
 export function resolveParams(
   node: ManifestNode,
   rawOutputs: Map<string, unknown>,
   userId: string,
   now: Date,
-  range?: { fromIso: string; toIso: string }
+  range?: { fromIso: string; toIso: string },
+  paramOverrides?: Record<string, unknown>
 ): Record<string, unknown> {
   const resolveValue = (v: unknown): unknown => {
     if (typeof v === "string") {
@@ -151,6 +157,16 @@ export function resolveParams(
     return v;
   };
   const out = resolveValue(node.params) as Record<string, unknown>;
+  // Control-panel overrides: replace a declared param with the filter value. Only
+  // keys the node already declares are touched (never "__user"), and blank values
+  // are ignored so an "All" selection falls back to the widget's baked default.
+  if (paramOverrides !== undefined) {
+    for (const [key, value] of Object.entries(paramOverrides)) {
+      if (key === "__user" || !(key in node.params)) continue;
+      const blank = value === "" || (Array.isArray(value) && value.length === 0);
+      if (!blank) out[key] = value;
+    }
+  }
   out.__user = userId;
   // When the picker overrode the window, adapt the bucket size to the new span
   // (only if this widget uses a granularity param — leave others untouched).

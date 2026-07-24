@@ -792,6 +792,27 @@ export async function refineDashboard(
 
 // ── Hydration + the drift-repair loop ────────────────────────────────────────
 
+/** Bound a control-panel filter payload before it reaches tool args: cap the key
+ * count, keep only \w+ keys, and coerce values to a bounded string / string[].
+ * resolveParams then applies each only to nodes that DECLARE that param, so this
+ * never injects an unexpected argument into a tool. */
+function sanitizeParamOverrides(
+  params: HydrateRequest["params"]
+): Record<string, unknown> | undefined {
+  if (params === undefined || typeof params !== "object") return undefined;
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(params).slice(0, 24)) {
+    if (!/^\w+$/.test(key) || key === "__user") continue;
+    if (typeof value === "string") out[key] = value.slice(0, 200);
+    else if (Array.isArray(value))
+      out[key] = value
+        .filter((v) => typeof v === "string")
+        .slice(0, 50)
+        .map((v) => v.slice(0, 200));
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
 export async function hydrate(req: HydrateRequest, viewerId: string): Promise<HydrationResponse> {
   let checkpoint: store.CheckpointRecord | undefined;
   let dashboardOwner: string | undefined;
@@ -824,7 +845,16 @@ export async function hydrate(req: HydrateRequest, viewerId: string): Promise<Hy
   // a durable run — the determinism boundary is crossed only when we persist.
   const now = new Date();
   const range = resolveRange(req.timeRange, now); // picker override (undefined ⇒ baked tokens)
-  const out = await transientHydrate({ userId: viewerId, nowIso: now.toISOString(), nodes }, range);
+  const paramOverrides = sanitizeParamOverrides(req.params); // control-panel filters
+  const out = await transientHydrate(
+    {
+      userId: viewerId,
+      nowIso: now.toISOString(),
+      nodes,
+      ...(paramOverrides !== undefined && { paramOverrides }),
+    },
+    range
+  );
 
   const results = new Map(out.results.map((r) => [r.handle, r]));
   let manifest = checkpoint.manifest;

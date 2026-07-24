@@ -165,3 +165,78 @@ describe("agent ask → agent-surface panel", () => {
     expect(Object.keys(surface.surface.panels ?? {})).toHaveLength(1);
   });
 });
+
+describe("interactive control-panel filters (hydrate param overrides)", () => {
+  type Res = {
+    results: {
+      componentId: string;
+      status: string;
+      data?: { type?: string; series?: { points?: unknown[] }[] };
+    }[];
+  };
+
+  it("a param override re-scopes the widgets that declare it, in place", async () => {
+    const gen = await alice.json<GenerateResponse & { layout: PublicLayoutSchema }>(
+      "POST",
+      "/api/generate",
+      { prompt: "sales overview", requestId: `req-controls-${Date.now()}` }
+    );
+    const requests = gen.layout.components
+      .filter((c) => c.opaqueHandle)
+      .map((c) => ({
+        componentId: c.id,
+        opaqueHandle: c.opaqueHandle as string,
+        priority: c.priority ?? "P0",
+      }));
+
+    const hydrate = (params?: Record<string, unknown>) =>
+      alice.json<Res>("POST", "/api/hydrate", {
+        dashboardId: gen.dashboardId,
+        batchId: `b-${Date.now()}`,
+        requests,
+        ...(params && { params }),
+      });
+
+    // Count each timeseries widget's data points (bucketed by granularity).
+    const points = (r: Res) =>
+      new Map(
+        r.results
+          .filter((x) => x.data?.type === "timeseries")
+          .map((x) => [x.componentId, x.data?.series?.[0]?.points?.length ?? 0])
+      );
+
+    const base = points(await hydrate()); // baked "day" granularity over ~30d
+    const weekly = points(await hydrate({ granularity: "week" }));
+
+    // A timeseries widget declares a `granularity` param → overriding day→week
+    // re-buckets it to far fewer points, in place. (A brittle-free lower bound: a
+    // month of daily buckets is >10; weekly is ≤6.)
+    const rebucketed = [...base].some(
+      ([id, n]) => n > 10 && (weekly.get(id) ?? 0) > 0 && (weekly.get(id) ?? 0) < n
+    );
+    expect(rebucketed).toBe(true);
+  });
+
+  it("ignores an override for a param no widget declares (no error, unchanged)", async () => {
+    const gen = await alice.json<GenerateResponse & { layout: PublicLayoutSchema }>(
+      "POST",
+      "/api/generate",
+      { prompt: "sales overview", requestId: `req-controls-noop-${Date.now()}` }
+    );
+    const requests = gen.layout.components
+      .filter((c) => c.opaqueHandle)
+      .map((c) => ({
+        componentId: c.id,
+        opaqueHandle: c.opaqueHandle as string,
+        priority: c.priority ?? "P0",
+      }));
+    const res = await alice.json<Res>("POST", "/api/hydrate", {
+      dashboardId: gen.dashboardId,
+      batchId: `b-noop-${Date.now()}`,
+      requests,
+      params: { nonexistent_param: "whatever" },
+    });
+    // Every widget still hydrates successfully — an unknown filter is inert.
+    expect(res.results.every((r) => r.status === "SUCCESS" || r.status === "REPAIRED")).toBe(true);
+  });
+});

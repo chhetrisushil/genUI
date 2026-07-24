@@ -111,6 +111,16 @@ export interface FormComponentConfig {
   submit: FormSubmit;
 }
 
+/** config of a "controls" component: an interactive filter/parameter panel. Each
+ * field's `name` is the dashboard PARAMETER it binds to (e.g. "region", "category").
+ * Submitting re-hydrates every widget whose dataPlan declares that parameter with
+ * the chosen value — in place, deterministic, no generation. Generalizes the
+ * time-range picker to arbitrary tool parameters. */
+export interface ControlsComponentConfig {
+  controls: FormSpec;
+  submitLabel?: string;
+}
+
 /** Result of submitting a form output component. */
 export interface FormSubmitResponse {
   dashboardId: string;
@@ -225,6 +235,10 @@ export interface HydrateRequest {
   requests: { componentId: string; opaqueHandle: string; priority: HydrationPriority }[];
   /** Override the widgets' baked time tokens with this window (picker-driven). */
   timeRange?: TimeRange;
+  /** Control-form overrides: parameter name → value. Applied at hydrate time to
+   * every widget whose dataPlan declares that parameter, re-fetching in place (an
+   * interactive filter panel; no generation). Empty/blank values clear the filter. */
+  params?: Record<string, string | string[]>;
 }
 
 export type CheckpointKind =

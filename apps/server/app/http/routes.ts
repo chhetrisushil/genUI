@@ -217,6 +217,7 @@ export function createApiRouter(
         const body = (await parseBody(req)) as {
           requests?: HydrateRequest["requests"];
           timeRange?: HydrateRequest["timeRange"];
+          params?: HydrateRequest["params"];
         };
         // Hydrate the PUBLISHED checkpoint under the publisher's identity. Because
         // the published checkpoint != head, isHead is false → read-only (no repair
@@ -230,6 +231,7 @@ export function createApiRouter(
               dashboardId: link.dashboardId,
               checkpointId: dash.publishedCheckpointId,
               ...(body.timeRange !== undefined && { timeRange: body.timeRange }),
+              ...(body.params !== undefined && { params: body.params }),
               requests: body.requests ?? [],
             },
             link.publisherId

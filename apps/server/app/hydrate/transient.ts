@@ -76,7 +76,7 @@ export async function transientHydrate(
     await mapLimit(wave, CONCURRENCY, async (node) => {
       const invokeInput = {
         toolName: node.tool,
-        args: resolveParams(node, raw, input.userId, now, range),
+        args: resolveParams(node, raw, input.userId, now, range, input.paramOverrides),
         expectedSchemaHash: node.expectedSchemaHash,
       };
       try {

@@ -318,6 +318,29 @@ registerWidget({
   },
 });
 
+// A STATIC interactive control panel (filter): config.controls (FormSpec fields,
+// each field.name binds to a dashboard parameter). Submitting re-hydrates every
+// widget that declares that parameter with the chosen value — in place, no
+// generation. Data-less like `note`/`form`.
+registerWidget({
+  type: "controls",
+  canonicalShape: "",
+  static: true,
+  shape:
+    "no data — config.controls (FormSpec fields; each field.name is a tool PARAMETER like region/category)",
+  goodFor:
+    "an interactive filter/parameter panel that re-scopes the dashboard in place — config.controls.fields whose names match the params other widgets take (region, category, granularity); NO tool, NO reshapeScript",
+  defaultSize: { w: 12, h: 2 },
+  viewKinds: ["grid", "stack", "doc", "form"],
+  a2ui: {
+    component: { const: "controls" },
+    properties: {
+      controls: { $ref: "genui_types.json#/FormSpec" },
+      submitLabel: { type: "string" },
+    },
+  },
+});
+
 /** Back-compat array view of the registry (built-ins + any later registrations). */
 export const CATALOGUE: CatalogueEntry[] = allWidgets();
 

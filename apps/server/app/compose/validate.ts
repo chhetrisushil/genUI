@@ -61,6 +61,17 @@ export const FormComponentConfigSchema = z.object({
   submit: z.object({ label: z.string().optional(), promptTemplate: z.string().min(1) }),
 });
 
+/** Shape of a "controls" component's config: a filter panel whose fields bind to
+ * dashboard parameters (config.controls). No submit template — submitting sets
+ * hydrate-time param overrides, not a generation prompt. */
+export const ControlsComponentConfigSchema = z.object({
+  controls: z.object({
+    submitLabel: z.string().optional(),
+    fields: z.array(FormFieldSchema).min(1).max(12),
+  }),
+  submitLabel: z.string().optional(),
+});
+
 /** An LLM-generated wizard: an ordered sequence of form steps plus the
  * culminating dashboard request. Each step's form reuses FormFieldSchema; the
  * promptTemplate references every step's field names via {{fieldName}}. */
@@ -122,13 +133,14 @@ export function plannedComponentSchema(ownerId?: string) {
       const isStatic = isStaticWidgetFor(ownerId, c.type);
       if (isStatic) {
         // A static widget carries inline content, not a data source: a note's
-        // config.text or a form's config.form.
+        // config.text, a form's config.form, or a control panel's config.controls.
         const hasText = typeof c.config.text === "string" && c.config.text.trim().length > 0;
         const hasForm = c.config.form !== undefined;
-        if (!hasText && !hasForm) {
+        const hasControls = c.config.controls !== undefined;
+        if (!hasText && !hasForm && !hasControls) {
           ctx.addIssue({
             code: z.ZodIssueCode.custom,
-            message: `static widget "${c.id}" (${c.type}) needs config.text or config.form`,
+            message: `static widget "${c.id}" (${c.type}) needs config.text, config.form, or config.controls`,
             path: ["config"],
           });
         } else if (hasForm) {
@@ -138,6 +150,16 @@ export function plannedComponentSchema(ownerId?: string) {
             ctx.addIssue({
               code: z.ZodIssueCode.custom,
               message: `form widget "${c.id}" has an invalid config.form/config.submit: ${JSON.stringify(parsed.error.issues).slice(0, 300)}`,
+              path: ["config"],
+            });
+          }
+        } else if (hasControls) {
+          // Validate the control panel's fields so each binds to a usable param.
+          const parsed = ControlsComponentConfigSchema.safeParse(c.config);
+          if (!parsed.success) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              message: `controls widget "${c.id}" has an invalid config.controls: ${JSON.stringify(parsed.error.issues).slice(0, 300)}`,
               path: ["config"],
             });
           }
