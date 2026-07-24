@@ -27,6 +27,8 @@ export interface HydrateInput {
   userId: string;
   nowIso: string;
   nodes: ManifestNode[];
+  /** Control-panel filter overrides (param name → value), applied to declaring nodes. */
+  paramOverrides?: Record<string, unknown>;
 }
 
 export interface NodeResult {

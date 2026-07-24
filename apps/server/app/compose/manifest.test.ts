@@ -66,3 +66,34 @@ describe("resolveParams — time-window override", () => {
     expect(out.low_stock_only).toBe(true);
   });
 });
+
+describe("resolveParams — control-panel filter overrides", () => {
+  const overrides = (o: Record<string, unknown>) => (n: ManifestNode) =>
+    resolveParams(n, empty, "alice", now, undefined, o);
+
+  it("overrides a parameter the node declares", () => {
+    const out = overrides({ region: "EMEA" })(node({ from: "$now-7d", to: "$now", region: "NA" }));
+    expect(out.region).toBe("EMEA");
+    expect(out.from).toBe(new Date("2026-07-13T12:00:00Z").toISOString()); // still resolves tokens
+  });
+
+  it("ignores an override for a parameter the node does NOT declare", () => {
+    const out = overrides({ region: "EMEA" })(node({ from: "$now-7d", to: "$now" }));
+    expect(out.region).toBeUndefined(); // never injects an arg the tool won't accept
+  });
+
+  it("treats a blank value as 'clear the filter' — the baked default is kept", () => {
+    expect(overrides({ region: "" })(node({ region: "NA" })).region).toBe("NA");
+    expect(overrides({ region: [] })(node({ region: "NA" })).region).toBe("NA");
+  });
+
+  it("applies a multiselect array override", () => {
+    const out = overrides({ category: ["Lighting", "Kitchen"] })(node({ category: "Furniture" }));
+    expect(out.category).toEqual(["Lighting", "Kitchen"]);
+  });
+
+  it("never lets an override spoof __user (the viewer identity wins)", () => {
+    const out = overrides({ __user: "bob" })(node({ region: "NA" }));
+    expect(out.__user).toBe("alice");
+  });
+});
