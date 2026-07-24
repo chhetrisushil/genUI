@@ -2,8 +2,7 @@ import { TypedFailure, flow$ } from "@loom/core";
 import { sandboxEval$ } from "@loom/plugin-sandbox";
 import type { FlowRunner, RegisteredFlow } from "@loom/workflow-runtime";
 import { z } from "zod";
-import { SHAPE_FOR_TYPE } from "../../compose/catalogue";
-import { CATALOGUE } from "../../compose/catalogue";
+import { widgetEntryFor } from "../../compose/catalogue";
 import {
   CanonicalDataShapeSchema,
   type LlmParsed,
@@ -24,6 +23,9 @@ export interface RepairFlowInput {
   oldScript: string;
   rawSample: unknown;
   nowIso: string;
+  /** Dashboard owner — resolves the widget's contract against the owner's catalogue
+   * (built-ins PLUS the owner's own registered components), not built-ins only. */
+  ownerId?: string;
 }
 
 export interface RepairFlowOutput {
@@ -35,10 +37,9 @@ export interface RepairFlowOutput {
 }
 
 const runner: FlowRunner<RepairFlowInput, RepairFlowOutput> = async (ctx, input) => {
-  const shapeName = SHAPE_FOR_TYPE[input.componentType];
-  const contract =
-    CATALOGUE.find((e) => e.type === input.componentType)?.shape ??
-    `a CanonicalDataShape with "type": "${shapeName}"`;
+  const entry = widgetEntryFor(input.ownerId, input.componentType);
+  const shapeName = entry?.canonicalShape || undefined;
+  const contract = entry?.shape ?? `a CanonicalDataShape with "type": "${shapeName}"`;
 
   const base: RepairLlmInput = {
     tool: input.tool,

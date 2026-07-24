@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
-import { DOMAIN_TOOL_RAW } from "../../../test/fixtures";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { DOMAIN_TOOL_RAW, offlineComposeEffects } from "../../../test/fixtures";
 import { buildHarness, fakeMcpInvoke, runFlow } from "../../../test/loomHarness";
+import { registerUserWidget, unregisterUserWidget } from "../../compose/catalogue";
 import { RemapComponentFlow } from "./flow";
 import type { RemapInput, RemapOutput } from "./flow";
 
@@ -41,5 +42,59 @@ describe("remap-component — built-in reshaper fast path", () => {
     const { output } = await runFlow<RemapOutput>(h, RemapComponentFlow, input);
     expect(output.ok).toBe(false);
     expect(output.error).toMatch(/no fake mcp output|nonexistent/);
+  });
+});
+
+// A user-registered component's data contract is owner-scoped: the remap flow must
+// resolve its required shape against the OWNER's catalogue, not built-ins only.
+describe("remap-component — owner-scoped user component contract", () => {
+  const OWNER = "alice";
+
+  beforeAll(() => {
+    // A custom component that consumes a "metric" (like a built-in metric_card).
+    registerUserWidget(OWNER, {
+      type: "fancy_gauge",
+      canonicalShape: "metric",
+      shape: '{ "type": "metric", "value": number, "unit"?: string, "label"?: string }',
+      goodFor: "a custom KPI gauge",
+      defaultSize: { w: 4, h: 2 },
+      render: { kind: "code", code: "root.textContent = data.value" },
+    });
+  });
+  afterAll(() => unregisterUserWidget(OWNER, "fancy_gauge"));
+
+  // sales.top_products offline-reshapes to a "table"; the owner's fancy_gauge needs
+  // a "metric" — so WITH the owner context the shape gate rejects the mismatch.
+  const mismatch: RemapInput = {
+    tool: "sales.top_products",
+    componentType: "fancy_gauge",
+    expectedSchemaHash: "hash-sales.top_products",
+    args: { from: "$now-30d", to: "$now", limit: 8 },
+  };
+
+  it("enforces the owner's component shape (rejects a mismatched reshape)", async () => {
+    const h = buildHarness({
+      flows: [RemapComponentFlow],
+      registerEffects: offlineComposeEffects,
+    });
+    const { output } = await runFlow<RemapOutput>(h, RemapComponentFlow, {
+      ...mismatch,
+      ownerId: OWNER,
+    });
+    expect(output.ok).toBe(false);
+    expect(output.error).toMatch(/metric/); // the widget needs "metric", got "table"
+  });
+
+  it("without the owner context the type is unknown → the shape gate can't enforce", async () => {
+    // The SAME remap without ownerId: fancy_gauge is unresolvable, so shapeName is
+    // undefined and the gate is skipped — proving ownerId is what enforces the
+    // user component's contract (the reason this fix was needed).
+    const h = buildHarness({
+      flows: [RemapComponentFlow],
+      registerEffects: offlineComposeEffects,
+    });
+    const { output } = await runFlow<RemapOutput>(h, RemapComponentFlow, mismatch);
+    expect(output.ok).toBe(true);
+    expect(output.data?.type).toBe("table");
   });
 });

@@ -4,7 +4,7 @@ import { mcpInvoke$ } from "@loom/plugin-mcp";
 import { sandboxEval$ } from "@loom/plugin-sandbox";
 import type { FlowRunner, RegisteredFlow } from "@loom/workflow-runtime";
 import { z } from "zod";
-import { CATALOGUE, SHAPE_FOR_TYPE } from "../../compose/catalogue";
+import { widgetEntryFor } from "../../compose/catalogue";
 import { builtinReshape } from "../../compose/reshapers";
 import {
   CanonicalDataShapeSchema,
@@ -26,6 +26,9 @@ export interface RemapInput {
   expectedSchemaHash: string;
   /** Already-resolved args (time tokens expanded, __user injected). */
   args: Record<string, unknown>;
+  /** Dashboard owner — resolves the widget's contract against the owner's catalogue
+   * (built-ins PLUS the owner's own registered components), not built-ins only. */
+  ownerId?: string;
 }
 
 export interface RemapOutput {
@@ -36,10 +39,9 @@ export interface RemapOutput {
 }
 
 const runner: FlowRunner<RemapInput, RemapOutput> = async (ctx, input) => {
-  const shapeName = SHAPE_FOR_TYPE[input.componentType];
-  const contract =
-    CATALOGUE.find((e) => e.type === input.componentType)?.shape ??
-    `a CanonicalDataShape with "type": "${shapeName}"`;
+  const entry = widgetEntryFor(input.ownerId, input.componentType);
+  const shapeName = entry?.canonicalShape || undefined;
+  const contract = entry?.shape ?? `a CanonicalDataShape with "type": "${shapeName}"`;
 
   // 1. Sample the new tool once (recorded; schema pin verified).
   let rawSample: unknown;

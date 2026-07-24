@@ -19,7 +19,7 @@ import type {
 import { DISPLAY_CONFIG_KEYS, validateForm } from "@genui/shared";
 import type { LoomApp } from "@loom/app";
 import { appendChatMessage } from "../chat/surface";
-import { SHAPE_FOR_TYPE } from "../compose/catalogue";
+import { shapeFor } from "../compose/catalogue";
 import type { PrivateExecutionManifest } from "../compose/manifest";
 import { resolveParams } from "../compose/manifest";
 import { planFromCheckpoint } from "../compose/publicLayout";
@@ -924,6 +924,9 @@ export async function hydrate(req: HydrateRequest, viewerId: string): Promise<Hy
         oldScript: drift.oldScript,
         rawSample: drift.rawSample,
         nowIso: new Date().toISOString(),
+        // Resolve the widget's contract against the OWNER's catalogue so a drifted
+        // user component repairs against its real shape, not "unknown".
+        ...(dashboardOwner !== undefined && { ownerId: dashboardOwner }),
       });
       const result = await runWorkflowSpec(spec, {}, `rep-${newId("x")}`);
       const repair =
@@ -1288,6 +1291,9 @@ export async function authoringView(
 ): Promise<import("@genui/shared").AuthoringView> {
   const head = await store.getHead(dashboardId);
   if (!head) throw new UserFacingError("dashboard not found", 404);
+  // Owner-aware contract resolution so a user component shows its real required
+  // shape (not "unknown") in the data-binding authoring UI.
+  const ownerId = (await store.getDashboard(dashboardId))?.ownerId;
   const nodeByComponent = new Map(head.manifest.nodes.map((n) => [n.componentId, n]));
   const components = head.layout.components.map((c) => {
     const node = nodeByComponent.get(c.id);
@@ -1295,7 +1301,7 @@ export async function authoringView(
       componentId: c.id,
       title: c.title ?? c.id,
       type: c.type,
-      requiredShape: SHAPE_FOR_TYPE[c.type] ?? "unknown",
+      requiredShape: shapeFor(ownerId, c.type) ?? "unknown",
       outputHandle: c.opaqueHandle ?? "",
       priority: c.priority,
       tool: node?.tool ?? "",
@@ -1334,6 +1340,9 @@ export async function remapComponent(
   const toolInfo = tools.find((t) => t.name === tool);
   if (!toolInfo) throw new UserFacingError(`unknown tool "${tool}"`, 400);
 
+  // The widget's type may be one of the dashboard OWNER's registered components, so
+  // resolve its contract against the owner's catalogue (not just built-ins).
+  const ownerId = (await store.getDashboard(dashboardId))?.ownerId;
   const now = new Date();
   const args = resolveParams({ ...node, tool, params, dependsOn: [] }, new Map(), userId, now);
 
@@ -1343,6 +1352,7 @@ export async function remapComponent(
       componentType: component.type,
       expectedSchemaHash: toolInfo.schemaHash,
       args,
+      ...(ownerId !== undefined && { ownerId }),
     }),
     {},
     `remap-${newId("x")}`
