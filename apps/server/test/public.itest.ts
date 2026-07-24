@@ -13,6 +13,7 @@ let alice: ApiClient;
 let slug: string;
 let token: string;
 let pageId: string;
+let appId: string;
 
 beforeAll(async () => {
   const server = await startTestServer();
@@ -22,10 +23,9 @@ beforeAll(async () => {
 
   // Create an application, author a page (offline generate), attach it, publish it.
   slug = `pub-${Date.now()}`;
-  const { id: appId } = await alice.json<{ id: string }>("POST", "/api/applications", {
-    name: "Public App",
-    slug,
-  });
+  appId = (
+    await alice.json<{ id: string }>("POST", "/api/applications", { name: "Public App", slug })
+  ).id;
   const gen = await alice.json<GenerateResponse>("POST", "/api/generate", {
     prompt: "sales overview",
     requestId: "pub-gen",
@@ -81,6 +81,17 @@ describe("public page serving (no auth)", () => {
     const hydrated = (await res.json()) as { results: { status: string }[] };
     expect(hydrated.results.length).toBe(requests.length);
     expect(hydrated.results.some((r) => r.status === "SUCCESS")).toBe(true);
+  });
+
+  it("includes the application's brand tokens (live, no republish)", async () => {
+    await alice.json("POST", `/api/applications/${appId}/style`, {
+      tokens: { accent: "#e11d48", bg: "#1a1a2e" },
+      guide: "on brand",
+    });
+    const page = (await (await fetch(`${baseUrl}/api/public/pages/${token}`)).json()) as {
+      style?: Record<string, string>;
+    };
+    expect(page.style).toEqual({ accent: "#e11d48", bg: "#1a1a2e" });
   });
 
   it("exposes the application nav manifest (published pages only)", async () => {

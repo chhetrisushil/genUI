@@ -37,6 +37,7 @@ import type {
   ShareMode,
   ShareResponse,
   SharedViewResponse,
+  StyleGuide,
   UserComponentInfo,
   UserComponentInput,
   UserInfo,
@@ -269,6 +270,10 @@ export class GenUIClient {
   }
   setNav(applicationId: string, nav: NavItem[]): Promise<{ ok: boolean }> {
     return this.request("POST", `/api/applications/${applicationId}/nav`, { nav });
+  }
+  /** Set an application's brand style guide (render tokens + guidance). */
+  setApplicationStyle(applicationId: string, style: StyleGuide): Promise<{ ok: boolean }> {
+    return this.request("POST", `/api/applications/${applicationId}/style`, style);
   }
 
   // ── Public (login-free) page rendering — for the embed + external clients ────

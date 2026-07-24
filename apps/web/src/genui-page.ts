@@ -1,4 +1,10 @@
-import type { HydrateRequest, HydrationResponse, PublicLayoutSchema } from "@genui/shared";
+import type {
+  HydrateRequest,
+  HydrationResponse,
+  PublicLayoutSchema,
+  StyleTokens,
+} from "@genui/shared";
+import { STYLE_TOKEN_VARS } from "@genui/shared";
 import { HydrationController } from "@genui/ui-sdk";
 import { LitElement, css, html } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
@@ -40,7 +46,15 @@ export class GenuiPage extends LitElement {
     try {
       const res = await fetch(`${base}/api/public/pages/${token}`);
       if (!res.ok) throw new Error("page not found");
-      const page = (await res.json()) as { layout: PublicLayoutSchema };
+      const page = (await res.json()) as { layout: PublicLayoutSchema; style?: StyleTokens };
+      // Apply the application's brand tokens as inline --gx-* custom properties on the
+      // host (overrides the defaults; setProperty is injection-safe).
+      if (page.style) {
+        for (const [key, cssVar] of Object.entries(STYLE_TOKEN_VARS)) {
+          const value = page.style[key as keyof StyleTokens];
+          if (value) this.style.setProperty(cssVar, value);
+        }
+      }
       // The server derives dashboard/checkpoint/identity from the token, so the
       // public hydrate transport forwards only the requested handles + time range.
       const transport = (req: HydrateRequest): Promise<HydrationResponse> =>

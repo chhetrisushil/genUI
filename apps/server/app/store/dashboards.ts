@@ -61,6 +61,7 @@ export async function getDashboard(id: string): Promise<
       currentCheckpointId: string;
       forkedFrom?: string;
       publishedCheckpointId?: string;
+      applicationId?: string;
     })
   | undefined
 > {
@@ -76,6 +77,7 @@ export async function getDashboard(id: string): Promise<
     currentCheckpointId: r.current_checkpoint_id,
     ...(r.forked_from && { forkedFrom: r.forked_from }),
     ...(r.published_checkpoint_id && { publishedCheckpointId: r.published_checkpoint_id }),
+    ...(r.application_id && { applicationId: r.application_id }),
   };
 }
 

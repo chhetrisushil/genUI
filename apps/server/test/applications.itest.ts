@@ -4,8 +4,10 @@ import {
   createApplication,
   getApplication,
   getApplicationBySlug,
+  getApplicationStyleForPage,
   listApplications,
   setNav,
+  setStyle,
 } from "../app/store/applications";
 import { createDashboard, listPages } from "../app/store/dashboards";
 import {
@@ -55,6 +57,17 @@ describe("applications store", () => {
 
     await setNav(id, [{ dashboardId: pageId, label: "Overview" }]);
     expect((await getApplication(id))?.nav).toEqual([{ dashboardId: pageId, label: "Overview" }]);
+  });
+
+  it("stores and reads an application's brand style guide", async () => {
+    const id = await createApplication({ ownerId: "alice", name: "Brand", slug: `brand-${uniq}` });
+    expect((await getApplication(id))?.style).toEqual({}); // empty by default
+
+    await setStyle(id, { tokens: { accent: "#e11d48" }, guide: "Lead with the number." });
+    const app = await getApplication(id);
+    expect(app?.style.tokens).toEqual({ accent: "#e11d48" });
+    expect(app?.style.guide).toBe("Lead with the number.");
+    expect(await getApplicationStyleForPage(id)).toEqual({ accent: "#e11d48" });
   });
 });
 

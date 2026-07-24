@@ -357,6 +357,34 @@ export interface NavItem {
   label: string;
 }
 
+/** An application's brand design tokens — a constrained set (no arbitrary CSS) applied
+ * to the `--gx-*` custom properties when its published pages render. */
+export interface StyleTokens {
+  accent?: string;
+  bg?: string;
+  panel?: string;
+  text?: string;
+  border?: string;
+  radius?: string;
+}
+
+/** An application's style guide: brand render tokens + free-text UX guidance (the
+ * latter grounds the composer — wiring deferred). */
+export interface StyleGuide {
+  tokens?: StyleTokens;
+  guide?: string;
+}
+
+/** The `--gx-*` custom property each StyleTokens key maps to at render time. */
+export const STYLE_TOKEN_VARS: Record<keyof StyleTokens, string> = {
+  accent: "--gx-accent",
+  bg: "--gx-bg",
+  panel: "--gx-panel",
+  text: "--gx-text",
+  border: "--gx-border",
+  radius: "--gx-radius",
+};
+
 export interface ApplicationSummary {
   id: string;
   ownerId: string;
@@ -369,6 +397,7 @@ export interface ApplicationSummary {
 
 export interface Application extends ApplicationSummary {
   nav: NavItem[];
+  style: StyleGuide;
 }
 
 export interface CreateApplicationRequest {
@@ -384,11 +413,13 @@ export interface PublicNavItem {
   token: string;
 }
 
-/** The public (login-free) page payload: the published blueprint layout only. */
+/** The public (login-free) page payload: the published blueprint layout, plus the
+ * owning application's brand tokens (if any) so the page renders on-brand. */
 export interface PublicPageResponse {
   dashboardId: string;
   title: string;
   layout: PublicLayoutSchema;
+  style?: StyleTokens;
 }
 
 // A/B testing
