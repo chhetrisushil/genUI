@@ -10,7 +10,7 @@ import type {
   ToolCatalogEntry,
   UIComponent,
 } from "@genui/shared";
-import { deepEqual, trySubWidgetProjection } from "@genui/shared";
+import { deepEqual, formatTokens, trySubWidgetProjection } from "@genui/shared";
 import { DashboardStore, HydrationController } from "@genui/ui-sdk";
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
@@ -30,13 +30,6 @@ import "../studio/widget-experiment-dialog.js";
 import type { AuthoringView } from "@genui/shared";
 
 type Mode = "preview" | "edit";
-
-/** Compact token count: 1234 → "1.2k", 45678 → "46k". */
-function fmtTokens(n: number): string {
-  if (n < 1000) return String(n);
-  const k = n / 1000;
-  return `${k >= 10 ? Math.round(k) : k.toFixed(1)}k`;
-}
 
 @customElement("studio-page")
 export class StudioPage extends LitElement {
@@ -508,7 +501,7 @@ export class StudioPage extends LitElement {
       `${this.totalTokens.input.toLocaleString()} in · ${this.totalTokens.output.toLocaleString()} out` +
       (last && lastTotal > 0 ? ` · last refine +${lastTotal.toLocaleString()}` : "");
     return html`<span class="tokens" title=${title}>
-      🔢 ${fmtTokens(total)}${last && lastTotal > 0 ? html` <span class="delta">+${fmtTokens(lastTotal)}</span>` : nothing}
+      🔢 ${formatTokens(total)}${last && lastTotal > 0 ? html` <span class="delta">+${formatTokens(lastTotal)}</span>` : nothing}
     </span>`;
   }
 

@@ -61,6 +61,13 @@ export interface TokenUsage {
   output: number;
 }
 
+/** Compact token count for UI badges: 1234 → "1.2k", 45678 → "46k". */
+export function formatTokens(n: number): string {
+  if (n < 1000) return String(n);
+  const k = n / 1000;
+  return `${k >= 10 ? Math.round(k) : k.toFixed(1)}k`;
+}
+
 export interface GenerateResponse {
   dashboardId: string;
   layout: PublicLayoutSchema;

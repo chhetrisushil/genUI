@@ -1,4 +1,5 @@
 import type { DashboardSummary } from "@genui/shared";
+import { formatTokens } from "@genui/shared";
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { watch } from "../lib/signal-controller.js";
@@ -240,6 +241,10 @@ export class HomePage extends LitElement {
       gap: 8px;
       align-items: center;
     }
+    .card .meta .tokens {
+      margin-left: auto;
+      white-space: nowrap;
+    }
     .badge {
       border-radius: 999px;
       padding: 1px 8px;
@@ -405,6 +410,15 @@ export class HomePage extends LitElement {
                       }
                       <span>v${d.checkpointCount}</span>
                       <span>${new Date(d.updatedAt).toLocaleDateString()}</span>
+                      ${
+                        d.totalTokens && d.totalTokens.input + d.totalTokens.output > 0
+                          ? html`<span
+                              class="tokens"
+                              title="${d.totalTokens.input.toLocaleString()} in · ${d.totalTokens.output.toLocaleString()} out"
+                              >🔢 ${formatTokens(d.totalTokens.input + d.totalTokens.output)}</span
+                            >`
+                          : nothing
+                      }
                     </div>
                     <button
                       class="del"
