@@ -45,6 +45,7 @@ import { GATE_SIGNAL } from "../human/effects";
 import { transientHydrate } from "../hydrate/transient";
 import { WIZARD_SYSTEM } from "../llm/prompts";
 import { tryDeterministicRefine } from "../refine/deterministic";
+import { getApplicationGuide } from "../store/applications";
 import * as store from "../store/dashboards";
 import { newId } from "../store/db";
 import { addNotification } from "../store/notifications";
@@ -319,10 +320,14 @@ export async function generateDashboard(
   userId: string,
   prompt: string,
   requestId: string,
-  document?: string
+  document?: string,
+  /** When generating a page WITHIN a target application, its brand guide grounds
+   * composition and the new dashboard is created already attached to it. */
+  applicationId?: string
 ): Promise<GenerateResponse & { data: Record<string, CanonicalDataShape> }> {
   const dashboardId = newId("dash");
   const tools = await listToolInfo();
+  const brandGuide = applicationId ? await getApplicationGuide(applicationId) : undefined;
   const executionId = `gen-${dashboardId}`;
   trackExecution(executionId, userId, requestId);
   try {
@@ -335,6 +340,7 @@ export async function generateDashboard(
       prompt,
       ...(document !== undefined && { document }),
       blueprintId: dashboardId,
+      ...(brandGuide !== undefined && { brandGuide }),
     });
     const result = await runWorkflowSpec(
       spec,
@@ -351,7 +357,12 @@ export async function generateDashboard(
       throw new UserFacingError(out?.error ?? result.output.error ?? "generation failed");
     }
     const layout = withDefaultRange(out.layout, out.manifest);
-    await store.createDashboard({ id: dashboardId, ownerId: userId, title: layout.title });
+    await store.createDashboard({
+      id: dashboardId,
+      ownerId: userId,
+      title: layout.title,
+      ...(applicationId !== undefined && { applicationId }),
+    });
     const ckpt = await store.saveCheckpoint({
       dashboardId,
       kind: "generate",
@@ -687,6 +698,11 @@ export async function refineDashboard(
 ): Promise<RefineResponse & { data: Record<string, CanonicalDataShape> }> {
   const head = await store.getHead(dashboardId);
   if (!head) throw new UserFacingError("dashboard not found", 404);
+  // A page attached to an application refines on-brand: its guide grounds the change.
+  const dash = await store.getDashboard(dashboardId);
+  const brandGuide = dash?.applicationId
+    ? await getApplicationGuide(dash.applicationId)
+    : undefined;
   const targetComponent = targetComponentId
     ? head.layout.components.find((c) => c.id === targetComponentId)
     : undefined;
@@ -742,6 +758,7 @@ export async function refineDashboard(
       currentPlanJson: JSON.stringify(planFromCheckpoint(head)),
       nowIso: new Date().toISOString(),
       tools,
+      ...(brandGuide !== undefined && { brandGuide }),
     });
     const result = await runWorkflowSpec(spec, {}, executionId);
     if (result.status !== "completed") throw new UserFacingError("refine did not complete");

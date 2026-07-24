@@ -24,6 +24,8 @@ export interface GenerateInput {
   blueprintId: string;
   nowIso: string;
   tools: ToolInfo[];
+  /** The owning application's brand guidance, grounding composition (optional). */
+  brandGuide?: string;
 }
 
 export interface GenerateOutput {
@@ -49,6 +51,7 @@ const runner: FlowRunner<GenerateInput, GenerateOutput> = async (ctx, input) => 
     toolDocs: formatToolDocs(input.tools),
     nowIso: input.nowIso,
     ownerId: input.userId,
+    ...(input.brandGuide !== undefined && { brandGuide: input.brandGuide }),
   };
 
   // One generate call (intent + compose merged) per attempt, then validate

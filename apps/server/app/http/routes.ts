@@ -10,12 +10,12 @@ import type {
   PatchLayoutRequest,
   PublicNavItem,
   PublicPageResponse,
-  StyleGuide,
-  StyleTokens,
   RefineRequest,
   RemapRequest,
   ShareRequest,
   SharedViewResponse,
+  StyleGuide,
+  StyleTokens,
 } from "@genui/shared";
 import { STYLE_TOKEN_VARS } from "@genui/shared";
 import { getChat } from "../chat/surface";
@@ -467,11 +467,20 @@ export function createApiRouter(
         if (document !== undefined && document.length > 100_000) {
           return json(res, 400, { error: "document too long" });
         }
+        const applicationId =
+          typeof body.applicationId === "string" ? body.applicationId : undefined;
+        if (applicationId !== undefined) {
+          const application = await getApplication(applicationId);
+          if (!application || application.ownerId !== userId) {
+            return json(res, 404, { error: "application not found" });
+          }
+        }
         const result = await svc.generateDashboard(
           userId,
           prompt.length > 0 ? prompt : "Build a dashboard from the attached requirements document.",
           body.requestId ?? newId("req"),
-          document
+          document,
+          applicationId
         );
         json(res, 200, result);
       });

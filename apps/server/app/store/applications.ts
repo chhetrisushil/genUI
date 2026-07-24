@@ -81,3 +81,14 @@ export async function getApplicationStyleForPage(
   ]);
   return (rows[0]?.style as StyleGuide | undefined)?.tokens;
 }
+
+/** The application's free-text brand guidance, for grounding the compose/refine
+ * prompt so generated pages are on-brand at creation time. Undefined when unset
+ * or blank (so callers can conditionally append it). */
+export async function getApplicationGuide(applicationId: string): Promise<string | undefined> {
+  const { rows } = await appDb.query("SELECT style FROM app.applications WHERE id = $1", [
+    applicationId,
+  ]);
+  const guide = (rows[0]?.style as StyleGuide | undefined)?.guide;
+  return typeof guide === "string" && guide.trim().length > 0 ? guide.trim() : undefined;
+}
