@@ -17,9 +17,9 @@ import {
   toolModules,
 } from "./loom.gen";
 import { middleware } from "./middleware";
-import { LOOM_DB_URL } from "./store/db";
+import { LOOM_DB_URL, env } from "./store/db";
 import { handleAgentSurfacePatch } from "./surface/agentSurface";
-import { llm, mcpClient, scripts } from "./wiring";
+import { agentLlm, llm, mcpClient, scripts } from "./wiring";
 
 // The composition root: durable Postgres event log (branching on, for forks
 // and time-travel), durable timers (the tool-watch cron), and the four effect
@@ -70,9 +70,11 @@ export const app = defineConfig({
       limits: { memoryBytes: 32 * 1024 * 1024, interruptBudget: 10_000, wallClockMs: 2_000 },
     });
     registerLlmEffects(fx, llm);
-    // ReAct agents (run-workflow "agent" steps) dispatch to this effect. `llm`
-    // is Phase 0's tool-calling provider; per-run tool adapters inject __user.
-    registerAgentRunEffect(fx, llm);
+    // ReAct agents (run-workflow "agent" steps) dispatch to this effect. `agentLlm`
+    // is the agent-tuned Gemini (capped thinking budget + tighter deadline); per-run
+    // tool adapters inject __user. maxIterations is env-tunable (default 5).
+    const maxIterations = Number(env("GENUI_AGENT_MAX_ITERATIONS", "5"));
+    registerAgentRunEffect(fx, agentLlm, { maxIterations });
   },
   onEvent: (event) => {
     onLoomEvent(event);

@@ -22,6 +22,14 @@ export interface GeminiJsonProviderConfig {
   maxTotalWaitMs?: number;
   /** Per-attempt request deadline (ms) — bounds a stalled connection. Default 60_000. */
   requestTimeoutMs?: number;
+  /**
+   * Cap the model's "thinking" token budget (Gemini 2.5/3.x thinking models),
+   * injected as `generationConfig.thinkingConfig.thinkingBudget`. Tokens; flash
+   * range ~0–24576, `-1` = dynamic (the un-capped default). Undefined leaves the
+   * field off entirely (model default dynamic thinking). Ignored for non-thinking
+   * models (Gemini rejects `thinkingConfig` there). The dominant latency lever for
+   * the ReAct agent — capped, not zeroed, to keep reasoning accuracy. */
+  thinkingBudget?: number;
 }
 
 interface GeminiPart {
@@ -31,7 +39,14 @@ interface GeminiPart {
 
 interface GeminiResponse {
   candidates?: { content?: { parts?: GeminiPart[] }; finishReason?: string }[];
-  usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number };
+  usageMetadata?: {
+    promptTokenCount?: number;
+    candidatesTokenCount?: number;
+    // Thinking models report reasoning tokens separately — the direct readout of
+    // whether the thinking-budget cap is biting (should trend toward the budget).
+    thoughtsTokenCount?: number;
+    totalTokenCount?: number;
+  };
 }
 
 /** Thrown when Gemini is rate-limited/quota-exhausted after backoff. */
@@ -97,6 +112,7 @@ export class GeminiJsonProvider implements LlmProvider {
   private readonly maxRetries: number;
   private readonly maxTotalWaitMs: number;
   private readonly requestTimeoutMs: number;
+  private readonly thinkingBudget: number | undefined;
 
   constructor(config: GeminiJsonProviderConfig = {}) {
     this.apiKey = config.apiKey ?? process.env.GEMINI_API_KEY ?? process.env.GOOGLE_API_KEY ?? "";
@@ -110,10 +126,18 @@ export class GeminiJsonProvider implements LlmProvider {
     this.maxTotalWaitMs = config.maxTotalWaitMs ?? 30_000;
     this.requestTimeoutMs =
       config.requestTimeoutMs ?? Number(process.env.GENUI_LLM_TIMEOUT_MS ?? 60_000);
+    this.thinkingBudget = config.thinkingBudget;
   }
 
   get modelName(): string {
     return this.model;
+  }
+
+  /** Whether this model accepts `generationConfig.thinkingConfig` — the Gemini
+   * 2.5/3.x "thinking" families. A non-thinking model rejects the field, so the
+   * budget is only injected when the id matches one of these. */
+  private supportsThinking(): boolean {
+    return /(?:^|[^0-9])(?:2\.5|3[.-])/.test(this.model);
   }
 
   hasKey(): boolean {
@@ -161,6 +185,14 @@ export class GeminiJsonProvider implements LlmProvider {
         ...(useTools ? {} : { responseMimeType: "application/json" }),
         temperature: request.temperature ?? 0.2,
         maxOutputTokens: request.maxTokens ?? 16384,
+        // Cap "thinking" tokens on thinking models — the dominant agent latency
+        // lever. Omitted when unset (model default) or unsupported. NOT
+        // `includeThoughts`: this provider joins all part.text into `content`, so
+        // returned thoughts would pollute the parsed answer.
+        ...(this.thinkingBudget !== undefined &&
+          this.supportsThinking() && {
+            thinkingConfig: { thinkingBudget: this.thinkingBudget },
+          }),
       },
     });
 
@@ -171,6 +203,7 @@ export class GeminiJsonProvider implements LlmProvider {
       const timeout = AbortSignal.timeout(this.requestTimeoutMs);
       const signal =
         request.signal !== undefined ? AbortSignal.any([request.signal, timeout]) : timeout;
+      const t0 = performance.now();
       let resp: Response;
       try {
         resp = await fetch(`${this.baseUrl}/v1beta/models/${this.model}:generateContent`, {
@@ -191,6 +224,19 @@ export class GeminiJsonProvider implements LlmProvider {
 
       if (resp.ok) {
         const data = (await resp.json()) as GeminiResponse;
+        // Opt-in latency/token instrumentation (GENUI_LLM_TIMING=1). Isolates the
+        // model round-trip and surfaces `thoughtsTokens` — the direct readout of
+        // whether the thinking-budget cap is biting.
+        if (process.env.GENUI_LLM_TIMING === "1") {
+          const u = data.usageMetadata;
+          console.log(
+            `[llm] ${this.model} ${useTools ? "agent" : "single"} ${Math.round(
+              performance.now() - t0
+            )}ms prompt=${u?.promptTokenCount ?? 0} out=${u?.candidatesTokenCount ?? 0} thoughts=${
+              u?.thoughtsTokenCount ?? 0
+            } budget=${this.thinkingBudget ?? "dynamic"}`
+          );
+        }
         const candidate = data.candidates?.[0];
         const parts = candidate?.content?.parts ?? [];
         const content = parts.map((p) => p.text ?? "").join("");

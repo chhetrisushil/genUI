@@ -22,6 +22,34 @@ export async function allowedRegions(userId: string | undefined): Promise<string
   return user?.allowedRegions ?? [];
 }
 
+// A ReAct agent turn makes many tool calls in a few seconds, each of which
+// re-resolves the caller's regions — an identical `app.users` query every time.
+// Memoize with a short TTL so it's one lookup per burst, not one per tool call.
+// TTL is kept small (≤ a run's duration) so a permissions change still propagates
+// promptly; RBAC stays correct within any single run.
+const RBAC_TTL_MS = Number(process.env.GENUI_RBAC_TTL_MS ?? 5000);
+
+/** Wrap a region resolver with a per-user TTL cache. Absent user → [] (never
+ * cached). Factored out so the caching is unit-testable without a DB. */
+export function memoizeRegions(
+  resolve: (userId: string) => Promise<string[]>,
+  ttlMs: number
+): (userId: string | undefined) => Promise<string[]> {
+  const cache = new Map<string, { regions: string[]; expiry: number }>();
+  return async (userId) => {
+    if (userId === undefined) return [];
+    const now = Date.now();
+    const hit = cache.get(userId);
+    if (hit !== undefined && hit.expiry > now) return hit.regions;
+    const regions = await resolve(userId);
+    cache.set(userId, { regions, expiry: now + ttlMs });
+    return regions;
+  };
+}
+
+/** TTL-memoized {@link allowedRegions}. Same contract (absent user → []). */
+export const cachedAllowedRegions = memoizeRegions((id) => allowedRegions(id), RBAC_TTL_MS);
+
 /** The stored password hash for a user, or undefined if none is set. */
 export async function getPasswordHash(userId: string): Promise<string | undefined> {
   const { rows } = await appDb.query("SELECT password_hash FROM app.users WHERE id = $1", [userId]);
