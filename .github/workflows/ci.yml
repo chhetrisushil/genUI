@@ -103,3 +103,12 @@ jobs:
       - name: Build
         working-directory: genUI
         run: pnpm build
+
+      # Browser e2e: globalSetup builds the web app; the webServer boots the server
+      # (offline, seeded) and Playwright drives Chromium against the single origin.
+      - name: Install Playwright Chromium
+        working-directory: genUI
+        run: pnpm exec playwright install --with-deps chromium
+      - name: e2e tests
+        working-directory: genUI
+        run: pnpm test:e2e
