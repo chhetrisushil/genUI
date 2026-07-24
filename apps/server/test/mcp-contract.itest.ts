@@ -75,12 +75,19 @@ describe("MCP JSON-RPC contract", () => {
     expect(body.error.message).toMatch(/unknown tool/);
   });
 
-  it("rejects an over-sized body (413, bounded memory)", async () => {
-    const res = await fetch(mcp.url, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: "x".repeat(5 * 1024 * 1024), // > 4MB
-    });
-    expect(res.status).toBe(413);
+  it("rejects an over-sized body (bounded memory)", async () => {
+    // The server 413s and destroys the request mid-upload, so a slow client may
+    // instead see the connection reset before the response lands — both are valid
+    // "rejected" outcomes; what matters is the body is not accepted.
+    try {
+      const res = await fetch(mcp.url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "x".repeat(5 * 1024 * 1024), // > 4MB
+      });
+      expect(res.status).toBe(413);
+    } catch (err) {
+      expect(String(err)).toMatch(/fetch failed|terminated|reset|ECONNRESET/i);
+    }
   });
 });
