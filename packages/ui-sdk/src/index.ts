@@ -5,6 +5,11 @@ export {
   type HydrateTransport,
   type HydrationState,
 } from "./HydrationController.js";
-export { DashboardStore, applyOpsLocally, type ChatEntry } from "./DashboardStore.js";
+export {
+  DashboardStore,
+  applyOpsLocally,
+  type ChatEntry,
+  type AgentPanel,
+} from "./DashboardStore.js";
 export { createSignal, type Signal } from "./signals.js";
 export { HydrationProjection, type ReadableHydration } from "./hydrationProjection.js";

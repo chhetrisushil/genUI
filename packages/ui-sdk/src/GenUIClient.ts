@@ -1,4 +1,5 @@
 import type {
+  AgentSurfaceState,
   AskResponse,
   AuthoringView,
   ChangelistInfo,
@@ -213,6 +214,12 @@ export class GenUIClient {
 
   listCheckpoints(dashboardId: string): Promise<{ checkpoints: CheckpointDetail[] }> {
     return this.request("GET", `/api/dashboards/${dashboardId}/checkpoints`);
+  }
+
+  /** The durable agent-answer surface (A2UI panels the data-analyst authored),
+   * folded — the render baseline for a dashboard's analysis panels. */
+  getAgentSurface(dashboardId: string): Promise<{ surface: AgentSurfaceState }> {
+    return this.request("GET", `/api/dashboards/${dashboardId}/agent-surface`);
   }
 
   getChat(dashboardId: string): Promise<{ messages: ChatMessage[] }> {

@@ -226,7 +226,9 @@ export async function askDashboard(
   question: string
 ): Promise<AskResult> {
   const executionId = `ask-${dashboardId}-${newId("x")}`;
-  const result = await runWorkflowSpec(askSpec(question), { userId }, executionId);
+  // dashboardId rides the workflow context so the data-analyst turn can author its
+  // A2UI answer panel onto this dashboard's agent surface (see agents/execute.ts).
+  const result = await runWorkflowSpec(askSpec(question), { userId, dashboardId }, executionId);
   // The gate is first, so a fresh ask always parks here.
   if (result.status === "gate") return surfaceGate(dashboardId, executionId, result);
   const answer = agentAnswer(result.output);

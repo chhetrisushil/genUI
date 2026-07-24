@@ -1,3 +1,4 @@
+import type { A2UIView } from "./a2ui.js";
 import type { CanonicalDataShape } from "./data.js";
 import type { ComponentType, HydrationPriority, PublicLayoutSchema, TimeRange } from "./layout.js";
 
@@ -454,4 +455,13 @@ export type ServerEvent =
   // even on failure, where no chat_message/checkpoint_created is ever broadcast.
   | { kind: "generation_settled"; requestId: string }
   | { kind: "comment_added"; dashboardId: string; comment: CommentInfo }
-  | { kind: "chat_message"; dashboardId: string; message: ChatMessage };
+  | { kind: "chat_message"; dashboardId: string; message: ChatMessage }
+  // An agent authored a rich A2UI answer panel on this dashboard's agent surface
+  // (the folded surface state, all panels — the client renders it whole).
+  | { kind: "agent_surface"; dashboardId: string; surface: AgentSurfaceState };
+
+/** The folded agent-answer surface for a dashboard: one A2UI panel per analysis,
+ * keyed by the authoring execution id (so a retried turn overwrites, not dupes). */
+export interface AgentSurfaceState {
+  panels?: Record<string, A2UIView>;
+}

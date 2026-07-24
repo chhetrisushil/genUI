@@ -92,6 +92,20 @@ export async function migrateAppTables(pool: Pool): Promise<void> {
     );
     CREATE INDEX IF NOT EXISTS idx_chat_patches_dash ON app.chat_patches (dashboard_id, id);
 
+    -- A2UI durable agent-answer surface: the ordered A2UI patch log per dashboard,
+    -- authored by an agent turn (createSurfaceEmitter → SURFACE_PATCH) and bridged
+    -- here from loom's event log by config.ts onEvent. This table is the sole
+    -- authoritative read store — keyed by the domain entity (dashboard), not the
+    -- ephemeral execution — so a rich analysis panel survives reloads/restarts and
+    -- folds like the chat surface. See surface/agentSurface.ts.
+    CREATE TABLE IF NOT EXISTS app.agent_surface_patches (
+      id           bigserial PRIMARY KEY,
+      dashboard_id text NOT NULL REFERENCES app.dashboards(id) ON DELETE CASCADE,
+      patch        jsonb NOT NULL,
+      created_at   timestamptz NOT NULL DEFAULT now()
+    );
+    CREATE INDEX IF NOT EXISTS idx_agent_surface_patches_dash ON app.agent_surface_patches (dashboard_id, id);
+
     -- A2UI durable notifications surface. target is the recipient user id
     -- (a per-user surface) or __broadcast for everyone. Read-state is an
     -- event-sourced readAt pointer set per user (so one user marking a

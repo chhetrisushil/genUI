@@ -1,4 +1,6 @@
 import type {
+  A2UIView,
+  AgentSurfaceState,
   ChatMessage,
   CheckpointDetail,
   LayoutOp,
@@ -17,11 +19,22 @@ import { type Signal, createSignal } from "./signals.js";
 /** A chat entry mirrors the durable ChatMessage plus client-only kinds. */
 export type ChatEntry = ChatMessage;
 
+/** One A2UI answer panel, keyed by its authoring execution id (stable across
+ * re-folds, so the DOM node is reused rather than recreated on each update). */
+export interface AgentPanel {
+  id: string;
+  view: A2UIView;
+}
+
 export class DashboardStore {
   readonly layout = createSignal<PublicLayoutSchema | null>(null);
   readonly checkpoints = createSignal<CheckpointDetail[]>([]);
   readonly notifications = createSignal<NotificationInfo[]>([]);
   readonly chat = createSignal<ChatEntry[]>([]);
+  /** A2UI answer panels the data-analyst authored (agent surface), newest last —
+   * rendered alongside the chat feed. Server-authoritative: the full folded
+   * surface replaces this on every update (seed + live SSE). */
+  readonly agentPanels = createSignal<AgentPanel[]>([]);
   readonly busy = createSignal<boolean>(false);
   /** Non-null while previewing a historical checkpoint (read-only banner). */
   readonly viewingCheckpoint = createSignal<CheckpointDetail | null>(null);
@@ -43,6 +56,14 @@ export class DashboardStore {
   /** Load the durable conversation (A2UI chat surface) as the chat baseline. */
   seedChat(messages: ChatEntry[]): void {
     this.chat.set([...messages]);
+  }
+
+  /** Replace the agent-answer panels from a folded agent surface (the seed load
+   * and every live `agent_surface` broadcast carry the whole surface). The record
+   * preserves insertion order, so panels render oldest-first like the chat. */
+  setAgentSurface(surface: AgentSurfaceState): void {
+    const panels = surface.panels ?? {};
+    this.agentPanels.set(Object.entries(panels).map(([id, view]) => ({ id, view })));
   }
 
   /** Append a message pushed live from the server (multi-viewer sync), deduped

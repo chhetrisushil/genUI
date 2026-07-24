@@ -28,6 +28,7 @@ import { addNotification, listNotifications, markNotificationsRead } from "../st
 import { getShare, listShares, revokeShare } from "../store/shares";
 import { getUser, listUsers, setPasswordHash } from "../store/users";
 import * as a2ui from "../surface/a2uiEgress";
+import { getAgentSurface } from "../surface/agentSurface";
 import { AUTH_MODE, hashPassword, isAdmin, login, revoke, tokenOf, userIdFor } from "./auth";
 import { addClient, pushEvent, removeClient } from "./sse";
 
@@ -668,6 +669,12 @@ export function createApiRouter(
         return handle(async () => {
           access.requireAccess(access.canView(level));
           json(res, 200, { messages: await getChat(dashboardId) });
+        });
+      }
+      if (method === "GET" && rest === "/agent-surface") {
+        return handle(async () => {
+          access.requireAccess(access.canView(level));
+          json(res, 200, { surface: await getAgentSurface(dashboardId) });
         });
       }
       const restoreMatch = /^\/checkpoints\/([^/]+)\/restore$/.exec(rest);
