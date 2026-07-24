@@ -775,7 +775,17 @@ export class StudioPage extends LitElement {
     this.store.busy.set(true);
     if (payload.cancel !== true) this.store.replaceProgress("Running the analyst");
     try {
-      await client.respondGate(this.dashboardId, executionId, payload);
+      const res = await client.respondGate(this.dashboardId, executionId, payload);
+      // Server-authoritative validation rejected the values: the gate is still
+      // parked. Surface the per-field errors and keep the form up to correct.
+      if (res.status === "invalid") {
+        this.store.clearProgress();
+        showToast(
+          res.errors?.map((e) => `${e.field}: ${e.message}`).join("; ") ?? "Invalid input",
+          true
+        );
+        return;
+      }
       // The server appended the resolution + the agent's answer to the durable chat.
       const { messages } = await client.getChat(this.dashboardId);
       this.store.clearProgress();

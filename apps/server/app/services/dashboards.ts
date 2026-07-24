@@ -2,6 +2,7 @@ import type {
   CanonicalDataShape,
   ChatMessage,
   CheckpointInfo,
+  FieldError,
   FormSpec,
   GenerateResponse,
   HydrateRequest,
@@ -113,6 +114,20 @@ export async function runWorkflowSpec(
   return settleWorkflow(executionId, spec);
 }
 
+/** The form of the gate a run is currently parked on, recovered from the DURABLE
+ * run state (the spec rides `_input`), so any gate response can be validated
+ * server-side without the caller carrying the spec. Undefined when the parked
+ * gate has no form (an approval gate) or the run isn't parked on a gate. Generic:
+ * works for the ask gate, the wizard, and any future task that raises a form. */
+async function parkedGateForm(executionId: string): Promise<FormSpec | undefined> {
+  const state = await app.runtime.loadState(executionId);
+  const gateId = state?.suspendedOn?.correlationKey;
+  if (gateId === undefined || state?.suspendedOn?.on !== GATE_SIGNAL) return undefined;
+  const input = state?.variables?._input as RunWorkflowInput | undefined;
+  const gateStep = input?.spec?.steps.find((s) => s.id === gateId && s.kind === "gate");
+  return gateStep?.inputs.form as FormSpec | undefined;
+}
+
 /** Deliver a human's response to a parked gate and settle the workflow again
  * (it runs until the next gate or completion). The suspension is durable, so
  * this works even after a server restart — the executionId addresses it. */
@@ -125,6 +140,19 @@ export async function respondToGate(
   // returning the same (still-suspended, mid-resume) gate as if it were new.
   const before = await app.runtime.loadState(executionId);
   const resumedGateId = before?.suspendedOn?.correlationKey;
+  // Server-authoritative backstop: NEVER resume a form gate with values that fail
+  // its own validation, even if a caller skipped pre-validation (defense in depth
+  // for direct API calls / future task gates). The run stays parked, resumable.
+  const form = await parkedGateForm(executionId);
+  if (form !== undefined && payload !== null && typeof payload === "object") {
+    const errors = validateForm(form.fields, payload as Record<string, unknown>);
+    if (errors.length > 0) {
+      throw new UserFacingError(
+        `invalid form input: ${errors.map((e) => `${e.field}: ${e.message}`).join("; ")}`,
+        400
+      );
+    }
+  }
   await app.runtime.resume(executionId, { eventType: GATE_SIGNAL, payload });
   return settleWorkflow(executionId, spec, { ignoreGateId: resumedGateId });
 }
@@ -137,11 +165,12 @@ export async function respondToGate(
 // agent's prompt. Cancelling the form abandons the run.
 
 export interface AskResult {
-  status: "gate" | "answered" | "rejected";
+  status: "gate" | "answered" | "rejected" | "invalid";
   executionId?: string;
   question?: string;
   form?: FormSpec;
   answer?: string;
+  errors?: FieldError[];
 }
 
 const ASK_FORM: FormSpec = {
@@ -250,7 +279,16 @@ export async function respondAsk(
     await appendChatMessage(dashboardId, { author: "system", text: "Analysis cancelled." });
     return { status: "rejected" };
   }
-  const result = await respondToGate(executionId, payload.values ?? {});
+  // Authoritative validation against the parked gate's form (recovered from the
+  // durable run state). On failure, re-present the SAME form with per-field errors
+  // — the run stays parked, so the user can correct and resubmit.
+  const values = payload.values ?? {};
+  const form = await parkedGateForm(executionId);
+  if (form !== undefined) {
+    const errors = validateForm(form.fields, values);
+    if (errors.length > 0) return { status: "invalid", executionId, form, errors };
+  }
+  const result = await respondToGate(executionId, values);
   if (result.status === "gate") return surfaceGate(dashboardId, executionId, result);
   const answer = agentAnswer(result.output);
   await appendChatMessage(dashboardId, { author: "agent", text: answer });

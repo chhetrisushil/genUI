@@ -187,12 +187,16 @@ export interface ChatResponse {
 
 /** Result of asking the analyst / resolving its gate. */
 export interface AskResponse {
-  status: "gate" | "answered" | "rejected";
+  // "invalid": the submitted values failed the server's authoritative validation;
+  // the gate is NOT resumed — the same form is re-presented with per-field errors.
+  status: "gate" | "answered" | "rejected" | "invalid";
   executionId?: string;
   question?: string;
   answer?: string;
-  /** For a clarification gate: the form to present. */
+  /** For a clarification gate (or an "invalid" re-presentation): the form to show. */
   form?: FormSpec;
+  /** For "invalid": the per-field validation errors from the server. */
+  errors?: FieldError[];
 }
 export interface RefineResponse {
   layout: PublicLayoutSchema;

@@ -164,6 +164,36 @@ describe("agent ask → agent-surface panel", () => {
     );
     expect(Object.keys(surface.surface.panels ?? {})).toHaveLength(1);
   });
+
+  it("rejects an invalid gate submission server-side, then accepts a corrected one", async () => {
+    const gate = await alice.json<{ status: string; executionId: string }>(
+      "POST",
+      `/api/dashboards/${dashboardId}/ask`,
+      { question: "which region leads?" }
+    );
+    expect(gate.status).toBe("gate");
+
+    // A value outside the form's options must NOT resume the workflow — the server
+    // is authoritative even though the client also validates. The gate stays parked.
+    const bad = await alice.json<{
+      status: string;
+      errors?: { field: string }[];
+      executionId?: string;
+    }>("POST", `/api/dashboards/${dashboardId}/respond`, {
+      executionId: gate.executionId,
+      values: { timeframe: "whenever" },
+    });
+    expect(bad.status).toBe("invalid");
+    expect(bad.errors?.some((e) => e.field === "timeframe")).toBe(true);
+
+    // The same run is still resumable with corrected values.
+    const good = await alice.json<{ status: string }>(
+      "POST",
+      `/api/dashboards/${dashboardId}/respond`,
+      { executionId: gate.executionId, values: { timeframe: "last 7 days", focus: "" } }
+    );
+    expect(good.status).toBe("answered");
+  });
 });
 
 describe("interactive control-panel filters (hydrate param overrides)", () => {
