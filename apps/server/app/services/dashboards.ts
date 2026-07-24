@@ -8,6 +8,7 @@ import type {
   HydrationResponse,
   LayoutOp,
   PublicLayoutSchema,
+  PublishResponse,
   RefineResponse,
   ShareAccess,
   ShareMode,
@@ -47,6 +48,7 @@ import { tryDeterministicRefine } from "../refine/deterministic";
 import * as store from "../store/dashboards";
 import { newId } from "../store/db";
 import { addNotification } from "../store/notifications";
+import { ensurePublishedLink, revokePublishedLink } from "../store/published-links";
 import { createShare, getShare } from "../store/shares";
 import { getUser } from "../store/users";
 import { listToolInfo, llm } from "../wiring";
@@ -1160,7 +1162,7 @@ export async function shareDashboard(
 export async function publishDashboard(
   dashboardId: string,
   userId: string
-): Promise<{ published: boolean; publishedCheckpointId?: string; publishedAt?: string }> {
+): Promise<PublishResponse> {
   const head = await store.getHead(dashboardId);
   if (!head) throw new UserFacingError("dashboard not found", 404);
   // A publish is itself a checkpoint, so history records when it went live.
@@ -1174,12 +1176,23 @@ export async function publishDashboard(
     expectedHeadId: head.id,
   });
   const { publishedAt } = await store.setPublished(dashboardId, ckpt.id);
+  // Bridge to the public link: mint/refresh the token the external app links to.
+  // publisherId = userId (publish is owner-only, canManage), the fixed identity all
+  // public viewers' data hydrates under.
+  const publicToken = await ensurePublishedLink({ dashboardId, publisherId: userId });
   notifyCheckpoint(userId, dashboardId, ckpt);
-  return { published: true, publishedCheckpointId: ckpt.id, ...(publishedAt && { publishedAt }) };
+  return {
+    published: true,
+    publishedCheckpointId: ckpt.id,
+    ...(publishedAt && { publishedAt }),
+    publicToken,
+    publicUrl: `/p/${publicToken}`,
+  };
 }
 
-export async function unpublishDashboard(dashboardId: string): Promise<{ published: boolean }> {
+export async function unpublishDashboard(dashboardId: string): Promise<PublishResponse> {
   await store.setPublished(dashboardId, null);
+  await revokePublishedLink(dashboardId); // the public URL then 404s
   return { published: false };
 }
 

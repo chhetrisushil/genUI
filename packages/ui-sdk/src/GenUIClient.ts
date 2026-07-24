@@ -262,9 +262,10 @@ export class GenUIClient {
   listPages(applicationId: string): Promise<{ pages: DashboardSummary[] }> {
     return this.request("GET", `/api/applications/${applicationId}/pages`);
   }
-  /** Create an empty page in an application, then author it in the studio. */
-  createPage(applicationId: string, title: string): Promise<{ dashboardId: string }> {
-    return this.request("POST", `/api/applications/${applicationId}/pages`, { title });
+  /** Add an existing (authored) dashboard to an application as a page, or detach it
+   * (applicationId = null). */
+  setPageApplication(dashboardId: string, applicationId: string | null): Promise<{ ok: boolean }> {
+    return this.request("PATCH", `/api/dashboards/${dashboardId}/application`, { applicationId });
   }
   setNav(applicationId: string, nav: NavItem[]): Promise<{ ok: boolean }> {
     return this.request("POST", `/api/applications/${applicationId}/nav`, { nav });

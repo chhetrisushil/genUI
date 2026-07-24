@@ -56,9 +56,14 @@ export async function listPages(applicationId: string): Promise<DashboardSummary
   return rows.map(toSummary);
 }
 
-export async function getDashboard(
-  id: string
-): Promise<(DashboardSummary & { currentCheckpointId: string; forkedFrom?: string }) | undefined> {
+export async function getDashboard(id: string): Promise<
+  | (DashboardSummary & {
+      currentCheckpointId: string;
+      forkedFrom?: string;
+      publishedCheckpointId?: string;
+    })
+  | undefined
+> {
   const { rows } = await appDb.query(
     `SELECT d.*, (SELECT count(*) FROM app.checkpoints c WHERE c.dashboard_id = d.id) AS checkpoint_count
        FROM app.dashboards d WHERE d.id = $1`,
@@ -70,6 +75,7 @@ export async function getDashboard(
     ...toSummary(r),
     currentCheckpointId: r.current_checkpoint_id,
     ...(r.forked_from && { forkedFrom: r.forked_from }),
+    ...(r.published_checkpoint_id && { publishedCheckpointId: r.published_checkpoint_id }),
   };
 }
 
@@ -87,6 +93,17 @@ export async function createDashboard(input: {
     [id, input.ownerId, input.title, input.forkedFrom ?? null, input.applicationId ?? null]
   );
   return id;
+}
+
+/** Attach a dashboard to an application as a page (or detach with null). */
+export async function setDashboardApplication(
+  id: string,
+  applicationId: string | null
+): Promise<void> {
+  await appDb.query(
+    "UPDATE app.dashboards SET application_id = $2, updated_at = now() WHERE id = $1",
+    [id, applicationId]
+  );
 }
 
 export async function renameDashboard(id: string, title: string): Promise<void> {

@@ -6,7 +6,10 @@ import type {
   HydrateRequest,
   LayoutOp,
   LoginRequest,
+  NavItem,
   PatchLayoutRequest,
+  PublicNavItem,
+  PublicPageResponse,
   RefineRequest,
   RemapRequest,
   ShareRequest,
@@ -21,10 +24,18 @@ import * as svc from "../services/dashboards";
 import { UserFacingError } from "../services/dashboards";
 import * as experiments from "../services/experiments";
 import * as userComponents from "../services/userComponents";
+import {
+  createApplication,
+  getApplication,
+  getApplicationBySlug,
+  listApplications,
+  setNav,
+} from "../store/applications";
 import * as comments from "../store/comments";
 import * as store from "../store/dashboards";
 import { newId } from "../store/db";
 import { addNotification, listNotifications, markNotificationsRead } from "../store/notifications";
+import { getPublishedLink, getPublishedLinkByDashboard } from "../store/published-links";
 import { getShare, listShares, revokeShare } from "../store/shares";
 import { getUser, listUsers, setPasswordHash } from "../store/users";
 import * as a2ui from "../surface/a2uiEgress";
@@ -42,6 +53,17 @@ type Handler = (req: http.IncomingMessage, res: http.ServerResponse) => Promise<
 function json(res: http.ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, { "content-type": "application/json" });
   res.end(JSON.stringify(body));
+}
+
+// Cross-origin + framing headers for the public page-serving routes so an external
+// web app can fetch/iframe a published page. `frame-ancestors` (CSP) — NOT
+// X-Frame-Options, which has no allow-list — is what actually permits embedding.
+// Open (`*`) for the MVP; a per-application allow-list is deferred.
+function publicCors(res: http.ServerResponse): void {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "content-type");
+  res.setHeader("Content-Security-Policy", "frame-ancestors *");
 }
 
 /** Max accepted request body. Bounds memory per request (a hostile or buggy
@@ -148,6 +170,81 @@ export function createApiRouter(
       });
     }
 
+    // ── Public page serving (login-free) ─────────────────────────────────────
+    // Renders a PUBLISHED blueprint for linking/iframing into an external web app's
+    // navigation. Sits ABOVE the auth gate; the unguessable published-link token is
+    // the access grant. Data hydrates under the PUBLISHER's identity (not the
+    // anonymous viewer) — publishing is an explicit "expose this data slice" act.
+    if (path.startsWith("/api/public/")) {
+      publicCors(res);
+      if (method === "OPTIONS") {
+        res.writeHead(204).end();
+        return true;
+      }
+    }
+    const publicPageMatch = /^\/api\/public\/pages\/([^/]+)$/.exec(path);
+    if (method === "GET" && publicPageMatch) {
+      return handle(async () => {
+        const link = await getPublishedLink(publicPageMatch[1]);
+        const dash = link && (await store.getDashboard(link.dashboardId));
+        const checkpoint =
+          dash?.publishedCheckpointId && (await store.getCheckpoint(dash.publishedCheckpointId));
+        if (!link || !checkpoint) return json(res, 404, { error: "page not found" });
+        json(res, 200, {
+          dashboardId: link.dashboardId,
+          title: checkpoint.layout.title,
+          layout: injectUserRender(checkpoint.layout, link.publisherId),
+        } satisfies PublicPageResponse);
+      });
+    }
+    const publicHydrateMatch = /^\/api\/public\/pages\/([^/]+)\/hydrate$/.exec(path);
+    if (method === "POST" && publicHydrateMatch) {
+      return handle(async () => {
+        const link = await getPublishedLink(publicHydrateMatch[1]);
+        const dash = link && (await store.getDashboard(link.dashboardId));
+        if (!link || !dash?.publishedCheckpointId)
+          return json(res, 404, { error: "page not found" });
+        const body = (await parseBody(req)) as {
+          requests?: HydrateRequest["requests"];
+          timeRange?: HydrateRequest["timeRange"];
+        };
+        // Hydrate the PUBLISHED checkpoint under the publisher's identity. Because
+        // the published checkpoint != head, isHead is false → read-only (no repair
+        // persistence); hydrate filters to the requested opaque handles only.
+        json(
+          res,
+          200,
+          await svc.hydrate(
+            {
+              batchId: newId("pubhyd"),
+              dashboardId: link.dashboardId,
+              checkpointId: dash.publishedCheckpointId,
+              ...(body.timeRange !== undefined && { timeRange: body.timeRange }),
+              requests: body.requests ?? [],
+            },
+            link.publisherId
+          )
+        );
+      });
+    }
+    const publicNavMatch = /^\/api\/public\/apps\/([^/]+)\/nav$/.exec(path);
+    if (method === "GET" && publicNavMatch) {
+      return handle(async () => {
+        const application = await getApplicationBySlug(publicNavMatch[1]);
+        if (!application) return json(res, 404, { error: "application not found" });
+        const nav: PublicNavItem[] = [];
+        for (const item of application.nav) {
+          const pubLink = await getPublishedLinkByDashboard(item.dashboardId);
+          const d = pubLink && (await store.getDashboard(item.dashboardId));
+          const cp =
+            d?.publishedCheckpointId && (await store.getCheckpoint(d.publishedCheckpointId));
+          if (!pubLink || !cp) continue; // skip unpublished / dangling entries
+          nav.push({ label: item.label, title: cp.layout.title, token: pubLink.token });
+        }
+        json(res, 200, { nav });
+      });
+    }
+
     // ── Everything below requires a user ────────────────────────────────────
     const userId = userIdFor(req);
     if (userId === undefined) {
@@ -155,6 +252,59 @@ export function createApiRouter(
       return true;
     }
     const shareToken = shareTokenOf(req, url);
+
+    // ── Developer console: applications + navigation (owner-scoped) ──────────
+    if (method === "GET" && path === "/api/applications") {
+      return handle(async () => json(res, 200, { applications: await listApplications(userId) }));
+    }
+    if (method === "POST" && path === "/api/applications") {
+      return handle(async () => {
+        const body = (await parseBody(req)) as { name?: string; slug?: string };
+        const name = String(body.name ?? "").trim();
+        const slug = String(body.slug ?? "")
+          .trim()
+          .toLowerCase();
+        if (name.length === 0 || !/^[a-z0-9][a-z0-9-]*$/.test(slug)) {
+          return json(res, 400, { error: "a name and a url-safe slug are required" });
+        }
+        try {
+          json(res, 200, { id: await createApplication({ ownerId: userId, name, slug }) });
+        } catch {
+          json(res, 409, { error: "that slug is already taken" });
+        }
+      });
+    }
+    const appMatch = /^\/api\/applications\/([^/]+)(\/pages|\/nav)?$/.exec(path);
+    if (appMatch) {
+      const applicationId = appMatch[1];
+      const sub = appMatch[2];
+      // Owner-gate every application sub-route (a non-owner gets 404, not 403, so an
+      // app's existence isn't probeable by id).
+      const requireOwnedApp = async () => {
+        const application = await getApplication(applicationId);
+        if (!application || application.ownerId !== userId) {
+          throw new UserFacingError("application not found", 404);
+        }
+        return application;
+      };
+      if (method === "GET" && sub === undefined) {
+        return handle(async () => json(res, 200, await requireOwnedApp()));
+      }
+      if (method === "GET" && sub === "/pages") {
+        return handle(async () => {
+          await requireOwnedApp();
+          json(res, 200, { pages: await store.listPages(applicationId) });
+        });
+      }
+      if (method === "POST" && sub === "/nav") {
+        return handle(async () => {
+          await requireOwnedApp();
+          const body = (await parseBody(req)) as { nav?: NavItem[] };
+          await setNav(applicationId, Array.isArray(body.nav) ? body.nav : []);
+          json(res, 200, { ok: true });
+        });
+      }
+    }
 
     // The ops/admin tool hooks require an admin (they mutate global MCP tool
     // state and fan out fleet-wide notifications).
@@ -567,6 +717,22 @@ export function createApiRouter(
           access.requireAccess(access.canEdit(level));
           const body = (await parseBody(req)) as { title?: string };
           await store.renameDashboard(dashboardId, String(body.title ?? "Untitled"));
+          json(res, 200, { ok: true });
+        });
+      }
+      // Attach/detach this dashboard as a page of an application (console flow).
+      if (method === "PATCH" && rest === "/application") {
+        return handle(async () => {
+          access.requireAccess(access.canManage(level));
+          const body = (await parseBody(req)) as { applicationId?: string | null };
+          const applicationId = body.applicationId ?? null;
+          if (applicationId !== null) {
+            const application = await getApplication(applicationId);
+            if (!application || application.ownerId !== userId) {
+              throw new UserFacingError("application not found", 404);
+            }
+          }
+          await store.setDashboardApplication(dashboardId, applicationId);
           json(res, 200, { ok: true });
         });
       }
