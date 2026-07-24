@@ -153,7 +153,9 @@ export class ConsoleAppPage extends LitElement {
           ${this.candidates.map((d) => html`<option value=${d.id}>${d.title}</option>`)}
         </select>
         <button @click=${() => this.attach()}>Add</button>
-        <button class="ghost" @click=${() => go("/")}>Author a new dashboard…</button>
+        <button class="ghost" @click=${() => go(`/?app=${this.applicationId}`)}>
+          Author a new page…
+        </button>
       </div>
 
       <h2>Pages &amp; navigation</h2>

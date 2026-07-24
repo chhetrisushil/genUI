@@ -1,7 +1,7 @@
 import { createSignal } from "@genui/ui-sdk";
 
 export type Route =
-  | { page: "home" }
+  | { page: "home"; applicationId?: string }
   | { page: "wizard"; prompt?: string }
   | { page: "studio"; dashboardId: string; autofocusRefine?: boolean; shareToken?: string }
   | { page: "shared"; token: string }
@@ -32,7 +32,9 @@ function parse(): Route {
   if (pathPart === "/changelists") return { page: "changelists" };
   if (pathPart === "/wizard")
     return { page: "wizard", ...(query.get("p") && { prompt: query.get("p") as string }) };
-  return { page: "home" };
+  // Authoring a page for a target application: `#/?app=<id>` grounds generation on
+  // the app's brand guide and attaches the new page to it (console flow).
+  return { page: "home", ...(query.get("app") && { applicationId: query.get("app") as string }) };
 }
 
 export const route = createSignal<Route>(parse());

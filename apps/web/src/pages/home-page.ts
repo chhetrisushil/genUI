@@ -1,6 +1,6 @@
 import type { DashboardSummary } from "@genui/shared";
 import { LitElement, css, html, nothing } from "lit";
-import { customElement, state } from "lit/decorators.js";
+import { customElement, property, state } from "lit/decorators.js";
 import { watch } from "../lib/signal-controller.js";
 import { go } from "../router.js";
 import { client, session, showToast } from "../state.js";
@@ -27,7 +27,11 @@ Give regional sales leads a single screen to run their weekly business review.
 
 @customElement("home-page")
 export class HomePage extends LitElement {
+  /** When set, authoring a page FOR this target application: generation is grounded
+   * on its brand guide and the new page is created already attached to it. */
+  @property() applicationId = "";
   @state() private dashboards: DashboardSummary[] = [];
+  @state() private appName = "";
   @state() private generating = false;
   @state() private stage = "";
   @state() private prompt = "";
@@ -45,6 +49,23 @@ export class HomePage extends LitElement {
       max-width: 720px;
       margin: 0 auto 40px;
       text-align: center;
+    }
+    .appctx {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      background: var(--gx-accent-soft);
+      border: 1px solid var(--gx-accent);
+      color: var(--gx-text);
+      border-radius: 999px;
+      padding: 6px 16px;
+      font-size: 12.5px;
+      margin-bottom: 20px;
+    }
+    .appctx .leave {
+      color: var(--gx-accent);
+      cursor: pointer;
+      font-weight: 600;
     }
     h1 {
       font-size: 28px;
@@ -265,9 +286,18 @@ export class HomePage extends LitElement {
   connectedCallback(): void {
     super.connectedCallback();
     void this.refresh();
+    if (this.applicationId) void this.loadApp();
     client.onEvent((e) => {
       if (e.kind === "generation_progress" && this.generating) this.stage = e.stage;
     });
+  }
+
+  private async loadApp(): Promise<void> {
+    try {
+      this.appName = (await client.getApplication(this.applicationId)).name;
+    } catch {
+      /* app not found / not owned — fall back to plain authoring */
+    }
   }
 
   private async refresh(): Promise<void> {
@@ -282,6 +312,18 @@ export class HomePage extends LitElement {
   render() {
     return html`
       <div class="hero">
+        ${
+          this.applicationId
+            ? html`<div class="appctx">
+                Authoring a page for
+                <strong>${this.appName || "your application"}</strong> — generated on-brand and
+                added to it.
+                <span class="leave" @click=${() => go(`/console/a/${this.applicationId}`)}
+                  >← Back to app</span
+                >
+              </div>`
+            : nothing
+        }
         <h1><span class="spark">✦</span> What do you want to see?</h1>
         <div class="sub">
           Describe it — the agent parses your intent, wires live data through MCP tools, and
@@ -416,7 +458,12 @@ export class HomePage extends LitElement {
     this.stage = GENERATION_STAGES[0];
     try {
       const requestId = `req_${Date.now()}`;
-      const res = await client.generate(prompt, requestId, document);
+      const res = await client.generate(
+        prompt,
+        requestId,
+        document,
+        this.applicationId || undefined
+      );
       // Hand the first-paint hydration data to the studio (survives the route
       // hop). The conversation itself is restored from the durable chat surface.
       sessionStorage.setItem(`genui.seed.${res.dashboardId}`, JSON.stringify(res.data ?? {}));
