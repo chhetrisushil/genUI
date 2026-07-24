@@ -19,6 +19,24 @@ const CONTENT_TYPES: Record<string, string> = {
 };
 
 function serveStatic(res: http.ServerResponse, urlPath: string): void {
+  // Public embed: /p/:token serves the chrome-less embed doc with a framing header
+  // (CSP frame-ancestors — NOT X-Frame-Options — permits iframing into any host for
+  // the MVP). The embed element reads the token from the path.
+  if (urlPath.startsWith("/p/")) {
+    fs.readFile(path.join(distDir, "embed.html"), (err, html) => {
+      if (err) {
+        res.writeHead(404, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: "web app not built (run pnpm --filter @genui/web build)" }));
+        return;
+      }
+      res.writeHead(200, {
+        "content-type": "text/html",
+        "content-security-policy": "frame-ancestors *",
+      });
+      res.end(html);
+    });
+    return;
+  }
   const rel = urlPath === "/" ? "index.html" : urlPath.replace(/^\/+/, "");
   const filePath = path.join(distDir, rel);
   if (!filePath.startsWith(distDir)) {
