@@ -37,8 +37,11 @@ async function waitForHealth(baseUrl: string, timeoutMs: number, log: () => stri
   throw new Error(`server did not become healthy in ${timeoutMs}ms\n--- server logs ---\n${log()}`);
 }
 
-/** Boot a server subprocess against the seeded test DBs and wait until healthy. */
-export async function startTestServer(): Promise<TestServer> {
+/** Boot a server subprocess against the seeded test DBs and wait until healthy.
+ * Offline (deterministic) by default; pass `{ offline: false }` to run the REAL
+ * model (loads GEMINI_API_KEY from the repo .env) — used only by the opt-in
+ * live-LLM verification, never the hermetic suite. */
+export async function startTestServer(opts: { offline?: boolean } = {}): Promise<TestServer> {
   // Prepare schema + seed + users before boot (main.ts exits without them).
   const [loom, domain] = await Promise.all([migrateLoomDb(), seedDomainDb()]);
   await Promise.all([loom.end(), domain.end()]);
@@ -47,7 +50,8 @@ export async function startTestServer(): Promise<TestServer> {
     cwd: SERVER_DIR,
     env: {
       ...process.env,
-      GENUI_LLM_OFFLINE: "1",
+      // Omit the offline flag for a live run so .env's key drives real Gemini.
+      ...(opts.offline === false ? {} : { GENUI_LLM_OFFLINE: "1" }),
       DATABASE_URL_LOOM: TEST_LOOM_URL,
       DATABASE_URL_DOMAIN: TEST_DOMAIN_URL,
       GENUI_HTTP_PORT: String(HTTP_PORT),

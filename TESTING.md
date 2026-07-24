@@ -57,6 +57,19 @@ store, domain tools, MCP wire, and the HTTP API end to end.
 - `api.itest.ts`, `api-matrix.itest.ts` — the HTTP API via a **booted server** (auth,
   generate, refine, checkpoints, comments, publish, admin, ask→agent-surface, RBAC).
 - `nonfunctional.itest.ts` — a security/IDOR sweep + a perf smoke.
+- `viewer-auth.itest.ts` — per-viewer scoping (NFR3): a scoped token sees only its regions.
+
+**Opt-in live-LLM check (not hermetic, skipped by default):** `a2ui-live.itest.ts`
+verifies the composer *autonomously* picks an owner-registered custom component — the
+one thing the deterministic offline provider can't exercise. It needs a real
+`GEMINI_API_KEY` (repo `.env`) and boots the server with `startTestServer({ offline:
+false })`. Run it explicitly:
+
+```bash
+GENUI_LIVE_LLM=1 pnpm --filter @genui/server exec vitest run \
+  --config vitest.integration.config.ts test/a2ui-live.itest.ts
+# add GENUI_GEMINI_MODEL=gemini-flash-latest if the configured model is overloaded (503)
+```
 
 ### 3. Browser e2e (`e2e/journeys/*.spec.ts`) — Playwright
 
