@@ -1,7 +1,20 @@
 import { defineConfig } from "vitest/config";
 
+// Default (unit) run: hermetic, DB-free. Integration tests carry a `.itest.ts`
+// suffix and are EXCLUDED here — they run under vitest.integration.config.ts
+// (`pnpm test:integration`) against a real Postgres.
 export default defineConfig({
   // @loom/* publish require-only exports — resolve them the same way under Vite.
   resolve: { conditions: ["require", "default"] },
-  test: { environment: "node" },
+  test: {
+    environment: "node",
+    exclude: ["**/node_modules/**", "**/dist/**", "**/*.itest.ts"],
+    coverage: {
+      provider: "v8",
+      reporter: ["text-summary", "html", "lcov"],
+      reportsDirectory: "./coverage",
+      include: ["app/**/*.ts"],
+      exclude: ["app/**/*.test.ts", "app/loom.gen.ts", "**/*.d.ts"],
+    },
+  },
 });
