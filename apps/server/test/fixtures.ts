@@ -1,4 +1,5 @@
 import type { EffectRuntime } from "@loom/effect-runtime";
+import type { LlmProvider } from "@loom/llm";
 import { registerSandboxEval } from "@loom/plugin-sandbox";
 import { registerLlmEffects } from "../app/llm/effects";
 import { OfflineLlmProvider } from "../app/llm/offline";
@@ -74,8 +75,11 @@ export function offlineTools(): ToolInfo[] {
  * faked mcp.invoke (canned raw) + the REAL QuickJS sandbox (reshape scripts run
  * for real, against the shared wiring `scripts` content store that ensureScript
  * writes to). */
-export function offlineComposeEffects(fx: EffectRuntime): void {
-  registerLlmEffects(fx, new OfflineLlmProvider());
+export function offlineComposeEffects(
+  fx: EffectRuntime,
+  provider: LlmProvider = new OfflineLlmProvider()
+): void {
+  registerLlmEffects(fx, provider);
   fakeMcpInvoke(DOMAIN_TOOL_RAW)(fx);
   registerSandboxEval(fx, scripts, {
     limits: { memoryBytes: 32 * 1024 * 1024, interruptBudget: 10_000, wallClockMs: 2_000 },

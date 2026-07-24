@@ -1,10 +1,11 @@
-import type { CanonicalDataShape, PublicLayoutSchema } from "@genui/shared";
+import type { CanonicalDataShape, PublicLayoutSchema, TokenUsage } from "@genui/shared";
 import { flow$ } from "@loom/core";
 import type { FlowRunner, RegisteredFlow } from "@loom/workflow-runtime";
 import { z } from "zod";
 import { catalogueDocFor } from "../../compose/catalogue";
 import type { PrivateExecutionManifest } from "../../compose/manifest";
 import type { GeneratePlan, LlmParsed } from "../../compose/validate";
+import { sumUsage } from "../../compose/validate";
 import { validatePlan } from "../../compose/validatePlan";
 import { type GenerateLlmInput, LLM_GENERATE, llmStep$ } from "../../llm/effects";
 import type { ToolInfo } from "../../wiring";
@@ -35,6 +36,8 @@ export interface GenerateOutput {
   layout?: PublicLayoutSchema;
   manifest?: PrivateExecutionManifest;
   data?: Record<string, CanonicalDataShape>;
+  /** LLM tokens this generation spent (summed over every model call, incl. retries). */
+  tokens?: TokenUsage;
 }
 
 const runner: FlowRunner<GenerateInput, GenerateOutput> = async (ctx, input) => {
@@ -58,6 +61,7 @@ const runner: FlowRunner<GenerateInput, GenerateOutput> = async (ctx, input) => 
   // against live tools; on validation failure, one more attempt with the
   // failures appended (a NEW step identity per pass).
   let lastError = "";
+  const tokens = { input: 0, output: 0 }; // summed over every model call below
   for (const attempt of [0, 1]) {
     const genInput: GenerateLlmInput =
       attempt === 0 ? base : { ...base, previousError: { error: lastError, raw: "" } };
@@ -65,6 +69,7 @@ const runner: FlowRunner<GenerateInput, GenerateOutput> = async (ctx, input) => 
       llmStep$<GenerateLlmInput>(`generate@a${attempt}`, LLM_GENERATE),
       genInput
     )) as LlmParsed<GeneratePlan>;
+    sumUsage(tokens, planRes.usage);
     if (!planRes.ok) {
       planRes = (await ctx.run(
         llmStep$<GenerateLlmInput>(`generate@a${attempt}#retry`, LLM_GENERATE),
@@ -73,6 +78,7 @@ const runner: FlowRunner<GenerateInput, GenerateOutput> = async (ctx, input) => 
           previousError: { error: planRes.error, raw: planRes.raw },
         }
       )) as LlmParsed<GeneratePlan>;
+      sumUsage(tokens, planRes.usage);
     }
     if (!planRes.ok) {
       lastError = planRes.error;
@@ -101,6 +107,7 @@ const runner: FlowRunner<GenerateInput, GenerateOutput> = async (ctx, input) => 
         layout: result.artifacts.layout,
         manifest: result.artifacts.manifest,
         data: result.data,
+        tokens,
       };
     }
     // Partial success on the final attempt: keep the components that validated.
@@ -121,6 +128,7 @@ const runner: FlowRunner<GenerateInput, GenerateOutput> = async (ctx, input) => 
         layout,
         manifest,
         data: result.data,
+        tokens,
       };
     }
     lastError = `The previous plan failed validation:\n- ${result.failures.join("\n- ")}`;
@@ -129,6 +137,7 @@ const runner: FlowRunner<GenerateInput, GenerateOutput> = async (ctx, input) => 
   return {
     ok: false,
     error: `I couldn't build that dashboard. Last problem: ${lastError.slice(0, 400)}`,
+    tokens,
   };
 };
 

@@ -14,6 +14,11 @@ export async function migrateAppTables(pool: Pool): Promise<void> {
     ALTER TABLE app.dashboards ADD COLUMN IF NOT EXISTS published_checkpoint_id text;
     ALTER TABLE app.dashboards ADD COLUMN IF NOT EXISTS published_at timestamptz;
 
+    -- Cumulative LLM tokens spent on this dashboard (generation + every refine),
+    -- so the studio can show a running total and each refine its own cost.
+    ALTER TABLE app.dashboards ADD COLUMN IF NOT EXISTS total_input_tokens bigint NOT NULL DEFAULT 0;
+    ALTER TABLE app.dashboards ADD COLUMN IF NOT EXISTS total_output_tokens bigint NOT NULL DEFAULT 0;
+
     -- Region scope frozen into a snapshot: the regions the sharer's data was
     -- scoped to at freeze time. A snapshot recipient may only open it if their
     -- allowed regions cover this scope, so frozen data can't leak cross-region.

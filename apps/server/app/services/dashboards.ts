@@ -410,6 +410,9 @@ export async function generateDashboard(
       expectedHeadId: null, // freshly created dashboard — head is still null
     });
     notifyCheckpoint(userId, dashboardId, ckpt);
+    // Seed the dashboard's cumulative token total with this generation's spend.
+    const tokens = out.tokens ?? { input: 0, output: 0 };
+    const totalTokens = await store.addTokenUsage(dashboardId, tokens);
     // Record the opening conversation on the durable A2UI chat surface.
     await appendChatMessage(dashboardId, {
       author: "user",
@@ -424,6 +427,8 @@ export async function generateDashboard(
       layout,
       agentSummary: out.summary ?? "Dashboard generated.",
       data: out.data ?? {},
+      tokens,
+      totalTokens,
     };
   } finally {
     untrackExecution(executionId);
@@ -770,12 +775,16 @@ export async function refineDashboard(
       "prompt"
     );
     await recordAgent(mechanical.summary);
+    // No LLM ran — this refine costs 0 tokens; report the unchanged running total.
+    const tokens = { input: 0, output: 0 };
     return {
       layout: applied.layout,
       checkpointId: applied.checkpointId,
       agentSummary: mechanical.summary,
       data: {},
       dataUnchanged: true,
+      tokens,
+      totalTokens: await store.addTokenUsage(dashboardId, tokens),
     };
   }
 
@@ -816,12 +825,16 @@ export async function refineDashboard(
       expectedHeadId: head.id,
     });
     notifyCheckpoint(userId, dashboardId, ckpt);
+    const tokens = out.tokens ?? { input: 0, output: 0 };
+    const totalTokens = await store.addTokenUsage(dashboardId, tokens);
     await recordAgent(out.summary ?? "Updated.");
     return {
       layout,
       checkpointId: ckpt.id,
       agentSummary: out.summary ?? "Updated.",
       data: out.data ?? {},
+      tokens,
+      totalTokens,
     };
   } finally {
     untrackExecution(executionId);

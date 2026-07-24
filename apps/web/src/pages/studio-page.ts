@@ -6,6 +6,7 @@ import type {
   CommentInfo,
   LayoutOp,
   TimeRange,
+  TokenUsage,
   ToolCatalogEntry,
   UIComponent,
 } from "@genui/shared";
@@ -29,6 +30,13 @@ import "../studio/widget-experiment-dialog.js";
 import type { AuthoringView } from "@genui/shared";
 
 type Mode = "preview" | "edit";
+
+/** Compact token count: 1234 → "1.2k", 45678 → "46k". */
+function fmtTokens(n: number): string {
+  if (n < 1000) return String(n);
+  const k = n / 1000;
+  return `${k >= 10 ? Math.round(k) : k.toFixed(1)}k`;
+}
 
 @customElement("studio-page")
 export class StudioPage extends LitElement {
@@ -60,6 +68,9 @@ export class StudioPage extends LitElement {
   @state() private refineContext: string | null = null;
   /** Session-local picker selection; defaults to the layout's derived window. */
   @state() private selectedRange?: TimeRange;
+  /** Cumulative LLM tokens spent on this dashboard, and the last refine's own cost. */
+  @state() private totalTokens: TokenUsage = { input: 0, output: 0 };
+  @state() private lastRefineTokens: TokenUsage | null = null;
 
   private store!: DashboardStore;
   private hydration!: HydrationController;
@@ -130,6 +141,23 @@ export class StudioPage extends LitElement {
     }
     .spacer {
       flex: 1;
+    }
+    .tokens {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 12px;
+      color: var(--gx-text-dim);
+      background: var(--gx-panel-2);
+      border: 1px solid var(--gx-border);
+      border-radius: 999px;
+      padding: 5px 11px;
+      white-space: nowrap;
+      cursor: default;
+    }
+    .tokens .delta {
+      color: var(--gx-accent);
+      font-weight: 600;
     }
     .btn {
       background: var(--gx-panel-2);
@@ -327,6 +355,7 @@ export class StudioPage extends LitElement {
       this.accessLevel = res.access;
       this.published = res.meta.published;
       this.unpublishedChanges = res.meta.hasUnpublishedChanges;
+      this.totalTokens = res.meta.totalTokens ?? { input: 0, output: 0 };
       this.store.layout.set(res.layout);
       await this.store.refreshCheckpoints(this.dashboardId);
       void this.loadComments();
@@ -469,6 +498,20 @@ export class StudioPage extends LitElement {
       : null;
   }
 
+  /** Cumulative token badge; the tooltip breaks it into in/out + the last refine. */
+  private renderTokenBadge() {
+    const total = this.totalTokens.input + this.totalTokens.output;
+    if (total === 0) return nothing;
+    const last = this.lastRefineTokens;
+    const lastTotal = last ? last.input + last.output : 0;
+    const title =
+      `${this.totalTokens.input.toLocaleString()} in · ${this.totalTokens.output.toLocaleString()} out` +
+      (last && lastTotal > 0 ? ` · last refine +${lastTotal.toLocaleString()}` : "");
+    return html`<span class="tokens" title=${title}>
+      🔢 ${fmtTokens(total)}${last && lastTotal > 0 ? html` <span class="delta">+${fmtTokens(lastTotal)}</span>` : nothing}
+    </span>`;
+  }
+
   render() {
     if (this.notFound)
       return html`<div class="missing">Dashboard not found, or you don't have access.</div>`;
@@ -498,6 +541,7 @@ export class StudioPage extends LitElement {
             : nothing
         }
         <span class="spacer"></span>
+        ${this.renderTokenBadge()}
         <button class="btn ${this.commentsOpen ? "on" : ""}" @click=${() => (this.commentsOpen = !this.commentsOpen)}>
           💬 ${this.comments.filter((c) => !c.resolved).length || ""}
         </button>
@@ -693,6 +737,9 @@ export class StudioPage extends LitElement {
       );
       this.store.clearProgress();
       this.store.layout.set(res.layout);
+      // Surface this refine's token cost + the updated running total.
+      if (res.totalTokens) this.totalTokens = res.totalTokens;
+      this.lastRefineTokens = res.tokens ?? null;
       // Targeted update: seed the fresh data straight to "ready" (no invalidate →
       // no dashboard-wide skeleton flash). seed() skips handles whose data is
       // unchanged, so only the edited widget(s) actually re-render. A deterministic

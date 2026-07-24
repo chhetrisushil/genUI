@@ -3,6 +3,7 @@ import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { PrivateExecutionManifest } from "../app/compose/manifest";
 import {
+  addTokenUsage,
   createDashboard,
   deleteDashboard,
   getCheckpoint,
@@ -54,6 +55,21 @@ describe("dashboards store — lifecycle", () => {
 
     await deleteDashboard(id);
     expect(await getDashboard(id)).toBeUndefined();
+  });
+
+  it("accumulates LLM token usage into the dashboard's cumulative total", async () => {
+    const id = await createDashboard({ ownerId: "alice", title: "Token board" });
+    expect((await getDashboard(id))?.totalTokens).toEqual({ input: 0, output: 0 });
+
+    const afterGen = await addTokenUsage(id, { input: 800, output: 400 });
+    expect(afterGen).toEqual({ input: 800, output: 400 });
+
+    const afterRefine = await addTokenUsage(id, { input: 120, output: 60 });
+    expect(afterRefine).toEqual({ input: 920, output: 460 });
+    expect((await getDashboard(id))?.totalTokens).toEqual({ input: 920, output: 460 });
+
+    // A zero delta (the deterministic no-LLM refine) leaves the total unchanged.
+    expect(await addTokenUsage(id, { input: 0, output: 0 })).toEqual({ input: 920, output: 460 });
   });
 });
 

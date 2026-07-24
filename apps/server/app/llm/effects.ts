@@ -15,6 +15,7 @@ import {
   composePlanSchema,
   generatePlanSchema,
   parseWith,
+  withUsage,
 } from "../compose/validate";
 import {
   COMPOSE_SYSTEM,
@@ -122,7 +123,8 @@ export function registerLlmEffects(fx: EffectRuntime, provider: LlmProvider): vo
         ],
         temperature: 0.2,
       }),
-      parseResponse: (res, input) => parseWith(generatePlanSchema(input.ownerId), res.content),
+      parseResponse: (res, input) =>
+        withUsage(parseWith(generatePlanSchema(input.ownerId), res.content), res.usage),
     })
   );
 
@@ -189,7 +191,8 @@ export function registerLlmEffects(fx: EffectRuntime, provider: LlmProvider): vo
         ],
         temperature: 0.2,
       }),
-      parseResponse: (res, input) => parseWith(composePlanSchema(input.ownerId), res.content),
+      parseResponse: (res, input) =>
+        withUsage(parseWith(composePlanSchema(input.ownerId), res.content), res.usage),
     })
   );
 

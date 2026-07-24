@@ -267,7 +267,12 @@ export class GeminiJsonProvider implements LlmProvider {
           ...(data.usageMetadata !== undefined && {
             usage: {
               inputTokens: data.usageMetadata.promptTokenCount ?? 0,
-              outputTokens: data.usageMetadata.candidatesTokenCount ?? 0,
+              // Fold thinking-model reasoning tokens into output so input+output is
+              // the TRUE billed total (Gemini reports thoughts separately from
+              // candidates); otherwise a thinking model's total is undercounted.
+              outputTokens:
+                (data.usageMetadata.candidatesTokenCount ?? 0) +
+                (data.usageMetadata.thoughtsTokenCount ?? 0),
             },
           }),
         };

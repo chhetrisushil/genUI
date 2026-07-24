@@ -252,7 +252,27 @@ export const CanonicalDataShapeSchema = z.discriminatedUnion("type", [
 ]);
 
 /** LLM step results carry success or a parse failure the flow can retry on. */
-export type LlmParsed<T> = { ok: true; value: T } | { ok: false; error: string; raw: string };
+/** Token usage from the model call, threaded up so flows can accumulate it. */
+export type LlmUsage = { inputTokens: number; outputTokens: number };
+
+export type LlmParsed<T> = ({ ok: true; value: T } | { ok: false; error: string; raw: string }) & {
+  usage?: LlmUsage;
+};
+
+/** Attach a model call's usage to a parsed result (usage survives even a parse
+ * failure — the tokens were still spent). */
+export function withUsage<T>(parsed: LlmParsed<T>, usage?: LlmUsage): LlmParsed<T> {
+  return usage !== undefined ? { ...parsed, usage } : parsed;
+}
+
+/** Fold one LLM call's usage into a running {input, output} total (in place). A
+ * flow makes up to 4 calls per op, so the per-op token count sums them all. */
+export function sumUsage(acc: { input: number; output: number }, usage?: LlmUsage): void {
+  if (usage !== undefined) {
+    acc.input += usage.inputTokens;
+    acc.output += usage.outputTokens;
+  }
+}
 
 export function parseWith<S extends z.ZodTypeAny>(schema: S, raw: string): LlmParsed<z.output<S>> {
   const stripped = raw
