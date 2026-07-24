@@ -94,3 +94,16 @@ schema-drift auto-repair.
 | `packages/ui-sdk` | Headless client SDK: transport, projection-backed hydration (loom `subscribeSelector`), batching |
 | `packages/widgets-lit` | Lit widget library with hand-rolled SVG charts |
 | `packages/renderer-terminal` | Live terminal surface (`genui-terminal`) on the same headless SDK |
+
+## Testing
+
+A full hermetic, deterministic suite spans unit → integration → browser e2e, plus a
+synthetic prober. See **[TESTING.md](./TESTING.md)** for the layers, how to run each,
+the harnesses, and how to add new tests.
+
+```bash
+pnpm test              # unit (hermetic, no DB)
+pnpm test:integration  # integration (needs a seeded Postgres; see TESTING.md)
+pnpm test:e2e          # Playwright browser journeys
+pnpm probe <url>       # synthetic prober against a running instance
+```

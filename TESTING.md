@@ -1,0 +1,165 @@
+# Testing guide
+
+genUI's test suite is a full pyramid — **unit → integration → browser e2e**, plus a
+standalone **synthetic prober**. Two principles run through all of it:
+
+- **Hermetic** — no network, no live model. Generation is served by the
+  deterministic `OfflineLlmProvider` (`GENUI_LLM_OFFLINE=1`), and the domain data is
+  a fixed seed (`setseed(0.42)`). The same test gives the same result every run.
+- **Real where it counts** — integration tests hit real Postgres, the real HTTP
+  server, the real MCP JSON-RPC wire, and a real Chromium; they don't mock the parts
+  whose behaviour we actually want to verify.
+
+## TL;DR — commands
+
+| Command | What it runs | Needs a DB? |
+|---|---|---|
+| `pnpm test` | **Unit** tests across all packages (`*.test.ts`) | No |
+| `pnpm test:integration` | **Integration** tests (`*.itest.ts`) against real Postgres | Yes |
+| `pnpm test:coverage` | Unit tests with a v8 coverage report | No |
+| `pnpm test:e2e` | **Playwright** browser journeys (builds web + boots server) | Yes |
+| `pnpm probe <url>` | **Prober** against a running instance | (the instance's) |
+| `pnpm typecheck` / `pnpm lint` | `tsc --noEmit` per package / `biome check .` | No |
+
+Local DB helpers: `pnpm db:local:start` (Postgres 17 on **:5433**) and
+`PGPORT=5433 pnpm db:setup` (creates the role + `genui_loom`/`genui_domain`, loads
+schema + seed). `pnpm db:local:stop` to tear down.
+
+## The layers
+
+### 1. Unit (`*.test.ts` / `*.test.tsx`) — hermetic, no I/O
+
+Pure functions and in-memory integrations with fakes. Run by each package's
+`vitest`; DB-touching files are **excluded** (see conventions below). Examples:
+
+- **Logic**: `compose/*`, `dag/executor`, `refine/deterministic`, `surface/agentSurface`
+  (fold/routing), `agents/compactObservation`.
+- **Security**: `services/access.test.ts` (RBAC ranks + `resolveAccess` with mocked
+  stores, incl. the share-token IDOR guard), `http/auth.test.ts` (`tokenOf`, `hashPassword`).
+- **Durable flows, in memory**: `flows/run-workflow/*.test.ts`,
+  `flows/{hydrate-blueprint,generate-dashboard,refine-dashboard,remap-component,repair-manifest}/flow.test.ts`
+  — real loom orchestration with in-memory event/snapshot stores, an offline/stub LLM,
+  and faked tool effects (no DB, no live model).
+- **Clients**: `packages/ui-sdk/*` (store + hydration), `apps/tui/*`
+  (`app.test.tsx` renders the Ink shell with a stub client), `renderer-terminal/*`.
+- **tool-watch** flap-guard state machine: `domain/toolWatch.test.ts` (injectable deps).
+
+### 2. Integration (`*.itest.ts`) — real Postgres, real server
+
+Live in `apps/server/test/`. They migrate + seed a real database and exercise the
+store, domain tools, MCP wire, and the HTTP API end to end.
+
+- `smoke.itest.ts` — the harness itself (seed + migrate produce the expected data).
+- `domain-tools.itest.ts` — each tool against seeded data + **region RBAC**.
+- `mcp-contract.itest.ts` — the domain MCP server's JSON-RPC surface.
+- `store.itest.ts` — the store modules directly (dashboards, checkpoints, shares, baselines).
+- `auth.itest.ts` — token mint → verify → revoke against real `app.users`.
+- `api.itest.ts`, `api-matrix.itest.ts` — the HTTP API via a **booted server** (auth,
+  generate, refine, checkpoints, comments, publish, admin, ask→agent-surface, RBAC).
+- `nonfunctional.itest.ts` — a security/IDOR sweep + a perf smoke.
+
+### 3. Browser e2e (`e2e/journeys/*.spec.ts`) — Playwright
+
+Drives real Chromium against the built SPA served by the real server on a single
+origin (offline, seeded). **Selector-only** — `getByRole`/`getByText`/css pierce the
+open shadow DOM every genUI Lit component uses (no `data-testid`).
+
+First run needs the browser: `pnpm exec playwright install chromium`.
+
+### 4. Prober (`scripts/prober.mjs`) — synthetic checks
+
+Dependency-free (Node ≥18 `fetch`). Validates a **running** instance: `/api/health`
+→ login → list dashboards → (unless `--skip-generate`) a generate round-trip. Exits
+`0`/`1`. For post-deploy smoke, uptime polling, or a CI gate.
+
+```bash
+pnpm probe http://localhost:8787              # full check (creates a dashboard)
+pnpm probe https://genui.example.com --skip-generate   # read-only, safe to poll
+```
+
+## The hermetic environment
+
+| Knob | Effect |
+|---|---|
+| `GENUI_LLM_OFFLINE=1` | Deterministic `OfflineLlmProvider` — no Gemini, no key needed. **Required** for hermetic runs. |
+| `TEST_DATABASE_URL_LOOM` / `_DOMAIN` | Dedicated test DBs (CI). The harness reads these first, then `DATABASE_URL_*`, then the `:5433` dev default. |
+| `GENUI_LLM_TIMING=1` | Logs per-model-call latency + thinking tokens (perf investigation). |
+| `GENUI_AUTH_MODE=open` (default) | Any known userId logs in with no password — `alice` (all regions) / `bob` (EMEA-only). |
+
+**Seed determinism caveat:** row counts and shape are fixed, but order dates are
+`now()`-relative. Assert **relative** windows/counts, never absolute dates.
+
+## Conventions
+
+- **`*.test.ts` = unit**, run by `pnpm test`. Must be hermetic (no DB, no network).
+- **`*.itest.ts` = integration**, run by `pnpm test:integration`. The default unit
+  config **excludes** `**/*.itest.ts` (`apps/server/vitest.config.ts`); the integration
+  config **includes only** them, serially (`vitest.integration.config.ts`).
+- Reusable harnesses live in `apps/server/test/` (see below); tests co-locate with the
+  code they cover (`app/**`) or sit in `apps/server/test/` when they need a harness.
+
+## Harnesses (reuse these)
+
+| Harness | File | Use it for |
+|---|---|---|
+| **Test DB** | `apps/server/test/db.ts` | `seedDomainDb()`, `migrateLoomDb()` (loom+app schema, seeded alice/bob), `resetAppTables()`. |
+| **In-memory loom** | `apps/server/test/loomHarness.ts` | `buildHarness({ flows, registerEffects })`, `fakeMcpInvoke(rawByTool)`, `runFlow(...)` — drive a durable flow with no DB/model. |
+| **Compose fixtures** | `apps/server/test/fixtures.ts` | `offlineComposeEffects` (offline LLM + faked MCP + real sandbox) + `offlineTools()` for the generate/refine/remap/repair flows. |
+| **Booted server** | `apps/server/test/server.ts` | `startTestServer()` → `{ baseUrl, close }`; `login(baseUrl, userId)`, `apiClient(baseUrl, token)`. |
+| **e2e** | `e2e/playwright.config.ts`, `e2e/helpers.ts` | `loginAndGenerate(page, /Alice/)` and the single-origin webServer setup. |
+| **Prober** | `scripts/prober.mjs` | Ops smoke against any URL. |
+
+## Adding a test
+
+**A pure unit** — co-locate `foo.test.ts` next to `foo.ts`; import and assert. If the
+code has a hard dependency, add a small DI seam (e.g. `memoizeRegions(fetch, ttl)`,
+`runScan(deps)`) and inject a fake — cleaner than mocking modules.
+
+**A flow test** — reuse `loomHarness`:
+
+```ts
+const h = buildHarness({ flows: [MyFlow], registerEffects: fakeMcpInvoke({ "sales.summary": RAW }) });
+const { output } = await runFlow<MyOutput>(h, MyFlow, input);
+```
+
+**An API test** (`*.itest.ts`) — reuse the booted server:
+
+```ts
+const s = await startTestServer();              // in beforeAll
+const alice = apiClient(s.baseUrl, await login(s.baseUrl, "alice"));
+const out = await alice.json("POST", "/api/generate", { prompt: "x", requestId: "t" });
+// afterAll: await s.close();
+```
+
+Offline caveat: tool-calling **agent/ask** flows return a graceful *stub* offline
+(no real analysis) — assert the stub, not tool output.
+
+**A store/domain-tool test** (`*.itest.ts`) — `const pool = await seedDomainDb()` /
+`migrateLoomDb()`, call the function, assert; `await pool.end()` in `afterAll`.
+
+**An e2e journey** — add `e2e/journeys/<name>.spec.ts`; reuse `loginAndGenerate`;
+prefer role/text selectors; `page.locator("widget-frame")` for the canvas.
+
+## CI
+
+`.github/workflows/ci.yml` runs typecheck → biome → unit → integration → build → e2e
+on every PR, hermetically (`GENUI_LLM_OFFLINE=1`, a Postgres service).
+
+**One-time setup** (account-level, required before CI can run):
+
+1. Clear any GitHub **Actions billing / spending-limit** block.
+2. Add a repo/org secret **`LOOM_REPO_TOKEN`** (read access to `chhetrisushil/loom`).
+   genUI consumes loom via filesystem `link:`, so CI checks out loom as a sibling and
+   builds it before installing genUI.
+
+## Gotchas
+
+- **loom is a sibling checkout** (`../../../loom`). Local runs use your on-disk loom;
+  CI checks it out + builds it (needs `LOOM_REPO_TOKEN`).
+- **PGPORT mismatch**: `db-setup.sh` defaults to `:5432`, but the local cluster runs
+  on `:5433` — run `PGPORT=5433 pnpm db:setup`.
+- **Integration runs re-seed the domain DB** (idempotent drop+recreate) and migrate
+  the loom DB — harmless (always the deterministic seed), but don't point them at a DB
+  whose data you care about; CI uses dedicated `TEST_DATABASE_URL_*` DBs.
+- **e2e is selector-only by design** — brittle to copy/markup changes. Prefer
+  role/text; keep any nested-shadow paths in one place.
