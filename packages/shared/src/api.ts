@@ -198,6 +198,9 @@ export interface ChatMessage {
   gate?: { executionId: string; gateId: string; choices?: string[]; form?: FormSpec };
   /** A widget this message was scoped to (title), shown as a chip. */
   context?: string;
+  /** For an agent reply: server processing time (ms) to answer the user's query —
+   * generation, a refine, or the analyst. Shown per message in the chat. */
+  durationMs?: number;
 }
 export interface ChatResponse {
   messages: ChatMessage[];

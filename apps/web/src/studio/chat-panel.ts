@@ -8,6 +8,11 @@ import { collectFieldValues, fieldErrorMap, formFieldStyles, renderField } from 
 // (tool discovery / drift repair), staged progress, and the refine input.
 // Emits `refine` {prompt} when the user submits.
 
+/** Response time for a chat message: 640 → "640ms", 2300 → "2.3s". */
+function fmtDuration(ms: number): string {
+  return ms < 1000 ? `${Math.round(ms)}ms` : `${(ms / 1000).toFixed(1)}s`;
+}
+
 @customElement("chat-panel")
 export class ChatPanel extends LitElement {
   @property({ attribute: false }) entries: ChatEntry[] = [];
@@ -185,6 +190,11 @@ export class ChatPanel extends LitElement {
       border-left: 2px solid rgba(255, 255, 255, 0.5);
       padding-left: 6px;
     }
+    .msg-time {
+      font-size: 10.5px;
+      color: var(--gx-text-dim);
+      margin-top: 4px;
+    }
     .composer {
       flex: none;
       padding: 12px;
@@ -300,7 +310,16 @@ export class ChatPanel extends LitElement {
         ${e.context ? html`<div class="msg-context">↳ ${e.context}</div>` : nothing}${e.text}
       </div>`;
     }
-    if (e.author === "agent") return html`<div class="msg agent">${e.text}</div>`;
+    if (e.author === "agent") {
+      return html`<div class="msg agent">
+        ${e.text}
+        ${
+          typeof e.durationMs === "number"
+            ? html`<div class="msg-time" title="Time to respond">⏱ ${fmtDuration(e.durationMs)}</div>`
+            : nothing
+        }
+      </div>`;
+    }
     if (e.kind === "progress") {
       return html`<div class="msg system progress"><span class="dot"></span>${e.text}…</div>`;
     }

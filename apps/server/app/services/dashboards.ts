@@ -275,6 +275,7 @@ export async function respondAsk(
   executionId: string,
   payload: { cancel?: boolean; values?: Record<string, unknown> }
 ): Promise<AskResult> {
+  const startedAt = Date.now(); // server time to answer this query (shown per message)
   if (payload.cancel === true) {
     await appendChatMessage(dashboardId, { author: "system", text: "Analysis cancelled." });
     return { status: "rejected" };
@@ -291,7 +292,11 @@ export async function respondAsk(
   const result = await respondToGate(executionId, values);
   if (result.status === "gate") return surfaceGate(dashboardId, executionId, result);
   const answer = agentAnswer(result.output);
-  await appendChatMessage(dashboardId, { author: "agent", text: answer });
+  await appendChatMessage(dashboardId, {
+    author: "agent",
+    text: answer,
+    durationMs: Date.now() - startedAt,
+  });
   return { status: "answered", answer };
 }
 
@@ -363,6 +368,7 @@ export async function generateDashboard(
    * composition and the new dashboard is created already attached to it. */
   applicationId?: string
 ): Promise<GenerateResponse & { data: Record<string, CanonicalDataShape> }> {
+  const startedAt = Date.now(); // server time to answer this query (shown per message)
   const dashboardId = newId("dash");
   const tools = await listToolInfo();
   const brandGuide = applicationId ? await getApplicationGuide(applicationId) : undefined;
@@ -421,6 +427,7 @@ export async function generateDashboard(
     await appendChatMessage(dashboardId, {
       author: "agent",
       text: out.summary ?? "Dashboard generated.",
+      durationMs: Date.now() - startedAt,
     });
     return {
       dashboardId,
@@ -739,6 +746,7 @@ export async function refineDashboard(
   /** A widget the user clicked as context — scopes the instruction to it. */
   targetComponentId?: string
 ): Promise<RefineResponse & { data: Record<string, CanonicalDataShape> }> {
+  const startedAt = Date.now(); // server time to answer this query (shown per message)
   const head = await store.getHead(dashboardId);
   if (!head) throw new UserFacingError("dashboard not found", 404);
   // A page attached to an application refines on-brand: its guide grounds the change.
@@ -761,7 +769,11 @@ export async function refineDashboard(
     ...(contextTitle && { context: contextTitle }),
   });
   const recordAgent = (agentText: string): Promise<ChatMessage> =>
-    appendChatMessage(dashboardId, { author: "agent", text: agentText });
+    appendChatMessage(dashboardId, {
+      author: "agent",
+      text: agentText,
+      durationMs: Date.now() - startedAt,
+    });
 
   // Fast path: mechanical tweaks (resize/move/remove/rename/priority) map to
   // layout ops and need NO LLM. A clicked widget resolves "this"/"it".
