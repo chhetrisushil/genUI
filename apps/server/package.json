@@ -6,6 +6,8 @@
     "dev": "tsx watch app/main.ts",
     "start": "tsx app/main.ts",
     "test": "vitest run --passWithNoTests",
+    "test:coverage": "vitest run --coverage --passWithNoTests",
+    "test:integration": "vitest run --config vitest.integration.config.ts",
     "gen": "loom gen --dir app",
     "typecheck": "tsc --noEmit"
   },
@@ -38,6 +40,7 @@
     "@loom/cli": "link:../../../loom/tools/cli",
     "@types/node": "^22.0.0",
     "@types/pg": "^8.11.0",
+    "@vitest/coverage-v8": "^2.1.8",
     "tsx": "^4.19.2",
     "typescript": "^5.6.3",
     "vitest": "^2.1.8"

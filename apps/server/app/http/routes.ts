@@ -30,6 +30,7 @@ import { getUser, listUsers, setPasswordHash } from "../store/users";
 import * as a2ui from "../surface/a2uiEgress";
 import { getAgentSurface } from "../surface/agentSurface";
 import { AUTH_MODE, hashPassword, isAdmin, login, revoke, tokenOf, userIdFor } from "./auth";
+import { healthCheck } from "./health";
 import { addClient, pushEvent, removeClient } from "./sse";
 
 export interface RouteContext {
@@ -108,6 +109,13 @@ export function createApiRouter(
     };
 
     // ── Public endpoints ────────────────────────────────────────────────────
+    if (method === "GET" && path === "/api/health") {
+      return handle(async () => {
+        const report = await healthCheck();
+        json(res, report.status === "ok" ? 200 : 503, report);
+      });
+    }
+
     if (method === "POST" && path === "/api/auth/login") {
       return handle(async () => {
         const body = (await parseBody(req)) as LoginRequest;
