@@ -166,5 +166,43 @@ export async function migrateAppTables(pool: Pool): Promise<void> {
       updated_at timestamptz NOT NULL DEFAULT now(),
       UNIQUE (owner_id, type)
     );
+
+    -- ── Developer-console: applications, page membership, public links ────────
+    -- An "application" is a target web app a developer builds pages for. Pages
+    -- (dashboards) belong to one application and are arranged into its navigation.
+    -- nav is an ordered [{dashboardId, label}] list stored inline (arranging nav
+    -- = one atomic UPDATE); dangling/unpublished entries are filtered at read time.
+    -- Upgrade path if per-item querying is ever needed: promote to a table
+    -- app.app_nav_items(application_id, dashboard_id, label, position).
+    CREATE TABLE IF NOT EXISTS app.applications (
+      id                      text PRIMARY KEY,
+      owner_id                text NOT NULL REFERENCES app.users(id) ON DELETE CASCADE,
+      name                    text NOT NULL,
+      slug                    text NOT NULL UNIQUE,
+      nav                     jsonb NOT NULL DEFAULT '[]',
+      allowed_frame_ancestors text[] NOT NULL DEFAULT ARRAY['*'],
+      created_at              timestamptz NOT NULL DEFAULT now(),
+      updated_at              timestamptz NOT NULL DEFAULT now()
+    );
+
+    -- A page = a dashboard that belongs to an application (nullable: a plain
+    -- dashboard has no application). SET NULL so deleting an app orphans, not drops.
+    ALTER TABLE app.dashboards
+      ADD COLUMN IF NOT EXISTS application_id text REFERENCES app.applications(id) ON DELETE SET NULL;
+    CREATE INDEX IF NOT EXISTS idx_dashboards_application ON app.dashboards (application_id);
+
+    -- Public links: the unguessable token an external web app links/iframes. The
+    -- token points at the DASHBOARD (not a checkpoint), so serving reads the current
+    -- published_checkpoint_id and republishing keeps the URL stable. Hydration runs
+    -- under publisher_id (the page owner) — deliberately NOT the anonymous viewer.
+    -- Kept separate from app.share_links: share links hydrate as the VIEWER; public
+    -- links hydrate as the PUBLISHER, so the two auth models stay physically apart.
+    CREATE TABLE IF NOT EXISTS app.published_links (
+      token        text PRIMARY KEY,
+      dashboard_id text NOT NULL UNIQUE REFERENCES app.dashboards(id) ON DELETE CASCADE,
+      publisher_id text NOT NULL REFERENCES app.users(id),
+      created_at   timestamptz NOT NULL DEFAULT now(),
+      revoked_at   timestamptz
+    );
   `);
 }

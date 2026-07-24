@@ -343,6 +343,52 @@ export interface PublishResponse {
   published: boolean;
   publishedCheckpointId?: string;
   publishedAt?: string;
+  /** Present once a page in an application is published: the public link an
+   * external web app links/iframes (blueprint render, no login). */
+  publicToken?: string;
+  publicUrl?: string;
+}
+
+// ── Developer console: applications, navigation, public pages ─────────────────
+
+/** One navigation entry in an application: a label pointing at a page (dashboard). */
+export interface NavItem {
+  dashboardId: string;
+  label: string;
+}
+
+export interface ApplicationSummary {
+  id: string;
+  ownerId: string;
+  name: string;
+  /** URL-safe identifier used in the public nav manifest path. */
+  slug: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Application extends ApplicationSummary {
+  nav: NavItem[];
+}
+
+export interface CreateApplicationRequest {
+  name: string;
+  slug: string;
+}
+
+/** The public navigation manifest an external app renders its own menu from — one
+ * entry per PUBLISHED page, with the public token/URL to link to. */
+export interface PublicNavItem {
+  label: string;
+  title: string;
+  token: string;
+}
+
+/** The public (login-free) page payload: the published blueprint layout only. */
+export interface PublicPageResponse {
+  dashboardId: string;
+  title: string;
+  layout: PublicLayoutSchema;
 }
 
 // A/B testing

@@ -1,0 +1,61 @@
+import type { Application, ApplicationSummary, NavItem } from "@genui/shared";
+import { appDb, newId } from "./db";
+
+// Applications — the target web app a developer builds pages for. Pages
+// (dashboards) reference an application via dashboards.application_id; the ordered
+// navigation is an inline `nav` jsonb column (see store/migrate.ts). Owned by a
+// single user for the MVP (org/tenancy is deferred).
+
+function toSummary(r: Record<string, unknown>): ApplicationSummary {
+  return {
+    id: r.id as string,
+    ownerId: r.owner_id as string,
+    name: r.name as string,
+    slug: r.slug as string,
+    createdAt: new Date(r.created_at as string).toISOString(),
+    updatedAt: new Date(r.updated_at as string).toISOString(),
+  };
+}
+
+function toApplication(r: Record<string, unknown>): Application {
+  return { ...toSummary(r), nav: (r.nav ?? []) as NavItem[] };
+}
+
+export async function createApplication(input: {
+  ownerId: string;
+  name: string;
+  slug: string;
+}): Promise<string> {
+  const id = newId("app");
+  await appDb.query(
+    "INSERT INTO app.applications (id, owner_id, name, slug) VALUES ($1, $2, $3, $4)",
+    [id, input.ownerId, input.name, input.slug]
+  );
+  return id;
+}
+
+export async function listApplications(ownerId: string): Promise<ApplicationSummary[]> {
+  const { rows } = await appDb.query(
+    "SELECT * FROM app.applications WHERE owner_id = $1 ORDER BY created_at DESC",
+    [ownerId]
+  );
+  return rows.map(toSummary);
+}
+
+export async function getApplication(id: string): Promise<Application | undefined> {
+  const { rows } = await appDb.query("SELECT * FROM app.applications WHERE id = $1", [id]);
+  return rows[0] ? toApplication(rows[0]) : undefined;
+}
+
+export async function getApplicationBySlug(slug: string): Promise<Application | undefined> {
+  const { rows } = await appDb.query("SELECT * FROM app.applications WHERE slug = $1", [slug]);
+  return rows[0] ? toApplication(rows[0]) : undefined;
+}
+
+/** Replace an application's ordered navigation atomically (console "arrange nav"). */
+export async function setNav(applicationId: string, nav: NavItem[]): Promise<void> {
+  await appDb.query("UPDATE app.applications SET nav = $2, updated_at = now() WHERE id = $1", [
+    applicationId,
+    JSON.stringify(nav),
+  ]);
+}
