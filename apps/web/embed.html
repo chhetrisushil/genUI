@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>GenUI</title>
+    <style>
+      :root {
+        --gx-bg: #0e1116;
+        --gx-panel: #161b22;
+        --gx-panel-2: #1c2128;
+        --gx-border: #30363d;
+        --gx-text: #e6edf3;
+        --gx-text-dim: #8b949e;
+        --gx-accent: #6366f1;
+        --gx-accent-soft: rgba(99, 102, 241, 0.15);
+        --gx-grid: rgba(139, 148, 158, 0.12);
+        --gx-radius: 10px;
+        color-scheme: dark;
+      }
+      * {
+        margin: 0;
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        height: 100%;
+      }
+      body {
+        background: var(--gx-bg);
+        color: var(--gx-text);
+        font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        font-size: 14px;
+        -webkit-font-smoothing: antialiased;
+      }
+      genui-embed-page {
+        display: block;
+        height: 100%;
+      }
+    </style>
+  </head>
+  <body>
+    <!-- The chrome-less public page surface (no login, no editor). The token comes
+         from the /p/:token path (or ?token=); ?base= overrides the API origin for
+         cross-origin embeds. -->
+    <genui-embed-page></genui-embed-page>
+    <script type="module" src="/src/embed-main.ts"></script>
+  </body>
+</html>

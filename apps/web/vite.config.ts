@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { defineConfig } from "vite";
 
 // The browser bundle imports exactly one loom package — @loom/projection-runtime,
@@ -27,6 +28,14 @@ export default defineConfig({
     target: "es2022",
     commonjsOptions: {
       include: [/node_modules/, LOOM_LINKED_CJS],
+    },
+    // Two entries: the main studio SPA and the chrome-less public embed (served at
+    // /p/:token). The embed shares the widget/render code but none of the app shell.
+    rollupOptions: {
+      input: {
+        main: resolve(__dirname, "index.html"),
+        embed: resolve(__dirname, "embed.html"),
+      },
     },
   },
 });
