@@ -10,6 +10,8 @@ import "./pages/wizard-page.js";
 import "./pages/shared-page.js";
 import "./pages/changelists-page.js";
 import "./pages/experiment-page.js";
+import "./pages/console-page.js";
+import "./pages/console-app-page.js";
 import "./notifications-bell.js";
 
 @customElement("genui-app")
@@ -193,6 +195,7 @@ export class GenuiApp extends LitElement {
         <span class="brand" @click=${() => (location.hash = "")}>
           <span class="spark">✦</span> GenUI
         </span>
+        <span class="navlink" @click=${() => (location.hash = "/console")}>Console</span>
         <span class="navlink" @click=${() => (location.hash = "/changelists")}>Changelists</span>
         <span class="spacer"></span>
         ${keyed(user.id, html`<notifications-bell></notifications-bell>`)}
@@ -211,7 +214,7 @@ export class GenuiApp extends LitElement {
         ${keyed(
           // Include the active user so switching identity remounts the page and
           // reloads its data as that user (RBAC-aware).
-          `${user.id}|${r.page === "studio" ? `${r.dashboardId}:${r.shareToken ?? ""}` : r.page === "shared" ? r.token : r.page === "experiment" ? r.experimentId : r.page === "wizard" ? `wizard:${r.prompt ?? ""}` : r.page}`,
+          `${user.id}|${r.page === "studio" ? `${r.dashboardId}:${r.shareToken ?? ""}` : r.page === "shared" ? r.token : r.page === "experiment" ? r.experimentId : r.page === "console-app" ? `console:${r.applicationId}` : r.page === "wizard" ? `wizard:${r.prompt ?? ""}` : r.page}`,
           r.page === "home"
             ? html`<home-page></home-page>`
             : r.page === "wizard"
@@ -226,7 +229,11 @@ export class GenuiApp extends LitElement {
                   ? html`<shared-page .token=${r.token}></shared-page>`
                   : r.page === "changelists"
                     ? html`<changelists-page></changelists-page>`
-                    : html`<experiment-page .experimentId=${r.experimentId}></experiment-page>`
+                    : r.page === "console"
+                      ? html`<console-page></console-page>`
+                      : r.page === "console-app"
+                        ? html`<console-app-page .applicationId=${r.applicationId}></console-app-page>`
+                        : html`<experiment-page .experimentId=${r.experimentId}></experiment-page>`
         )}
       </main>
       ${
