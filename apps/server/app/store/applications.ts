@@ -22,6 +22,9 @@ function toApplication(r: Record<string, unknown>): Application {
     ...toSummary(r),
     nav: (r.nav ?? []) as NavItem[],
     style: (r.style ?? {}) as StyleGuide,
+    // Whether published pages require a per-viewer token (the SECRET is never
+    // projected onto the client-facing Application — server-only, see below).
+    viewerAuthRequired: r.viewer_auth_required === true,
   };
 }
 
@@ -91,4 +94,51 @@ export async function getApplicationGuide(applicationId: string): Promise<string
   ]);
   const guide = (rows[0]?.style as StyleGuide | undefined)?.guide;
   return typeof guide === "string" && guide.trim().length > 0 ? guide.trim() : undefined;
+}
+
+/** Per-viewer auth config for a published-page hydrate. Includes the SECRET, so
+ * this is server-only — never surface it on any client-facing route. */
+export async function getApplicationViewerAuth(
+  applicationId: string
+): Promise<{ required: boolean; secret?: string } | undefined> {
+  const { rows } = await appDb.query(
+    "SELECT viewer_auth_required, viewer_auth_secret FROM app.applications WHERE id = $1",
+    [applicationId]
+  );
+  const r = rows[0];
+  if (!r) return undefined;
+  return {
+    required: r.viewer_auth_required === true,
+    ...(typeof r.viewer_auth_secret === "string" && r.viewer_auth_secret.length > 0
+      ? { secret: r.viewer_auth_secret as string }
+      : {}),
+  };
+}
+
+/** Set an application's per-viewer auth. `secret === null` clears it; `undefined`
+ * leaves it unchanged. Clearing the secret also forces `required` off (can't
+ * require a token there's no key to verify). */
+export async function setViewerAuth(
+  applicationId: string,
+  input: { required?: boolean; secret?: string | null }
+): Promise<void> {
+  if (input.secret !== undefined) {
+    const secret = input.secret === null || input.secret.length === 0 ? null : input.secret;
+    const required = secret === null ? false : (input.required ?? undefined);
+    await appDb.query(
+      `UPDATE app.applications
+         SET viewer_auth_secret = $2,
+             viewer_auth_required = COALESCE($3, viewer_auth_required),
+             updated_at = now()
+       WHERE id = $1`,
+      [applicationId, secret, required === undefined ? null : required]
+    );
+    return;
+  }
+  if (input.required !== undefined) {
+    await appDb.query(
+      "UPDATE app.applications SET viewer_auth_required = $2, updated_at = now() WHERE id = $1",
+      [applicationId, input.required]
+    );
+  }
 }

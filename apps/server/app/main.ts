@@ -6,6 +6,7 @@ import { startBus, stopBus } from "./http/bus";
 import { applyRemoteSse, closeAllClients } from "./http/sse";
 import { DOMAIN_DB_URL, LOOM_DB_URL, appDb, closePools, domainDb } from "./store/db";
 import { cachedAllowedRegions } from "./store/users";
+import { composeRegionResolver } from "./store/viewerScope";
 import { MCP_PORT, gemini, mcpClient } from "./wiring";
 
 // Boot order matters:
@@ -64,7 +65,13 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
-  const mcp = await startDomainMcpServer(domainDb, cachedAllowedRegions, MCP_PORT);
+  // Compose the RBAC resolver so external published-page viewers (ext:… ids)
+  // scope to their token's regions, while genUI users resolve from app.users.
+  const mcp = await startDomainMcpServer(
+    domainDb,
+    composeRegionResolver(cachedAllowedRegions),
+    MCP_PORT
+  );
   console.log(`[genui] MCP domain server on ${mcp.url}`);
   await mcpClient.connect();
 

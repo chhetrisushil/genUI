@@ -32,9 +32,11 @@ import {
   getApplication,
   getApplicationBySlug,
   getApplicationStyleForPage,
+  getApplicationViewerAuth,
   listApplications,
   setNav,
   setStyle,
+  setViewerAuth,
 } from "../store/applications";
 import * as comments from "../store/comments";
 import * as store from "../store/dashboards";
@@ -43,11 +45,17 @@ import { addNotification, listNotifications, markNotificationsRead } from "../st
 import { getPublishedLink, getPublishedLinkByDashboard } from "../store/published-links";
 import { getShare, listShares, revokeShare } from "../store/shares";
 import { getUser, listUsers, setPasswordHash } from "../store/users";
+import {
+  EXTERNAL_VIEWER_PREFIX,
+  clearViewerScope,
+  registerViewerScope,
+} from "../store/viewerScope";
 import * as a2ui from "../surface/a2uiEgress";
 import { getAgentSurface } from "../surface/agentSurface";
 import { AUTH_MODE, hashPassword, isAdmin, login, revoke, tokenOf, userIdFor } from "./auth";
 import { healthCheck } from "./health";
 import { addClient, pushEvent, removeClient } from "./sse";
+import { verifyViewerToken } from "./viewerToken";
 
 export interface RouteContext {
   mcp: DomainMcpServer;
@@ -199,11 +207,16 @@ export function createApiRouter(
         const style = dash.applicationId
           ? await getApplicationStyleForPage(dash.applicationId)
           : undefined;
+        // Tell the embed whether it must attach a per-viewer token to hydrate.
+        const viewerAuth = dash.applicationId
+          ? await getApplicationViewerAuth(dash.applicationId)
+          : undefined;
         json(res, 200, {
           dashboardId: link.dashboardId,
           title: checkpoint.layout.title,
           layout: injectUserRender(checkpoint.layout, link.publisherId),
           ...(style && { style }),
+          ...(viewerAuth?.required && { requiresViewerToken: true }),
         } satisfies PublicPageResponse);
       });
     }
@@ -219,24 +232,53 @@ export function createApiRouter(
           timeRange?: HydrateRequest["timeRange"];
           params?: HydrateRequest["params"];
         };
-        // Hydrate the PUBLISHED checkpoint under the publisher's identity. Because
-        // the published checkpoint != head, isHead is false → read-only (no repair
-        // persistence); hydrate filters to the requested opaque handles only.
-        json(
-          res,
-          200,
-          await svc.hydrate(
-            {
-              batchId: newId("pubhyd"),
-              dashboardId: link.dashboardId,
-              checkpointId: dash.publishedCheckpointId,
-              ...(body.timeRange !== undefined && { timeRange: body.timeRange }),
-              ...(body.params !== undefined && { params: body.params }),
-              requests: body.requests ?? [],
-            },
-            link.publisherId
-          )
-        );
+
+        // Per-viewer scoping (NFR3): when the owning application requires a viewer
+        // token, hydrate under the EXTERNAL viewer's asserted regions instead of the
+        // publisher's. Otherwise keep the publisher-scoped model (backward compat).
+        let viewerId = link.publisherId;
+        let externalViewer: string | undefined;
+        const applicationId = dash.applicationId;
+        const viewerAuth = applicationId
+          ? await getApplicationViewerAuth(applicationId)
+          : undefined;
+        if (applicationId !== undefined && viewerAuth?.required) {
+          const raw = req.headers["x-viewer-token"];
+          const viewerToken = typeof raw === "string" ? raw : undefined;
+          if (viewerToken === undefined || viewerAuth.secret === undefined) {
+            return json(res, 401, { error: "viewer token required" });
+          }
+          const claims = verifyViewerToken(viewerToken, viewerAuth.secret, applicationId);
+          if (claims === undefined) return json(res, 401, { error: "invalid viewer token" });
+          // Opaque, unique-per-request id → __user for the hydrate; its regions come
+          // from the verified token, registered for the resolver, cleared after.
+          externalViewer = `${EXTERNAL_VIEWER_PREFIX}${applicationId}:${newId("v")}`;
+          registerViewerScope(externalViewer, claims.regions);
+          viewerId = externalViewer;
+        }
+
+        // Hydrate the PUBLISHED checkpoint. Because the published checkpoint != head,
+        // isHead is false → read-only (no repair persistence); hydrate filters to the
+        // requested opaque handles only.
+        try {
+          json(
+            res,
+            200,
+            await svc.hydrate(
+              {
+                batchId: newId("pubhyd"),
+                dashboardId: link.dashboardId,
+                checkpointId: dash.publishedCheckpointId,
+                ...(body.timeRange !== undefined && { timeRange: body.timeRange }),
+                ...(body.params !== undefined && { params: body.params }),
+                requests: body.requests ?? [],
+              },
+              viewerId
+            )
+          );
+        } finally {
+          if (externalViewer !== undefined) clearViewerScope(externalViewer);
+        }
       });
     }
     const publicNavMatch = /^\/api\/public\/apps\/([^/]+)\/nav$/.exec(path);
@@ -286,7 +328,9 @@ export function createApiRouter(
         }
       });
     }
-    const appMatch = /^\/api\/applications\/([^/]+)(\/pages|\/nav|\/style)?$/.exec(path);
+    const appMatch = /^\/api\/applications\/([^/]+)(\/pages|\/nav|\/style|\/viewer-auth)?$/.exec(
+      path
+    );
     if (appMatch) {
       const applicationId = appMatch[1];
       const sub = appMatch[2];
@@ -331,6 +375,21 @@ export function createApiRouter(
             ...(typeof body.guide === "string" && { guide: body.guide.slice(0, 4000) }),
           };
           await setStyle(applicationId, style);
+          json(res, 200, { ok: true });
+        });
+      }
+      // Per-viewer auth config (NFR3). The secret is WRITE-ONLY here and never
+      // returned by any read route — set it once, then the embedding app signs
+      // viewer tokens with the same value. `secret:""`/null clears it.
+      if (method === "POST" && sub === "/viewer-auth") {
+        return handle(async () => {
+          await requireOwnedApp();
+          const body = (await parseBody(req)) as { required?: boolean; secret?: string | null };
+          const update: { required?: boolean; secret?: string | null } = {};
+          if (typeof body.required === "boolean") update.required = body.required;
+          if (body.secret === null) update.secret = null;
+          else if (typeof body.secret === "string") update.secret = body.secret.slice(0, 512);
+          await setViewerAuth(applicationId, update);
           json(res, 200, { ok: true });
         });
       }
