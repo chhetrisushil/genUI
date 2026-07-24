@@ -278,6 +278,14 @@ export class GenUIClient {
   setApplicationStyle(applicationId: string, style: StyleGuide): Promise<{ ok: boolean }> {
     return this.request("POST", `/api/applications/${applicationId}/style`, style);
   }
+  /** Configure an application's per-viewer auth (NFR3). The secret is write-only;
+   * `secret: null` clears it. Pass `required` to toggle enforcement. */
+  setApplicationViewerAuth(
+    applicationId: string,
+    input: { required?: boolean; secret?: string | null }
+  ): Promise<{ ok: boolean }> {
+    return this.request("POST", `/api/applications/${applicationId}/viewer-auth`, input);
+  }
 
   // ── Public (login-free) page rendering — for the embed + external clients ────
   getPublicPage(token: string): Promise<PublicPageResponse> {

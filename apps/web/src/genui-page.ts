@@ -27,13 +27,19 @@ export class GenuiPage extends LitElement {
   @property() token = "";
   /** API origin (e.g. https://genui.host). Empty = same origin as the host page. */
   @property({ attribute: "base-url" }) baseUrl = "";
+  /** Per-viewer token (NFR3): the embedding app mints it for the end-user and sets
+   * it here; sent as X-Viewer-Token so the page hydrates under the viewer's scope.
+   * Required only when the owning application enabled per-viewer auth. */
+  @property({ attribute: "viewer-token" }) viewerToken = "";
 
   @state() private layout: PublicLayoutSchema | null = null;
   @state() private hydration: HydrationController | null = null;
   @state() private error: string | null = null;
 
   updated(changed: Map<string, unknown>): void {
-    if (changed.has("token") || changed.has("baseUrl")) void this.load();
+    if (changed.has("token") || changed.has("baseUrl") || changed.has("viewerToken")) {
+      void this.load();
+    }
   }
 
   private async load(): Promise<void> {
@@ -44,9 +50,19 @@ export class GenuiPage extends LitElement {
     this.layout = null;
     this.hydration = null;
     try {
+      const viewerToken = this.viewerToken;
       const res = await fetch(`${base}/api/public/pages/${token}`);
       if (!res.ok) throw new Error("page not found");
-      const page = (await res.json()) as { layout: PublicLayoutSchema; style?: StyleTokens };
+      const page = (await res.json()) as {
+        layout: PublicLayoutSchema;
+        style?: StyleTokens;
+        requiresViewerToken?: boolean;
+      };
+      // The page needs a per-viewer token but none was supplied — fail clearly
+      // rather than firing hydrate requests that will all 401.
+      if (page.requiresViewerToken && viewerToken === "") {
+        throw new Error("this page requires a viewer token (set the viewer-token attribute)");
+      }
       // Apply the application's brand tokens as inline --gx-* custom properties on the
       // host (overrides the defaults; setProperty is injection-safe).
       if (page.style) {
@@ -56,12 +72,20 @@ export class GenuiPage extends LitElement {
         }
       }
       // The server derives dashboard/checkpoint/identity from the token, so the
-      // public hydrate transport forwards only the requested handles + time range.
+      // public hydrate transport forwards only the requested handles + time range +
+      // control-panel filters, plus the viewer token (X-Viewer-Token) when set.
       const transport = (req: HydrateRequest): Promise<HydrationResponse> =>
         fetch(`${base}/api/public/pages/${token}/hydrate`, {
           method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ requests: req.requests, timeRange: req.timeRange }),
+          headers: {
+            "content-type": "application/json",
+            ...(viewerToken !== "" && { "x-viewer-token": viewerToken }),
+          },
+          body: JSON.stringify({
+            requests: req.requests,
+            ...(req.timeRange !== undefined && { timeRange: req.timeRange }),
+            ...(req.params !== undefined && { params: req.params }),
+          }),
         }).then((r) => r.json() as Promise<HydrationResponse>);
       this.hydration = new HydrationController(transport, page.layout.blueprintId);
       this.layout = page.layout;

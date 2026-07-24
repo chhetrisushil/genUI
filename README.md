@@ -114,6 +114,38 @@ Link it into your app's navigation two ways:
 `GET /api/public/apps/<slug>/nav` returns the application's navigation manifest
 (published pages + their tokens) so you can build your own menu.
 
+### Per-viewer scoping (SSO)
+
+By default a published page hydrates under the **publisher's** RBAC scope — every
+viewer sees the same data. To scope each end-user to **their own** data, enable
+per-viewer auth on the application (console → *Viewer access*: set a signing
+secret + "Require a per-viewer token"). Your app's **backend** then mints a
+short-lived token per end-user and passes it to the embed:
+
+```html
+<genui-page token="<token>" base-url="https://genui.host"
+            viewer-token="<viewer-token>"></genui-page>
+<!-- iframe embeds send it as the X-Viewer-Token header on the hydrate request. -->
+```
+
+The token is `base64url(payload).base64url(HMAC_SHA256(payload, secret))` — the
+same recipe as genUI's own auth token. Sign it **server-side** (never ship the
+secret to the browser):
+
+```js
+import { createHmac } from "node:crypto";
+const payload = { sub: userId, regions: ["EMEA"], aud: applicationId,
+                  exp: Math.floor(Date.now() / 1000) + 300 };            // ≤ short-lived
+const body = Buffer.from(JSON.stringify(payload)).toString("base64url");
+const sig  = createHmac("sha256", SECRET).update(body).digest("base64url");
+const viewerToken = `${body}.${sig}`;
+```
+
+genUI verifies the signature, expiry, and `aud`, then intersects `regions` with
+the known set (a token can never widen scope) and hydrates under that viewer.
+Missing/invalid tokens are rejected (401). Applications that don't enable
+per-viewer auth keep the publisher-scoped behavior.
+
 ## Testing
 
 A full hermetic, deterministic suite spans unit → integration → browser e2e, plus a
