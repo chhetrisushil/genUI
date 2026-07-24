@@ -591,6 +591,8 @@ export class StudioPage extends LitElement {
             @form-submit=${(
               e: CustomEvent<{ promptTemplate: string; values: Record<string, unknown> }>
             ) => this.submitFormWidget(e.detail.promptTemplate, e.detail.values)}
+            @controls-change=${(e: CustomEvent<{ params: Record<string, string | string[]> }>) =>
+              this.onControlsChange(e.detail.params)}
           ></canvas-grid>
           ${
             this.historyOpen
@@ -845,6 +847,12 @@ export class StudioPage extends LitElement {
   private onTimeRange(range: TimeRange): void {
     this.selectedRange = range;
     this.hydration.setTimeRange(range);
+  }
+
+  /** A control panel was submitted → apply its filters and re-hydrate every widget
+   * that declares those params, in place. Data-only: no LLM, no checkpoint. */
+  private onControlsChange(params: Record<string, string | string[]>): void {
+    this.hydration.setParams(params);
   }
 }
 

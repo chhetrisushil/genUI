@@ -91,6 +91,32 @@ describe("HydrationController priority batching", () => {
   });
 });
 
+describe("HydrationController.setParams (control-panel filters)", () => {
+  it("sends the filters with every subsequent request and re-hydrates in place", async () => {
+    vi.useFakeTimers();
+    const calls: HydrateRequest[] = [];
+    const hc = new HydrationController(okTransport(calls), "dash1");
+
+    // First paint — no filters.
+    hc.request("c1", "OPQ_001", "P0");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls[0].params).toBeUndefined();
+
+    // Apply a filter → the ready handle is invalidated and re-requested WITH params.
+    hc.setParams({ region: "EMEA", category: ["Lighting", "Kitchen"] });
+    hc.request("c1", "OPQ_001", "P0");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls[1].params).toEqual({ region: "EMEA", category: ["Lighting", "Kitchen"] });
+
+    // Clearing filters (empty map) drops them from the wire again.
+    hc.setParams({});
+    hc.request("c1", "OPQ_001", "P0");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls[2].params).toBeUndefined();
+    vi.useRealTimers();
+  });
+});
+
 describe("HydrationController.seed (targeted refine update)", () => {
   const shape = (v: number) => ({ type: "metric" as const, value: v });
 

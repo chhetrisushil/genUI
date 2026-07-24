@@ -102,6 +102,63 @@ const DEFAULT_COMPONENTS = [
   },
 ];
 
+// A dashboard fronted by an interactive control panel: the offline stand-in for
+// the LLM authoring a "controls" widget. The panel's `granularity` field binds to
+// the timeseries widget's granularity param, so applying it re-buckets the chart
+// in place (no generation) — exercising the parameter-filter subsystem.
+const FILTER_COMPONENTS = [
+  {
+    id: "filters",
+    type: "controls",
+    title: "Filters",
+    role: "what",
+    position: { x: 0, y: 0, w: 12, h: 2 },
+    priority: "P0",
+    config: {
+      controls: {
+        submitLabel: "Apply",
+        fields: [
+          {
+            name: "granularity",
+            label: "Granularity",
+            kind: "select",
+            default: "day",
+            options: ["day", "week"],
+          },
+        ],
+      },
+    },
+  },
+  {
+    id: "revenue_trend",
+    type: "timeseries_chart",
+    title: "Revenue & Orders",
+    role: "what",
+    position: { x: 0, y: 2, w: 12, h: 4 },
+    priority: "P0",
+    config: {},
+    dataPlan: {
+      tool: "sales.revenue_timeseries",
+      params: { from: "$now-30d", to: "$now", granularity: "day" },
+      dependsOn: [],
+    },
+  },
+  {
+    id: "top_products",
+    type: "data_table",
+    title: "Top products (30d)",
+    role: "why",
+    position: { x: 0, y: 6, w: 12, h: 4 },
+    priority: "P1",
+    config: {},
+    dataPlan: {
+      tool: "sales.top_products",
+      params: { from: "$now-30d", to: "$now", limit: 8 },
+      dependsOn: [],
+    },
+  },
+];
+
 const OFFLINE_NOTE =
   "(Offline fallback — Gemini was unavailable, so I built a standard sales & inventory overview. Refine it or retry when the model is back.)";
 
@@ -208,6 +265,13 @@ export class OfflineLlmProvider implements LlmProvider {
       // for the LLM's form output). Match only the user's REQUEST, not the widget
       // catalogue that follows it (which also mentions the "form" widget).
       const requestPart = user.split(/WIDGET CATALOGUE/i)[0];
+      if (/\bfilter\b|\bcontrol panel\b/i.test(requestPart)) {
+        return reply({
+          title: "Sales Overview — filterable",
+          summary: `A sales overview with a control panel to re-scope it. ${OFFLINE_NOTE}`,
+          components: FILTER_COMPONENTS,
+        });
+      }
       if (/\bform\b/i.test(requestPart)) {
         return reply({
           title: "Report builder",
