@@ -419,6 +419,9 @@ export interface ApplicationSummary {
 export interface Application extends ApplicationSummary {
   nav: NavItem[];
   style: StyleGuide;
+  /** Whether this application's published pages require a per-viewer token (NFR3).
+   * The signing secret itself is server-only and never returned to any client. */
+  viewerAuthRequired: boolean;
 }
 
 export interface CreateApplicationRequest {
@@ -441,6 +444,9 @@ export interface PublicPageResponse {
   title: string;
   layout: PublicLayoutSchema;
   style?: StyleTokens;
+  /** The owning application requires a per-viewer token (NFR3): the embed must send
+   * one (X-Viewer-Token) on hydrate, else the data requests are rejected (401). */
+  requiresViewerToken?: boolean;
 }
 
 // A/B testing

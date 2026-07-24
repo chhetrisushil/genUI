@@ -187,6 +187,14 @@ export async function migrateAppTables(pool: Pool): Promise<void> {
     -- Per-application style guide: brand render tokens ({tokens:{...}, guide:"..."}).
     ALTER TABLE app.applications ADD COLUMN IF NOT EXISTS style jsonb NOT NULL DEFAULT '{}';
 
+    -- Per-viewer scoping (NFR3): when viewer_auth_required is on, a published page
+    -- hydrates under the EXTERNAL viewer identity asserted by an HMAC token the
+    -- embedding app mints with viewer_auth_secret (never returned to clients),
+    -- instead of under the publisher. Off by default = the publisher-scoped model.
+    ALTER TABLE app.applications ADD COLUMN IF NOT EXISTS viewer_auth_secret text;
+    ALTER TABLE app.applications
+      ADD COLUMN IF NOT EXISTS viewer_auth_required boolean NOT NULL DEFAULT false;
+
     -- A page = a dashboard that belongs to an application (nullable: a plain
     -- dashboard has no application). SET NULL so deleting an app orphans, not drops.
     ALTER TABLE app.dashboards
