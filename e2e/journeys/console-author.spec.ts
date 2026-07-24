@@ -25,6 +25,7 @@ test("author a new page from the console, attached to the application", async ({
   await page.getByPlaceholder(/Name/).fill("Brand Co");
   await page.getByPlaceholder(/slug/).fill(slug);
   await page.getByRole("button", { name: "Create application" }).click();
+  await expect(page).toHaveURL(/#\/console\/a\//); // creating navigates to the app page
   await expect(page.getByText(`/${slug}`, { exact: true })).toBeVisible();
   const appId = /\/console\/a\/([^/?]+)/.exec(page.url())?.[1];
   expect(appId).toBeTruthy();

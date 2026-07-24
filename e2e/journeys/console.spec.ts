@@ -25,6 +25,7 @@ test("create an application, attach a page, and publish it", async ({ page, requ
   await page.getByPlaceholder(/Name/).fill("E2E Console");
   await page.getByPlaceholder(/slug/).fill(slug);
   await page.getByRole("button", { name: "Create application" }).click();
+  await expect(page).toHaveURL(/#\/console\/a\//); // creating navigates to the app page
   await expect(page.getByText(`/${slug}`, { exact: true })).toBeVisible();
 
   // Attach the most-recent dashboard (index 1 — index 0 is the placeholder option).
@@ -36,4 +37,26 @@ test("create an application, attach a page, and publish it", async ({ page, requ
   await page.getByRole("button", { name: "Publish", exact: true }).click();
   await expect(page.getByText("Public URL:")).toBeVisible({ timeout: 15_000 });
   await expect(page.getByRole("link", { name: /\/p\// })).toBeVisible();
+});
+
+test("creating an application slugifies a human-typed name/slug (no false 'required' error)", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: /Alice/ }).click();
+  await page.getByText("Console", { exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Applications" })).toBeVisible();
+
+  // A name with spaces + caps and a slug field left blank — previously this tripped
+  // the "a url-safe slug is required" error even though both looked filled in.
+  const stamp = Date.now();
+  await page.getByPlaceholder(/Name/).fill(`Sales Console ${stamp}`);
+  // The live preview shows the normalized URL slug derived from the name.
+  await expect(page.locator(".preview code")).toContainText(`/sales-console-${stamp}`);
+  await page.getByRole("button", { name: "Create application" }).click();
+
+  // It creates (no false "required" error) and lands on the app page, whose header
+  // shows the slugified URL.
+  await expect(page).toHaveURL(/#\/console\/a\//);
+  await expect(page.locator("console-app-page")).toContainText(`/sales-console-${stamp}`);
 });

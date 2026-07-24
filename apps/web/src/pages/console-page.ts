@@ -4,6 +4,18 @@ import { customElement, state } from "lit/decorators.js";
 import { go } from "../router.js";
 import { client, showToast } from "../state.js";
 
+/** Normalize any text into a url-safe slug (lowercase; runs of non-alphanumerics
+ * → single hyphen; no leading/trailing hyphen) — matches the server's accepted
+ * shape, so a human-typed "Sales Console" becomes "sales-console" rather than a
+ * validation error. */
+function slugify(s: string): string {
+  return s
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
 // Developer console — the list of target applications a developer builds pages for.
 // Each application groups pages (dashboards) and defines the navigation an external
 // web app links to. MVP: create + list; open one to manage its pages + nav.
@@ -26,11 +38,21 @@ export class ConsolePage extends LitElement {
     }
   }
 
+  /** The slug that will be used: the typed slug normalized, or derived from the
+   * name when the slug field is left blank. */
+  private get effectiveSlug(): string {
+    return slugify(this.slug) || slugify(this.name);
+  }
+
   private async create(): Promise<void> {
     const name = this.name.trim();
-    const slug = this.slug.trim().toLowerCase();
-    if (name === "" || !/^[a-z0-9][a-z0-9-]*$/.test(slug)) {
-      showToast("A name and a url-safe slug are required", true);
+    const slug = this.effectiveSlug;
+    if (name === "") {
+      showToast("Enter an application name", true);
+      return;
+    }
+    if (slug === "") {
+      showToast("Add a letter or number so the URL has a slug", true);
       return;
     }
     try {
@@ -47,7 +69,7 @@ export class ConsolePage extends LitElement {
     :host { display: block; flex: 1; overflow-y: auto; padding: 28px 32px; }
     h1 { font-size: 20px; margin: 0 0 4px; }
     .sub { color: var(--gx-text-dim); font-size: 13px; margin-bottom: 20px; }
-    .create { display: flex; gap: 8px; margin-bottom: 22px; max-width: 640px; }
+    .create { display: flex; gap: 8px; margin-bottom: 8px; max-width: 640px; }
     input { flex: 1; background: var(--gx-panel-2); border: 1px solid var(--gx-border); color: var(--gx-text); border-radius: 8px; padding: 8px 11px; font: inherit; }
     button { background: var(--gx-accent); color: #fff; border: none; border-radius: 8px; padding: 8px 14px; font: inherit; font-weight: 600; cursor: pointer; white-space: nowrap; }
     .app { border: 1px solid var(--gx-border); border-radius: 10px; padding: 14px 16px; margin-bottom: 10px; cursor: pointer; max-width: 640px; }
@@ -55,6 +77,8 @@ export class ConsolePage extends LitElement {
     .app .t { font-weight: 600; font-size: 14px; }
     .app .s { color: var(--gx-text-dim); font-size: 12px; font-family: ui-monospace, Menlo, monospace; }
     .empty { color: var(--gx-text-dim); font-size: 13px; }
+    .preview { color: var(--gx-text-dim); font-size: 12px; margin: 0 0 22px 2px; }
+    .preview code { background: var(--gx-panel-2); padding: 1px 6px; border-radius: 5px; font-family: ui-monospace, Menlo, monospace; color: var(--gx-text); }
   `;
 
   render() {
@@ -70,7 +94,7 @@ export class ConsolePage extends LitElement {
           }}
         />
         <input
-          placeholder="slug (url-safe)"
+          placeholder="URL slug (optional)"
           .value=${this.slug}
           @input=${(e: Event) => {
             this.slug = (e.target as HTMLInputElement).value;
@@ -78,6 +102,13 @@ export class ConsolePage extends LitElement {
         />
         <button @click=${() => this.create()}>Create application</button>
       </div>
+      ${
+        this.name.trim() !== "" || this.slug.trim() !== ""
+          ? html`<div class="preview">
+              URL: <code>/${this.effectiveSlug || "…"}</code>
+            </div>`
+          : ""
+      }
       ${
         this.apps.length === 0
           ? html`<div class="empty">No applications yet — create one above.</div>`
