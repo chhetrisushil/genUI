@@ -95,6 +95,25 @@ schema-drift auto-repair.
 | `packages/widgets-lit` | Lit widget library with hand-rolled SVG charts |
 | `packages/renderer-terminal` | Live terminal surface (`genui-terminal`) on the same headless SDK |
 
+## Embedding pages into an external app
+
+Author a page in the console (`/console`), group it under an application, and
+**Publish** it to get a stable public link. The page renders the live blueprint
+(deterministic manifest + opaque-handle hydration — no login, no LLM at view time).
+Link it into your app's navigation two ways:
+
+```html
+<!-- 1. iframe the public URL -->
+<iframe src="https://genui.host/p/<token>"></iframe>
+
+<!-- 2. or mount the distributable web component (renders inline) -->
+<script src="https://genui.host/genui-page.js"></script>
+<genui-page token="<token>" base-url="https://genui.host"></genui-page>
+```
+
+`GET /api/public/apps/<slug>/nav` returns the application's navigation manifest
+(published pages + their tokens) so you can build your own menu.
+
 ## Testing
 
 A full hermetic, deterministic suite spans unit → integration → browser e2e, plus a

@@ -1,0 +1,98 @@
+import type { HydrateRequest, HydrationResponse, PublicLayoutSchema } from "@genui/shared";
+import { HydrationController } from "@genui/ui-sdk";
+import { LitElement, css, html } from "lit";
+import { customElement, property, state } from "lit/decorators.js";
+import "@genui/widgets-lit"; // register the gx-* widget elements (standalone use)
+import "./studio/canvas-grid.js";
+
+// Distributable public-page web component. An external web app drops the bundle and
+// an element:
+//
+//   <script src="https://genui.host/genui-page.js"></script>
+//   <genui-page token="<publish token>" base-url="https://genui.host"></genui-page>
+//
+// It renders the PUBLISHED blueprint (read-only, login-free, publisher-scoped
+// hydration) via the same headless HydrationController + <canvas-grid> the studio
+// uses. Self-contained: brings its own --gx-* design tokens so it renders correctly
+// in any host page without extra CSS.
+@customElement("genui-page")
+export class GenuiPage extends LitElement {
+  /** The public link token minted by POST /api/dashboards/:id/publish. */
+  @property() token = "";
+  /** API origin (e.g. https://genui.host). Empty = same origin as the host page. */
+  @property({ attribute: "base-url" }) baseUrl = "";
+
+  @state() private layout: PublicLayoutSchema | null = null;
+  @state() private hydration: HydrationController | null = null;
+  @state() private error: string | null = null;
+
+  updated(changed: Map<string, unknown>): void {
+    if (changed.has("token") || changed.has("baseUrl")) void this.load();
+  }
+
+  private async load(): Promise<void> {
+    if (this.token === "") return;
+    const base = this.baseUrl;
+    const token = this.token;
+    this.error = null;
+    this.layout = null;
+    this.hydration = null;
+    try {
+      const res = await fetch(`${base}/api/public/pages/${token}`);
+      if (!res.ok) throw new Error("page not found");
+      const page = (await res.json()) as { layout: PublicLayoutSchema };
+      // The server derives dashboard/checkpoint/identity from the token, so the
+      // public hydrate transport forwards only the requested handles + time range.
+      const transport = (req: HydrateRequest): Promise<HydrationResponse> =>
+        fetch(`${base}/api/public/pages/${token}/hydrate`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ requests: req.requests, timeRange: req.timeRange }),
+        }).then((r) => r.json() as Promise<HydrationResponse>);
+      this.hydration = new HydrationController(transport, page.layout.blueprintId);
+      this.layout = page.layout;
+    } catch (e) {
+      this.error = e instanceof Error ? e.message : String(e);
+    }
+  }
+
+  static styles = css`
+    :host {
+      display: block;
+      height: 100%;
+      /* Self-contained design tokens so the widgets render in any host page. */
+      --gx-bg: #0e1116;
+      --gx-panel: #161b22;
+      --gx-panel-2: #1c2128;
+      --gx-border: #30363d;
+      --gx-text: #e6edf3;
+      --gx-text-dim: #8b949e;
+      --gx-accent: #6366f1;
+      --gx-accent-soft: rgba(99, 102, 241, 0.15);
+      --gx-grid: rgba(139, 148, 158, 0.12);
+      --gx-radius: 10px;
+      color: var(--gx-text);
+    }
+    .msg {
+      padding: 24px;
+      color: var(--gx-text-dim);
+    }
+  `;
+
+  render() {
+    if (this.error !== null) return html`<div class="msg">${this.error}</div>`;
+    if (this.layout === null || this.hydration === null)
+      return html`<div class="msg">Loading…</div>`;
+    return html`<canvas-grid
+      .layout=${this.layout}
+      .hydration=${this.hydration}
+      .editMode=${false}
+    ></canvas-grid>`;
+  }
+}
+
+declare global {
+  interface HTMLElementTagNameMap {
+    "genui-page": GenuiPage;
+  }
+}
