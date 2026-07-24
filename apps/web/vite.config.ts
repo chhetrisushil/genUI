@@ -1,5 +1,23 @@
 import { resolve } from "node:path";
-import { defineConfig } from "vite";
+import { type Plugin, defineConfig } from "vite";
+
+// In dev, the production server maps /p/:token → embed.html (the chrome-less public
+// page). Vite's dev server otherwise SPA-falls-back /p/* to index.html — loading the
+// studio, which then routes to home — so a published "Public URL" appears broken in
+// dev. This middleware reproduces the prod mapping: /p/* is served the embed entry
+// (transformed by Vite), while the browser URL stays /p/:token so the embed element
+// reads the token from location.pathname.
+function embedDevRoute(): Plugin {
+  return {
+    name: "genui-embed-dev-route",
+    configureServer(server) {
+      server.middlewares.use((req, _res, next) => {
+        if (req.url && /^\/p\/[^/?]+/.test(req.url.split("?")[0])) req.url = "/embed.html";
+        next();
+      });
+    },
+  };
+}
 
 // The browser bundle imports exactly one loom package — @loom/projection-runtime,
 // whose InMemoryProjectionRuntime backs the SDK's fine-grained hydration store
@@ -12,6 +30,7 @@ import { defineConfig } from "vite";
 const LOOM_LINKED_CJS = /loom[\\/]packages[\\/].*\.js$/;
 
 export default defineConfig({
+  plugins: [embedDevRoute()],
   server: {
     port: 5173,
     proxy: {
