@@ -45,6 +45,16 @@ function retryNote(input: Retryable): string {
   return `\n\nYour previous reply was invalid. Zod/parse error: ${input.previousError.error}\nYour previous reply began: ${input.previousError.raw.slice(0, 1500)}\nFix the problem and reply again with ONLY valid JSON per the contract.`;
 }
 
+/** The owning application's brand guidance, folded into the user message as its own
+ * block so composition/refinement honors the app's voice, emphasis, and structure.
+ * Empty array (spread to nothing) when the app has no guide. */
+function brandGuideBlocks(guide?: string): string[] {
+  if (!guide) return [];
+  return [
+    `BRAND STYLE GUIDE (this application's voice & design conventions — honor it in titles, wording, emphasis, and widget selection where it doesn't conflict with the data or the rules above):\n${guide}`,
+  ];
+}
+
 export interface GenerateLlmInput extends Retryable {
   prompt: string;
   catalogue: string;
@@ -52,6 +62,8 @@ export interface GenerateLlmInput extends Retryable {
   nowIso: string;
   /** Owner whose registered components the plan may draw from (validation scope). */
   ownerId?: string;
+  /** The owning application's free-text brand guidance, grounding composition. */
+  brandGuide?: string;
 }
 export interface IntentInput extends Retryable {
   prompt: string;
@@ -73,6 +85,8 @@ export interface RefineInput extends Retryable {
   nowIso: string;
   /** Owner whose registered components the refined plan may draw from. */
   ownerId?: string;
+  /** The owning application's free-text brand guidance, grounding the change. */
+  brandGuide?: string;
 }
 export interface RepairInput extends Retryable {
   tool: string;
@@ -99,6 +113,7 @@ export function registerLlmEffects(fx: EffectRuntime, provider: LlmProvider): vo
             content: [
               `Current time: ${input.nowIso}`,
               `USER REQUEST:\n${input.prompt}`,
+              ...brandGuideBlocks(input.brandGuide),
               `WIDGET CATALOGUE:\n${input.catalogue}`,
               `AVAILABLE MCP TOOLS:\n${input.toolDocs}`,
               `Produce the dashboard plan now.${retryNote(input)}`,
@@ -165,6 +180,7 @@ export function registerLlmEffects(fx: EffectRuntime, provider: LlmProvider): vo
             content: [
               `Current time: ${input.nowIso}`,
               `CURRENT DASHBOARD PLAN:\n${input.currentPlanJson}`,
+              ...brandGuideBlocks(input.brandGuide),
               `WIDGET CATALOGUE:\n${input.catalogue}`,
               `AVAILABLE MCP TOOLS:\n${input.toolDocs}`,
               `USER INSTRUCTION: ${input.instruction}${retryNote(input)}`,

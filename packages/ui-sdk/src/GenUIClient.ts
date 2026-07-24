@@ -125,9 +125,12 @@ export class GenUIClient {
   generate(
     prompt: string,
     requestId: string,
-    document?: string
+    document?: string,
+    /** Generate this page within a target application (grounds on its brand guide
+     * and creates the page already attached to the application). */
+    applicationId?: string
   ): Promise<GenerateResponse & CanonicalResults> {
-    return this.request("POST", "/api/generate", { prompt, requestId, document });
+    return this.request("POST", "/api/generate", { prompt, requestId, document, applicationId });
   }
 
   /** Create a dashboard whose content is an interactive report-builder form. */

@@ -1,0 +1,90 @@
+import type { LlmProvider, LlmRequest, LlmResponse } from "@loom/llm";
+import { describe, expect, it } from "vitest";
+import { DOMAIN_TOOL_RAW, offlineTools } from "../../test/fixtures";
+import { buildHarness, fakeMcpInvoke, runFlow } from "../../test/loomHarness";
+import { GenerateDashboardFlow } from "../flows/generate-dashboard/flow";
+import type { GenerateInput } from "../flows/generate-dashboard/flow";
+import { RefineDashboardFlow } from "../flows/refine-dashboard/flow";
+import type { RefineFlowInput } from "../flows/refine-dashboard/flow";
+import { registerLlmEffects } from "./effects";
+import { OfflineLlmProvider } from "./offline";
+
+// Per-application brand-guide grounding: the free-text guide must reach the ACTUAL
+// model request for generate AND refine. Offline mode ignores guide content (it
+// routes on the system prompt), so we wrap the offline provider in a recorder and
+// assert the guide landed in the user message — the real end-to-end wiring, minus
+// a live model. The system-prompt marker phrases stay intact, so offline still
+// answers and the flow runs to completion.
+
+class RecordingProvider implements LlmProvider {
+  readonly requests: LlmRequest[] = [];
+  private readonly inner = new OfflineLlmProvider();
+  async complete(request: LlmRequest): Promise<LlmResponse> {
+    this.requests.push(request);
+    return this.inner.complete(request);
+  }
+}
+
+const GUIDE = "Voice: terse and numeric. Always lead with the single headline number.";
+
+function userContent(req: LlmRequest): string {
+  const msg = req.messages.find((m) => m.role === "user");
+  return typeof msg?.content === "string" ? msg.content : JSON.stringify(msg?.content);
+}
+
+const GEN_INPUT: GenerateInput = {
+  userId: "alice",
+  prompt: "sales & inventory overview",
+  blueprintId: "bp-test",
+  nowIso: "2026-01-15T00:00:00.000Z",
+  tools: offlineTools(),
+};
+
+const REFINE_INPUT: RefineFlowInput = {
+  userId: "alice",
+  blueprintId: "bp-test",
+  title: "Overview",
+  instruction: "add a revenue trend",
+  currentPlanJson: JSON.stringify({ summary: "current", components: [] }),
+  nowIso: "2026-01-15T00:00:00.000Z",
+  tools: offlineTools(),
+};
+
+function recordingHarness(flow: typeof GenerateDashboardFlow) {
+  const provider = new RecordingProvider();
+  const h = buildHarness({
+    flows: [flow],
+    registerEffects: (fx) => {
+      registerLlmEffects(fx, provider);
+      fakeMcpInvoke(DOMAIN_TOOL_RAW)(fx);
+    },
+  });
+  return { h, provider };
+}
+
+describe("brand-guide prompt grounding", () => {
+  it("threads an application's brand guide into the GENERATE request", async () => {
+    const { h, provider } = recordingHarness(GenerateDashboardFlow);
+    await runFlow(h, GenerateDashboardFlow, { ...GEN_INPUT, brandGuide: GUIDE });
+
+    const content = userContent(provider.requests[0]);
+    expect(content).toContain("BRAND STYLE GUIDE");
+    expect(content).toContain(GUIDE);
+  });
+
+  it("threads an application's brand guide into the REFINE request", async () => {
+    const { h, provider } = recordingHarness(RefineDashboardFlow);
+    await runFlow(h, RefineDashboardFlow, { ...REFINE_INPUT, brandGuide: GUIDE });
+
+    const content = userContent(provider.requests[0]);
+    expect(content).toContain("BRAND STYLE GUIDE");
+    expect(content).toContain(GUIDE);
+  });
+
+  it("omits the brand block entirely when the application has no guide", async () => {
+    const { h, provider } = recordingHarness(GenerateDashboardFlow);
+    await runFlow(h, GenerateDashboardFlow, GEN_INPUT); // no brandGuide
+
+    expect(userContent(provider.requests[0])).not.toContain("BRAND STYLE GUIDE");
+  });
+});

@@ -23,6 +23,8 @@ export interface RefineFlowInput {
   currentPlanJson: string;
   nowIso: string;
   tools: ToolInfo[];
+  /** The owning application's brand guidance, grounding the change (optional). */
+  brandGuide?: string;
 }
 
 export interface RefineFlowOutput {
@@ -42,6 +44,7 @@ const runner: FlowRunner<RefineFlowInput, RefineFlowOutput> = async (ctx, input)
     toolDocs: formatToolDocs(input.tools),
     nowIso: input.nowIso,
     ownerId: input.userId,
+    ...(input.brandGuide !== undefined && { brandGuide: input.brandGuide }),
   };
 
   let lastError = "";

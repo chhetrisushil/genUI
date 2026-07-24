@@ -91,6 +91,42 @@ describe("generate + dashboards + RBAC", () => {
     );
     expect(checkpoints.length).toBeGreaterThanOrEqual(1);
   });
+
+  it("generates a page WITHIN an application — attaching it and grounding on-brand", async () => {
+    const app = await alice.json<{ id: string }>("POST", "/api/applications", {
+      name: "Brand App",
+      slug: `brand-gen-${Date.now()}`,
+    });
+    await alice.json("POST", `/api/applications/${app.id}/style`, {
+      tokens: { accent: "#e11d48" },
+      guide: "Lead with the headline number.",
+    });
+
+    const gen = await alice.json<GenerateResponse>("POST", "/api/generate", {
+      prompt: "sales overview",
+      requestId: `req-app-gen-${Date.now()}`,
+      applicationId: app.id,
+    });
+    // The new page is created already attached to the application (a page of it).
+    const { pages } = await alice.json<{ pages: DashboardSummary[] }>(
+      "GET",
+      `/api/applications/${app.id}/pages`
+    );
+    expect(pages.some((p) => p.id === gen.dashboardId)).toBe(true);
+  });
+
+  it("rejects generating into an application the caller does not own (404)", async () => {
+    const app = await alice.json<{ id: string }>("POST", "/api/applications", {
+      name: "Alice Only",
+      slug: `alice-only-${Date.now()}`,
+    });
+    const res = await bob("POST", "/api/generate", {
+      prompt: "sneaky",
+      requestId: `req-steal-${Date.now()}`,
+      applicationId: app.id,
+    });
+    expect(res.status).toBe(404);
+  });
 });
 
 describe("agent ask → agent-surface panel", () => {

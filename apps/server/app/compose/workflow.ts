@@ -93,6 +93,7 @@ export function singleStepDashboardSpec(args: {
   prompt: string;
   document?: string;
   blueprintId: string;
+  brandGuide?: string;
 }): WorkflowSpec {
   return {
     goal: args.prompt,
@@ -105,6 +106,7 @@ export function singleStepDashboardSpec(args: {
           prompt: args.prompt,
           ...(args.document !== undefined && { document: args.document }),
           blueprintId: args.blueprintId,
+          ...(args.brandGuide !== undefined && { brandGuide: args.brandGuide }),
         },
         dependsOn: [],
       },

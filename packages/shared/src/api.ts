@@ -49,6 +49,9 @@ export interface GenerateRequest {
   prompt: string;
   /** Flow 2: a full PRD / requirements document to ground the UI in. */
   document?: string;
+  /** Generate this page WITHIN a target application: its brand guide grounds the
+   * composition and the new page is created already attached to the application. */
+  applicationId?: string;
 }
 export interface GenerateResponse {
   dashboardId: string;
