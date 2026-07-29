@@ -22,6 +22,7 @@ import { getChat } from "../chat/surface";
 import { injectUserRender } from "../compose/publicLayout";
 import type { DomainMcpServer } from "../domain/mcpServer";
 import * as access from "../services/access";
+import * as authoring from "../services/blueprints";
 import * as codegen from "../services/codegen";
 import * as svc from "../services/dashboards";
 import { UserFacingError } from "../services/dashboards";
@@ -38,6 +39,10 @@ import {
   setStyle,
   setViewerAuth,
 } from "../store/applications";
+import {
+  getLineage as getBlueprintLineage,
+  getVersion as getBlueprintVersion,
+} from "../store/blueprints";
 import * as comments from "../store/comments";
 import * as store from "../store/dashboards";
 import { newId } from "../store/db";
@@ -306,6 +311,149 @@ export function createApiRouter(
       return true;
     }
     const shareToken = shareTokenOf(req, url);
+
+    // ── Authoring platform: version-controlled blueprints (developer workflow) ─
+    // Fork, history scrub, rebase, and merge over a content-addressed version
+    // store + an append-only operation log. Every route is owner-scoped; an
+    // unowned/unknown lineage returns 404 so ids aren't probeable.
+    const requireOwnedBlueprint = async (id: string): Promise<void> => {
+      const lineage = await getBlueprintLineage(id);
+      if (!lineage || lineage.ownerId !== userId) {
+        throw new UserFacingError("blueprint not found", 404);
+      }
+    };
+    if (path === "/api/authoring/blueprints" && method === "GET") {
+      return handle(async () =>
+        json(res, 200, { blueprints: await authoring.listBlueprints(userId) })
+      );
+    }
+    if (path === "/api/authoring/blueprints" && method === "POST") {
+      return handle(async () => {
+        const body = (await parseBody(req)) as {
+          title?: string;
+          sourceKind?: authoring.BlueprintView["lineage"]["sourceKind"];
+        };
+        const title = String(body.title ?? "").trim() || "Untitled blueprint";
+        json(
+          res,
+          200,
+          await authoring.createBlueprint({
+            ownerId: userId,
+            title,
+            ...(body.sourceKind && { sourceKind: body.sourceKind }),
+          })
+        );
+      });
+    }
+    if (path === "/api/authoring/merge" && method === "POST") {
+      return handle(async () => {
+        const body = (await parseBody(req)) as {
+          ourVersion?: string;
+          theirVersion?: string;
+          title?: string;
+        };
+        if (!body.ourVersion || !body.theirVersion)
+          return json(res, 400, { error: "ourVersion and theirVersion are required" });
+        // Both operands must sit in a lineage the caller owns.
+        for (const v of [body.ourVersion, body.theirVersion]) {
+          const ver = await getBlueprintVersion(v);
+          if (!ver) return json(res, 404, { error: "version not found" });
+          await requireOwnedBlueprint(ver.blueprintId);
+        }
+        json(
+          res,
+          200,
+          await authoring.mergeBlueprints({
+            ourVersion: body.ourVersion,
+            theirVersion: body.theirVersion,
+            ownerId: userId,
+            author: userId,
+            ...(body.title && { title: body.title }),
+          })
+        );
+      });
+    }
+    const versionMatch = /^\/api\/authoring\/versions\/([^/]+)$/.exec(path);
+    if (versionMatch && method === "GET") {
+      return handle(async () => {
+        const ver = await getBlueprintVersion(versionMatch[1]);
+        if (!ver) return json(res, 404, { error: "version not found" });
+        await requireOwnedBlueprint(ver.blueprintId);
+        json(res, 200, ver);
+      });
+    }
+    const bpMatch = /^\/api\/authoring\/blueprints\/([^/]+)(\/op|\/fork|\/scrub|\/rebase)?$/.exec(
+      path
+    );
+    if (bpMatch) {
+      const id = bpMatch[1];
+      const sub = bpMatch[2];
+      if (method === "GET" && sub === undefined) {
+        return handle(async () => {
+          await requireOwnedBlueprint(id);
+          json(res, 200, await authoring.graphOf(id));
+        });
+      }
+      if (method === "POST" && sub === "/op") {
+        return handle(async () => {
+          await requireOwnedBlueprint(id);
+          const body = (await parseBody(req)) as { op?: unknown; expectedHead?: string };
+          if (body.op === undefined) return json(res, 400, { error: "op is required" });
+          const result = await authoring.applyOp({
+            blueprintId: id,
+            op: body.op as Parameters<typeof authoring.applyOp>[0]["op"],
+            author: userId,
+            ...(body.expectedHead && { expectedHead: body.expectedHead }),
+          });
+          json(res, result.ok ? 200 : 422, result);
+        });
+      }
+      if (method === "POST" && sub === "/fork") {
+        return handle(async () => {
+          await requireOwnedBlueprint(id);
+          const body = (await parseBody(req)) as { atVersion?: string; title?: string };
+          json(
+            res,
+            200,
+            await authoring.forkBlueprint({
+              blueprintId: id,
+              ownerId: userId,
+              ...(body.atVersion && { atVersion: body.atVersion }),
+              ...(body.title && { title: body.title }),
+            })
+          );
+        });
+      }
+      if (method === "POST" && sub === "/scrub") {
+        return handle(async () => {
+          await requireOwnedBlueprint(id);
+          const body = (await parseBody(req)) as { uptoSeq?: number };
+          json(
+            res,
+            200,
+            await authoring.scrubBlueprint({
+              blueprintId: id,
+              ...(typeof body.uptoSeq === "number" && { uptoSeq: body.uptoSeq }),
+            })
+          );
+        });
+      }
+      if (method === "POST" && sub === "/rebase") {
+        return handle(async () => {
+          await requireOwnedBlueprint(id);
+          const body = (await parseBody(req)) as { ontoVersion?: string; title?: string };
+          if (!body.ontoVersion) return json(res, 400, { error: "ontoVersion is required" });
+          const result = await authoring.rebaseBlueprint({
+            blueprintId: id,
+            ontoVersion: body.ontoVersion,
+            ownerId: userId,
+            author: userId,
+            ...(body.title && { title: body.title }),
+          });
+          json(res, result.ok ? 200 : 422, result);
+        });
+      }
+    }
 
     // ── Developer console: applications + navigation (owner-scoped) ──────────
     if (method === "GET" && path === "/api/applications") {
