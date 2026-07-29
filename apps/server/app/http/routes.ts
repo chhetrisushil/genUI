@@ -27,6 +27,7 @@ import * as codegen from "../services/codegen";
 import * as svc from "../services/dashboards";
 import { UserFacingError } from "../services/dashboards";
 import * as experiments from "../services/experiments";
+import * as governance from "../services/governance";
 import * as userComponents from "../services/userComponents";
 import {
   createApplication,
@@ -382,9 +383,32 @@ export function createApiRouter(
         json(res, 200, ver);
       });
     }
-    const bpMatch = /^\/api\/authoring\/blueprints\/([^/]+)(\/op|\/fork|\/scrub|\/rebase)?$/.exec(
-      path
-    );
+    // Approval vote is gated by APPROVER MEMBERSHIP (enforced in the service),
+    // not blueprint ownership — an external approver must be able to vote on a
+    // lineage they don't own.
+    const voteMatch = /^\/api\/authoring\/approvals\/([^/]+)\/vote$/.exec(path);
+    if (voteMatch && method === "POST") {
+      return handle(async () => {
+        const body = (await parseBody(req)) as { decision?: string; comment?: string };
+        if (body.decision !== "approve" && body.decision !== "reject") {
+          return json(res, 400, { error: "decision must be 'approve' or 'reject'" });
+        }
+        json(
+          res,
+          200,
+          await governance.castVote({
+            approvalId: voteMatch[1],
+            approver: userId,
+            decision: body.decision,
+            ...(body.comment && { comment: body.comment }),
+          })
+        );
+      });
+    }
+    const bpMatch =
+      /^\/api\/authoring\/blueprints\/([^/]+)(\/op|\/fork|\/scrub|\/rebase|\/presubmit|\/governance|\/approvals|\/promote|\/rollback)?$/.exec(
+        path
+      );
     if (bpMatch) {
       const id = bpMatch[1];
       const sub = bpMatch[2];
@@ -451,6 +475,68 @@ export function createApiRouter(
             ...(body.title && { title: body.title }),
           });
           json(res, result.ok ? 200 : 422, result);
+        });
+      }
+      // ── Governance: presubmit → approval → promote ──────────────────────────
+      if (method === "GET" && sub === "/governance") {
+        return handle(async () => {
+          await requireOwnedBlueprint(id);
+          json(res, 200, await governance.governanceView(id));
+        });
+      }
+      if (method === "POST" && sub === "/presubmit") {
+        return handle(async () => {
+          await requireOwnedBlueprint(id);
+          const body = (await parseBody(req)) as { versionHash?: string };
+          const versionHash = body.versionHash ?? (await authoring.graphOf(id)).head.versionHash;
+          json(
+            res,
+            200,
+            await governance.runPresubmit({ blueprintId: id, versionHash, actor: userId })
+          );
+        });
+      }
+      if (method === "POST" && sub === "/approvals") {
+        return handle(async () => {
+          await requireOwnedBlueprint(id);
+          const body = (await parseBody(req)) as {
+            versionHash?: string;
+            quorum?: number;
+            approvers?: string[];
+          };
+          const versionHash = body.versionHash ?? (await authoring.graphOf(id)).head.versionHash;
+          const result = await governance.submitForApproval({
+            blueprintId: id,
+            versionHash,
+            createdBy: userId,
+            ...(typeof body.quorum === "number" && { requiredQuorum: body.quorum }),
+            ...(Array.isArray(body.approvers) && { approvers: body.approvers }),
+          });
+          json(res, result.ok ? 200 : 422, result);
+        });
+      }
+      if (method === "POST" && sub === "/promote") {
+        return handle(async () => {
+          await requireOwnedBlueprint(id);
+          const body = (await parseBody(req)) as { versionHash?: string };
+          const versionHash = body.versionHash ?? (await authoring.graphOf(id)).head.versionHash;
+          json(res, 200, {
+            production: await governance.promote({ blueprintId: id, versionHash, actor: userId }),
+          });
+        });
+      }
+      if (method === "POST" && sub === "/rollback") {
+        return handle(async () => {
+          await requireOwnedBlueprint(id);
+          const body = (await parseBody(req)) as { versionHash?: string };
+          if (!body.versionHash) return json(res, 400, { error: "versionHash is required" });
+          json(res, 200, {
+            production: await governance.rollback({
+              blueprintId: id,
+              versionHash: body.versionHash,
+              actor: userId,
+            }),
+          });
         });
       }
     }

@@ -266,5 +266,62 @@ export async function migrateAppTables(pool: Pool): Promise<void> {
       UNIQUE (blueprint_id, seq)
     );
     CREATE INDEX IF NOT EXISTS idx_bp_ops_lineage ON app.blueprint_operations (blueprint_id, seq);
+
+    -- ── Governance pipeline: presubmit → approval → promote (design §7/§8) ──────
+    -- Nothing reaches production without passing a machine-checkable gate whose
+    -- evidence is content-addressed and bound to the artifact (tenet #3).
+    CREATE TABLE IF NOT EXISTS app.presubmit_reports (
+      report_hash  text PRIMARY KEY,          -- sha256 of the canonical report content
+      blueprint_id text NOT NULL,
+      version_hash text NOT NULL,
+      verdict      text NOT NULL,             -- 'pass' | 'fail'
+      checks       jsonb NOT NULL,
+      created_by   text NOT NULL,
+      created_at   timestamptz NOT NULL DEFAULT now()
+    );
+    CREATE INDEX IF NOT EXISTS idx_presubmit_version ON app.presubmit_reports (version_hash, created_at DESC);
+
+    -- Approval is a durable, resumable suspension bound to the content-addressed
+    -- pair (version_hash, report_hash) — approving stale evidence is structurally
+    -- impossible. execution_id addresses the suspended loom run (survives restart).
+    CREATE TABLE IF NOT EXISTS app.approvals (
+      id             text PRIMARY KEY,
+      blueprint_id   text NOT NULL REFERENCES app.blueprint_lineages(id) ON DELETE CASCADE,
+      version_hash   text NOT NULL,
+      report_hash    text NOT NULL,
+      status         text NOT NULL DEFAULT 'pending', -- pending | approved | rejected
+      required_quorum int NOT NULL DEFAULT 1,
+      approvers      jsonb NOT NULL DEFAULT '[]',      -- allowed approver ids ([] = anyone)
+      execution_id   text NOT NULL,
+      created_by     text NOT NULL,
+      created_at     timestamptz NOT NULL DEFAULT now(),
+      decided_at     timestamptz
+    );
+    CREATE INDEX IF NOT EXISTS idx_approvals_blueprint ON app.approvals (blueprint_id, created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS app.approval_votes (
+      id          text PRIMARY KEY,
+      approval_id text NOT NULL REFERENCES app.approvals(id) ON DELETE CASCADE,
+      approver    text NOT NULL,
+      decision    text NOT NULL,              -- 'approve' | 'reject'
+      comment     text,
+      created_at  timestamptz NOT NULL DEFAULT now(),
+      UNIQUE (approval_id, approver)
+    );
+
+    -- Promotion advances a mutable production pointer; rollback is a pointer move.
+    -- Append-only, so the current production version = the newest row and the full
+    -- promote/rollback history is preserved for forensics.
+    CREATE TABLE IF NOT EXISTS app.blueprint_promotions (
+      id           text PRIMARY KEY,
+      blueprint_id text NOT NULL REFERENCES app.blueprint_lineages(id) ON DELETE CASCADE,
+      version_hash text NOT NULL,
+      report_hash  text NOT NULL,
+      approval_id  text NOT NULL,
+      action       text NOT NULL,             -- 'promote' | 'rollback'
+      actor        text NOT NULL,
+      created_at   timestamptz NOT NULL DEFAULT now()
+    );
+    CREATE INDEX IF NOT EXISTS idx_promotions_blueprint ON app.blueprint_promotions (blueprint_id, created_at DESC);
   `);
 }

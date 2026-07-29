@@ -83,6 +83,8 @@ async function main(): Promise<void> {
   bindApp(app);
   const { bindBlueprintApp } = await import("./services/blueprints");
   bindBlueprintApp(app);
+  const { bindGovernanceApp } = await import("./services/governance");
+  bindGovernanceApp(app);
 
   // Fold every stored user-registered component back into the owner-scoped
   // catalogue registry, so the composer can use them from the first request.
