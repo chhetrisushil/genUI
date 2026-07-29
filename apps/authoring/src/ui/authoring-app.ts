@@ -14,6 +14,7 @@ import "./tree-view.js";
 import "./version-graph.js";
 import "./op-panel.js";
 import "./history-panel.js";
+import "./governance-panel.js";
 import type { VersionAction } from "./version-graph.js";
 
 // The authoring shell: a version-controlled blueprint editor. Left = lineages,
@@ -273,6 +274,16 @@ export class AuthoringApp extends LitElement {
             </div>`
             : ""
         }
+        <div class="section">
+          <h3>Governance · presubmit → approval → promote</h3>
+          <governance-panel
+            .blueprintId=${this.graph.lineage.id}
+            .headVersion=${this.graph.head.versionHash}
+            .currentUser=${this.session?.id ?? ""}
+            .users=${this.users}
+            @governance-changed=${() => this.refreshList()}
+          ></governance-panel>
+        </div>
       </div>
     `;
   }

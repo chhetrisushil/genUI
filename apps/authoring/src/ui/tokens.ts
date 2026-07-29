@@ -47,8 +47,8 @@ export const tokens = css`
   h3 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--gx-text-dim); font-weight: 600; }
 `;
 
-/** A short, clickable content-address for display: v_abcd…1234. */
+/** A short content-address for display, keeping the type prefix: v_abcd…1234,
+ * r_abcd…1234. Prefix-agnostic so version and report hashes both read cleanly. */
 export function shortHash(hash: string): string {
-  const body = hash.startsWith("v_") ? hash.slice(2) : hash;
-  return body.length <= 10 ? hash : `v_${body.slice(0, 6)}…${body.slice(-4)}`;
+  return hash.length <= 12 ? hash : `${hash.slice(0, 8)}…${hash.slice(-4)}`;
 }

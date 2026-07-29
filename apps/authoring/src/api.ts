@@ -1,4 +1,12 @@
-import type { Blueprint, LayoutNode, MergeConflict, Operation, ProviderSpec } from "@genui/shared";
+import type {
+  Blueprint,
+  CheckResult,
+  LayoutNode,
+  MergeConflict,
+  Operation,
+  ProviderSpec,
+  Verdict,
+} from "@genui/shared";
 
 // ── DTOs mirroring the server's authoring service (apps/server/app/services/blueprints.ts) ──
 
@@ -85,6 +93,72 @@ export interface UserInfo {
   name?: string;
 }
 
+// ── Governance DTOs ──────────────────────────────────────────────────────────
+
+export interface StoredReport {
+  reportHash: string;
+  blueprintId: string;
+  versionHash: string;
+  verdict: Verdict;
+  checks: CheckResult[];
+  warnings: number;
+  createdBy: string;
+  createdAt: string;
+}
+
+export interface VoteRecord {
+  id: string;
+  approvalId: string;
+  approver: string;
+  decision: "approve" | "reject";
+  comment?: string;
+  createdAt: string;
+}
+
+export interface ApprovalRecord {
+  id: string;
+  blueprintId: string;
+  versionHash: string;
+  reportHash: string;
+  status: "pending" | "approved" | "rejected";
+  requiredQuorum: number;
+  approvers: string[];
+  executionId: string;
+  createdBy: string;
+  createdAt: string;
+  decidedAt?: string;
+}
+
+export interface PromotionRecord {
+  id: string;
+  blueprintId: string;
+  versionHash: string;
+  reportHash: string;
+  approvalId: string;
+  action: "promote" | "rollback";
+  actor: string;
+  createdAt: string;
+}
+
+export interface GovernanceView {
+  production?: PromotionRecord;
+  headReport?: StoredReport;
+  approvals: (ApprovalRecord & { votes: VoteRecord[] })[];
+  promotions: PromotionRecord[];
+}
+
+export interface SubmitResult {
+  ok: boolean;
+  error?: string;
+  report: StoredReport;
+  approval?: ApprovalRecord;
+}
+
+export interface VoteResult {
+  status: ApprovalRecord["status"];
+  votes: VoteRecord[];
+}
+
 /** Transport client — Bearer-token auth, same scheme as the studio's GenUIClient. */
 export class AuthoringClient {
   private token: string | undefined;
@@ -167,6 +241,36 @@ export class AuthoringClient {
       theirVersion,
       ...(title && { title }),
     });
+  }
+
+  // ── Governance ──────────────────────────────────────────────────────────────
+  governance(id: string): Promise<GovernanceView> {
+    return this.request("GET", `/api/authoring/blueprints/${id}/governance`);
+  }
+  presubmit(id: string, versionHash?: string): Promise<StoredReport> {
+    return this.request(
+      "POST",
+      `/api/authoring/blueprints/${id}/presubmit`,
+      versionHash ? { versionHash } : {}
+    );
+  }
+  submitApproval(
+    id: string,
+    opts: { versionHash?: string; quorum?: number; approvers?: string[] } = {}
+  ): Promise<SubmitResult> {
+    return this.request("POST", `/api/authoring/blueprints/${id}/approvals`, opts);
+  }
+  vote(approvalId: string, decision: "approve" | "reject", comment?: string): Promise<VoteResult> {
+    return this.request("POST", `/api/authoring/approvals/${approvalId}/vote`, {
+      decision,
+      ...(comment && { comment }),
+    });
+  }
+  promote(id: string, versionHash: string): Promise<{ production: PromotionRecord }> {
+    return this.request("POST", `/api/authoring/blueprints/${id}/promote`, { versionHash });
+  }
+  rollback(id: string, versionHash: string): Promise<{ production: PromotionRecord }> {
+    return this.request("POST", `/api/authoring/blueprints/${id}/rollback`, { versionHash });
   }
 }
 
