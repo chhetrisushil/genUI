@@ -219,5 +219,52 @@ export async function migrateAppTables(pool: Pool): Promise<void> {
       created_at   timestamptz NOT NULL DEFAULT now(),
       revoked_at   timestamptz
     );
+
+    -- ── Authoring platform: version-controlled blueprints (developer workflow) ──
+    -- A "lineage" names a line of authoring history; a "version" names an
+    -- immutable, content-addressed artifact (layout tree + provider map). The
+    -- operation log is the merge/replay unit: every authoring mutation is a
+    -- semantic Operation, never a state diff, so fork/scrub/rebase/merge are all
+    -- expressions of one substrate.
+    CREATE TABLE IF NOT EXISTS app.blueprint_versions (
+      version_hash     text PRIMARY KEY,          -- sha256 of the canonical artifact
+      blueprint_id     text NOT NULL,             -- the lineage this artifact belongs to
+      parents          jsonb NOT NULL,            -- 0 genesis · 1 linear · 2 merge
+      layout           jsonb NOT NULL,            -- container/slot tree, stable ids
+      providers        jsonb NOT NULL,            -- opaque-handle → ProviderSpec
+      vocabulary_floor jsonb NOT NULL,
+      meta             jsonb NOT NULL,
+      created_at       timestamptz NOT NULL DEFAULT now()
+    );
+    CREATE INDEX IF NOT EXISTS idx_bp_versions_lineage ON app.blueprint_versions (blueprint_id);
+
+    CREATE TABLE IF NOT EXISTS app.blueprint_lineages (
+      id              text PRIMARY KEY,
+      title           text NOT NULL,
+      owner_id        text NOT NULL,
+      genesis_version text NOT NULL,              -- the op-less root the log replays from
+      head_version    text NOT NULL,
+      forked_from     text,                       -- parent lineage's barrier version
+      source_kind     text NOT NULL DEFAULT 'prompt',
+      created_at      timestamptz NOT NULL DEFAULT now(),
+      updated_at      timestamptz NOT NULL DEFAULT now()
+    );
+    CREATE INDEX IF NOT EXISTS idx_bp_lineages_owner ON app.blueprint_lineages (owner_id);
+
+    -- The operation log = the event log (design tenet #4). seq is per-lineage
+    -- monotonic; a version is a replay barrier. prompt ops carry their
+    -- materialized primitives so scrub is a pure fold (zero model invocations).
+    CREATE TABLE IF NOT EXISTS app.blueprint_operations (
+      id             text PRIMARY KEY,
+      blueprint_id   text NOT NULL REFERENCES app.blueprint_lineages(id) ON DELETE CASCADE,
+      seq            int NOT NULL,
+      base_version   text NOT NULL,
+      result_version text NOT NULL,
+      op             jsonb NOT NULL,
+      author         text NOT NULL,
+      created_at     timestamptz NOT NULL DEFAULT now(),
+      UNIQUE (blueprint_id, seq)
+    );
+    CREATE INDEX IF NOT EXISTS idx_bp_ops_lineage ON app.blueprint_operations (blueprint_id, seq);
   `);
 }
