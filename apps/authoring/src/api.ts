@@ -49,6 +49,13 @@ export interface BlueprintView {
   head: Blueprint;
 }
 
+export interface IngestResult {
+  lineage: LineageRecord;
+  head: Blueprint;
+  fellBack: boolean;
+  tokens: { input: number; output: number };
+}
+
 export interface GraphView {
   lineage: LineageRecord;
   versions: VersionSummary[];
@@ -203,6 +210,16 @@ export class AuthoringClient {
   }
   createBlueprint(title: string): Promise<BlueprintView> {
     return this.request("POST", "/api/authoring/blueprints", { title });
+  }
+  ingest(body: {
+    kind: "figma" | "prd" | "prompt" | "screenshot";
+    title?: string;
+    figma?: unknown;
+    text?: string;
+    imageBase64?: string;
+    mimeType?: string;
+  }): Promise<IngestResult> {
+    return this.request("POST", "/api/authoring/ingest", body);
   }
   graph(id: string): Promise<GraphView> {
     return this.request("GET", `/api/authoring/blueprints/${id}`);

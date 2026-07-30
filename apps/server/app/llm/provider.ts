@@ -301,4 +301,57 @@ export class GeminiJsonProvider implements LlmProvider {
       await sleep(backoff, request.signal);
     }
   }
+
+  /**
+   * Multimodal one-shot: send an image plus a text instruction and get JSON back.
+   * The loom LlmProvider abstraction is text-only, so screenshot ingestion calls
+   * this directly. Single attempt + request timeout (screenshots are a rare
+   * authoring action); a failure throws and the caller falls back to a sketch.
+   */
+  async completeVision(input: {
+    imageBase64: string;
+    mimeType: string;
+    prompt: string;
+    system: string;
+  }): Promise<LlmResponse> {
+    if (!this.hasKey()) throw new LlmTimeoutError("GEMINI_API_KEY is not set — vision needs a key");
+    const body = JSON.stringify({
+      contents: [
+        {
+          role: "user",
+          parts: [
+            { inline_data: { mime_type: input.mimeType, data: input.imageBase64 } },
+            { text: input.prompt },
+          ],
+        },
+      ],
+      systemInstruction: { parts: [{ text: input.system }] },
+      generationConfig: {
+        responseMimeType: "application/json",
+        temperature: 0.2,
+        maxOutputTokens: 8192,
+      },
+    });
+    const resp = await fetch(`${this.baseUrl}/v1beta/models/${this.model}:generateContent`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-goog-api-key": this.apiKey },
+      body,
+      signal: AbortSignal.timeout(this.requestTimeoutMs),
+    });
+    if (!resp.ok)
+      throw new LlmQuotaError(
+        `Gemini vision HTTP ${resp.status}: ${(await resp.text()).slice(0, 200)}`,
+        resp.status
+      );
+    const data = (await resp.json()) as GeminiResponse;
+    const parts = data.candidates?.[0]?.content?.parts ?? [];
+    return {
+      content: parts.map((p) => p.text ?? "").join(""),
+      stopReason: "end_turn",
+      usage: {
+        inputTokens: data.usageMetadata?.promptTokenCount ?? 0,
+        outputTokens: data.usageMetadata?.candidatesTokenCount ?? 0,
+      },
+    };
+  }
 }

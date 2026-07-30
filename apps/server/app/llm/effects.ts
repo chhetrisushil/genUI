@@ -1,3 +1,4 @@
+import { type IngestIR, IngestIRSchema } from "@genui/shared";
 import { step$ } from "@loom/core";
 import type { StepDefinition } from "@loom/core";
 import type { EffectRuntime } from "@loom/effect-runtime";
@@ -20,6 +21,7 @@ import {
 import {
   COMPOSE_SYSTEM,
   GENERATE_SYSTEM,
+  INGEST_SYSTEM,
   INTENT_SYSTEM,
   REFINE_SYSTEM,
   REPAIR_SYSTEM,
@@ -31,6 +33,7 @@ import {
 // zod error back to the model (a deliberate retry is a NEW step identity).
 
 export const LLM_GENERATE = "llm.generate";
+export const LLM_INGEST = "llm.ingest";
 export const LLM_INTENT = "llm.intent";
 export const LLM_COMPOSE = "llm.compose";
 export const LLM_REFINE = "llm.refine";
@@ -65,6 +68,11 @@ export interface GenerateLlmInput extends Retryable {
   ownerId?: string;
   /** The owning application's free-text brand guidance, grounding composition. */
   brandGuide?: string;
+}
+export interface IngestLlmInput extends Retryable {
+  /** PRD text, a prompt, or a textual description of a screenshot. */
+  text: string;
+  kind: "prd" | "prompt" | "screenshot";
 }
 export interface IntentInput extends Retryable {
   prompt: string;
@@ -125,6 +133,24 @@ export function registerLlmEffects(fx: EffectRuntime, provider: LlmProvider): vo
       }),
       parseResponse: (res, input) =>
         withUsage(parseWith(generatePlanSchema(input.ownerId), res.content), res.usage),
+    })
+  );
+
+  fx.register(
+    LLM_INGEST,
+    createLlmEffect<IngestLlmInput, LlmParsed<IngestIR>>({
+      provider,
+      buildRequest: (input) => ({
+        system: INGEST_SYSTEM,
+        messages: [
+          {
+            role: "user",
+            content: `${input.kind === "screenshot" ? "DESCRIBED SCREENSHOT" : input.kind === "prd" ? "PRD" : "PROMPT"}:\n${input.text}\n\nProduce the layout IR now.${retryNote(input)}`,
+          },
+        ],
+        temperature: 0.2,
+      }),
+      parseResponse: (res) => withUsage(parseWith(IngestIRSchema, res.content), res.usage),
     })
   );
 

@@ -15,6 +15,7 @@ import "./version-graph.js";
 import "./op-panel.js";
 import "./history-panel.js";
 import "./governance-panel.js";
+import "./ingest-dialog.js";
 import type { VersionAction } from "./version-graph.js";
 
 // The authoring shell: a version-controlled blueprint editor. Left = lineages,
@@ -67,6 +68,7 @@ export class AuthoringApp extends LitElement {
   @state() private mergePicks: string[] = [];
   @state() private mergeResult?: MergeResult;
   @state() private toast?: { text: string; err?: boolean };
+  @state() private showIngest = false;
 
   connectedCallback(): void {
     super.connectedCallback();
@@ -120,12 +122,11 @@ export class AuthoringApp extends LitElement {
     if (resetSelection || !this.selectedNodeId) this.selectedNodeId = this.graph.head.layout.id;
   }
 
-  private async createBlueprint() {
-    const title = prompt("New blueprint title", "Untitled blueprint");
-    if (title === null) return;
-    const view = await client.createBlueprint(title.trim() || "Untitled blueprint");
+  private async onCreated(id: string, fellBack: boolean) {
+    this.showIngest = false;
     await this.refreshList();
-    await this.open(view.lineage.id);
+    await this.open(id);
+    if (fellBack) this.flash("model unavailable — created from a deterministic sketch");
   }
 
   private async onApplyOp(op: Operation) {
@@ -337,7 +338,7 @@ export class AuthoringApp extends LitElement {
           <div class="bar">
             <h3 style="margin:0">Blueprints</h3>
             <span class="spacer"></span>
-            <button class="primary" @click=${() => this.createBlueprint()}>+ New</button>
+            <button class="primary" @click=${() => (this.showIngest = true)}>+ New</button>
           </div>
           ${this.blueprints.length === 0 ? html`<p class="muted">None yet.</p>` : ""}
           ${this.blueprints.map(
@@ -352,6 +353,14 @@ export class AuthoringApp extends LitElement {
         ${this.renderCenter()}
         ${this.renderRight()}
       </main>
+      ${
+        this.showIngest
+          ? html`<ingest-dialog
+            @created=${(e: CustomEvent<{ id: string; fellBack: boolean }>) => this.onCreated(e.detail.id, e.detail.fellBack)}
+            @close=${() => (this.showIngest = false)}
+          ></ingest-dialog>`
+          : ""
+      }
       ${this.renderToast()}
     `;
   }
