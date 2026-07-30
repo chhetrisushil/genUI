@@ -285,14 +285,22 @@ export class AuthoringClient {
     });
   }
   // ── Live-data hydration ─────────────────────────────────────────────────────
-  compatibleTools(component: string): Promise<{ tools: { name: string; description: string }[] }> {
+  compatibleTools(
+    component: string
+  ): Promise<{ tools: { name: string; description: string; builtin: boolean }[] }> {
     return this.request("GET", `/api/authoring/tools?component=${encodeURIComponent(component)}`);
   }
   bindTool(
     id: string,
     nodeId: string,
     toolName: string
-  ): Promise<{ ok: boolean; error?: string; opaqueHandle?: string; versionHash?: string }> {
+  ): Promise<{
+    ok: boolean;
+    error?: string;
+    opaqueHandle?: string;
+    versionHash?: string;
+    generated?: boolean;
+  }> {
     return this.request("POST", `/api/authoring/blueprints/${id}/bind-tool`, { nodeId, toolName });
   }
   hydrate(

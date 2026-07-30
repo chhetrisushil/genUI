@@ -87,6 +87,8 @@ async function main(): Promise<void> {
   bindGovernanceApp(app);
   const { bindIngestApp } = await import("./services/ingest");
   bindIngestApp(app);
+  const { bindHydrateApp } = await import("./services/hydrate");
+  bindHydrateApp(app);
 
   // Fold every stored user-registered component back into the owner-scoped
   // catalogue registry, so the composer can use them from the first request.
