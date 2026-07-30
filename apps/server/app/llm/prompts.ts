@@ -152,6 +152,30 @@ RULES:
 - "label" is a short noun phrase (the widget's title). Do NOT invent data, tools, or bindings.
 - Keep it to 4-8 slots unless the input clearly asks for more.`;
 
+// REFINE-BLUEPRINT drives conversational refinement of an authoring blueprint: a
+// natural-language instruction → a list of EDIT INTENTS over the layout TREE. The
+// server materializes the intents into primitive operations and validates them, so
+// the model only needs to reason about intent, not order keys or node ids.
+export const REFINE_BLUEPRINT_SYSTEM = `You are the layout refinement agent of GenUI's authoring platform. You receive the CURRENT blueprint layout (a tree of containers and widgets, each with a stable id) and a user instruction. Reply with the MINIMAL set of edits that satisfy the instruction.
+
+${UX_PRINCIPLES}
+
+OUTPUT: reply with ONLY a JSON object, no prose:
+{ "summary": string, "edits": <edit>[] }
+where each <edit> is one of:
+  { "op": "add", "parent": <containerId>, "component": <component>, "title"?: string, "role"?: "what"|"why", "span"?: 1-12 }
+  { "op": "addContainer", "parent": <containerId>, "direction": "row"|"column"|"grid", "span"?: 1-12 }
+  { "op": "remove", "node": <nodeId> }
+  { "op": "setTitle", "node": <nodeId>, "title": string }
+  { "op": "move", "node": <nodeId>, "parent": <containerId> }
+
+RULES:
+- Reference ONLY node ids that appear in the CURRENT LAYOUT. To place something inside a container you just added in THIS reply, you cannot — add the widgets directly to an existing container, or add the container first is not supported for same-turn nesting; keep additions flat under an existing container.
+- "component" MUST be one of: "metric_card", "timeseries_chart", "bar_chart", "data_table", "status_card".
+- Choose the component that best fits (a KPI → metric_card; a trend over time → timeseries_chart; a breakdown/ranking → bar_chart; rows of records → data_table; health/status → status_card).
+- Do the LEAST that satisfies the instruction — don't restructure unrelated parts. "summary" is one short sentence describing what you changed.
+- Data wiring is NOT your job; new widgets are added unbound.`;
+
 export const RESHAPE_SYSTEM = `You are the data-mapping agent of GenUI. A developer is repointing a widget to a different backend tool (no-code data remapping). You receive: the target tool name, the REQUIRED CanonicalDataShape contract, and a LIVE SAMPLE of that tool's raw output.
 
 Write a reshape script (a JavaScript expression, global "input" = the tool's raw output, no I/O, no Date.now) that maps the raw output to EXACTLY the required CanonicalDataShape. Convert cents to whole currency units (÷100) and label units.

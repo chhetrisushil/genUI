@@ -1,4 +1,4 @@
-import { type IngestIR, IngestIRSchema } from "@genui/shared";
+import { type IngestIR, IngestIRSchema, type RefinePlan, RefinePlanSchema } from "@genui/shared";
 import { step$ } from "@loom/core";
 import type { StepDefinition } from "@loom/core";
 import type { EffectRuntime } from "@loom/effect-runtime";
@@ -23,6 +23,7 @@ import {
   GENERATE_SYSTEM,
   INGEST_SYSTEM,
   INTENT_SYSTEM,
+  REFINE_BLUEPRINT_SYSTEM,
   REFINE_SYSTEM,
   REPAIR_SYSTEM,
   RESHAPE_SYSTEM,
@@ -34,6 +35,7 @@ import {
 
 export const LLM_GENERATE = "llm.generate";
 export const LLM_INGEST = "llm.ingest";
+export const LLM_REFINE_BP = "llm.refineBlueprint";
 export const LLM_INTENT = "llm.intent";
 export const LLM_COMPOSE = "llm.compose";
 export const LLM_REFINE = "llm.refine";
@@ -73,6 +75,11 @@ export interface IngestLlmInput extends Retryable {
   /** PRD text, a prompt, or a textual description of a screenshot. */
   text: string;
   kind: "prd" | "prompt" | "screenshot";
+}
+export interface RefineBpLlmInput extends Retryable {
+  instruction: string;
+  /** A compact textual view of the current layout tree (describeLayout). */
+  layoutDesc: string;
 }
 export interface IntentInput extends Retryable {
   prompt: string;
@@ -151,6 +158,24 @@ export function registerLlmEffects(fx: EffectRuntime, provider: LlmProvider): vo
         temperature: 0.2,
       }),
       parseResponse: (res) => withUsage(parseWith(IngestIRSchema, res.content), res.usage),
+    })
+  );
+
+  fx.register(
+    LLM_REFINE_BP,
+    createLlmEffect<RefineBpLlmInput, LlmParsed<RefinePlan>>({
+      provider,
+      buildRequest: (input) => ({
+        system: REFINE_BLUEPRINT_SYSTEM,
+        messages: [
+          {
+            role: "user",
+            content: `CURRENT LAYOUT:\n${input.layoutDesc}\n\nINSTRUCTION:\n${input.instruction}\n\nProduce the edits now.${retryNote(input)}`,
+          },
+        ],
+        temperature: 0.2,
+      }),
+      parseResponse: (res) => withUsage(parseWith(RefinePlanSchema, res.content), res.usage),
     })
   );
 

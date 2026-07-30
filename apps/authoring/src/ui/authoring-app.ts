@@ -17,6 +17,7 @@ import "./history-panel.js";
 import "./governance-panel.js";
 import "./ingest-dialog.js";
 import "./preview-canvas.js";
+import "./refine-panel.js";
 import type { VersionAction } from "./version-graph.js";
 
 // The authoring shell: a version-controlled blueprint editor. Left = lineages,
@@ -75,6 +76,7 @@ export class AuthoringApp extends LitElement {
   @state() private showIngest = false;
   @state() private centerView: "tree" | "preview" = "tree";
   @state() private hydrated?: Record<string, unknown>;
+  @state() private refineBusy = false;
 
   connectedCallback(): void {
     super.connectedCallback();
@@ -146,6 +148,23 @@ export class AuthoringApp extends LitElement {
   private async showPreview() {
     this.centerView = "preview";
     await this.refreshHydration();
+  }
+
+  private async onRefine(instruction: string) {
+    if (!this.currentId || this.refineBusy) return;
+    this.refineBusy = true;
+    this.flash("refining…");
+    try {
+      const res = await client.refine(this.currentId, instruction);
+      if (!res.ok) return this.flash(res.error ?? "refine failed", true);
+      await this.reloadGraph();
+      await this.refreshList();
+      this.flash(res.summary ? `✓ ${res.summary}` : `applied ${res.opCount ?? 0} change(s)`);
+    } catch (e) {
+      this.flash((e as Error).message, true);
+    } finally {
+      this.refineBusy = false;
+    }
   }
 
   private async onBindTool(nodeId: string, toolName: string) {
@@ -329,6 +348,10 @@ export class AuthoringApp extends LitElement {
         ${
           !previewing
             ? html`<div class="section">
+              <h3>Refine · chat</h3>
+              <refine-panel .operations=${this.graph.operations} .busy=${this.refineBusy} @refine=${(e: CustomEvent<string>) => this.onRefine(e.detail)}></refine-panel>
+            </div>
+            <div class="section">
               <h3>Operations</h3>
               <op-panel .head=${this.graph.head} .selectedId=${this.selectedNodeId} @apply-op=${(e: CustomEvent<Operation>) => this.onApplyOp(e.detail)} @bind-tool=${(e: CustomEvent<{ nodeId: string; toolName: string }>) => this.onBindTool(e.detail.nodeId, e.detail.toolName)}></op-panel>
             </div>`

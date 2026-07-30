@@ -234,6 +234,19 @@ export class AuthoringClient {
       ...(expectedHead && { expectedHead }),
     });
   }
+  refine(
+    id: string,
+    instruction: string
+  ): Promise<{
+    ok: boolean;
+    error?: string;
+    summary?: string;
+    versionHash?: string;
+    head?: Blueprint;
+    opCount?: number;
+  }> {
+    return this.request("POST", `/api/authoring/blueprints/${id}/refine`, { instruction });
+  }
   fork(id: string, atVersion?: string, title?: string): Promise<BlueprintView> {
     return this.request("POST", `/api/authoring/blueprints/${id}/fork`, {
       ...(atVersion && { atVersion }),

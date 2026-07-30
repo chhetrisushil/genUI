@@ -15,6 +15,8 @@ import type { LoomApp } from "@loom/app";
 import { UserFacingError } from "../errors";
 import type { ApplyOperationInput, ApplyOperationOutput } from "../flows/apply-operation/flow";
 import { ApplyOperationFlow } from "../flows/apply-operation/flow";
+import type { RefineBpFlowOutput } from "../flows/refine-blueprint/flow";
+import { RefineBlueprintFlow } from "../flows/refine-blueprint/flow";
 import {
   type LineageRecord,
   type OperationRecord,
@@ -160,6 +162,51 @@ export async function applyOp(input: {
   });
   await setHead(input.blueprintId, versionHash);
   return { ok: true, versionHash, head: { ...finalized, versionHash }, op };
+}
+
+export interface RefineResult {
+  ok: boolean;
+  error?: string;
+  summary?: string;
+  versionHash?: string;
+  head?: Blueprint;
+  opCount?: number;
+}
+
+/**
+ * Conversational refinement (§3.4): a natural-language instruction becomes a set
+ * of validated primitive operations (via the LLM + deterministic materialization)
+ * and is landed as ONE `prompt` operation carrying both the intent and its
+ * materialized primitives. Head advances by one version; scrub replays the
+ * primitives with zero model calls.
+ */
+export async function refineBlueprint(input: {
+  blueprintId: string;
+  instruction: string;
+  author: string;
+}): Promise<RefineResult> {
+  const { head } = await loadHead(input.blueprintId);
+  const executionId = `refine-${newId("exec")}`;
+  const handle = await app.runtime.start(
+    RefineBlueprintFlow as Parameters<LoomApp["runtime"]["start"]>[0],
+    { blueprint: head, instruction: input.instruction },
+    { executionId }
+  );
+  const state = await handle.waitForCompletion();
+  const out = state.variables._output as RefineBpFlowOutput | undefined;
+  if (!out || !out.ok || !out.materialized) {
+    return { ok: false, error: out?.error ?? "refinement failed" };
+  }
+  const op: Operation = { type: "prompt", text: input.instruction, materialized: out.materialized };
+  const res = await applyOp({ blueprintId: input.blueprintId, op, author: input.author });
+  if (!res.ok) return { ok: false, error: res.error };
+  return {
+    ok: true,
+    summary: out.summary,
+    versionHash: res.versionHash,
+    head: res.head,
+    opCount: out.materialized.length,
+  };
 }
 
 /**
