@@ -6,13 +6,14 @@ import * as _f2 from "./flows/generate-dashboard/flow";
 import * as _f3 from "./flows/hydrate-blueprint/flow";
 import * as _f4 from "./flows/ingest-blueprint/flow";
 import * as _f5 from "./flows/presubmit/flow";
-import * as _f6 from "./flows/refine-dashboard/flow";
-import * as _f7 from "./flows/remap-component/flow";
-import * as _f8 from "./flows/repair-manifest/flow";
-import * as _f9 from "./flows/run-workflow/flow";
-import * as _f10 from "./flows/tool-watch/flow";
+import * as _f6 from "./flows/refine-blueprint/flow";
+import * as _f7 from "./flows/refine-dashboard/flow";
+import * as _f8 from "./flows/remap-component/flow";
+import * as _f9 from "./flows/repair-manifest/flow";
+import * as _f10 from "./flows/run-workflow/flow";
+import * as _f11 from "./flows/tool-watch/flow";
 
-export const flowModules = [_f0, _f1, _f2, _f3, _f4, _f5, _f6, _f7, _f8, _f9, _f10];
+export const flowModules = [_f0, _f1, _f2, _f3, _f4, _f5, _f6, _f7, _f8, _f9, _f10, _f11];
 
 import * as _a0 from "./agents/analyst";
 import * as _a1 from "./agents/execute";

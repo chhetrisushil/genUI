@@ -448,7 +448,7 @@ export function createApiRouter(
       });
     }
     const bpMatch =
-      /^\/api\/authoring\/blueprints\/([^/]+)(\/op|\/fork|\/scrub|\/rebase|\/presubmit|\/governance|\/approvals|\/promote|\/rollback|\/bind-tool|\/hydrate)?$/.exec(
+      /^\/api\/authoring\/blueprints\/([^/]+)(\/op|\/refine|\/fork|\/scrub|\/rebase|\/presubmit|\/governance|\/approvals|\/promote|\/rollback|\/bind-tool|\/hydrate)?$/.exec(
         path
       );
     if (bpMatch) {
@@ -470,6 +470,20 @@ export function createApiRouter(
             op: body.op as Parameters<typeof authoring.applyOp>[0]["op"],
             author: userId,
             ...(body.expectedHead && { expectedHead: body.expectedHead }),
+          });
+          json(res, result.ok ? 200 : 422, result);
+        });
+      }
+      if (method === "POST" && sub === "/refine") {
+        return handle(async () => {
+          await requireOwnedBlueprint(id);
+          const body = (await parseBody(req)) as { instruction?: string };
+          if (!body.instruction?.trim())
+            return json(res, 400, { error: "instruction is required" });
+          const result = await authoring.refineBlueprint({
+            blueprintId: id,
+            instruction: body.instruction.trim(),
+            author: userId,
           });
           json(res, result.ok ? 200 : 422, result);
         });
