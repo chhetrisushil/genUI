@@ -352,8 +352,7 @@ export function createApiRouter(
     if (path === "/api/authoring/tools" && method === "GET") {
       return handle(async () => {
         const component = url.searchParams.get("component") ?? "";
-        const tools = await authhydrate.compatibleTools(component);
-        json(res, 200, { tools: tools.map((t) => ({ name: t.name, description: t.description })) });
+        json(res, 200, { tools: await authhydrate.compatibleTools(component) });
       });
     }
     if (path === "/api/authoring/ingest" && method === "POST") {

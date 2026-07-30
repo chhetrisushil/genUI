@@ -40,8 +40,8 @@ export class OpPanel extends LitElement {
   @property() selectedId = "";
   @state() private widgetTitle = "";
   @state() private handle = "";
-  /** Live tools compatible with the selected widget's component type. */
-  @state() private tools: { name: string; description: string }[] = [];
+  /** Live tools bindable to the selected widget (built-in = instant, else reshape). */
+  @state() private tools: { name: string; description: string; builtin: boolean }[] = [];
   private toolsFor = "";
 
   updated() {
@@ -169,8 +169,8 @@ export class OpPanel extends LitElement {
                     );
                   (e.target as HTMLSelectElement).selectedIndex = 0;
                 }}>
-                  <option value="">${this.tools.length === 0 ? "no compatible tools" : "bind to a live tool…"}</option>
-                  ${this.tools.map((t) => html`<option value=${t.name} title=${t.description}>${t.name}</option>`)}
+                  <option value="">${this.tools.length === 0 ? "no tools available" : "bind to a live tool…"}</option>
+                  ${this.tools.map((t) => html`<option value=${t.name} title=${t.description}>${t.name}${t.builtin ? "" : " · reshape"}</option>`)}
                 </select>
               </div>
               <div class="row">

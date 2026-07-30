@@ -1,41 +1,73 @@
 import { type Blueprint, type CanonicalDataShape, type MCPToolNode, walk } from "@genui/shared";
+import type { LoomApp } from "@loom/app";
 import { TypedFailure } from "@loom/core";
 import { MCP_INVOKE_TOOL_ID } from "@loom/plugin-mcp";
+import { SANDBOX_TOOL_ID } from "@loom/plugin-sandbox";
 import { resolveTimeToken } from "../compose/manifest";
 import { builtinReshape, builtinToolsFor } from "../compose/reshapers";
 import { CanonicalDataShapeSchema } from "../compose/validate";
 import { effectRuntime } from "../config";
 import { UserFacingError } from "../errors";
+import {
+  RemapComponentFlow,
+  type RemapInput,
+  type RemapOutput,
+} from "../flows/remap-component/flow";
 import { getLineage, getVersion } from "../store/blueprints";
 import { newId } from "../store/db";
-import { type ToolInfo, listToolInfo } from "../wiring";
+import { ensureScript, listToolInfo } from "../wiring";
 import { applyOp } from "./blueprints";
 
 // ── executeBlueprint: real-data hydration for bound providers (design §5) ────
 // One statically-compiled interpreter walks any blueprint's provider execution
 // graphs, invokes the MCP tools (schema-hash pinned, typed schemaDrift), and
-// reshapes the raw output into the CanonicalDataShape a widget renders. Like the
-// studio's read path this is TRANSIENT — a plain-code walk over the immutable
-// blueprint that writes nothing to the event log (loom's prescribed pattern:
-// hydration is a read, durable only when a drift forces repair).
+// reshapes the raw output into the CanonicalDataShape a widget renders — via the
+// built-in reshaper OR a QuickJS reshape script (design §3.2). Like the studio's
+// read path this is TRANSIENT — a plain-code walk over the immutable blueprint
+// that writes nothing to the event log (hydration is a read, durable only when a
+// drift forces repair).
 
-/** Tools the author can bind a widget of `componentType` to and get live data
- * with zero reshape script (a built-in reshaper exists for the pair). */
-export async function compatibleTools(componentType: string): Promise<ToolInfo[]> {
-  const names = new Set(builtinToolsFor(componentType));
-  const tools = await listToolInfo();
-  return tools.filter((t) => names.has(t.name));
+// Late-bound (main.ts) — bind-to-tool runs the remap flow, which needs app.runtime.
+let app: LoomApp;
+export function bindHydrateApp(a: LoomApp): void {
+  app = a;
 }
 
-/** Bind a widget to a LIVE domain tool: mint a ProviderSpec (single pinned tool
- * node + built-in reshaper for the widget's type) and apply remap+bind ops, so
- * the widget now hydrates from real data. Returns the new head version. */
+export interface CompatibleTool {
+  name: string;
+  description: string;
+  /** True ⇒ a built-in reshaper covers (tool, widget) — instant, no LLM. Else a
+   * reshape script is authored (QuickJS) when the widget is bound. */
+  builtin: boolean;
+}
+
+/** All tools an author can bind a widget of `componentType` to. Built-in pairs
+ * hydrate instantly; the rest bind via an LLM-authored, sandbox-proven reshape. */
+export async function compatibleTools(componentType: string): Promise<CompatibleTool[]> {
+  const builtin = new Set(builtinToolsFor(componentType));
+  const tools = await listToolInfo();
+  return tools
+    .map((t) => ({ name: t.name, description: t.description, builtin: builtin.has(t.name) }))
+    .sort((a, b) => (a.builtin === b.builtin ? a.name.localeCompare(b.name) : a.builtin ? -1 : 1));
+}
+
+/** Bind a widget to a LIVE domain tool: mint a ProviderSpec (a pinned tool node +
+ * either the built-in reshaper OR an LLM-authored, sandbox-proven QuickJS reshape
+ * script) and apply remap+bind ops, so the widget hydrates from real data. Any
+ * tool → any widget. Returns the new head version and whether a script was
+ * generated. */
 export async function bindToolProvider(input: {
   blueprintId: string;
   nodeId: string;
   toolName: string;
   author: string;
-}): Promise<{ ok: boolean; error?: string; opaqueHandle?: string; versionHash?: string }> {
+}): Promise<{
+  ok: boolean;
+  error?: string;
+  opaqueHandle?: string;
+  versionHash?: string;
+  generated?: boolean;
+}> {
   const lineage = await getLineage(input.blueprintId);
   if (!lineage) throw new UserFacingError("blueprint not found", 404);
   const head = await getVersion(lineage.headVersion);
@@ -48,25 +80,39 @@ export async function bindToolProvider(input: {
   if (!widget) throw new UserFacingError(`widget "${input.nodeId}" not found`, 404);
   const componentType = widget.component.name;
 
-  if (!builtinToolsFor(componentType).includes(input.toolName)) {
-    throw new UserFacingError(
-      `"${input.toolName}" has no built-in reshaper for a ${componentType}`,
-      422
-    );
-  }
   const tool = (await listToolInfo()).find((t) => t.name === input.toolName);
   if (!tool) throw new UserFacingError(`tool "${input.toolName}" not found in the registry`, 404);
 
   // Seed default arguments from the tool's required fields, using relative-time
   // tokens ($now-90d/$now) that resolve at each hydration — so a time-windowed
-  // tool returns data instead of an empty window.
+  // tool returns data instead of an empty window. Stored UNRESOLVED on the node.
   const required = Array.isArray((tool.inputSchema as { required?: unknown }).required)
-    ? ((tool.inputSchema as { required: string[] }).required)
+    ? (tool.inputSchema as { required: string[] }).required
     : [];
-  const args: Record<string, unknown> = {};
-  if (required.includes("from")) args.from = "$now-90d";
-  if (required.includes("to")) args.to = "$now";
-  if (required.includes("granularity")) args.granularity = "week";
+  const rawArgs: Record<string, unknown> = {};
+  if (required.includes("from")) rawArgs.from = "$now-90d";
+  if (required.includes("to")) rawArgs.to = "$now";
+  if (required.includes("granularity")) rawArgs.granularity = "week";
+
+  // Resolve args for the one-shot sample the remap flow takes now (time tokens
+  // expanded, viewer injected) — the node keeps the unresolved form.
+  const now = new Date();
+  const sampleArgs: Record<string, unknown> = { __user: input.author };
+  for (const [k, v] of Object.entries(rawArgs)) sampleArgs[k] = resolveTimeToken(v, now);
+
+  // Reuse the studio's no-code remap: try the built-in reshaper, else the LLM
+  // authors a reshape script PROVEN in the sandbox against the widget's canonical
+  // contract. `reshapeScript` present ⇒ QuickJS provider; absent ⇒ built-in.
+  const remapInput: RemapInput = {
+    tool: tool.name,
+    componentType,
+    expectedSchemaHash: tool.schemaHash,
+    args: sampleArgs,
+    ownerId: input.author,
+  };
+  const out = await runFlow<RemapOutput>(RemapComponentFlow, remapInput, "authoring-remap");
+  if (!out.ok)
+    return { ok: false, error: out.error ?? `couldn't map ${tool.name} to a ${componentType}` };
 
   const opaqueHandle = `OPQ_${newId("h").split("_")[1]?.slice(0, 8) ?? "x"}`;
   const node: MCPToolNode = {
@@ -74,14 +120,20 @@ export async function bindToolProvider(input: {
     toolName: tool.name,
     toolVersion: "1.0.0",
     toolSchemaHash: tool.schemaHash,
-    arguments: args,
+    arguments: rawArgs,
     dependsOn: [],
     idempotent: true,
   };
+  const generated = out.reshapeScript !== undefined;
   const spec = {
     opaqueHandle,
     executionGraph: [node],
-    reshaping: { engine: "JSONPath" as const, scriptRef: "" }, // empty ⇒ built-in reshaper
+    // QuickJS carries the reshape SOURCE inline in scriptRef, so it travels with
+    // (and is content-addressed by) the blueprint version and survives restarts.
+    // Empty ⇒ the built-in reshaper for (terminal tool, widget type).
+    reshaping: generated
+      ? { engine: "QuickJS" as const, scriptRef: out.reshapeScript as string }
+      : { engine: "JSONPath" as const, scriptRef: "" },
     outputShapeHash: "",
     cachePolicy: { ttlSeconds: 30, scope: "principal" as const },
   };
@@ -99,7 +151,20 @@ export async function bindToolProvider(input: {
     author: input.author,
   });
   if (!bind.ok) return { ok: false, error: bind.error };
-  return { ok: true, opaqueHandle, versionHash: bind.versionHash };
+  return { ok: true, opaqueHandle, versionHash: bind.versionHash, generated };
+}
+
+/** Run a registered flow to completion via the runtime and read its output. */
+async function runFlow<O>(flow: unknown, input: unknown, prefix: string): Promise<O> {
+  if (!app) throw new UserFacingError("app runtime not initialized", 500);
+  const executionId = `${prefix}-${newId("exec")}`;
+  const handle = await app.runtime.start(
+    flow as Parameters<LoomApp["runtime"]["start"]>[0],
+    input,
+    { executionId }
+  );
+  const state = await handle.waitForCompletion();
+  return state.variables._output as O;
 }
 
 // ── Hydration interpreter ─────────────────────────────────────────────────────
@@ -185,6 +250,7 @@ export async function hydrateBlueprint(input: {
   const now = new Date();
   const opts = { label: "authoring-hydrate", ...(input.signal && { signal: input.signal }) };
   const execMcp = (i: unknown) => runtime.invokeTransient(MCP_INVOKE_TOOL_ID, i, opts);
+  const execSandbox = (i: unknown) => runtime.invokeTransient(SANDBOX_TOOL_ID, i, opts);
 
   const data: Record<string, CanonicalDataShape> = {};
   const errors: Record<string, string> = {};
@@ -219,12 +285,20 @@ export async function hydrateBlueprint(input: {
         }
         const last = order[order.length - 1];
         const raw = outputs.get(last.stepId);
-        // Built-in reshaper keyed by the terminal tool + the widget's type. (A
-        // QuickJS scriptRef path would sandbox-eval here — deferred; ingestion/
-        // bind-to-tool only mint built-in providers.)
-        const shape = builtinReshape(last.toolName, componentType, raw);
-        if (shape === undefined)
-          throw new Error(`no built-in reshaper for ${last.toolName} → ${componentType}`);
+        // Reshape: a QuickJS script (content-addressed inline) runs in the sandbox
+        // with no ambient I/O; an empty scriptRef uses the built-in reshaper keyed
+        // by the terminal tool + the widget's type.
+        let shape: unknown;
+        if (provider.reshaping.scriptRef) {
+          shape = await execSandbox({
+            scriptRef: await ensureScript(provider.reshaping.scriptRef),
+            input: raw,
+          });
+        } else {
+          shape = builtinReshape(last.toolName, componentType, raw);
+          if (shape === undefined)
+            throw new Error(`no built-in reshaper for ${last.toolName} → ${componentType}`);
+        }
         const parsed = CanonicalDataShapeSchema.safeParse(shape);
         if (!parsed.success) throw new Error("reshaped output failed canonical validation");
         data[handle] = parsed.data as CanonicalDataShape;

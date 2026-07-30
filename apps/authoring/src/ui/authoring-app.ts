@@ -150,11 +150,16 @@ export class AuthoringApp extends LitElement {
 
   private async onBindTool(nodeId: string, toolName: string) {
     if (!this.currentId) return;
+    this.flash(`binding to ${toolName}… (authoring a reshape if needed)`);
     try {
       const res = await client.bindTool(this.currentId, nodeId, toolName);
       if (!res.ok) return this.flash(res.error ?? "bind failed", true);
       await this.reloadGraph();
-      this.flash(`bound to ${toolName} — live data`);
+      this.flash(
+        res.generated
+          ? `bound to ${toolName} — live data via a generated reshape script`
+          : `bound to ${toolName} — live data`
+      );
     } catch (e) {
       this.flash((e as Error).message, true);
     }
