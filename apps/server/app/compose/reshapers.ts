@@ -138,3 +138,14 @@ export function builtinDoc(): string {
   }
   return [...byTool.entries()].map(([tool, types]) => `- ${tool} → ${types.join(", ")}`).join("\n");
 }
+
+/** The tool names with a built-in reshaper for a given widget type — the tools an
+ * author can bind that widget to and get live data with zero reshape script. */
+export function builtinToolsFor(widgetType: string): string[] {
+  const tools: string[] = [];
+  for (const key of Object.keys(BUILTINS)) {
+    const [tool, type] = key.split("|");
+    if (type === widgetType) tools.push(tool);
+  }
+  return tools;
+}

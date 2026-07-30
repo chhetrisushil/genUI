@@ -74,6 +74,7 @@ export class AuthoringApp extends LitElement {
   @state() private toast?: { text: string; err?: boolean };
   @state() private showIngest = false;
   @state() private centerView: "tree" | "preview" = "tree";
+  @state() private hydrated?: Record<string, unknown>;
 
   connectedCallback(): void {
     super.connectedCallback();
@@ -125,6 +126,38 @@ export class AuthoringApp extends LitElement {
     this.preview = undefined;
     this.previewLabel = "";
     if (resetSelection || !this.selectedNodeId) this.selectedNodeId = this.graph.head.layout.id;
+    await this.refreshHydration();
+  }
+
+  /** Hydrate bound providers of the currently shown version (preview mode only). */
+  private async refreshHydration() {
+    if (!this.currentId || !this.graph || this.centerView !== "preview") {
+      this.hydrated = undefined;
+      return;
+    }
+    const versionHash = (this.preview ?? this.graph.head).versionHash;
+    try {
+      this.hydrated = (await client.hydrate(this.currentId, versionHash)).data;
+    } catch {
+      this.hydrated = {};
+    }
+  }
+
+  private async showPreview() {
+    this.centerView = "preview";
+    await this.refreshHydration();
+  }
+
+  private async onBindTool(nodeId: string, toolName: string) {
+    if (!this.currentId) return;
+    try {
+      const res = await client.bindTool(this.currentId, nodeId, toolName);
+      if (!res.ok) return this.flash(res.error ?? "bind failed", true);
+      await this.reloadGraph();
+      this.flash(`bound to ${toolName} — live data`);
+    } catch (e) {
+      this.flash((e as Error).message, true);
+    }
   }
 
   private async onCreated(id: string, fellBack: boolean) {
@@ -161,6 +194,7 @@ export class AuthoringApp extends LitElement {
     this.preview = res.reconstructed;
     this.previewLabel = `scrub @ op ${uptoSeq}`;
     this.selectedNodeId = res.reconstructed.layout.id;
+    await this.refreshHydration();
   }
 
   private async onVersionAction(action: VersionAction, hash: string) {
@@ -172,6 +206,7 @@ export class AuthoringApp extends LitElement {
         this.scrub = undefined;
         this.previewSeq = undefined;
         this.selectedNodeId = this.preview.layout.id;
+        await this.refreshHydration();
       } else if (action === "fork") {
         const view = await client.fork(this.currentId, hash);
         await this.refreshList();
@@ -272,21 +307,25 @@ export class AuthoringApp extends LitElement {
           <div class="bar">
             <div class="viewtoggle">
               <span class="seg ${this.centerView === "tree" ? "on" : ""}" @click=${() => (this.centerView = "tree")}>Tree</span>
-              <span class="seg ${this.centerView === "preview" ? "on" : ""}" @click=${() => (this.centerView = "preview")}>Preview</span>
+              <span class="seg ${this.centerView === "preview" ? "on" : ""}" @click=${() => this.showPreview()}>Preview</span>
             </div>
-            ${this.centerView === "preview" ? html`<span class="muted" style="font-size:11px">live · sample data</span>` : ""}
+            ${
+              this.centerView === "preview"
+                ? html`<span class="muted" style="font-size:11px">${Object.keys(this.hydrated ?? {}).length > 0 ? `live · ${Object.keys(this.hydrated as object).length} hydrated + sample` : "live · sample data"}</span>`
+                : ""
+            }
           </div>
           ${
             this.centerView === "tree"
               ? html`<tree-view .root=${shownLayout} .selected=${this.selectedNodeId} @select-node=${(e: CustomEvent<string>) => (this.selectedNodeId = e.detail)}></tree-view>`
-              : html`<preview-canvas .root=${shownLayout}></preview-canvas>`
+              : html`<preview-canvas .root=${shownLayout} .hydrated=${this.hydrated}></preview-canvas>`
           }
         </div>
         ${
           !previewing
             ? html`<div class="section">
               <h3>Operations</h3>
-              <op-panel .head=${this.graph.head} .selectedId=${this.selectedNodeId} @apply-op=${(e: CustomEvent<Operation>) => this.onApplyOp(e.detail)}></op-panel>
+              <op-panel .head=${this.graph.head} .selectedId=${this.selectedNodeId} @apply-op=${(e: CustomEvent<Operation>) => this.onApplyOp(e.detail)} @bind-tool=${(e: CustomEvent<{ nodeId: string; toolName: string }>) => this.onBindTool(e.detail.nodeId, e.detail.toolName)}></op-panel>
             </div>`
             : ""
         }

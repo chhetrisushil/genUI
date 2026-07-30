@@ -28,6 +28,7 @@ import * as svc from "../services/dashboards";
 import { UserFacingError } from "../services/dashboards";
 import * as experiments from "../services/experiments";
 import * as governance from "../services/governance";
+import * as authhydrate from "../services/hydrate";
 import * as ingest from "../services/ingest";
 import * as userComponents from "../services/userComponents";
 import {
@@ -347,6 +348,14 @@ export function createApiRouter(
         );
       });
     }
+    // Tools an author can bind a widget to (built-in reshaper exists for the type).
+    if (path === "/api/authoring/tools" && method === "GET") {
+      return handle(async () => {
+        const component = url.searchParams.get("component") ?? "";
+        const tools = await authhydrate.compatibleTools(component);
+        json(res, 200, { tools: tools.map((t) => ({ name: t.name, description: t.description })) });
+      });
+    }
     if (path === "/api/authoring/ingest" && method === "POST") {
       return handle(async () => {
         const body = (await parseBody(req)) as {
@@ -440,7 +449,7 @@ export function createApiRouter(
       });
     }
     const bpMatch =
-      /^\/api\/authoring\/blueprints\/([^/]+)(\/op|\/fork|\/scrub|\/rebase|\/presubmit|\/governance|\/approvals|\/promote|\/rollback)?$/.exec(
+      /^\/api\/authoring\/blueprints\/([^/]+)(\/op|\/fork|\/scrub|\/rebase|\/presubmit|\/governance|\/approvals|\/promote|\/rollback|\/bind-tool|\/hydrate)?$/.exec(
         path
       );
     if (bpMatch) {
@@ -571,6 +580,39 @@ export function createApiRouter(
               actor: userId,
             }),
           });
+        });
+      }
+      // ── Live-data hydration ─────────────────────────────────────────────────
+      if (method === "POST" && sub === "/bind-tool") {
+        return handle(async () => {
+          await requireOwnedBlueprint(id);
+          const body = (await parseBody(req)) as { nodeId?: string; toolName?: string };
+          if (!body.nodeId || !body.toolName) {
+            return json(res, 400, { error: "nodeId and toolName are required" });
+          }
+          const result = await authhydrate.bindToolProvider({
+            blueprintId: id,
+            nodeId: body.nodeId,
+            toolName: body.toolName,
+            author: userId,
+          });
+          json(res, result.ok ? 200 : 422, result);
+        });
+      }
+      if (method === "POST" && sub === "/hydrate") {
+        return handle(async () => {
+          await requireOwnedBlueprint(id);
+          const body = (await parseBody(req)) as { versionHash?: string; handles?: string[] };
+          const versionHash = body.versionHash ?? (await authoring.graphOf(id)).head.versionHash;
+          json(
+            res,
+            200,
+            await authhydrate.hydrateBlueprint({
+              versionHash,
+              principal: userId,
+              ...(Array.isArray(body.handles) && { handles: body.handles }),
+            })
+          );
         });
       }
     }

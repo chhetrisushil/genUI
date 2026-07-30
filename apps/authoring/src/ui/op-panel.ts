@@ -9,6 +9,7 @@ import {
 } from "@genui/shared";
 import { LitElement, css, html } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
+import { client } from "../api.js";
 import { tokens } from "./tokens.js";
 
 const COMPONENTS = ["metric_card", "timeseries_chart", "bar_chart", "data_table", "status_card"];
@@ -39,6 +40,24 @@ export class OpPanel extends LitElement {
   @property() selectedId = "";
   @state() private widgetTitle = "";
   @state() private handle = "";
+  /** Live tools compatible with the selected widget's component type. */
+  @state() private tools: { name: string; description: string }[] = [];
+  private toolsFor = "";
+
+  updated() {
+    const sel = this.selected;
+    if (sel?.kind === "widget" && sel.component.name !== this.toolsFor) {
+      this.toolsFor = sel.component.name;
+      this.tools = [];
+      const forType = sel.component.name;
+      void client
+        .compatibleTools(forType)
+        .then((r) => {
+          if (this.toolsFor === forType) this.tools = r.tools;
+        })
+        .catch(() => {});
+    }
+  }
 
   private get selected(): LayoutNode | undefined {
     if (!this.head) return undefined;
@@ -137,7 +156,25 @@ export class OpPanel extends LitElement {
                 <input class="full" placeholder="set title" .value=${(sel.props.title as string) ?? ""} @change=${(e: Event) => this.emit({ type: "setProps", nodeId: sel.id, patch: { title: (e.target as HTMLInputElement).value } })} />
               </div>
               <div class="row">
-                <input placeholder="opaque handle e.g. OPQ_1" .value=${this.handle} @input=${(e: Event) => (this.handle = (e.target as HTMLInputElement).value)} />
+                <label>live data:</label>
+                <select ?disabled=${this.tools.length === 0} @change=${(e: Event) => {
+                  const toolName = (e.target as HTMLSelectElement).value;
+                  if (toolName)
+                    this.dispatchEvent(
+                      new CustomEvent("bind-tool", {
+                        detail: { nodeId: sel.id, toolName },
+                        bubbles: true,
+                        composed: true,
+                      })
+                    );
+                  (e.target as HTMLSelectElement).selectedIndex = 0;
+                }}>
+                  <option value="">${this.tools.length === 0 ? "no compatible tools" : "bind to a live tool…"}</option>
+                  ${this.tools.map((t) => html`<option value=${t.name} title=${t.description}>${t.name}</option>`)}
+                </select>
+              </div>
+              <div class="row">
+                <input placeholder="or opaque handle e.g. OPQ_1" .value=${this.handle} @input=${(e: Event) => (this.handle = (e.target as HTMLInputElement).value)} />
                 <button ?disabled=${this.handle.trim() === ""} @click=${() => {
                   this.emit({
                     type: "bindProvider",
