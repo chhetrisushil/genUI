@@ -16,6 +16,7 @@ import "./op-panel.js";
 import "./history-panel.js";
 import "./governance-panel.js";
 import "./ingest-dialog.js";
+import "./preview-canvas.js";
 import type { VersionAction } from "./version-graph.js";
 
 // The authoring shell: a version-controlled blueprint editor. Left = lineages,
@@ -52,6 +53,9 @@ export class AuthoringApp extends LitElement {
       .conflicts { border: 1px solid var(--gx-red); border-radius: 8px; padding: 10px; margin-top: 10px; }
       .conflicts li { margin: 4px 0; font-size: 12px; }
       .merge-cta { border: 1px solid var(--gx-amber); border-radius: 8px; padding: 8px 10px; margin-bottom: 10px; }
+      .viewtoggle { display: inline-flex; border: 1px solid var(--gx-border); border-radius: 7px; overflow: hidden; }
+      .viewtoggle .seg { padding: 4px 12px; font-size: 12px; cursor: pointer; color: var(--gx-text-dim); }
+      .viewtoggle .seg.on { background: var(--gx-accent); color: #fff; }
     `,
   ];
 
@@ -69,6 +73,7 @@ export class AuthoringApp extends LitElement {
   @state() private mergeResult?: MergeResult;
   @state() private toast?: { text: string; err?: boolean };
   @state() private showIngest = false;
+  @state() private centerView: "tree" | "preview" = "tree";
 
   connectedCallback(): void {
     super.connectedCallback();
@@ -264,8 +269,18 @@ export class AuthoringApp extends LitElement {
             : ""
         }
         <div class="section" style="margin-top:10px">
-          <h3>Layout tree</h3>
-          <tree-view .root=${shownLayout} .selected=${this.selectedNodeId} @select-node=${(e: CustomEvent<string>) => (this.selectedNodeId = e.detail)}></tree-view>
+          <div class="bar">
+            <div class="viewtoggle">
+              <span class="seg ${this.centerView === "tree" ? "on" : ""}" @click=${() => (this.centerView = "tree")}>Tree</span>
+              <span class="seg ${this.centerView === "preview" ? "on" : ""}" @click=${() => (this.centerView = "preview")}>Preview</span>
+            </div>
+            ${this.centerView === "preview" ? html`<span class="muted" style="font-size:11px">live · sample data</span>` : ""}
+          </div>
+          ${
+            this.centerView === "tree"
+              ? html`<tree-view .root=${shownLayout} .selected=${this.selectedNodeId} @select-node=${(e: CustomEvent<string>) => (this.selectedNodeId = e.detail)}></tree-view>`
+              : html`<preview-canvas .root=${shownLayout}></preview-canvas>`
+          }
         </div>
         ${
           !previewing

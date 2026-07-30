@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@genui/shared": "workspace:*",
+    "@genui/widgets-lit": "workspace:*",
     "lit": "^3.2.1"
   },
   "devDependencies": {
