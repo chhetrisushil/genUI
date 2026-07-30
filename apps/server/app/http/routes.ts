@@ -28,6 +28,7 @@ import * as svc from "../services/dashboards";
 import { UserFacingError } from "../services/dashboards";
 import * as experiments from "../services/experiments";
 import * as governance from "../services/governance";
+import * as ingest from "../services/ingest";
 import * as userComponents from "../services/userComponents";
 import {
   createApplication,
@@ -342,6 +343,39 @@ export function createApiRouter(
             ownerId: userId,
             title,
             ...(body.sourceKind && { sourceKind: body.sourceKind }),
+          })
+        );
+      });
+    }
+    if (path === "/api/authoring/ingest" && method === "POST") {
+      return handle(async () => {
+        const body = (await parseBody(req)) as {
+          kind?: ingest.IngestKind;
+          title?: string;
+          figma?: unknown;
+          text?: string;
+          imageBase64?: string;
+          mimeType?: string;
+        };
+        if (
+          body.kind !== "figma" &&
+          body.kind !== "prd" &&
+          body.kind !== "prompt" &&
+          body.kind !== "screenshot"
+        ) {
+          return json(res, 400, { error: "kind must be one of figma|prd|prompt|screenshot" });
+        }
+        json(
+          res,
+          200,
+          await ingest.ingestBlueprint({
+            ownerId: userId,
+            kind: body.kind,
+            ...(body.title && { title: body.title }),
+            ...(body.figma !== undefined && { figma: body.figma }),
+            ...(body.text && { text: body.text }),
+            ...(body.imageBase64 && { imageBase64: body.imageBase64 }),
+            ...(body.mimeType && { mimeType: body.mimeType }),
           })
         );
       });

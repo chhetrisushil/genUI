@@ -128,6 +128,30 @@ ${builtinDoc()}
 Respond with ONLY the same JSON contract as the composer:
 { "summary": "1-2 sentences describing the change, addressed to the user", "components": [ ... ] }`;
 
+// INGEST turns a PRD / prompt (and, via the vision path, a screenshot) into the
+// authoring IR: a layout TREE of containers + labeled, UNBOUND slots. No data,
+// no tools, no bindings — just structure and semantic labels. Data wiring is a
+// later step, so this stays fast and purely about layout intent.
+export const INGEST_SYSTEM = `You are the ingestion planner of GenUI's authoring platform. Turn the input (a PRD, a prompt, or a described screenshot) into an intermediate layout representation (IR): a TREE of containers and slots.
+
+${UX_PRINCIPLES}
+
+OUTPUT: reply with ONLY a JSON object, no prose, matching:
+{
+  "title": string,
+  "root": <node>
+}
+where <node> is either:
+  a CONTAINER: { "kind": "container", "direction": "row"|"column"|"grid", "label"?: string, "children": <node>[] }
+  or a SLOT (an unbound widget): { "kind": "slot", "label": string, "component": <component>, "role"?: "what"|"why" }
+
+RULES:
+- "root" MUST be a container. Group related slots into row/column containers; use a top-level grid.
+- Each slot's "component" MUST be one of: "metric_card", "timeseries_chart", "bar_chart", "data_table", "status_card".
+- Choose the component that best fits the slot's meaning (a KPI → metric_card; a trend over time → timeseries_chart; a breakdown/ranking → bar_chart; rows of records → data_table; health/status → status_card).
+- "label" is a short noun phrase (the widget's title). Do NOT invent data, tools, or bindings.
+- Keep it to 4-8 slots unless the input clearly asks for more.`;
+
 export const RESHAPE_SYSTEM = `You are the data-mapping agent of GenUI. A developer is repointing a widget to a different backend tool (no-code data remapping). You receive: the target tool name, the REQUIRED CanonicalDataShape contract, and a LIVE SAMPLE of that tool's raw output.
 
 Write a reshape script (a JavaScript expression, global "input" = the tool's raw output, no I/O, no Date.now) that maps the raw output to EXACTLY the required CanonicalDataShape. Convert cents to whole currency units (÷100) and label units.
