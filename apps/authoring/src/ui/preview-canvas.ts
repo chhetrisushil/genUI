@@ -36,7 +36,10 @@ export class PreviewCanvas extends LitElement {
         flex-direction: column;
         min-width: 0;
       }
-      .card > .title { font-size: 12px; font-weight: 600; color: var(--gx-text); padding: 8px 10px 0; }
+      .card > .title { font-size: 12px; font-weight: 600; color: var(--gx-text); padding: 8px 10px 0; display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+      .title .tag { font-size: 9px; font-weight: 600; padding: 1px 6px; border-radius: 999px; border: 1px solid var(--gx-border); color: var(--gx-text-dim); text-transform: uppercase; letter-spacing: 0.04em; }
+      .title .tag.live { color: var(--gx-green); border-color: var(--gx-green); }
+      .title .tag.err { color: var(--gx-amber); border-color: var(--gx-amber); }
       .card > .body { padding: 6px 10px 10px; flex: 1; min-height: 0; }
       .body.metric, .body.status { height: 84px; }
       .body.chart { height: 190px; }
@@ -47,6 +50,8 @@ export class PreviewCanvas extends LitElement {
   ];
 
   @property({ attribute: false }) root?: LayoutNode;
+  /** handle → live CanonicalDataShape (from executeBlueprint); absent ⇒ sample. */
+  @property({ attribute: false }) hydrated?: Record<string, unknown>;
 
   private bodyClass(component: string): string {
     if (component === "timeseries_chart" || component === "bar_chart") return "chart";
@@ -58,13 +63,19 @@ export class PreviewCanvas extends LitElement {
   private renderWidget(node: Extract<LayoutNode, { kind: "widget" }>): unknown {
     const title = (node.props.title as string) || node.component.name;
     const tag = rendererTag(node.component.name);
-    const data = sampleDataFor(node.component.name, title);
+    // Live hydrated data for a bound handle wins; otherwise deterministic sample.
+    const handle = node.binding?.opaqueHandle;
+    const live = handle ? this.hydrated?.[handle] : undefined;
+    const data = live ?? sampleDataFor(node.component.name, title);
     const body = tag
       ? html`<${unsafeStatic(tag)} .data=${data}></${unsafeStatic(tag)}>`
       : html`<div class="fallback">no renderer for "${node.component.name}"</div>`;
     return html`
       <div class="card">
-        <div class="title">${title}</div>
+        <div class="title">
+          <span>${title}</span>
+          ${live ? html`<span class="tag live">live</span>` : handle ? html`<span class="tag err">no data</span>` : html`<span class="tag">sample</span>`}
+        </div>
         <div class="body ${this.bodyClass(node.component.name)}">${body}</div>
       </div>
     `;

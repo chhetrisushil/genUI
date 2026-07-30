@@ -1,5 +1,6 @@
 import type {
   Blueprint,
+  CanonicalDataShape,
   CheckResult,
   LayoutNode,
   MergeConflict,
@@ -282,6 +283,27 @@ export class AuthoringClient {
       decision,
       ...(comment && { comment }),
     });
+  }
+  // ── Live-data hydration ─────────────────────────────────────────────────────
+  compatibleTools(component: string): Promise<{ tools: { name: string; description: string }[] }> {
+    return this.request("GET", `/api/authoring/tools?component=${encodeURIComponent(component)}`);
+  }
+  bindTool(
+    id: string,
+    nodeId: string,
+    toolName: string
+  ): Promise<{ ok: boolean; error?: string; opaqueHandle?: string; versionHash?: string }> {
+    return this.request("POST", `/api/authoring/blueprints/${id}/bind-tool`, { nodeId, toolName });
+  }
+  hydrate(
+    id: string,
+    versionHash?: string
+  ): Promise<{ data: Record<string, CanonicalDataShape>; errors: Record<string, string> }> {
+    return this.request(
+      "POST",
+      `/api/authoring/blueprints/${id}/hydrate`,
+      versionHash ? { versionHash } : {}
+    );
   }
   promote(id: string, versionHash: string): Promise<{ production: PromotionRecord }> {
     return this.request("POST", `/api/authoring/blueprints/${id}/promote`, { versionHash });
