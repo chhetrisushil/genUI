@@ -29,6 +29,9 @@ export class GovernancePanel extends LitElement {
       details { margin-bottom: 12px; }
       summary { cursor: pointer; color: var(--gx-text-dim); font-size: 12px; }
       .promo { font-size: 11px; padding: 3px 0; display: flex; gap: 8px; align-items: center; }
+      .publink { display: flex; align-items: center; gap: 8px; padding: 8px 10px; margin-bottom: 12px; border: 1px solid var(--gx-green); border-radius: 8px; background: rgba(63, 185, 80, 0.06); }
+      .publink a { color: var(--gx-accent); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; font-size: 12px; }
+      .publink a:hover { text-decoration: underline; }
     `,
   ];
 
@@ -43,6 +46,7 @@ export class GovernancePanel extends LitElement {
   @state() private approvers: string[] = [];
   @state() private busy = false;
   @state() private err = "";
+  @state() private copied = false;
 
   updated(changed: Map<string, unknown>) {
     if (changed.has("blueprintId")) {
@@ -175,6 +179,29 @@ export class GovernancePanel extends LitElement {
     `;
   }
 
+  private async copy(url: string) {
+    try {
+      await navigator.clipboard.writeText(url);
+      this.copied = true;
+      setTimeout(() => (this.copied = false), 1500);
+    } catch {
+      /* clipboard blocked — the link is still visible/selectable */
+    }
+  }
+
+  private renderPublicLink() {
+    const token = this.view?.publicToken;
+    if (!token) {
+      return html`<div class="row"><button ?disabled=${this.busy} @click=${() => this.run(() => client.publish(this.blueprintId))}>Publish a public link →</button></div>`;
+    }
+    const url = `${location.origin}/a/${token}`;
+    return html`<div class="publink">
+      <span>🔗</span>
+      <a class="mono" href=${url} target="_blank" rel="noopener">${url}</a>
+      <button @click=${() => this.copy(url)}>${this.copied ? "copied ✓" : "copy"}</button>
+    </div>`;
+  }
+
   render() {
     const prod = this.view?.production;
     return html`
@@ -182,6 +209,7 @@ export class GovernancePanel extends LitElement {
         <span class="badge ${prod ? "pass" : ""}">${prod ? "● PRODUCTION" : "○ not in production"}</span>
         ${prod ? html`<span class="mono">${shortHash(prod.versionHash)}</span> <span class="sub muted">via ${prod.action} by ${prod.actor}</span>` : ""}
       </div>
+      ${prod ? this.renderPublicLink() : ""}
       ${this.err ? html`<p class="sub" style="color:var(--gx-red)">${this.err}</p>` : ""}
       ${this.renderReport()}
       ${this.renderApprovals()}

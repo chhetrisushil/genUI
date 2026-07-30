@@ -1,0 +1,86 @@
+import type { Blueprint, CanonicalDataShape } from "@genui/shared";
+import { LitElement, css, html } from "lit";
+import { customElement, state } from "lit/decorators.js";
+import { tokens } from "./tokens.js";
+import "./preview-canvas.js";
+
+interface PublicPayload {
+  title: string;
+  versionHash: string;
+  layout: Blueprint["layout"];
+  data: Record<string, CanonicalDataShape>;
+}
+
+// The published dashboard: a login-free render of a blueprint's PRODUCTION
+// version. Reads its token from /a/:token, fetches the public payload (layout +
+// data hydrated under the publisher — no private provider details), and renders
+// with the same preview-canvas the authoring editor uses.
+@customElement("public-dashboard")
+export class PublicDashboard extends LitElement {
+  static styles = [
+    tokens,
+    css`
+      :host { display: block; }
+      header {
+        display: flex; align-items: center; gap: 10px;
+        padding: 14px 20px; border-bottom: 1px solid var(--gx-border); background: var(--gx-panel);
+      }
+      header h1 { font-size: 15px; font-weight: 600; }
+      header .badge { font-size: 10px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--gx-green); color: var(--gx-green); text-transform: uppercase; letter-spacing: 0.05em; }
+      header .spacer { flex: 1; }
+      header .brand { font-size: 11px; color: var(--gx-text-dim); }
+      main { padding: 18px 20px; max-width: 1200px; margin: 0 auto; }
+      .msg { padding: 18vh 20px; text-align: center; color: var(--gx-text-dim); }
+    `,
+  ];
+
+  @state() private payload?: PublicPayload;
+  @state() private error = "";
+  @state() private loading = true;
+
+  connectedCallback(): void {
+    super.connectedCallback();
+    void this.load();
+  }
+
+  private get token(): string {
+    const m = /^\/a\/([^/?]+)/.exec(location.pathname);
+    return m ? m[1] : "";
+  }
+
+  private async load() {
+    const token = this.token;
+    if (!token) {
+      this.error = "no token in the URL";
+      this.loading = false;
+      return;
+    }
+    try {
+      const res = await fetch(`/api/authoring/public/${token}`);
+      const data = await res.json();
+      if (!res.ok) throw new Error((data as { error?: string }).error ?? "failed to load");
+      this.payload = data as PublicPayload;
+    } catch (e) {
+      this.error = (e as Error).message;
+    } finally {
+      this.loading = false;
+    }
+  }
+
+  render() {
+    if (this.loading) return html`<div class="msg">Loading…</div>`;
+    if (this.error || !this.payload)
+      return html`<div class="msg">${this.error || "This page is not available."}</div>`;
+    return html`
+      <header>
+        <span class="badge">● Live</span>
+        <h1>${this.payload.title}</h1>
+        <span class="spacer"></span>
+        <span class="brand">GenUI · published dashboard</span>
+      </header>
+      <main>
+        <preview-canvas .root=${this.payload.layout} .hydrated=${this.payload.data}></preview-canvas>
+      </main>
+    `;
+  }
+}

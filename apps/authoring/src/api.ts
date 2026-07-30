@@ -153,6 +153,7 @@ export interface GovernanceView {
   headReport?: StoredReport;
   approvals: (ApprovalRecord & { votes: VoteRecord[] })[];
   promotions: PromotionRecord[];
+  publicToken?: string;
 }
 
 export interface SubmitResult {
@@ -331,6 +332,9 @@ export class AuthoringClient {
   }
   rollback(id: string, versionHash: string): Promise<{ production: PromotionRecord }> {
     return this.request("POST", `/api/authoring/blueprints/${id}/rollback`, { versionHash });
+  }
+  publish(id: string): Promise<{ token: string }> {
+    return this.request("POST", `/api/authoring/blueprints/${id}/publish`, {});
   }
 }
 
