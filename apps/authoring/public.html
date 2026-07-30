@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>GenUI — Published dashboard</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📊</text></svg>" />
+    <style>
+      :root {
+        --gx-bg: #0e1116;
+        --gx-panel: #161b22;
+        --gx-panel-2: #1c2128;
+        --gx-border: #30363d;
+        --gx-text: #e6edf3;
+        --gx-text-dim: #8b949e;
+        --gx-accent: #6366f1;
+        --gx-green: #3fb950;
+        --gx-amber: #d29922;
+        --gx-red: #f85149;
+        color-scheme: dark;
+      }
+      * { margin: 0; box-sizing: border-box; }
+      html, body { height: 100%; }
+      body {
+        background: var(--gx-bg);
+        color: var(--gx-text);
+        font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        font-size: 13px;
+        -webkit-font-smoothing: antialiased;
+      }
+      public-dashboard { display: block; min-height: 100%; }
+    </style>
+  </head>
+  <body>
+    <public-dashboard></public-dashboard>
+    <script type="module" src="/src/public-main.ts"></script>
+  </body>
+</html>

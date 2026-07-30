@@ -16,6 +16,7 @@ import {
 import { PresubmitFlow, type PresubmitInput, type PresubmitOutput } from "../flows/presubmit/flow";
 import { waitForExecutionChange } from "../http/settle";
 import { GATE_SIGNAL } from "../human/effects";
+import { createOrGetLink, getLinkByBlueprint } from "../store/authoringPublic";
 import { getLineage, getVersion } from "../store/blueprints";
 import { newId } from "../store/db";
 import {
@@ -265,7 +266,7 @@ export async function promote(input: {
       422
     );
 
-  return appendPromotion({
+  const promotion = await appendPromotion({
     blueprintId: input.blueprintId,
     versionHash: input.versionHash,
     reportHash: approved.reportHash,
@@ -273,6 +274,9 @@ export async function promote(input: {
     action: "promote",
     actor: input.actor,
   });
+  // Reaching production mints (idempotently) a login-free public link.
+  await createOrGetLink(input.blueprintId, input.actor);
+  return promotion;
 }
 
 /** Roll the production pointer back to a previously promoted version. */
@@ -305,6 +309,8 @@ export interface GovernanceView {
   headReport?: StoredReport;
   approvals: (ApprovalRecord & { votes: VoteRecord[] })[];
   promotions: PromotionRecord[];
+  /** The lineage's public-link token, if published (in production). */
+  publicToken?: string;
 }
 
 /** The full governance state for a lineage — for the authoring client's panel. */
@@ -315,9 +321,11 @@ export async function governanceView(blueprintId: string): Promise<GovernanceVie
   const withVotes = await Promise.all(
     approvals.map(async (a) => ({ ...a, votes: await listVotes(a.id) }))
   );
+  const link = await getLinkByBlueprint(blueprintId);
   return {
     ...(await getProduction(blueprintId).then((p) => (p ? { production: p } : {}))),
     ...(await latestReport(lineage.headVersion).then((r) => (r ? { headReport: r } : {}))),
+    ...(link ? { publicToken: link.token } : {}),
     approvals: withVotes,
     promotions: await listPromotions(blueprintId),
   };

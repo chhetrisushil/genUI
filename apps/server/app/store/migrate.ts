@@ -323,5 +323,16 @@ export async function migrateAppTables(pool: Pool): Promise<void> {
       created_at   timestamptz NOT NULL DEFAULT now()
     );
     CREATE INDEX IF NOT EXISTS idx_promotions_blueprint ON app.blueprint_promotions (blueprint_id, created_at DESC);
+
+    -- A login-free public link to a blueprint's PRODUCTION version. One token per
+    -- lineage (stable URL); the token always resolves to whatever the production
+    -- pointer currently points at, so a rollback moves what the link serves.
+    CREATE TABLE IF NOT EXISTS app.authoring_public_links (
+      token        text PRIMARY KEY,
+      blueprint_id text NOT NULL UNIQUE REFERENCES app.blueprint_lineages(id) ON DELETE CASCADE,
+      publisher_id text NOT NULL,
+      created_at   timestamptz NOT NULL DEFAULT now(),
+      revoked_at   timestamptz
+    );
   `);
 }

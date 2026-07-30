@@ -30,6 +30,7 @@ import * as experiments from "../services/experiments";
 import * as governance from "../services/governance";
 import * as authhydrate from "../services/hydrate";
 import * as ingest from "../services/ingest";
+import * as publish from "../services/publish";
 import * as userComponents from "../services/userComponents";
 import {
   createApplication,
@@ -307,6 +308,14 @@ export function createApiRouter(
       });
     }
 
+    // Login-free public render of an authoring blueprint's production version.
+    // Above the auth gate; the unguessable token is the access grant.
+    const authPublicMatch = /^\/api\/authoring\/public\/([^/]+)$/.exec(path);
+    if (authPublicMatch && method === "GET") {
+      publicCors(res);
+      return handle(async () => json(res, 200, await publish.publicPayload(authPublicMatch[1])));
+    }
+
     // ── Everything below requires a user ────────────────────────────────────
     const userId = userIdFor(req);
     if (userId === undefined) {
@@ -448,7 +457,7 @@ export function createApiRouter(
       });
     }
     const bpMatch =
-      /^\/api\/authoring\/blueprints\/([^/]+)(\/op|\/refine|\/fork|\/scrub|\/rebase|\/presubmit|\/governance|\/approvals|\/promote|\/rollback|\/bind-tool|\/hydrate)?$/.exec(
+      /^\/api\/authoring\/blueprints\/([^/]+)(\/op|\/refine|\/fork|\/scrub|\/rebase|\/presubmit|\/governance|\/approvals|\/promote|\/rollback|\/publish|\/bind-tool|\/hydrate)?$/.exec(
         path
       );
     if (bpMatch) {
@@ -593,6 +602,12 @@ export function createApiRouter(
               actor: userId,
             }),
           });
+        });
+      }
+      if (method === "POST" && sub === "/publish") {
+        return handle(async () => {
+          await requireOwnedBlueprint(id);
+          json(res, 200, await publish.publishBlueprint({ blueprintId: id, publisherId: userId }));
         });
       }
       // ── Live-data hydration ─────────────────────────────────────────────────
