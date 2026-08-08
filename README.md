@@ -146,6 +146,33 @@ the known set (a token can never widen scope) and hydrates under that viewer.
 Missing/invalid tokens are rejected (401). Applications that don't enable
 per-viewer auth keep the publisher-scoped behavior.
 
+## Filters, captured at generation
+
+Generating a dashboard also captures **every dimension it can be re-scoped by**,
+read from the input schemas of the tools its widgets bind to — not from anything
+the model claims. The catalogue lands on the public layout as `layout.filters`:
+
+- **`dashboard`** — parameters two or more widgets accept, so setting one re-scopes
+  the page coherently (plus `timeRange`, always page-level).
+- **`byComponent`** — every filter each individual widget accepts.
+
+Each entry carries its value domain (enum options unioned across widgets), whether
+it is required, whether it takes a list, and the literal generation baked, if any.
+Parameter *names* are public — a viewer has to pick one — while which tool is called
+and how stays in the private manifest.
+
+The captured set is the tool's whole surface, not just what the plan wired up, so a
+dashboard can be filtered by a dimension the composer never touched:
+
+```jsonc
+// POST /api/hydrate  → applies to exactly the widgets that accept `region`
+{ "dashboardId": "…", "requests": [...], "params": { "region": "EMEA" } }
+```
+
+Hydration enforces this per node against the schema captured at compose time
+(`ManifestNode.filterable`, pinned by the same `expectedSchemaHash`), so a filter
+can never send a tool an argument it does not accept.
+
 ## Serving dashboards into an AI chat (MCP Apps)
 
 genUI is also an **MCP server with an MCP Apps UI** (SEP-1865,

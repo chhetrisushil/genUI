@@ -82,6 +82,22 @@ describe("resolveParams — control-panel filter overrides", () => {
     expect(out.region).toBeUndefined(); // never injects an arg the tool won't accept
   });
 
+  // The point of capturing the tool's whole accepted surface: a dashboard can be
+  // filtered by a dimension the composer never baked, without ever sending a
+  // tool an argument it does not accept.
+  it("overrides a parameter the tool accepts but the plan never baked", () => {
+    const unbaked = {
+      ...node({ from: "$now-7d", to: "$now" }),
+      filterable: ["region", "category"],
+    };
+    expect(overrides({ region: "EMEA" })(unbaked).region).toBe("EMEA");
+  });
+
+  it("still refuses a parameter that is neither baked nor filterable", () => {
+    const unbaked = { ...node({ from: "$now-7d", to: "$now" }), filterable: ["category"] };
+    expect(overrides({ region: "EMEA" })(unbaked).region).toBeUndefined();
+  });
+
   it("treats a blank value as 'clear the filter' — the baked default is kept", () => {
     expect(overrides({ region: "" })(node({ region: "NA" })).region).toBe("NA");
     expect(overrides({ region: [] })(node({ region: "NA" })).region).toBe("NA");

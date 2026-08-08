@@ -1,4 +1,5 @@
-import type { PublicLayoutSchema, UIComponent } from "@genui/shared";
+import type { FilterSource, PublicLayoutSchema, UIComponent } from "@genui/shared";
+import { deriveFilterCatalogue, filterableParams } from "@genui/shared";
 import type { CheckpointRecord } from "../store/dashboards";
 import { widgetEntryFor } from "./catalogue";
 import type { ManifestNode, PrivateExecutionManifest } from "./manifest";
@@ -62,13 +63,17 @@ export function injectUserRender(layout: PublicLayoutSchema, ownerId: string): P
 
 /**
  * Mint opaque handles and split the plan. `pins` maps tool name → input-schema
- * hash captured from listTools at compose time.
+ * hash captured from listTools at compose time; `schemas` maps tool name → that
+ * same input schema, which is where the dashboard's filter surface comes from
+ * (see `deriveFilterCatalogue`). Omitting `schemas` yields the pre-filter
+ * artifacts unchanged.
  */
 export function planToArtifacts(
   plan: ComposePlan,
   blueprintId: string,
   title: string,
-  pins: Map<string, string>
+  pins: Map<string, string>,
+  schemas?: Map<string, Record<string, unknown>>
 ): ComposedArtifacts {
   const components = normalizePositions(plan.components);
   const uiComponents: UIComponent[] = [];
@@ -77,6 +82,7 @@ export function planToArtifacts(
   // Handles number only DATA components (contiguous OPQ_001…), so a static
   // component mixed in doesn't leave a gap in the sequence.
   let handleN = 0;
+  const filterSources: FilterSource[] = [];
   for (const c of components) {
     const base = {
       id: c.id,
@@ -97,6 +103,15 @@ export function planToArtifacts(
     handleN += 1;
     const handle = `OPQ_${String(handleN).padStart(3, "0")}`;
     uiComponents.push({ ...base, opaqueHandle: handle });
+    const inputSchema = schemas?.get(c.dataPlan.tool);
+    if (inputSchema !== undefined) {
+      filterSources.push({
+        componentId: c.id,
+        tool: c.dataPlan.tool,
+        params: c.dataPlan.params,
+        inputSchema,
+      });
+    }
     nodes.push({
       id: c.id,
       componentId: c.id,
@@ -108,8 +123,22 @@ export function planToArtifacts(
       expectedSchemaHash: pins.get(c.dataPlan.tool) ?? "",
       reshape: c.dataPlan.reshapeScript ? { script: c.dataPlan.reshapeScript } : {},
       priority: c.priority,
+      // Captured now, alongside the schema pin it is derived from: at hydrate
+      // time the tool list may have moved on, and a filter must mean what it
+      // meant when the dashboard was composed.
+      ...(inputSchema !== undefined && {
+        filterable: filterableParams({
+          componentId: c.id,
+          tool: c.dataPlan.tool,
+          params: c.dataPlan.params,
+          inputSchema,
+        }),
+      }),
     });
   }
+
+  // Widget-level and dashboard-level filters, in one pass over the same sources.
+  const filters = filterSources.length > 0 ? deriveFilterCatalogue(filterSources) : undefined;
 
   return {
     // Emit `views` only when the plan declares them — a plain dashboard stays a
@@ -119,6 +148,7 @@ export function planToArtifacts(
       title,
       components: uiComponents,
       ...(plan.views !== undefined && plan.views.length > 0 && { views: plan.views }),
+      ...(filters !== undefined && { filters }),
     },
     manifest: { nodes },
   };

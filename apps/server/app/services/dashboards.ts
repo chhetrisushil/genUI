@@ -16,7 +16,7 @@ import type {
   WizardResponse,
   WizardStepView,
 } from "@genui/shared";
-import { DISPLAY_CONFIG_KEYS, validateForm } from "@genui/shared";
+import { DISPLAY_CONFIG_KEYS, pruneFilterCatalogue, validateForm } from "@genui/shared";
 import type { LoomApp } from "@loom/app";
 import { appendChatMessage } from "../chat/surface";
 import { shapeFor } from "../compose/catalogue";
@@ -1116,7 +1116,16 @@ export function applyOpsToArtifacts(
       );
     }
   }
-  return { layout: { ...layout, components }, manifest: { nodes } };
+  // A removed widget narrows the filter surface with it; re-index rather than
+  // leave the catalogue advertising a dimension nothing on the page accepts.
+  const filters = pruneFilterCatalogue(
+    layout.filters,
+    components.map((c) => c.id)
+  );
+  return {
+    layout: { ...layout, components, ...(filters === undefined ? {} : { filters }) },
+    manifest: { nodes },
+  };
 }
 
 export async function applyLayoutOps(
