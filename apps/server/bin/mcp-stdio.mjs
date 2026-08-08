@@ -27,7 +27,17 @@
 //     "env": { "GENUI_MCP_APPS_URL": "http://localhost:8789", "GENUI_MCP_APPS_TOKEN": "…" }
 //   }
 
+import * as path from "node:path";
 import { createInterface } from "node:readline";
+
+// Fall back to the repo-root .env (values already in the environment win), so a
+// host config that names the command but forgets the token still authenticates
+// against the server it is pointed at.
+try {
+  process.loadEnvFile(path.resolve(import.meta.dirname, "../../../.env"));
+} catch {
+  // no .env — rely on the ambient environment
+}
 
 const URL_BASE = process.env.GENUI_MCP_APPS_URL ?? "http://localhost:8789";
 const TOKEN = process.env.GENUI_MCP_APPS_TOKEN;
