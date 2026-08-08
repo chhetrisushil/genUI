@@ -32,6 +32,7 @@ import { createInterface } from "node:readline";
 const URL_BASE = process.env.GENUI_MCP_APPS_URL ?? "http://localhost:8789";
 const TOKEN = process.env.GENUI_MCP_APPS_TOKEN;
 const TIMEOUT_MS = Number(process.env.GENUI_MCP_APPS_TIMEOUT_MS ?? 120_000);
+const DEBUG = process.env.GENUI_MCP_APPS_DEBUG === "1";
 
 /** MCP protocol versions this bridge is willing to echo back to a client. */
 const KNOWN_VERSIONS = new Set([
@@ -49,8 +50,43 @@ function write(message) {
 }
 
 function logErr(message) {
-  // stderr only — anything on stdout must be JSON-RPC.
+  // stderr only — anything on stdout must be JSON-RPC. A host that launches this
+  // bridge captures stderr (Claude Desktop: ~/Library/Logs/Claude/mcp-server-*.log),
+  // which is the only window into what the host actually sent.
   process.stderr.write(`[genui-mcp-stdio] ${message}\n`);
+}
+
+/**
+ * Trace the wire. A host's own log records that a message happened, not what was
+ * in it — and every MCP Apps failure so far has hinged on a field nobody could
+ * see (did the host declare the ui extension? did it ever call the tool?). One
+ * compact line per message by default; GENUI_MCP_APPS_DEBUG=1 for full bodies.
+ */
+function trace(direction, message) {
+  const arrow = direction === "in" ? "→" : "←";
+  if (DEBUG) {
+    const body = JSON.stringify(message);
+    logErr(`${arrow} ${body.length > 4000 ? `${body.slice(0, 4000)}…[${body.length}B]` : body}`);
+    return;
+  }
+  const id = message?.id !== undefined ? ` id=${message.id}` : "";
+  if (message?.method !== undefined) {
+    const tool = message.params?.name !== undefined ? ` ${message.params.name}` : "";
+    logErr(`${arrow} ${message.method}${tool}${id}`);
+    return;
+  }
+  const kind = message?.error !== undefined ? `error ${message.error.message}` : "result";
+  logErr(`${arrow} ${kind}${id} (${JSON.stringify(message ?? null).length}B)`);
+}
+
+/** Does the host say it can render MCP Apps? The answer decides everything. */
+function reportUiSupport(params) {
+  const ui = params?.capabilities?.extensions?.["io.modelcontextprotocol/ui"];
+  logErr(
+    ui === undefined
+      ? "host did NOT declare the io.modelcontextprotocol/ui extension — it will not render the dashboard, no matter what the server sends"
+      : `host declares MCP Apps: ${JSON.stringify(ui)}`
+  );
 }
 
 async function forward(message) {
@@ -89,14 +125,19 @@ async function handle(message) {
     typeof message === "object" &&
     message.id !== undefined &&
     message.id !== null;
-  if (message?.method === "initialize" && typeof message.params?.protocolVersion === "string") {
-    clientProtocolVersion = message.params.protocolVersion;
+  trace("in", message);
+  if (message?.method === "initialize") {
+    if (typeof message.params?.protocolVersion === "string") {
+      clientProtocolVersion = message.params.protocolVersion;
+    }
+    reportUiSupport(message.params);
   }
 
   try {
     const response = await forward(message);
     // A notification's reply is not a message on the wire — drop it.
     if (!isRequest) return;
+    trace("out", response);
     write(message.method === "initialize" ? negotiate(response) : response);
   } catch (err) {
     const reason =
