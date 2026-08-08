@@ -1,8 +1,11 @@
 import {
   type AuthoringBinding,
   type CanonicalDataShape,
+  type FilterSpec,
+  type FilterValue,
   type GridPosition,
   type PublicLayoutSchema,
+  type TimeRange,
   type ToolCatalogEntry,
   type UIComponent,
   groupByView,
@@ -11,6 +14,7 @@ import type { HydrationController, HydrationState } from "@genui/ui-sdk";
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { repeat } from "lit/directives/repeat.js";
+import "./filter-bar.js";
 import "./widget-frame.js";
 import type { CellMetrics } from "./widget-frame.js";
 
@@ -35,6 +39,11 @@ export class CanvasGrid extends LitElement {
   @property({ type: Boolean }) commentsMode = false;
   /** Component currently referenced in the chat composer. */
   @property() selectedComponent: string | null = null;
+  /**
+   * The surface renders its own time-range picker (the studio's top bar), so the
+   * filter bar omits the window control rather than showing a second one.
+   */
+  @property({ type: Boolean }) hostTimeRange = false;
   @state() private ghost: (GridPosition & { forId: string }) | null = null;
   @state() private cell: CellMetrics = { colWidth: 80, rowHeight: ROW_HEIGHT, gap: GAP };
   /** Current step index per wizard view (by view id) — client-side pagination
@@ -253,13 +262,15 @@ export class CanvasGrid extends LitElement {
     const layout = this.layout;
     if (!layout) return nothing;
     const groups = groupByView(layout);
+    const filters = this.renderFilters(layout);
     // Fast path — a plain dashboard (single implicit grid) renders exactly as
     // before, byte-for-byte, so nothing about the dashboard canvas changes.
     if (groups.length === 1 && groups[0].view.kind === "grid") {
-      return this.renderGrid(groups[0].components);
+      return html`${filters}${this.renderGrid(groups[0].components)}`;
     }
     // Multi-view / non-grid layouts: one section per view.
     return html`
+      ${filters}
       <div class="views">
         ${groups.map(
           (g) => html`
@@ -279,6 +290,51 @@ export class CanvasGrid extends LitElement {
     `;
   }
 
+  /**
+   * The page-level filter bar, from the catalogue captured at generation.
+   *
+   * Suppressed in two cases. A FROZEN snapshot has no live tool behind it, so a
+   * filter would be a control that cannot do anything. And a layout the composer
+   * gave its own `controls` widget already has a filter panel placed deliberately
+   * in the grid; two panels would fight over the same `params` map, each clobbering
+   * the other's selection on the next hydrate.
+   */
+  private renderFilters(layout: PublicLayoutSchema) {
+    const specs = layout.filters?.dashboard ?? [];
+    if (specs.length === 0 || this.frozenData) return nothing;
+    if (layout.components.some((c) => c.config?.controls !== undefined)) return nothing;
+    return html`<filter-bar
+      .specs=${specs}
+      .timeRange=${layout.timeRange}
+      .showTimeRange=${!this.hostTimeRange}
+      @time-range-change=${(e: CustomEvent<TimeRange>) => this.hydration?.setTimeRange(e.detail)}
+    ></filter-bar>`;
+  }
+
+  /** A widget's OWN filters: the ones no sibling accepts, so the page-level bar
+   * has no control for them. Dashboard-scope specs are excluded deliberately —
+   * they belong to the bar, and offering the same dimension in two places invites
+   * a viewer to set it twice, differently. */
+  private widgetFilters(c: UIComponent): FilterSpec[] {
+    const specs = this.layout?.filters?.byComponent[c.id] ?? [];
+    return specs.filter((s) => s.scope === "widget" && s.control === "param");
+  }
+
+  /** Handled here rather than bubbled to each surface: per-widget overrides live
+   * in the hydration controller, which the canvas already holds, so every surface
+   * (studio, share, public embed) gets widget filters without wiring anything. */
+  private onWidgetFilter = (e: Event): void => {
+    e.stopPropagation();
+    const { componentId, opaqueHandle, params } = (
+      e as CustomEvent<{
+        componentId: string;
+        opaqueHandle: string;
+        params: Record<string, FilterValue>;
+      }>
+    ).detail;
+    this.hydration?.setComponentParams(componentId, opaqueHandle, params);
+  };
+
   private widget(c: UIComponent, style: string) {
     return html`
       <widget-frame
@@ -293,6 +349,8 @@ export class CanvasGrid extends LitElement {
         .commentCount=${this.commentCounts.get(c.id) ?? 0}
         .commentsMode=${this.commentsMode}
         .selected=${c.id === this.selectedComponent}
+        .filters=${this.frozenData ? [] : this.widgetFilters(c)}
+        @widget-filter-change=${this.onWidgetFilter}
       ></widget-frame>
     `;
   }

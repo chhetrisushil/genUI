@@ -1,4 +1,5 @@
 import type {
+  FilterValue,
   HydrateRequest,
   HydrationResponse,
   PublicLayoutSchema,
@@ -125,7 +126,7 @@ export class GenuiPage extends LitElement {
       .layout=${this.layout}
       .hydration=${this.hydration}
       .editMode=${false}
-      @controls-change=${(e: CustomEvent<{ params: Record<string, string | string[]> }>) =>
+      @controls-change=${(e: CustomEvent<{ params: Record<string, FilterValue> }>) =>
         this.hydration?.setParams(e.detail.params)}
     ></canvas-grid>`;
   }

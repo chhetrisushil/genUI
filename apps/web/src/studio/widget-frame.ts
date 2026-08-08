@@ -2,17 +2,20 @@ import type {
   A2UIView,
   AuthoringBinding,
   ControlsComponentConfig,
+  FilterSpec,
+  FilterValue,
   FormComponentConfig,
   GridPosition,
   HydrationPriority,
   ToolCatalogEntry,
   UIComponent,
 } from "@genui/shared";
-import { projectCanonicalData } from "@genui/shared";
+import { filterFields, filterParams, projectCanonicalData } from "@genui/shared";
 import type { HydrationState } from "@genui/ui-sdk";
 import { rendererTag } from "@genui/widgets-lit";
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
+import { repeat } from "lit/directives/repeat.js";
 import { html as staticHtml, unsafeStatic } from "lit/static-html.js";
 import { collectFieldValues, fieldErrorMap, formFieldStyles, renderField } from "./form-fields.js";
 
@@ -60,6 +63,14 @@ export class WidgetFrame extends LitElement {
   @property({ type: Boolean }) commentsMode = false;
   /** Selected as the chat's refine context. */
   @property({ type: Boolean, reflect: true }) selected = false;
+  /** This widget's OWN captured filters — dimensions its tool accepts that no
+   * sibling does, so the page-level bar has no control for them. */
+  @property({ attribute: false }) filters: FilterSpec[] = [];
+  @state() private filtersOpen = false;
+  /** Bumped to rebuild the filter controls at their captured defaults. */
+  @state() private filterGeneration = 0;
+  /** How many of this widget's filters are currently overriding its baked values. */
+  @state() private filtersActive = 0;
   @state() private configOpen = false;
   @state() private configTab: "widget" | "data" = "widget";
   @state() private remapTool = "";
@@ -331,6 +342,64 @@ export class WidgetFrame extends LitElement {
     .pin:hover {
       background: var(--gx-panel-2);
     }
+    /* Per-widget filter popover: the shared field styles, compacted to the
+       popover's width so a select doesn't overflow it. */
+    .popover.filters {
+      width: 240px;
+    }
+    .popover.filters .ff {
+      margin-bottom: 10px;
+      gap: 4px;
+    }
+    .popover.filters .ff-label {
+      font-size: 10px;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+    }
+    .popover.filters .ff select[multiple] {
+      min-height: 72px;
+    }
+    /* The popover stretches its inputs to full width, which is wrong for a
+       checkbox — it would take the whole row and push its own label onto the
+       next line. Restore the inline box the shared field styles intend. */
+    .popover.filters .ff-check {
+      flex-direction: row;
+      align-items: center;
+      gap: 8px;
+    }
+    .popover.filters .ff-check input {
+      width: 16px;
+      height: 16px;
+      flex: none;
+    }
+    .pop-title {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--gx-text-dim);
+      margin-bottom: 10px;
+    }
+    .pop-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 6px;
+    }
+    .pop-actions button {
+      background: var(--gx-accent);
+      color: #fff;
+      border: none;
+      border-radius: 7px;
+      padding: 5px 12px;
+      font: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .pop-actions button.ghost {
+      background: none;
+      border: 1px solid var(--gx-border);
+      color: var(--gx-text-dim);
+      font-weight: 500;
+    }
   `,
   ];
 
@@ -352,6 +421,19 @@ export class WidgetFrame extends LitElement {
             : nothing
         }
         <span class="spacer"></span>
+        ${
+          this.filters.length > 0
+            ? html`<button
+              class="pin ${this.filtersActive > 0 ? "has" : ""}"
+              title="Filter this widget"
+              @pointerdown=${(e: Event) => e.stopPropagation()}
+              @click=${(e: Event) => {
+                e.stopPropagation();
+                this.filtersOpen = !this.filtersOpen;
+              }}
+            >${this.filtersActive > 0 ? "▼" : "▽"}${this.filtersActive > 0 ? html` ${this.filtersActive}` : ""}</button>`
+            : nothing
+        }
         ${
           this.commentsMode || this.commentCount > 0
             ? html`<button
@@ -385,8 +467,64 @@ export class WidgetFrame extends LitElement {
           ? html`<div class="handle se" @pointerdown=${(e: PointerEvent) => this.startDrag(e, "resize")}></div>`
           : nothing
       }
+      ${this.filtersOpen ? this.renderFilters() : nothing}
       ${this.configOpen ? this.renderConfig() : nothing}
     `;
+  }
+
+  /**
+   * This widget's own filter controls. Available in preview as well as edit mode:
+   * scoping a widget is something a VIEWER does, not an authoring act — it
+   * re-fetches this widget's data and writes nothing, so it never touches the
+   * dashboard's history.
+   */
+  private renderFilters() {
+    const fields = filterFields(this.filters);
+    return html`
+      <div class="popover filters" @pointerdown=${(e: Event) => e.stopPropagation()} @click=${(e: Event) => e.stopPropagation()}>
+        <div class="pop-title">Filter this widget</div>
+        ${repeat(
+          fields,
+          (f) => `${this.filterGeneration}:${f.name}`,
+          (f) => renderField(f)
+        )}
+        <div class="pop-actions">
+          <button class="ghost" @click=${this.clearFilters}>Clear</button>
+          <button @click=${this.applyFilters}>Apply</button>
+        </div>
+      </div>
+    `;
+  }
+
+  private applyFilters = (e: Event): void => {
+    const root = (e.target as HTMLElement).closest(".popover");
+    if (!root) return;
+    const params = filterParams(this.filters, collectFieldValues(root, filterFields(this.filters)));
+    this.emitFilters(params);
+  };
+
+  private clearFilters = (): void => {
+    this.filterGeneration += 1;
+    this.emitFilters({});
+  };
+
+  private emitFilters(params: Record<string, FilterValue>): void {
+    this.filtersActive = Object.entries(params).filter(
+      ([name, value]) =>
+        JSON.stringify(value) !== JSON.stringify(this.filters.find((f) => f.name === name)?.value)
+    ).length;
+    this.filtersOpen = false;
+    this.dispatchEvent(
+      new CustomEvent("widget-filter-change", {
+        detail: {
+          componentId: this.component.id,
+          opaqueHandle: this.component.opaqueHandle ?? "",
+          params,
+        },
+        bubbles: true,
+        composed: true,
+      })
+    );
   }
 
   private renderBody() {

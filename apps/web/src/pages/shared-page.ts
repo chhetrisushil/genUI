@@ -1,4 +1,4 @@
-import type { SharedViewResponse } from "@genui/shared";
+import type { FilterValue, SharedViewResponse } from "@genui/shared";
 import { HydrationController } from "@genui/ui-sdk";
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
@@ -131,6 +131,8 @@ export class SharedPage extends LitElement {
         .hydration=${this.hydration}
         .frozenData=${v.mode === "snapshot" ? (v.data ?? {}) : null}
         .editMode=${false}
+        @controls-change=${(e: CustomEvent<{ params: Record<string, FilterValue> }>) =>
+          this.hydration?.setParams(e.detail.params)}
       ></canvas-grid>
     `;
   }

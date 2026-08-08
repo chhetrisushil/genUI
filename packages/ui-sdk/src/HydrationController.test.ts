@@ -117,6 +117,84 @@ describe("HydrationController.setParams (control-panel filters)", () => {
   });
 });
 
+describe("HydrationController.setComponentParams (widget-scoped filters)", () => {
+  it("rides on that component's request entry only", async () => {
+    vi.useFakeTimers();
+    const calls: HydrateRequest[] = [];
+    const hc = new HydrationController(okTransport(calls), "dash1");
+
+    hc.setComponentParams("c1", "OPQ_001", { low_stock_only: true, limit: 25 });
+    hc.request("c1", "OPQ_001", "P1");
+    hc.request("c2", "OPQ_002", "P1");
+    await vi.advanceTimersByTimeAsync(BATCH_WINDOW_MS + 5);
+
+    const [batch] = calls;
+    expect(batch.params).toBeUndefined(); // never promoted to the dashboard level
+    expect(batch.requests.find((r) => r.componentId === "c1")?.params).toEqual({
+      low_stock_only: true,
+      limit: 25,
+    });
+    // The sibling that happens to be in the same batch is untouched by it.
+    expect(batch.requests.find((r) => r.componentId === "c2")?.params).toBeUndefined();
+    vi.useRealTimers();
+  });
+
+  it("re-hydrates only that widget, leaving its siblings' data alone", async () => {
+    vi.useFakeTimers();
+    const calls: HydrateRequest[] = [];
+    const hc = new HydrationController(okTransport(calls), "dash1");
+
+    hc.request("c1", "OPQ_001", "P1");
+    hc.request("c2", "OPQ_002", "P1");
+    await vi.advanceTimersByTimeAsync(BATCH_WINDOW_MS + 5);
+    expect(hc.stateFor("OPQ_002").get().status).toBe("ready");
+
+    hc.setComponentParams("c1", "OPQ_001", { limit: 5 });
+    expect(hc.stateFor("OPQ_001").get().status).toBe("idle"); // will be re-requested
+    expect(hc.stateFor("OPQ_002").get().status).toBe("ready"); // no wasted refetch
+    vi.useRealTimers();
+  });
+
+  it("clears on an empty map, and does not refetch when there was nothing to clear", async () => {
+    vi.useFakeTimers();
+    const calls: HydrateRequest[] = [];
+    const hc = new HydrationController(okTransport(calls), "dash1");
+
+    hc.request("c1", "OPQ_001", "P0");
+    await vi.advanceTimersByTimeAsync(0);
+
+    // Nothing was ever set for this component — clearing must not invalidate it.
+    hc.setComponentParams("c1", "OPQ_001", {});
+    expect(hc.stateFor("OPQ_001").get().status).toBe("ready");
+
+    hc.setComponentParams("c1", "OPQ_001", { limit: 5 });
+    expect(hc.componentParamsFor("c1")).toEqual({ limit: 5 });
+    hc.request("c1", "OPQ_001", "P0");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls[1].requests[0].params).toEqual({ limit: 5 });
+
+    hc.setComponentParams("c1", "OPQ_001", undefined);
+    expect(hc.componentParamsFor("c1")).toEqual({});
+    hc.request("c1", "OPQ_001", "P0");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls[2].requests[0].params).toBeUndefined();
+    vi.useRealTimers();
+  });
+
+  it("is dropped when the controller retargets to another dashboard", async () => {
+    vi.useFakeTimers();
+    const calls: HydrateRequest[] = [];
+    const hc = new HydrationController(okTransport(calls), "dash1");
+
+    hc.setComponentParams("c1", "OPQ_001", { limit: 5 });
+    hc.retarget("dash2");
+    hc.request("c1", "OPQ_001", "P0");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls[0].requests[0].params).toBeUndefined();
+    vi.useRealTimers();
+  });
+});
+
 describe("HydrationController.seed (targeted refine update)", () => {
   const shape = (v: number) => ({ type: "metric" as const, value: v });
 

@@ -867,11 +867,33 @@ function sanitizeParamOverrides(
   for (const [key, value] of Object.entries(params).slice(0, 24)) {
     if (!/^\w+$/.test(key) || key === "__user") continue;
     if (typeof value === "string") out[key] = value.slice(0, 200);
-    else if (Array.isArray(value))
+    // A captured filter can be a number or a boolean dimension; those go to the
+    // tool as themselves, since its input schema types them that way. Non-finite
+    // numbers are dropped — JSON carries no NaN, and a tool shouldn't see one.
+    else if (typeof value === "boolean") out[key] = value;
+    else if (typeof value === "number") {
+      if (Number.isFinite(value)) out[key] = value;
+    } else if (Array.isArray(value))
       out[key] = value
         .filter((v) => typeof v === "string")
         .slice(0, 50)
         .map((v) => v.slice(0, 200));
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+/**
+ * Widget-scoped overrides, keyed by component id. Same sanitizing as the
+ * dashboard-level map — these arrive from the same untrusted place — and capped
+ * at the number of components a request can even ask for.
+ */
+function sanitizeComponentParams(
+  requests: HydrateRequest["requests"]
+): Record<string, Record<string, unknown>> | undefined {
+  const out: Record<string, Record<string, unknown>> = {};
+  for (const request of requests) {
+    const own = sanitizeParamOverrides(request.params);
+    if (own !== undefined) out[request.componentId] = own;
   }
   return Object.keys(out).length > 0 ? out : undefined;
 }
@@ -909,12 +931,14 @@ export async function hydrate(req: HydrateRequest, viewerId: string): Promise<Hy
   const now = new Date();
   const range = resolveRange(req.timeRange, now); // picker override (undefined ⇒ baked tokens)
   const paramOverrides = sanitizeParamOverrides(req.params); // control-panel filters
+  const componentParamOverrides = sanitizeComponentParams(req.requests); // per-widget filters
   const out = await transientHydrate(
     {
       userId: viewerId,
       nowIso: now.toISOString(),
       nodes,
       ...(paramOverrides !== undefined && { paramOverrides }),
+      ...(componentParamOverrides !== undefined && { componentParamOverrides }),
     },
     range
   );

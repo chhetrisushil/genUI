@@ -29,6 +29,9 @@ export interface HydrateInput {
   nodes: ManifestNode[];
   /** Control-panel filter overrides (param name → value), applied to declaring nodes. */
   paramOverrides?: Record<string, unknown>;
+  /** Widget-scoped overrides (componentId → param name → value), layered over
+   * `paramOverrides` for that one node. */
+  componentParamOverrides?: Record<string, Record<string, unknown>>;
 }
 
 export interface NodeResult {

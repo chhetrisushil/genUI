@@ -1,9 +1,16 @@
 import { describe, expect, it } from "vitest";
+import type { FormField } from "./api.js";
 import {
   type FilterSource,
+  type FilterSpec,
   deriveFilterCatalogue,
+  filterField,
+  filterFields,
+  filterParams,
   filterableParams,
+  paramFilters,
   pruneFilterCatalogue,
+  timeRangeFilter,
 } from "./filters.js";
 
 // The tool schemas below mirror the shipped domain tools (region enums, an
@@ -206,5 +213,146 @@ describe("pruneFilterCatalogue", () => {
   it("keeps a page-level filter page-level while two widgets still accept it", () => {
     const pruned = pruneFilterCatalogue(catalogue, ["trend", "stock"]);
     expect(pruned?.dashboard.map((f) => f.name)).toContain("region");
+  });
+});
+
+// ── Rendering the catalogue ──────────────────────────────────────────────────
+// The projection from a captured filter to the control that sets it, and back
+// from what the viewer picked to the hydrate `params` wire shape.
+
+describe("filterField", () => {
+  const catalogue = deriveFilterCatalogue([CHART, TABLE]);
+  const specOf = (name: string): FilterSpec => {
+    const spec = [...catalogue.byComponent.trend, ...catalogue.byComponent.stock].find(
+      (f) => f.name === name
+    );
+    if (spec === undefined) throw new Error(`no spec ${name}`);
+    return spec;
+  };
+
+  it("gives an optional enum a blank choice, so a filter can be cleared", () => {
+    // The chart alone: its tool leaves `region` optional (the inventory tool
+    // requires one, which is the next case).
+    const region = deriveFilterCatalogue([CHART]).byComponent.trend.find(
+      (f) => f.name === "region"
+    );
+    const field = filterField(region as FilterSpec);
+    expect(field.kind).toBe("select");
+    expect(field.options?.[0]).toBe(""); // "All"
+    expect(field.options).toEqual(["", ...REGIONS]);
+    expect(field.default).toBe("EMEA"); // what generation baked
+  });
+
+  it("withholds that choice when any accepting widget requires the dimension", () => {
+    // `granularity` is required by the timeseries tool; `region` by inventory's,
+    // which makes the page-level region control required too.
+    for (const name of ["granularity", "region"]) {
+      const field = filterField(specOf(name));
+      expect(field.required).toBe(true);
+      expect(field.options).not.toContain("");
+    }
+    expect(filterField(specOf("granularity")).options).toEqual(["day", "hour", "week"]);
+  });
+
+  it("maps a list-valued dimension to a multiselect, preselecting the baked list", () => {
+    const spec: FilterSpec = {
+      name: "warehouses",
+      label: "Warehouses",
+      kind: "enum",
+      control: "param",
+      options: ["ams", "sfo"],
+      multi: true,
+      required: false,
+      appliesTo: ["stock"],
+      scope: "widget",
+      value: ["ams", "sfo"],
+    };
+    expect(filterField(spec)).toMatchObject({ kind: "multiselect", default: "ams,sfo" });
+  });
+
+  it("maps the non-enum kinds to their native controls", () => {
+    const of = (kind: FilterSpec["kind"]): FormField =>
+      filterField({
+        name: "x",
+        label: "X",
+        kind,
+        control: "param",
+        required: false,
+        appliesTo: ["a"],
+        scope: "widget",
+      });
+    expect(of("number").kind).toBe("number");
+    expect(of("boolean").kind).toBe("checkbox");
+    expect(of("date").kind).toBe("date");
+    expect(of("text").kind).toBe("text");
+  });
+
+  it("surfaces the schema's description as the field's placeholder", () => {
+    expect(filterField(specOf("category")).placeholder).toBe("optional product category filter");
+  });
+
+  it("renders only the param filters — the window is its own picker", () => {
+    const names = filterFields(catalogue.dashboard).map((f) => f.name);
+    expect(names).not.toContain("timeRange");
+    expect(paramFilters(catalogue.dashboard).map((f) => f.name)).toEqual(["region"]);
+    expect(timeRangeFilter(catalogue.dashboard)?.name).toBe("timeRange");
+  });
+});
+
+describe("filterParams", () => {
+  const spec = (name: string, kind: FilterSpec["kind"], multi = false): FilterSpec => ({
+    name,
+    label: name,
+    kind,
+    control: "param",
+    ...(multi && { multi: true }),
+    required: false,
+    appliesTo: ["a"],
+    scope: "widget",
+  });
+  const SPECS = [
+    spec("region", "enum"),
+    spec("skus", "enum", true),
+    spec("limit", "number"),
+    spec("low_stock_only", "boolean"),
+    { ...spec("timeRange", "daterange"), control: "timeRange" as const },
+  ];
+
+  it("drops a blank selection so the widget keeps what generation baked", () => {
+    expect(filterParams(SPECS, { region: "", skus: [], limit: "" })).toEqual({});
+  });
+
+  it("keeps a false checkbox — unchecking a baked `true` is a real change", () => {
+    expect(filterParams(SPECS, { low_stock_only: false })).toEqual({ low_stock_only: false });
+  });
+
+  it("sends a numeric dimension as a number, not as the typed string", () => {
+    expect(filterParams(SPECS, { limit: "25" })).toEqual({ limit: 25 });
+  });
+
+  it("drops an unparseable number rather than sending NaN to a tool", () => {
+    expect(filterParams(SPECS, { limit: "twenty" })).toEqual({});
+  });
+
+  it("passes a multi-select through as a list of strings", () => {
+    expect(filterParams(SPECS, { skus: ["a", "b"] })).toEqual({ skus: ["a", "b"] });
+  });
+
+  it("never emits the window as a param — hydration takes it as a time range", () => {
+    expect(filterParams(SPECS, { timeRange: "7d", region: "EMEA" })).toEqual({ region: "EMEA" });
+  });
+
+  it("ignores a value for a dimension the catalogue never captured", () => {
+    expect(filterParams(SPECS, { not_a_filter: "x" })).toEqual({});
+  });
+
+  it("splits an open list typed as text back into the list the tool takes", () => {
+    // `skus` is an array with no enum — no domain to pick from, so it is typed.
+    const skus: FilterSpec = { ...spec("skus", "text"), multi: true };
+    expect(filterField(skus).kind).toBe("text");
+    expect(filterParams([skus], { skus: "SKU-1, SKU-2 ,, SKU-3" })).toEqual({
+      skus: ["SKU-1", "SKU-2", "SKU-3"],
+    });
+    expect(filterParams([skus], { skus: " , " })).toEqual({});
   });
 });
