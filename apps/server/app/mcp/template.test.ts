@@ -124,11 +124,30 @@ afterEach(() => {
 });
 
 describe("dashboard-host template", () => {
-  it("opens the MCP Apps handshake before rendering anything", () => {
+  it("opens the MCP Apps handshake with the params the SDK sends", () => {
     const h = mount();
     const init = h.outbound.find((m) => m.method === "ui/initialize");
     expect(init).toBeDefined();
-    expect((init?.params as { protocolVersion?: string }).protocolVersion).toBe("2026-01-26");
+    // The reference SDK sends { appInfo, appCapabilities, protocolVersion }.
+    // `clientInfo` is NOT the field name — a host validating the request schema
+    // rejects the handshake, and a rejected handshake is indistinguishable from
+    // a template that simply never rendered.
+    expect(init?.params).toMatchObject({
+      appInfo: { name: expect.any(String), version: expect.any(String) },
+      appCapabilities: { availableDisplayModes: ["inline", "fullscreen"] },
+      protocolVersion: "2026-01-26",
+    });
+    expect(init?.params).not.toHaveProperty("clientInfo");
+  });
+
+  it("answers a host ping, so it is never mistaken for a dead view", () => {
+    const h = mount();
+    h.dom.window.dispatchEvent(
+      new h.dom.window.MessageEvent("message", {
+        data: { jsonrpc: "2.0", id: 99, method: "ping", params: {} },
+      })
+    );
+    expect(h.outbound.find((m) => m.id === 99)).toEqual({ jsonrpc: "2.0", id: 99, result: {} });
   });
 
   it("renders every canonical shape from a delivered payload", () => {
