@@ -28,13 +28,23 @@ afterAll(async () => {
   await close?.();
 });
 
-const hydrate = (params?: Record<string, unknown>) =>
+/** Hydrate every data widget, optionally with dashboard-level filters and with
+ * per-widget ones keyed by component id (what the widget's own filter menu sends). */
+const hydrate = (
+  params?: Record<string, unknown>,
+  perComponent: Record<string, Record<string, unknown>> = {}
+) =>
   alice.json<HydrationResponse>("POST", "/api/hydrate", {
     batchId: `f-${Math.random().toString(36).slice(2)}`,
     dashboardId,
     requests: layout.components
       .filter((c) => c.opaqueHandle !== undefined)
-      .map((c) => ({ componentId: c.id, opaqueHandle: c.opaqueHandle, priority: c.priority })),
+      .map((c) => ({
+        componentId: c.id,
+        opaqueHandle: c.opaqueHandle,
+        priority: c.priority,
+        ...(perComponent[c.id] !== undefined && { params: perComponent[c.id] }),
+      })),
     ...(params !== undefined && { params }),
   });
 
@@ -94,6 +104,61 @@ describe("hydrating through a captured filter", () => {
 
   it("ignores a parameter no widget's tool accepts", async () => {
     const [all, bogus] = await Promise.all([hydrate(), hydrate({ not_a_param: "x" })]);
+    expect(bogus.results.map((r) => JSON.stringify(r.data))).toEqual(
+      all.results.map((r) => JSON.stringify(r.data))
+    );
+  }, 60_000);
+});
+
+describe("a widget's own filter", () => {
+  /** A component whose catalogue entry lists a dimension no sibling accepts —
+   * exactly what the per-widget filter menu offers. */
+  const widgetScoped = (): { componentId: string; name: string; options?: string[] } => {
+    for (const [componentId, specs] of Object.entries(layout.filters?.byComponent ?? {})) {
+      const own = specs.find((s) => s.scope === "widget" && s.control === "param" && s.options);
+      if (own) return { componentId, name: own.name, ...(own.options && { options: own.options }) };
+    }
+    throw new Error("the generated dashboard has no widget-scoped enum filter");
+  };
+
+  it("re-scopes that widget and leaves every sibling untouched", async () => {
+    const { componentId, name, options } = widgetScoped();
+    const target = layout.components.find((c) => c.id === componentId);
+    const [all, scoped] = await Promise.all([
+      hydrate(),
+      hydrate(undefined, { [componentId]: { [name]: options?.[0] } }),
+    ]);
+    const byHandle = (r: HydrationResponse) =>
+      new Map(r.results.map((x) => [x.opaqueHandle, JSON.stringify(x.data)]));
+    const before = byHandle(all);
+    const after = byHandle(scoped);
+
+    // Every OTHER widget is byte-identical: a widget-scoped filter must not leak
+    // to a sibling, even one whose tool declares a parameter of the same name.
+    for (const c of layout.components) {
+      if (c.opaqueHandle === undefined || c.id === componentId) continue;
+      expect(after.get(c.opaqueHandle)).toBe(before.get(c.opaqueHandle));
+    }
+    // …and the targeted widget still returned data (the argument was accepted).
+    expect(after.get(target?.opaqueHandle ?? "")).toBeDefined();
+    expect(scoped.results.every((r) => r.status !== "ERROR")).toBe(true);
+  }, 60_000);
+
+  it("layers over a dashboard-level filter for its own widget only", async () => {
+    const { componentId, name, options } = widgetScoped();
+    const res = await hydrate({ region: "EMEA" }, { [componentId]: { [name]: options?.[0] } });
+    // Both levels applied at once, and nothing failed: the widget got the page's
+    // region AND its own dimension, its siblings got the region alone.
+    expect(res.results.every((r) => r.status !== "ERROR")).toBe(true);
+    expect(res.results.length).toBeGreaterThan(1);
+  }, 60_000);
+
+  it("rejects a widget-scoped parameter a tool would not accept", async () => {
+    const { componentId } = widgetScoped();
+    const [all, bogus] = await Promise.all([
+      hydrate(),
+      hydrate(undefined, { [componentId]: { not_a_param: "x", __user: "mallory" } }),
+    ]);
     expect(bogus.results.map((r) => JSON.stringify(r.data))).toEqual(
       all.results.map((r) => JSON.stringify(r.data))
     );

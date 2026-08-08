@@ -1,5 +1,6 @@
 import type { A2UIView } from "./a2ui.js";
 import type { CanonicalDataShape } from "./data.js";
+import type { FilterValue } from "./filters.js";
 import type { ComponentType, HydrationPriority, PublicLayoutSchema, TimeRange } from "./layout.js";
 
 /** Request/response contracts for every HTTP endpoint. */
@@ -261,13 +262,22 @@ export interface HydrateRequest {
   /** Hydrate a specific (historical) checkpoint instead of the head. */
   checkpointId?: string;
   batchId: string;
-  requests: { componentId: string; opaqueHandle: string; priority: HydrationPriority }[];
+  requests: {
+    componentId: string;
+    opaqueHandle: string;
+    priority: HydrationPriority;
+    /** WIDGET-scoped overrides: same semantics as `params` below, but applied to
+     * this component only, layered over the dashboard-level map. A filter only
+     * one widget's tool accepts belongs to that widget, and setting it must not
+     * disturb a sibling that happens to accept the same parameter name. */
+    params?: Record<string, FilterValue>;
+  }[];
   /** Override the widgets' baked time tokens with this window (picker-driven). */
   timeRange?: TimeRange;
   /** Control-form overrides: parameter name → value. Applied at hydrate time to
    * every widget whose dataPlan declares that parameter, re-fetching in place (an
    * interactive filter panel; no generation). Empty/blank values clear the filter. */
-  params?: Record<string, string | string[]>;
+  params?: Record<string, FilterValue>;
 }
 
 export type CheckpointKind =

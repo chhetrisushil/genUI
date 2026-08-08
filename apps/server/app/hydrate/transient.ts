@@ -72,11 +72,19 @@ export async function transientHydrate(
   // ── Fetch (topo waves; per-node isolation so one drifted node doesn't abort
   // the wave — the transient path has no recorded frames to substitute, so we
   // handle each node independently rather than the flow's batch-then-rewalk). ──
+  // A widget's own filters layer over the dashboard's: both are legitimate for
+  // that node, and the more specific control is the one the viewer touched last.
+  const overridesFor = (componentId: string): Record<string, unknown> | undefined => {
+    const own = input.componentParamOverrides?.[componentId];
+    if (own === undefined) return input.paramOverrides;
+    return { ...input.paramOverrides, ...own };
+  };
+
   for (const wave of waves) {
     await mapLimit(wave, CONCURRENCY, async (node) => {
       const invokeInput = {
         toolName: node.tool,
-        args: resolveParams(node, raw, input.userId, now, range, input.paramOverrides),
+        args: resolveParams(node, raw, input.userId, now, range, overridesFor(node.componentId)),
         expectedSchemaHash: node.expectedSchemaHash,
       };
       try {

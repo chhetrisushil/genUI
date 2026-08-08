@@ -22,6 +22,8 @@
  * it to render controls.
  */
 
+import type { FormField } from "./api.js";
+
 /** How a viewer supplies the value. */
 export type FilterControl =
   /** A `params` override on hydrate (reaches every widget that accepts it). */
@@ -30,6 +32,14 @@ export type FilterControl =
   | "timeRange";
 
 export type FilterKind = "enum" | "text" | "number" | "boolean" | "date" | "daterange";
+
+/**
+ * A value a viewer can put on the wire for a filter. Widened past string/string[]
+ * so a `number` or `boolean` dimension survives the trip as itself: the override
+ * lands directly in the tool's arguments, and a boolean parameter sent as the
+ * string "false" is a schema violation, not a filter.
+ */
+export type FilterValue = string | number | boolean | string[];
 
 export interface FilterSpec {
   /** Tool parameter name — the key a hydrate `params` override uses. */
@@ -54,7 +64,7 @@ export interface FilterSpec {
   /** ≥2 widgets ⇒ a page-level control; exactly one ⇒ that widget's own. */
   scope: "dashboard" | "widget";
   /** The literal generation baked, when it baked one (never a token/template). */
-  value?: string | number | boolean | string[];
+  value?: FilterValue;
 }
 
 export interface FilterCatalogue {
@@ -312,4 +322,119 @@ export function pruneFilterCatalogue(
     specs,
     componentIds.filter((id) => id in catalogue.byComponent)
   );
+}
+
+// ── Rendering the catalogue ──────────────────────────────────────────────────
+// A captured filter becomes a control by way of the FormField vocabulary every
+// other form surface already speaks (the wizard, the clarification gate, the
+// form widget). Reusing it means the filter bar renders and validates through
+// the SAME renderField/collectFieldValues path as the rest of the product, so a
+// select looks and behaves identically wherever it appears — and the mapping
+// stays a pure function, testable without a DOM.
+
+/** Specs a viewer sets as tool arguments — the window is its own picker. */
+export function paramFilters(specs: readonly FilterSpec[]): FilterSpec[] {
+  return specs.filter((s) => s.control === "param");
+}
+
+/** The window spec, when the catalogue has one. */
+export function timeRangeFilter(specs: readonly FilterSpec[]): FilterSpec | undefined {
+  return specs.find((s) => s.control === "timeRange");
+}
+
+/** A filter's baked value in the string form a rendered control seeds from. */
+function defaultOf(spec: FilterSpec): string | undefined {
+  if (spec.value === undefined) return undefined;
+  // A multi-valued default is comma-joined — the shape `renderField` preselects
+  // a multiselect from.
+  return Array.isArray(spec.value) ? spec.value.join(",") : String(spec.value);
+}
+
+/**
+ * Project one captured filter onto the form field that sets it.
+ *
+ * An OPTIONAL enum gains a leading blank option: "no selection" has to be
+ * expressible, because clearing a filter is as meaningful as setting one, and
+ * hydration reads a blank as "keep the widget's baked default". A REQUIRED one
+ * doesn't get that choice — clearing it would break the tool call.
+ */
+export function filterField(spec: FilterSpec): FormField {
+  const base = {
+    name: spec.name,
+    label: spec.label,
+    required: spec.required,
+    ...(spec.description !== undefined && { placeholder: spec.description }),
+    ...(defaultOf(spec) !== undefined && { default: defaultOf(spec) }),
+  };
+  if (spec.kind === "enum") {
+    const options = spec.options ?? [];
+    if (spec.multi) return { ...base, kind: "multiselect", options };
+    return { ...base, kind: "select", options: spec.required ? options : ["", ...options] };
+  }
+  // A list the schema leaves open (a `skus` array with no enum) has no pickable
+  // domain, so it is typed as a comma-separated list rather than dropped — the
+  // tool takes several values and a viewer must be able to give several.
+  if (spec.multi) {
+    return { ...base, kind: "text", placeholder: spec.description ?? "comma-separated" };
+  }
+  if (spec.kind === "boolean") return { ...base, kind: "checkbox" };
+  if (spec.kind === "number") return { ...base, kind: "number" };
+  if (spec.kind === "date") return { ...base, kind: "date" };
+  // `daterange` never reaches here (it is the timeRange control, not a param).
+  return { ...base, kind: "text" };
+}
+
+/** Every param filter as a form field, in catalogue order. */
+export function filterFields(specs: readonly FilterSpec[]): FormField[] {
+  return paramFilters(specs).map(filterField);
+}
+
+/**
+ * Coerce collected control values into the hydrate `params` wire shape.
+ *
+ * Two rules carry the semantics. A BLANK value is dropped rather than sent:
+ * "All"/empty means the viewer expressed no preference, and an absent key lets
+ * each widget keep whatever the plan baked — sending "" would work too (hydrate
+ * skips blanks) but would make an unfiltered dashboard indistinguishable from a
+ * filtered one on the wire. A BOOLEAN is always sent, including `false`, because
+ * unchecking a box that generation baked as `true` is a real change, and `false`
+ * is not blank.
+ */
+export function filterParams(
+  specs: readonly FilterSpec[],
+  values: Record<string, unknown>
+): Record<string, FilterValue> {
+  const out: Record<string, FilterValue> = {};
+  for (const spec of paramFilters(specs)) {
+    const value = values[spec.name];
+    if (spec.kind === "boolean") {
+      if (typeof value === "boolean") out[spec.name] = value;
+      continue;
+    }
+    if (Array.isArray(value)) {
+      const list = value.filter((v): v is string => typeof v === "string");
+      if (list.length > 0) out[spec.name] = list;
+      continue;
+    }
+    const text = typeof value === "string" ? value.trim() : "";
+    if (text === "") continue;
+    // The open-list control above hands back one string; the tool wants the list.
+    if (spec.multi) {
+      const list = text
+        .split(",")
+        .map((v) => v.trim())
+        .filter((v) => v !== "");
+      if (list.length > 0) out[spec.name] = list;
+      continue;
+    }
+    // A numeric dimension goes over as a number; an unparseable entry is dropped
+    // rather than sent as NaN or as a string the tool's schema would reject.
+    if (spec.kind === "number") {
+      const n = Number(text);
+      if (Number.isFinite(n)) out[spec.name] = n;
+      continue;
+    }
+    out[spec.name] = text;
+  }
+  return out;
 }

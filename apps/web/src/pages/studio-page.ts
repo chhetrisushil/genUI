@@ -4,6 +4,7 @@ import type {
   CanonicalDataShape,
   CheckpointDetail,
   CommentInfo,
+  FilterValue,
   LayoutOp,
   TimeRange,
   TokenUsage,
@@ -616,6 +617,7 @@ export class StudioPage extends LitElement {
             .commentCounts=${this.commentCounts()}
             .commentsMode=${this.commentsOpen}
             .selectedComponent=${this.refineContext}
+            .hostTimeRange=${true}
             @select-widget=${(e: CustomEvent<string>) => (this.refineContext = e.detail)}
             @layout-op=${(e: CustomEvent<LayoutOp>) => this.applyOp(e.detail)}
             @remap=${(e: CustomEvent<{ componentId: string; tool: string; params: Record<string, unknown>; done: () => void }>) => this.onRemap(e)}
@@ -628,7 +630,7 @@ export class StudioPage extends LitElement {
             @form-submit=${(
               e: CustomEvent<{ promptTemplate: string; values: Record<string, unknown> }>
             ) => this.submitFormWidget(e.detail.promptTemplate, e.detail.values)}
-            @controls-change=${(e: CustomEvent<{ params: Record<string, string | string[]> }>) =>
+            @controls-change=${(e: CustomEvent<{ params: Record<string, FilterValue> }>) =>
               this.onControlsChange(e.detail.params)}
           ></canvas-grid>
           ${
@@ -901,7 +903,7 @@ export class StudioPage extends LitElement {
 
   /** A control panel was submitted → apply its filters and re-hydrate every widget
    * that declares those params, in place. Data-only: no LLM, no checkpoint. */
-  private onControlsChange(params: Record<string, string | string[]>): void {
+  private onControlsChange(params: Record<string, FilterValue>): void {
     this.hydration.setParams(params);
   }
 }

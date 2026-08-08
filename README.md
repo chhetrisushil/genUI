@@ -173,6 +173,39 @@ Hydration enforces this per node against the schema captured at compose time
 (`ManifestNode.filterable`, pinned by the same `expectedSchemaHash`), so a filter
 can never send a tool an argument it does not accept.
 
+### The controls a viewer actually sees
+
+The catalogue renders itself. Every surface built on `<canvas-grid>` — the studio,
+a share link, the published `<genui-page>` embed — draws:
+
+- a **page-level filter bar** above the grid for `filters.dashboard`, and
+- a **per-widget menu** (the ▽ in a widget's title bar) for the dimensions only
+  that widget accepts.
+
+Each spec becomes the same `FormField` the wizard and form widgets use, so an
+enum with a value domain is a `<select>` (with a blank "clear" choice unless the
+tool requires the parameter), a list is a multiselect, a boolean is a checkbox.
+Applying one re-hydrates in place — no LLM, no checkpoint, no navigation. A
+widget's own filter rides on that widget's request entry alone, so it re-fetches
+one widget and cannot leak to a sibling that declares the same parameter name:
+
+```jsonc
+// POST /api/hydrate  → `region` re-scopes the page; `low_stock_only` only OPQ_004
+{
+  "params": { "region": "EMEA" },
+  "requests": [
+    { "componentId": "sales_trend",     "opaqueHandle": "OPQ_001" },
+    { "componentId": "low_stock_items", "opaqueHandle": "OPQ_004",
+      "params": { "low_stock_only": false } }
+  ]
+}
+```
+
+The studio keeps its own top-bar time picker, so the bar omits the window control
+there; a share or embed, which has no picker of its own, renders it in the bar. A
+dashboard whose composer authored its own `controls` widget keeps that panel and
+the derived bar stays out of the way — two panels would fight over one `params` map.
+
 ## In Slack: a sentence in, a dashboard back
 
 The Slack bot is genUI with chat as its front end. Describe what you want to see

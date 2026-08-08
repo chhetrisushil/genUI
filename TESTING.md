@@ -59,7 +59,8 @@ store, domain tools, MCP wire, and the HTTP API end to end.
 - `nonfunctional.itest.ts` — a security/IDOR sweep + a perf smoke.
 - `viewer-auth.itest.ts` — per-viewer scoping (NFR3): a scoped token sees only its regions.
 - `filters.itest.ts` — filter capture: generation records both levels on the layout,
-  and hydrating through a captured filter re-scopes exactly the widgets it claims to.
+  hydrating through a captured filter re-scopes exactly the widgets it claims to, and
+  a widget-scoped override moves that widget alone while every sibling stays byte-identical.
 - `slack-bot.itest.ts` — the Slack bot against the real services with a fake Slack:
   a sentence becomes a published dashboard, a threaded reply refines that one, and
   `list`/`open` never spend a generation.
@@ -86,6 +87,11 @@ origin (offline, seeded). **Selector-only** — `getByRole`/`getByText`/css pier
 open shadow DOM every genUI Lit component uses (no `data-testid`).
 
 First run needs the browser: `pnpm exec playwright install chromium`.
+
+- `filters.spec.ts` — the derived filter bar: a plain generated dashboard renders the
+  controls its tool schemas imply (schema-ordered enum domain, blank "clear" choice, no
+  duplicate window picker), applying one puts it on the next hydrate without navigating,
+  and a widget's own filter goes out on that widget's request entry alone.
 
 ### 4. Prober (`scripts/prober.mjs`) — synthetic checks
 

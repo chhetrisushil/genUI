@@ -1,5 +1,6 @@
 import type {
   CanonicalDataShape,
+  FilterValue,
   HydrateRequest,
   HydrationPriority,
   HydrationResponse,
@@ -41,7 +42,10 @@ export class HydrationController {
   /** Picker-driven window override; sent with every hydrate request when set. */
   private timeRange?: TimeRange;
   /** Control-panel filter overrides (param → value); sent with every request. */
-  private params?: Record<string, string | string[]>;
+  private params?: Record<string, FilterValue>;
+  /** Widget-scoped filter overrides (componentId → param → value); sent only on
+   * that component's own request entry. */
+  private componentParams = new Map<string, Record<string, FilterValue>>();
 
   constructor(
     private readonly transport: HydrateTransport,
@@ -62,6 +66,7 @@ export class HydrationController {
     this.projection.retarget(dashboardId);
     this.timeRange = undefined;
     this.params = undefined;
+    this.componentParams.clear();
     if (this.timer !== undefined) clearTimeout(this.timer);
     this.timer = undefined;
   }
@@ -78,9 +83,32 @@ export class HydrationController {
    * widget for them. Each override reaches only the widgets whose dataPlan declares
    * that param (server-side); an empty map clears all filters. Same in-place data
    * refresh as the time-range picker. */
-  setParams(params: Record<string, string | string[]> | undefined): void {
+  setParams(params: Record<string, FilterValue> | undefined): void {
     this.params = params && Object.keys(params).length > 0 ? params : undefined;
     this.invalidateAll();
+  }
+
+  /** Set ONE widget's own filters and re-hydrate just that widget. A widget-scoped
+   * filter is one no other widget on the page accepts, so invalidating the whole
+   * canvas would refetch every sibling to produce identical data — this drops a
+   * single handle to idle and the canvas re-requests it alone. Clearing (an empty
+   * map) drops the entry entirely, so nothing is sent for that component. */
+  setComponentParams(
+    componentId: string,
+    opaqueHandle: string,
+    params: Record<string, FilterValue> | undefined
+  ): void {
+    if (params !== undefined && Object.keys(params).length > 0) {
+      this.componentParams.set(componentId, params);
+    } else if (!this.componentParams.delete(componentId)) {
+      return; // nothing was set and nothing is being set — no refetch
+    }
+    this.projection.set(opaqueHandle, { status: "idle" });
+  }
+
+  /** This widget's own filter values, so its control can re-open showing them. */
+  componentParamsFor(componentId: string): Record<string, FilterValue> {
+    return this.componentParams.get(componentId) ?? {};
   }
 
   /** Per-handle reactive state — widgets subscribe to exactly their handle
@@ -182,11 +210,15 @@ export class HydrationController {
       ...(this.timeRange !== undefined && { timeRange: this.timeRange }),
       ...(this.params !== undefined && { params: this.params }),
       batchId,
-      requests: requests.map((r) => ({
-        componentId: r.componentId,
-        opaqueHandle: r.opaqueHandle,
-        priority: r.priority,
-      })),
+      requests: requests.map((r) => {
+        const own = this.componentParams.get(r.componentId);
+        return {
+          componentId: r.componentId,
+          opaqueHandle: r.opaqueHandle,
+          priority: r.priority,
+          ...(own !== undefined && { params: own }),
+        };
+      }),
     };
   }
 
