@@ -1,3 +1,4 @@
+import { timingSafeEqual } from "node:crypto";
 import type * as http from "node:http";
 import {
   MCP_UI_EXTENSION_ID,
@@ -228,11 +229,51 @@ function tools(): McpServedTool[] {
   ];
 }
 
-/** Bearer-token gate. Unset ⇒ open, which is only defensible bound to loopback. */
+/** The URL prefix that carries the token when a host cannot send a header. */
+const TOKEN_PATH_PREFIX = "/t/";
+
+/**
+ * Split a request URL into the token it carries in its path (if any) and the
+ * channel path underneath.
+ *
+ * A remote host is not always able to send an `Authorization` header — Claude's
+ * web connectors, for one, offer a URL and OAuth and nothing in between. So the
+ * secret may ride in the path instead: `/t/<token>` and `/t/<token>/app`. That
+ * is the same capability-URL shape genUI already uses for published pages (an
+ * unguessable token IS the grant), with the same caveat: a URL is likelier to be
+ * logged or shoulder-surfed than a header, so prefer the header where the host
+ * allows one.
+ */
+export function parseChannel(url: string | undefined): { token?: string; path: string } {
+  const raw = (url ?? "/").split("?")[0];
+  if (!raw.startsWith(TOKEN_PATH_PREFIX)) return { path: raw.replace(/\/+$/, "") };
+  const rest = raw.slice(TOKEN_PATH_PREFIX.length);
+  const slash = rest.indexOf("/");
+  const token = slash === -1 ? rest : rest.slice(0, slash);
+  const path = slash === -1 ? "" : rest.slice(slash);
+  return { ...(token !== "" && { token }), path: path.replace(/\/+$/, "") };
+}
+
+/** Compare a presented secret without leaking its length or prefix by timing. */
+function matches(presented: string, expected: string): boolean {
+  const a = Buffer.from(presented);
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+/**
+ * Token gate: the secret may arrive as `Authorization: Bearer …` or in the path
+ * (see {@link parseChannel}). Unset ⇒ open, which is only defensible bound to
+ * loopback — a tunnelled port is not loopback.
+ */
 function authorize(req: http.IncomingMessage): boolean {
   if (MCP_APPS_TOKEN === undefined) return true;
   const header = req.headers.authorization;
-  return typeof header === "string" && header.trim() === `Bearer ${MCP_APPS_TOKEN}`;
+  if (typeof header === "string" && header.trim().startsWith("Bearer ")) {
+    return matches(header.trim().slice("Bearer ".length), MCP_APPS_TOKEN);
+  }
+  const { token } = parseChannel(req.url);
+  return token !== undefined && matches(token, MCP_APPS_TOKEN);
 }
 
 /**
@@ -243,8 +284,7 @@ function authorize(req: http.IncomingMessage): boolean {
  * model — deliberately the conservative direction (loom's default).
  */
 function audienceOf(req: http.IncomingMessage): "model" | "app" {
-  const path = (req.url ?? "/").split("?")[0].replace(/\/+$/, "");
-  return path === MCP_APPS_APP_PATH ? "app" : "model";
+  return parseChannel(req.url).path === MCP_APPS_APP_PATH ? "app" : "model";
 }
 
 export interface GenuiMcpServer extends McpServer {
