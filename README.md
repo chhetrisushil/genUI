@@ -193,15 +193,28 @@ bot   ↳ Updated in 9s — …
 
 Also: `list` (published dashboards), `open <name>`, `help`.
 
-The dashboard is posted as a **rendered image** — the real charts, laid out on the
-same 12-column grid as the web page. genUI builds the SVG server-side
-(`packages/shared/src/chart-svg.ts`, pure and isomorphic) and rasterises it with
-resvg; no headless browser. The message still carries the numbers in its
-`alt_text` and notification text, so a screen reader, a phone preview and Slack
-search all get the content rather than "an image". If anything in the image path
-fails — no font in the container, an upload error — it **falls back to the text
-rendering** (unicode bars, sparklines, fixed-width tables) rather than losing the
-answer.
+**Slack draws the charts.** Widgets map onto Block Kit's own
+`data_visualization` (line/bar) and `table` blocks, so they are interactive,
+themed to each reader's Slack, legible on a phone, and the numbers stay
+selectable and searchable.
+
+Slack's limits shape the rest: **two chart blocks per message**, 20 points per
+series, every series needing a value at every category. A 90-day series is
+resampled onto a shared 20-column axis (averaged, so the trend keeps its shape),
+and any chart beyond the second rides along as one image.
+
+Three renderings, best-first, degrading per-widget where it can and
+whole-message when it must:
+
+| | what it is | when |
+|---|---|---|
+| **native** | Slack's `data_visualization` + `table` blocks | default |
+| **image** | genUI's own SVG (`packages/shared/src/chart-svg.ts`), rasterised with resvg — no headless browser | for widgets past Slack's chart limit, or if a workspace rejects the new blocks |
+| **text** | unicode bars, sparklines, fixed-width tables | if there is no font to render with, or an upload fails |
+
+The message always carries the numbers in its `alt_text` and notification text,
+so a screen reader, a phone preview and Slack search get content rather than "an
+image" — and a rejected rendering costs a retry, never the answer.
 
 Setup — create a Slack app, enable **Socket Mode**, add the bot scopes
 `app_mentions:read`, `chat:write`, `files:write`, `im:history`, `im:read`,

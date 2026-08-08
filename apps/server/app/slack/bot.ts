@@ -1,14 +1,27 @@
 import { UserFacingError } from "../errors";
+import type { DashboardWidget } from "../mcp/payload";
 import { listPublishedDashboards, resolveDashboardPayload } from "../mcp/resolve";
 import { generateDashboard, publishDashboard, refineDashboard } from "../services/dashboards";
 import { newId } from "../store/db";
 import { getPublishedLink } from "../store/published-links";
 import { rememberThreadDashboard, threadDashboard } from "../store/slackThreads";
-import { dashboardImageMessage, dashboardListMessage, dashboardMessage } from "./blocks";
+import {
+  dashboardListMessage,
+  dashboardMessage,
+  dashboardNativeMessage,
+  footerBlocks,
+  imageBlock,
+  summarize,
+} from "./blocks";
+import type { SlackBlock } from "./blocks";
+import { SlackApiError } from "./client";
 import type { SlackClient } from "./client";
 import { renderDashboardImage } from "./image";
 import { HELP_TEXT, findDashboard, parseCommand } from "./intent";
 import type { SlackEvent } from "./socket";
+
+/** What `resolveDashboardPayload` returns — the render payload for one token. */
+type DashboardPayloadOf = Awaited<ReturnType<typeof resolveDashboardPayload>>;
 
 // ── The bot ──────────────────────────────────────────────────────────────────
 //
@@ -29,8 +42,13 @@ export interface BotDeps {
   /** Origin for the "Open live dashboard" button; omitted ⇒ no button. */
   publicOrigin?: string;
   /**
-   * Draw the dashboard as an image. Off ⇒ the text rendering, which is also
-   * what any image failure falls back to.
+   * Let Slack draw the charts (`data_visualization` / `table` blocks). Off ⇒
+   * start from the image rendering.
+   */
+  native?: boolean;
+  /**
+   * Draw with genUI's own renderer and post it as an image. Off ⇒ the text
+   * rendering, which is also where any image failure lands.
    */
   images?: boolean;
   log?: (message: string) => void;
@@ -75,26 +93,30 @@ export function createBot(deps: BotDeps) {
       ...(url !== undefined && { publicUrl: url }),
     };
 
-    // Picture first, words if anything about the picture fails. A dashboard that
-    // arrives as text is a worse answer; a dashboard that never arrives because
-    // a font was missing or an upload timed out is not an answer at all.
-    let message = dashboardMessage(payload, options);
-    if (deps.images !== false) {
+    // Three renderings, best first:
+    //
+    //   NATIVE — Slack draws the charts. Interactive, themed to the reader,
+    //            legible on a phone, and the numbers stay selectable.
+    //   IMAGE  — our own SVG, rasterised. Also carries whatever native could not
+    //            take, since Slack allows two chart blocks per message.
+    //   TEXT   — unicode bars and sparklines. Always works.
+    //
+    // Degradation is per-widget where it can be, and whole-message when Slack
+    // refuses the blocks outright — which it will on any workspace without the
+    // new block types, and that must not cost the answer.
+    for await (const message of renderings(payload, options, input)) {
       try {
-        const image = renderDashboardImage(payload, { subtitle: input.subtitle });
-        const file = await client.uploadImage({
-          channel: input.channel,
-          threadTs: input.threadTs,
-          filename: `${payload.token}.png`,
-          title: payload.title,
-          bytes: image.png,
-        });
-        message = dashboardImageMessage(payload, file.id, options);
+        await client.update({ channel: input.channel, ts: input.placeholderTs, ...message });
+        break;
       } catch (err) {
-        log(`image render failed, falling back to text: ${String(err)}`);
+        // `invalid_blocks` means this Slack cannot draw what we sent; anything
+        // else is not a rendering problem and a simpler one will not fix it.
+        const retryable =
+          err instanceof SlackApiError && /invalid_blocks|invalid_arguments/.test(err.slackError);
+        log(`post failed (${String(err)})${retryable ? " — trying a simpler rendering" : ""}`);
+        if (!retryable) throw err;
       }
     }
-    await client.update({ channel: input.channel, ts: input.placeholderTs, ...message });
     // Bind the thread only when there is something a reply could refine.
     if (input.dashboardId !== undefined) {
       await rememberThreadDashboard({
@@ -103,6 +125,80 @@ export function createBot(deps: BotDeps) {
         dashboardId: input.dashboardId,
       });
     }
+  }
+
+  /** Render some widgets as one sheet and upload it; resolves to the file id. */
+  async function uploadSheet(
+    payload: DashboardPayloadOf,
+    widgets: readonly DashboardWidget[],
+    subtitle: string,
+    input: { channel: string; threadTs: string }
+  ): Promise<string> {
+    const image = renderDashboardImage({ ...payload, widgets: [...widgets] }, { subtitle });
+    const file = await client.uploadImage({
+      channel: input.channel,
+      threadTs: input.threadTs,
+      filename: `${payload.token}.png`,
+      title: payload.title,
+      bytes: image.png,
+    });
+    return file.id;
+  }
+
+  /**
+   * The renderings to try, in order. A generator, so the expensive steps — an
+   * image render and an upload — only happen once the one before was refused.
+   */
+  async function* renderings(
+    payload: DashboardPayloadOf,
+    options: { subtitle: string; publicUrl?: string },
+    input: { channel: string; threadTs: string }
+  ): AsyncGenerator<{ text: string; blocks: SlackBlock[] }> {
+    const summary = summarize(payload.widgets);
+
+    if (deps.native !== false) {
+      const native = dashboardNativeMessage(payload, options);
+      const blocks = [...native.blocks];
+      let dropped = native.overflow.length;
+
+      // Whatever Slack could not draw becomes one picture in the same message,
+      // so the dashboard still arrives whole.
+      if (native.overflow.length > 0 && deps.images !== false) {
+        const file = await uploadSheet(payload, native.overflow, options.subtitle, input).catch(
+          (err) => {
+            log(`overflow image failed: ${String(err)}`);
+            return undefined;
+          }
+        );
+        if (file !== undefined) {
+          blocks.push(imageBlock(file, summarize(native.overflow)));
+          dropped = 0;
+        }
+      }
+      blocks.push(...footerBlocks(payload, { ...options, droppedCount: dropped }));
+      yield { text: `${payload.title} — ${summary}`, blocks };
+    }
+
+    if (deps.images !== false) {
+      const file = await uploadSheet(payload, payload.widgets, options.subtitle, input).catch(
+        (err) => {
+          log(`image render failed: ${String(err)}`);
+          return undefined;
+        }
+      );
+      if (file !== undefined) {
+        yield {
+          text: `${payload.title} — ${summary}`,
+          blocks: [
+            { type: "header", text: { type: "plain_text", text: payload.title, emoji: true } },
+            imageBlock(file, `${payload.title}. ${summary}`),
+            ...footerBlocks(payload, options),
+          ],
+        };
+      }
+    }
+
+    yield dashboardMessage(payload, options);
   }
 
   async function handle(event: SlackEvent, botUserId: string): Promise<void> {
