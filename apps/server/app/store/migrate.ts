@@ -327,6 +327,15 @@ export async function migrateAppTables(pool: Pool): Promise<void> {
     -- A login-free public link to a blueprint's PRODUCTION version. One token per
     -- lineage (stable URL); the token always resolves to whatever the production
     -- pointer currently points at, so a rollback moves what the link serves.
+    -- Which dashboard a Slack thread is about, so a reply means "change THAT
+    -- one" across a bot restart. Keyed by channel+thread, not by dashboard: the
+    -- same dashboard can be discussed in several threads.
+    CREATE TABLE IF NOT EXISTS app.slack_threads (
+      thread_key   text PRIMARY KEY,
+      dashboard_id text NOT NULL REFERENCES app.dashboards(id) ON DELETE CASCADE,
+      created_at   timestamptz NOT NULL DEFAULT now()
+    );
+
     CREATE TABLE IF NOT EXISTS app.authoring_public_links (
       token        text PRIMARY KEY,
       blueprint_id text NOT NULL UNIQUE REFERENCES app.blueprint_lineages(id) ON DELETE CASCADE,

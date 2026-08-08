@@ -29,6 +29,18 @@ export const MCP_APPS_TEMPLATE_PIN = process.env.GENUI_MCP_APPS_TEMPLATE_PIN || 
 /** MCP protocol version announced at `initialize` (MCP Apps ships with 2026-01-26). */
 export const MCP_APPS_PROTOCOL_VERSION = env("GENUI_MCP_APPS_PROTOCOL_VERSION", "2026-01-26");
 
+// ── Slack bot (genUI in a chat: intent in, dashboard out) ─────────────────────
+// Socket Mode, so no public ingress is needed. Both tokens must be present or
+// the bot stays off; there is no half-configured mode worth booting.
+/** `xoxb-…` — the bot user's Web API token. */
+export const SLACK_BOT_TOKEN = process.env.SLACK_BOT_TOKEN || undefined;
+/** `xapp-…` — the app-level token that opens a Socket Mode connection. */
+export const SLACK_APP_TOKEN = process.env.SLACK_APP_TOKEN || undefined;
+/** The genUI user Slack requests run as (same rule as the MCP principal). */
+export const SLACK_PRINCIPAL = process.env.GENUI_SLACK_PRINCIPAL || undefined;
+/** Public origin for the "Open live dashboard" button, e.g. https://genui.example. */
+export const PUBLIC_ORIGIN = process.env.GENUI_PUBLIC_ORIGIN || undefined;
+
 export const mcpClient = new McpClient({ transport: "http", url: MCP_URL });
 
 /**

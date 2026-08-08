@@ -60,6 +60,9 @@ store, domain tools, MCP wire, and the HTTP API end to end.
 - `viewer-auth.itest.ts` — per-viewer scoping (NFR3): a scoped token sees only its regions.
 - `filters.itest.ts` — filter capture: generation records both levels on the layout,
   and hydrating through a captured filter re-scopes exactly the widgets it claims to.
+- `slack-bot.itest.ts` — the Slack bot against the real services with a fake Slack:
+  a sentence becomes a published dashboard, a threaded reply refines that one, and
+  `list`/`open` never spend a generation.
 - `mcp-apps.itest.ts` — genUI served over **MCP Apps**: the extension declaration, the
   pinned `ui://` template, tool/audience visibility, and a render payload that carries
   data but no provider spec (unpublishing stops serving it).
