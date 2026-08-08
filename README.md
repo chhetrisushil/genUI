@@ -146,6 +146,52 @@ the known set (a token can never widen scope) and hydrates under that viewer.
 Missing/invalid tokens are rejected (401). Applications that don't enable
 per-viewer auth keep the publisher-scoped behavior.
 
+## Serving dashboards into an AI chat (MCP Apps)
+
+genUI is also an **MCP server with an MCP Apps UI** (SEP-1865,
+`io.modelcontextprotocol/ui`), so any host that implements the extension — Claude,
+VS Code Copilot, Goose — can open a published dashboard and render it *inline in
+the conversation*, live data and all. It runs alongside the API (default port
+`8789`; `GENUI_MCP_APPS_PORT=0` disables it).
+
+| Tool | Who calls it | What it does |
+|---|---|---|
+| `genui_list_dashboards` | model | published dashboards + their public tokens |
+| `genui_open_dashboard` | model | renders a dashboard from its token |
+| `genui_dashboard_data` | the rendered view | re-reads data (the refresh button) |
+| `genui_generate_dashboard` | model | generates a NEW dashboard from a prompt, publishes it, renders it |
+
+What crosses the boundary is exactly what a public page shows: **published**
+artifacts only, hydrated under the publisher, carrying data and no provider spec.
+The UI itself is ONE static, content-pinned `ui://genui/dashboard-host` template
+(loom ADR 0072's discipline) — genUI never generates markup per dashboard, so the
+rendered page is a pure function of (pinned template, payload).
+
+```bash
+# .env — the principal listings/generation run as, plus a bearer token
+GENUI_MCP_APPS_PRINCIPAL=alice
+GENUI_MCP_APPS_TOKEN=<a long random string>
+```
+
+Point Claude Desktop at it with the stdio bridge (`claude_desktop_config.json`):
+
+```json
+{ "mcpServers": { "genui": {
+  "command": "node",
+  "args": ["/abs/path/to/genUI/apps/server/bin/mcp-stdio.mjs"],
+  "env": { "GENUI_MCP_APPS_URL": "http://localhost:8789",
+           "GENUI_MCP_APPS_TOKEN": "<same token>" } } } }
+```
+
+Then ask Claude: *"list my genUI dashboards"* → *"open the sales board"*.
+
+To develop the template without a host in the loop, run the dev host — a minimal
+MCP Apps host that mounts the real `ui://` resource in a sandboxed iframe:
+
+```bash
+node apps/server/bin/mcp-app-preview.mjs <public-token>   # → http://localhost:8790
+```
+
 ## Testing
 
 A full hermetic, deterministic suite spans unit → integration → browser e2e, plus a
