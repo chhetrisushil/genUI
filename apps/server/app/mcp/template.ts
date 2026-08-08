@@ -479,6 +479,11 @@ export const DASHBOARD_HOST_TEMPLATE = `<!DOCTYPE html>
       if (msg.id != null) send({ jsonrpc: "2.0", id: msg.id, result: {} });
       return;
     }
+    // A host may liveness-check the view; an unanswered ping reads as a dead app.
+    if (msg.method === "ping") {
+      if (msg.id != null) send({ jsonrpc: "2.0", id: msg.id, result: {} });
+      return;
+    }
   });
 
   function applyHostContext(ctx) {
@@ -494,11 +499,15 @@ export const DASHBOARD_HOST_TEMPLATE = `<!DOCTYPE html>
     document.documentElement.setAttribute("data-theme", "dark");
   }
 
+  // EXACTLY the params @modelcontextprotocol/ext-apps' App.connect() sends:
+  // { appInfo, appCapabilities, protocolVersion }. The field is appInfo, NOT
+  // clientInfo — a host validating the request schema rejects the handshake
+  // outright when it is missing, and a rejected handshake looks identical to a
+  // template that never rendered.
   request("ui/initialize", {
-    capabilities: {},
-    clientInfo: { name: "genui-dashboard-host", version: "1" },
-    protocolVersion: "2026-01-26",
-    appCapabilities: { availableDisplayModes: ["inline", "fullscreen"] }
+    appInfo: { name: "genui-dashboard-host", version: "1" },
+    appCapabilities: { availableDisplayModes: ["inline", "fullscreen"] },
+    protocolVersion: "2026-01-26"
   }).then(function (res) {
     applyHostContext(res && res.hostContext);
     notify("ui/notifications/initialized", {});

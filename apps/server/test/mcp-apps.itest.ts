@@ -90,7 +90,7 @@ describe("tool surface", () => {
   it("links the render tools to the template, and hides app-only tools from the model", async () => {
     const tools = (await rpc("tools/list")).result.tools as {
       name: string;
-      _meta?: { ui?: { resourceUri: string; visibility?: string[] } };
+      _meta?: { ui?: { resourceUri: string; visibility?: string[] }; "ui/resourceUri"?: string };
     }[];
     const byName = Object.fromEntries(tools.map((t) => [t.name, t]));
     expect(Object.keys(byName).sort()).toEqual([
@@ -100,6 +100,10 @@ describe("tool surface", () => {
       "genui_open_dashboard",
     ]);
     expect(byName.genui_open_dashboard._meta?.ui?.resourceUri).toBe("ui://genui/dashboard-host");
+    // Both forms go on the wire: the reference SDK emits the deprecated flat key
+    // alongside the nested block, and a host reading only that one renders
+    // nothing for a server that omits it.
+    expect(byName.genui_open_dashboard._meta?.["ui/resourceUri"]).toBe("ui://genui/dashboard-host");
     expect(byName.genui_list_dashboards._meta?.ui).toBeUndefined();
   });
 
