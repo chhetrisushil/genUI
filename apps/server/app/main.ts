@@ -46,6 +46,41 @@ function portAvailable(port: number): Promise<boolean> {
   });
 }
 
+/** Start the Slack bot when it is fully configured; otherwise stay off. */
+async function startSlack(): Promise<{ stop: () => Promise<void> } | undefined> {
+  const { SLACK_APP_TOKEN, SLACK_BOT_TOKEN, SLACK_PRINCIPAL, PUBLIC_ORIGIN } = await import(
+    "./wiring"
+  );
+  if (SLACK_BOT_TOKEN === undefined || SLACK_APP_TOKEN === undefined) return undefined;
+  if (SLACK_PRINCIPAL === undefined) {
+    console.warn(
+      "[genui] SLACK_BOT_TOKEN is set but GENUI_SLACK_PRINCIPAL is not — the bot would have no identity to build as; not starting it"
+    );
+    return undefined;
+  }
+  const { createSlackClient } = await import("./slack/client");
+  const { createBot } = await import("./slack/bot");
+  const { connectSocketMode } = await import("./slack/socket");
+
+  const log = (message: string): void => console.log(`[slack] ${message}`);
+  const client = createSlackClient(SLACK_BOT_TOKEN);
+  const botUserId = await client.botUserId();
+  const bot = createBot({
+    client,
+    principal: SLACK_PRINCIPAL,
+    ...(PUBLIC_ORIGIN !== undefined && { publicOrigin: PUBLIC_ORIGIN }),
+    log,
+  });
+  const connection = await connectSocketMode({
+    client,
+    appToken: SLACK_APP_TOKEN,
+    onEvent: (event) => bot.handle(event, botUserId),
+    log,
+  });
+  console.log(`[genui] Slack bot connected as ${botUserId}, building as ${SLACK_PRINCIPAL}`);
+  return connection;
+}
+
 /** Start the outbound MCP Apps server, unless GENUI_MCP_APPS_PORT=0 turns it off. */
 async function startMcpAppsServer(): Promise<{ stop: () => Promise<void> } | undefined> {
   const { MCP_APPS_PORT, MCP_APPS_PRINCIPAL, MCP_APPS_TOKEN } = await import("./wiring");
@@ -155,6 +190,13 @@ async function main(): Promise<void> {
   // published dashboard and render it inline from the pinned ui:// template.
   const mcpApps = await startMcpAppsServer();
 
+  // genUI in a chat: a Slack message becomes a dashboard, a threaded reply
+  // refines it. Off unless both Slack tokens are configured.
+  const slack = await startSlack().catch((err) => {
+    console.error(`[genui] Slack bot failed to start: ${String(err)}`);
+    return undefined;
+  });
+
   const { offlineForced } = await import("./wiring");
   console.log(
     `[genui] LLM: ${
@@ -180,6 +222,7 @@ async function main(): Promise<void> {
       stopBus(),
       mcp.close(),
       mcpApps?.stop(),
+      slack?.stop(),
       mcpClient.disconnect(),
       closePools(),
     ]);

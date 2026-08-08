@@ -173,6 +173,50 @@ Hydration enforces this per node against the schema captured at compose time
 (`ManifestNode.filterable`, pinned by the same `expectedSchemaHash`), so a filter
 can never send a tool an argument it does not accept.
 
+## In Slack: a sentence in, a dashboard back
+
+The Slack bot is genUI with chat as its front end. Describe what you want to see
+and it builds, publishes and renders the dashboard **in the channel**; reply in
+that thread to change it.
+
+```
+you   @genui revenue by region for the last 90 days
+bot   Building your dashboard… (20–60s)
+bot   ▸ Regional Revenue Performance
+      Total Revenue   11.4M USD
+      Revenue by Region   North America ██████████████ 4.5M …
+      Daily Revenue Trend   ▄▇▁▆▄▅▄▂▄▂▆▆▁▄▃▄█▂  47.3k USD ▼68%
+      [ Open live dashboard ]
+you   ↳ add a table of top products      (in the thread)
+bot   ↳ Updated in 9s — …
+```
+
+Also: `list` (published dashboards), `open <name>`, `help`. Charts are Block Kit
+— unicode bars, sparklines and fixed-width tables — not images: they render
+instantly on every client, stay searchable and screen-readable, and survive a
+mobile notification. The live page is one button away for the full thing.
+
+Setup — create a Slack app, enable **Socket Mode**, add the bot scopes
+`app_mentions:read`, `chat:write`, `im:history`, `im:read`, subscribe to the
+`app_mention` and `message.im` events, then:
+
+```bash
+SLACK_BOT_TOKEN=xoxb-…            # OAuth & Permissions → Bot User OAuth Token
+SLACK_APP_TOKEN=xapp-…            # Basic Information → App-Level Token (connections:write)
+GENUI_SLACK_PRINCIPAL=alice       # the genUI user the bot builds as
+GENUI_PUBLIC_ORIGIN=https://…     # optional: enables the "Open live dashboard" button
+```
+
+Socket Mode means **no public ingress** — no tunnel, no request-signature
+verification, nothing to expose. The bot stays off unless both tokens are set.
+
+To iterate on the message design without a workspace, print the blocks and open
+them in Slack's own renderer:
+
+```bash
+node apps/server/bin/slack-preview.mjs <dashboard-public-token>
+```
+
 ## Serving dashboards into an AI chat (MCP Apps)
 
 genUI is also an **MCP server with an MCP Apps UI** (SEP-1865,
