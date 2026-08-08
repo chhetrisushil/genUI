@@ -185,6 +185,23 @@ Point Claude Desktop at it with the stdio bridge (`claude_desktop_config.json`):
 
 Then ask Claude: *"list my genUI dashboards"* → *"open the sales board"*.
 
+### As a remote connector (tunnelled)
+
+A hosted client (claude.ai) takes a URL and OAuth, and nothing in between — it
+cannot send an `Authorization` header. So the token may ride in the **path**
+instead, the same unguessable-capability shape as a published page:
+
+```
+https://<tunnel-host>/t/<GENUI_MCP_APPS_TOKEN>          # the connector URL
+https://<tunnel-host>/t/<GENUI_MCP_APPS_TOKEN>/app      # the app channel
+```
+
+A URL is likelier to be logged or shoulder-surfed than a header, so prefer the
+header wherever the host allows one, and treat a tunnelled port as public: it is
+reachable by anyone who learns the URL, and the token is all that stands in the
+way. `/.well-known/*` answers 404 (no OAuth here), which is what lets the host
+connect unauthenticated rather than stalling on discovery.
+
 To develop the template without a host in the loop, run the dev host — a minimal
 MCP Apps host that mounts the real `ui://` resource in a sandboxed iframe:
 

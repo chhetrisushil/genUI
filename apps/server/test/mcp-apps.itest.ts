@@ -72,6 +72,57 @@ describe("MCP handshake", () => {
   });
 });
 
+// What a REMOTE host does before it will talk to the server at all: probe for
+// OAuth, then connect. Both have to work over a URL alone, because a hosted
+// connector (claude.ai) offers a URL and OAuth and nothing in between.
+describe("remote connector reachability", () => {
+  it("answers OAuth discovery with 404, so a host connects unauthenticated", async () => {
+    for (const probe of [
+      "/.well-known/oauth-protected-resource",
+      "/.well-known/oauth-protected-resource/mcp",
+      "/.well-known/oauth-authorization-server",
+      "/.well-known/openid-configuration",
+    ]) {
+      const res = await fetch(`${mcpUrl}${probe}`);
+      // 405 would say "wrong method", 401 "authenticate somehow" — neither lets
+      // a client conclude there is no OAuth here.
+      expect(res.status, probe).toBe(404);
+    }
+  });
+
+  it("accepts the token in the URL path when a host cannot send a header", async () => {
+    const res = await fetch(`${mcpUrl}/t/${MCP_APPS_TOKEN}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
+    });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { result: { tools: { name: string }[] } };
+    expect(body.result.tools.map((t) => t.name)).toContain("genui_open_dashboard");
+  });
+
+  it("still refuses a wrong token in the path", async () => {
+    const res = await fetch(`${mcpUrl}/t/not-the-token`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
+    });
+    expect(res.status).toBe(401);
+  });
+
+  it("keeps the app channel distinct underneath a path token", async () => {
+    const res = await fetch(`${mcpUrl}/t/${MCP_APPS_TOKEN}/app`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
+    });
+    const body = (await res.json()) as { result: { tools: { name: string }[] } };
+    const names = body.result.tools.map((t) => t.name);
+    expect(names).toContain("genui_dashboard_data");
+    expect(names).not.toContain("genui_generate_dashboard");
+  });
+});
+
 describe("the ui:// resource", () => {
   it("is listed and readable as an MCP App", async () => {
     const listed = (await rpc("resources/list")).result.resources;
