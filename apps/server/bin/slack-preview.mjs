@@ -35,7 +35,7 @@ if (token === undefined) {
 // server uses rather than maintaining a compiled copy for one dev script.
 const script = `
 import { writeFileSync } from "node:fs";
-import { dashboardMessage } from "./app/slack/blocks";
+import { dashboardMessage, dashboardNativeMessage, footerBlocks } from "./app/slack/blocks";
 import { canRenderText, renderDashboardImage } from "./app/slack/image";
 async function main() {
 const url = process.env.GENUI_MCP_APPS_URL ?? "http://localhost:8789";
@@ -54,12 +54,26 @@ if (body.error || body.result?.isError) {
   console.error(body.error?.message ?? body.result.content[0].text);
   process.exit(1);
 }
-const message = dashboardMessage(body.result.structuredContent, {
+const options = {
   subtitle: "Built in 12s — reply in this thread to change it",
   publicUrl: (process.env.GENUI_PUBLIC_ORIGIN ?? "http://localhost:8787") + "/p/" + ${JSON.stringify(token)},
-});
-console.log(JSON.stringify(message.blocks, null, 2));
-console.error("\\nText fallback, in Slack's renderer:\\nhttps://app.slack.com/block-kit-builder/#" +
+};
+const payload = body.result.structuredContent;
+
+// 1. What the bot actually posts: Slack's own charts.
+const native = dashboardNativeMessage(payload, options);
+const nativeBlocks = [...native.blocks, ...footerBlocks(payload, { ...options, droppedCount: native.overflow.length })];
+console.log(JSON.stringify(nativeBlocks, null, 2));
+console.error("\\nNATIVE (what gets posted) — in Slack's renderer:\\nhttps://app.slack.com/block-kit-builder/#" +
+  encodeURIComponent(JSON.stringify({ blocks: nativeBlocks })));
+if (native.overflow.length > 0) {
+  console.error("  " + native.overflow.length + " widget(s) beyond Slack's 2-chart limit ride along as an image: " +
+    native.overflow.map((w) => w.title ?? w.id).join(", "));
+}
+
+// 2. The text fallback.
+const message = dashboardMessage(payload, options);
+console.error("\\nTEXT fallback — in Slack's renderer:\\nhttps://app.slack.com/block-kit-builder/#" +
   encodeURIComponent(JSON.stringify({ blocks: message.blocks })));
 
 // The image is what actually gets posted; write it out so it can be looked at.

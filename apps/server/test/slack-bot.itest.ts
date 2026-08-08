@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createBot } from "../app/slack/bot";
+import { SlackApiError } from "../app/slack/client";
 import type { PostedMessage, SlackClient, UploadedFile } from "../app/slack/client";
 import type { SlackEvent } from "../app/slack/socket";
 import { migrateLoomDb, seedDomainDb } from "./db";
@@ -96,7 +97,7 @@ afterAll(async () => {
 });
 
 describe("a sentence becomes a dashboard", () => {
-  it("builds, publishes and posts the rendered dashboard into the thread", async () => {
+  it("builds, publishes and lets SLACK draw the charts", async () => {
     const { client, sent, uploads } = fakeSlack();
     const bot = createBot({ client, principal: "alice", publicOrigin: "https://genui.test" });
 
@@ -110,33 +111,64 @@ describe("a sentence becomes a dashboard", () => {
     expect(answer.threadTs).toBe(event.ts);
     expect(answer.blocks?.[0]).toMatchObject({ type: "header" });
 
-    // The dashboard went up as a real PNG…
-    expect(uploads).toHaveLength(1);
-    expect(uploads[0].isPng).toBe(true);
-    expect(uploads[0].bytes).toBeGreaterThan(5000);
-    // …and the message shows it.
-    const image = (answer.blocks as { type: string; alt_text?: string }[]).find(
-      (b) => b.type === "image"
-    );
-    expect(image).toBeDefined();
-    // Alt text is the whole message for a screen reader and a notification, so
-    // it carries the numbers rather than "a dashboard".
-    expect(image?.alt_text).toMatch(/\d/);
+    const kinds = (answer.blocks as { type: string }[]).map((b) => b.type);
+    // Slack's own chart blocks, within its two-per-message limit.
+    const charts = kinds.filter((t) => t === "data_visualization");
+    expect(charts.length).toBeGreaterThan(0);
+    expect(charts.length).toBeLessThanOrEqual(2);
+    // …and its own table block for tabular data.
+    expect(kinds).toContain("table");
+
+    // An image only appears for what native could not take, and then it is real.
+    if (kinds.includes("image")) {
+      expect(uploads).toHaveLength(1);
+      expect(uploads[0].isPng).toBe(true);
+    }
     expect(bodyOf(answer)).toContain("Built in");
     expect(bodyOf(answer)).toContain("https://genui.test/p/pub_");
   }, 120_000);
 
-  it("falls back to text when the image cannot be produced", async () => {
-    const { client, sent } = fakeSlack();
-    // An upload failure must not cost the answer — a dashboard described is far
-    // better than a dashboard missing.
-    const failing = {
+  it("falls back to the image when Slack refuses the native blocks", async () => {
+    const { client, sent, uploads } = fakeSlack();
+    // What a workspace without the new block types answers. The dashboard must
+    // still arrive; only its rendering may degrade.
+    let refusals = 0;
+    const picky: SlackClient = {
       ...client,
-      uploadImage: async () => {
-        throw new Error("slack is down");
+      async update(input) {
+        const kinds = (input.blocks ?? []).map((b) => b.type);
+        if (kinds.includes("data_visualization") || kinds.includes("table")) {
+          refusals += 1;
+          throw new SlackApiError("chat.update", "invalid_blocks");
+        }
+        return client.update(input);
       },
     };
-    const bot = createBot({ client: failing, principal: "alice" });
+    const bot = createBot({ client: picky, principal: "alice" });
+
+    await bot.handle(message("<@U01BOT2XYZ> sales overview"), BOT_USER);
+    expect(refusals).toBe(1);
+    const kinds = (sent[0].blocks as { type: string }[]).map((b) => b.type);
+    expect(kinds).toContain("image");
+    expect(uploads.at(-1)?.isPng).toBe(true);
+  }, 120_000);
+
+  it("falls back to text when neither native nor image can be posted", async () => {
+    const { client, sent } = fakeSlack();
+    const broken: SlackClient = {
+      ...client,
+      async uploadImage() {
+        throw new Error("slack files are down");
+      },
+      async update(input) {
+        const kinds = (input.blocks ?? []).map((b) => b.type);
+        if (kinds.includes("data_visualization") || kinds.includes("table")) {
+          throw new SlackApiError("chat.update", "invalid_blocks");
+        }
+        return client.update(input);
+      },
+    };
+    const bot = createBot({ client: broken, principal: "alice" });
 
     await bot.handle(message("<@U01BOT2XYZ> sales overview"), BOT_USER);
     expect(sent).toHaveLength(1);

@@ -1,5 +1,6 @@
 import type { CanonicalDataShape } from "@genui/shared";
 import type { DashboardPayload, DashboardWidget } from "../mcp/payload";
+import { nativeProjection } from "./native";
 
 // ── A genUI dashboard as Slack Block Kit ─────────────────────────────────────
 //
@@ -268,6 +269,79 @@ export function dashboardMessage(
 
   // `text` is the notification and the screen-reader fallback — never decoration.
   return { text: `${payload.title} — ${payload.widgets.length} widgets`, blocks };
+}
+
+/**
+ * The preferred rendering: Slack draws the charts itself.
+ *
+ * `data_visualization` and `table` blocks beat both alternatives where they
+ * apply — interactive, themed to the reader, legible on a phone, and the numbers
+ * stay selectable and searchable rather than baked into pixels. They do not
+ * always apply (Slack allows two chart blocks per message), so this returns what
+ * did NOT fit and the caller decides how to carry it: as an image of the
+ * remainder, or as the text rendering.
+ */
+export function dashboardNativeMessage(
+  payload: DashboardPayload,
+  options: DashboardMessageOptions = {}
+): { text: string; blocks: SlackBlock[]; overflow: DashboardWidget[] } {
+  const blocks: SlackBlock[] = [
+    { type: "header", text: { type: "plain_text", text: clamp(payload.title, 150), emoji: true } },
+  ];
+  if (options.subtitle !== undefined) blocks.push(context(escapeMrkdwn(options.subtitle)));
+
+  const { blocks: widgetBlocks, overflow } = nativeProjection(payload.widgets, {
+    label: (w) => context(`*${escapeMrkdwn(w.title ?? w.id)}*`),
+    // A metric or a status is not a chart; it is a number and a word, and a
+    // section says it better than any chart type Slack offers.
+    simple: (w) => [context(`*${escapeMrkdwn(w.title ?? w.id)}*`), section(renderBody(w))],
+  });
+  blocks.push(...widgetBlocks);
+
+  return {
+    text: `${payload.title} — ${payload.widgets.length} widgets`,
+    blocks,
+    overflow,
+  };
+}
+
+/** The footer: freshness, what got left out, and the way to the real page. */
+export function footerBlocks(
+  payload: DashboardPayload,
+  options: DashboardMessageOptions & { droppedCount?: number } = {}
+): SlackBlock[] {
+  const parts: string[] = [];
+  if (options.droppedCount !== undefined && options.droppedCount > 0) {
+    parts.push(
+      `${options.droppedCount} more widget${options.droppedCount === 1 ? "" : "s"} on the live page`
+    );
+  }
+  parts.push(`updated ${payload.fetchedAt.replace("T", " ").slice(0, 16)} UTC`);
+  const footer = parts.join(" · ");
+  if (options.publicUrl === undefined) return [{ type: "divider" }, context(footer)];
+  return [
+    { type: "divider" },
+    {
+      type: "section",
+      text: { type: "mrkdwn", text: footer },
+      accessory: {
+        type: "button",
+        text: { type: "plain_text", text: "Open live dashboard", emoji: true },
+        url: options.publicUrl,
+        action_id: "genui_open_live",
+      },
+    },
+  ];
+}
+
+/** An uploaded image as a block, with the numbers kept in its alt text. */
+export function imageBlock(fileId: string, altText: string): SlackBlock {
+  return { type: "image", slack_file: { id: fileId }, alt_text: clamp(altText, 1900) };
+}
+
+/** One line per widget: what a screen reader, a notification and search get. */
+export function summarize(widgets: readonly DashboardWidget[]): string {
+  return widgets.map((w) => `${w.title ?? w.id}: ${describeWidget(w)}`).join(" · ");
 }
 
 /**
