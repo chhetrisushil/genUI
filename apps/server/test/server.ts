@@ -15,9 +15,14 @@ const SERVER_DIR = path.resolve(__dirname, "..");
 const TSX_BIN = path.join(SERVER_DIR, "node_modules/.bin/tsx");
 const HTTP_PORT = Number(process.env.TEST_HTTP_PORT ?? 18787);
 const MCP_PORT = Number(process.env.TEST_MCP_PORT ?? 18788);
+const MCP_APPS_PORT = Number(process.env.TEST_MCP_APPS_PORT ?? 18789);
+/** The bearer token the harness configures on the MCP Apps server. */
+export const MCP_APPS_TOKEN = "test-mcp-apps-token";
 
 export interface TestServer {
   baseUrl: string;
+  /** The outbound MCP Apps server (genUI served to MCP hosts). */
+  mcpAppsUrl: string;
   /** Recent server stdout/stderr — surfaced in failures for debugging. */
   logs: () => string;
   close: () => Promise<void>;
@@ -56,6 +61,11 @@ export async function startTestServer(opts: { offline?: boolean } = {}): Promise
       DATABASE_URL_DOMAIN: TEST_DOMAIN_URL,
       GENUI_HTTP_PORT: String(HTTP_PORT),
       GENUI_MCP_PORT: String(MCP_PORT),
+      // The outbound MCP Apps server, on its own port so a dev server on the
+      // default 8789 doesn't collide with the suite.
+      GENUI_MCP_APPS_PORT: String(MCP_APPS_PORT),
+      GENUI_MCP_APPS_PRINCIPAL: "alice",
+      GENUI_MCP_APPS_TOKEN: MCP_APPS_TOKEN,
       GENUI_AUTH_SECRET: "test-secret",
       GENUI_ADMIN_USERS: "alice",
     },
@@ -82,7 +92,7 @@ export async function startTestServer(opts: { offline?: boolean } = {}): Promise
       await Promise.race([once(child, "exit"), new Promise((r) => setTimeout(r, 5000))]);
     }
   };
-  return { baseUrl, logs, close };
+  return { baseUrl, mcpAppsUrl: `http://localhost:${MCP_APPS_PORT}`, logs, close };
 }
 
 // ── HTTP client helpers ──────────────────────────────────────────────────────

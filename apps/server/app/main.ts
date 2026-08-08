@@ -1,3 +1,4 @@
+import * as net from "node:net";
 import { migratePostgresStores } from "@loom/plugin-postgres";
 import { Pool } from "pg";
 import { startDomainMcpServer } from "./domain/mcpServer";
@@ -30,6 +31,45 @@ function isUnreachable(err: unknown): boolean {
     return Array.isArray(nested) && nested.some(walk);
   };
   return walk(err);
+}
+
+/**
+ * Is `port` free? loom's MCP server has no error hook, so a port clash would
+ * surface as an uncaught EADDRINUSE mid-boot. Checking first turns that into one
+ * actionable line. (Inherently racy — this is a message, not a lock.)
+ */
+function portAvailable(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const probe = net.createServer();
+    probe.once("error", () => resolve(false));
+    probe.listen(port, () => probe.close(() => resolve(true)));
+  });
+}
+
+/** Start the outbound MCP Apps server, unless GENUI_MCP_APPS_PORT=0 turns it off. */
+async function startMcpAppsServer(): Promise<{ stop: () => Promise<void> } | undefined> {
+  const { MCP_APPS_PORT, MCP_APPS_PRINCIPAL, MCP_APPS_TOKEN } = await import("./wiring");
+  if (!MCP_APPS_PORT) return undefined;
+  if (!(await portAvailable(MCP_APPS_PORT))) {
+    console.error(
+      `[genui] MCP Apps port ${MCP_APPS_PORT} is already in use — another genUI is running, or set GENUI_MCP_APPS_PORT (0 disables the MCP Apps server).`
+    );
+    process.exit(1);
+  }
+  const { createGenuiMcpServer } = await import("./mcp/server");
+  const server = createGenuiMcpServer(MCP_APPS_PORT);
+  await server.start();
+  console.log(
+    `[genui] MCP Apps server on ${server.url} (template pin ${server.pin}${
+      MCP_APPS_TOKEN === undefined ? ", UNAUTHENTICATED — loopback only" : ""
+    })`
+  );
+  if (MCP_APPS_PRINCIPAL === undefined) {
+    console.warn(
+      "[genui] GENUI_MCP_APPS_PRINCIPAL is unset — genui_list_dashboards / genui_generate_dashboard will refuse; opening a known token still works"
+    );
+  }
+  return server;
 }
 
 async function main(): Promise<void> {
@@ -111,6 +151,10 @@ async function main(): Promise<void> {
   const { startHttpServer } = await import("./http/server");
   const server = startHttpServer({ mcp });
 
+  // genUI as an MCP Apps server: any MCP host (Claude among them) can open a
+  // published dashboard and render it inline from the pinned ui:// template.
+  const mcpApps = await startMcpAppsServer();
+
   const { offlineForced } = await import("./wiring");
   console.log(
     `[genui] LLM: ${
@@ -132,7 +176,13 @@ async function main(): Promise<void> {
       server.close(() => resolve());
       setTimeout(resolve, 10_000).unref(); // hard cap on the drain
     });
-    await Promise.allSettled([stopBus(), mcp.close(), mcpClient.disconnect(), closePools()]);
+    await Promise.allSettled([
+      stopBus(),
+      mcp.close(),
+      mcpApps?.stop(),
+      mcpClient.disconnect(),
+      closePools(),
+    ]);
     console.log("[genui] shutdown complete");
     process.exit(0);
   };

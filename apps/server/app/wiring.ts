@@ -14,6 +14,21 @@ export const HTTP_PORT = Number(env("GENUI_HTTP_PORT", "8787"));
 export const MCP_PORT = Number(env("GENUI_MCP_PORT", "8788"));
 export const MCP_URL = `http://localhost:${MCP_PORT}`;
 
+// ── genUI as an MCP Apps server (outbound: any MCP host renders our dashboards) ─
+// Distinct from MCP_PORT above, which is genUI's INBOUND domain-tool server.
+/** Port for the MCP Apps server; `0` disables it. */
+export const MCP_APPS_PORT = Number(env("GENUI_MCP_APPS_PORT", "8789"));
+/** Path that marks app-originated (rendered-View) traffic. See `audienceOf`. */
+export const MCP_APPS_APP_PATH = env("GENUI_MCP_APPS_APP_PATH", "/app");
+/** Bearer token every MCP request must carry. Unset ⇒ open (loopback only). */
+export const MCP_APPS_TOKEN = process.env.GENUI_MCP_APPS_TOKEN || undefined;
+/** The genUI user that listings are scoped to and generations run as. */
+export const MCP_APPS_PRINCIPAL = process.env.GENUI_MCP_APPS_PRINCIPAL || undefined;
+/** Reviewed `ui://` template pin; a mismatch refuses to serve (drift, not surprise). */
+export const MCP_APPS_TEMPLATE_PIN = process.env.GENUI_MCP_APPS_TEMPLATE_PIN || undefined;
+/** MCP protocol version announced at `initialize` (MCP Apps ships with 2026-01-26). */
+export const MCP_APPS_PROTOCOL_VERSION = env("GENUI_MCP_APPS_PROTOCOL_VERSION", "2026-01-26");
+
 export const mcpClient = new McpClient({ transport: "http", url: MCP_URL });
 
 /**
