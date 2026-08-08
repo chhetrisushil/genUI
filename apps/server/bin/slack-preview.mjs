@@ -34,7 +34,9 @@ if (token === undefined) {
 // The renderer is TypeScript in the server app; run it through the same tsx the
 // server uses rather than maintaining a compiled copy for one dev script.
 const script = `
+import { writeFileSync } from "node:fs";
 import { dashboardMessage } from "./app/slack/blocks";
+import { canRenderText, renderDashboardImage } from "./app/slack/image";
 async function main() {
 const url = process.env.GENUI_MCP_APPS_URL ?? "http://localhost:8789";
 const auth = process.env.GENUI_MCP_APPS_TOKEN;
@@ -57,8 +59,20 @@ const message = dashboardMessage(body.result.structuredContent, {
   publicUrl: (process.env.GENUI_PUBLIC_ORIGIN ?? "http://localhost:8787") + "/p/" + ${JSON.stringify(token)},
 });
 console.log(JSON.stringify(message.blocks, null, 2));
-console.error("\\nPaste into Slack's renderer:\\nhttps://app.slack.com/block-kit-builder/#" +
+console.error("\\nText fallback, in Slack's renderer:\\nhttps://app.slack.com/block-kit-builder/#" +
   encodeURIComponent(JSON.stringify({ blocks: message.blocks })));
+
+// The image is what actually gets posted; write it out so it can be looked at.
+if (!canRenderText()) {
+  console.error("\\nNo usable font in this environment — the bot would post the text fallback.");
+} else {
+  const out = process.env.GENUI_SLACK_PREVIEW_PNG ?? "/tmp/genui-slack-preview.png";
+  const image = renderDashboardImage(body.result.structuredContent, {
+    subtitle: "Built in 12s — reply in this thread to change it",
+  });
+  writeFileSync(out, image.png);
+  console.error("\\nRendered dashboard image: " + out + " (" + image.width + "x" + image.height + ")");
+}
 }
 void main();
 `;

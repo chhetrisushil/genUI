@@ -37,9 +37,33 @@ async function call<T>(method: string, token: string, body: unknown): Promise<T>
   return payload;
 }
 
+/** `files.getUploadURLExternal` is form-encoded, unlike the JSON endpoints. */
+async function callForm<T>(
+  method: string,
+  token: string,
+  fields: Record<string, string>
+): Promise<T> {
+  const res = await fetch(`${SLACK_API}/${method}`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${token}`,
+      "content-type": "application/x-www-form-urlencoded",
+    },
+    body: new URLSearchParams(fields).toString(),
+  });
+  const payload = (await res.json()) as { ok: boolean; error?: string } & T;
+  if (!payload.ok) throw new SlackApiError(method, payload.error ?? `http ${res.status}`);
+  return payload;
+}
+
 export interface PostedMessage {
   channel: string;
   ts: string;
+}
+
+export interface UploadedFile {
+  id: string;
+  permalink?: string;
 }
 
 export interface SlackClient {
@@ -59,6 +83,14 @@ export interface SlackClient {
   }): Promise<void>;
   /** Open a Socket Mode connection; returns the single-use WebSocket URL. */
   openSocket(appToken: string): Promise<string>;
+  /** Upload a file and share it into a channel; returns its file id. */
+  uploadImage(input: {
+    channel: string;
+    threadTs?: string;
+    filename: string;
+    title: string;
+    bytes: Buffer;
+  }): Promise<UploadedFile>;
 }
 
 export function createSlackClient(botToken: string): SlackClient {
@@ -94,6 +126,33 @@ export function createSlackClient(botToken: string): SlackClient {
     async openSocket(appToken) {
       const res = await call<{ url: string }>("apps.connections.open", appToken, {});
       return res.url;
+    },
+    // Slack's three-step external upload: reserve a URL, PUT the bytes, then
+    // complete — sharing into the channel in the same call so the file is
+    // visible to the message that references it. (`files.upload` is retired.)
+    async uploadImage({ channel, threadTs, filename, title, bytes }) {
+      const reserve = await callForm<{ upload_url: string; file_id: string }>(
+        "files.getUploadURLExternal",
+        botToken,
+        { filename, length: String(bytes.length) }
+      );
+      const put = await fetch(reserve.upload_url, { method: "POST", body: new Uint8Array(bytes) });
+      if (!put.ok) throw new SlackApiError("upload", `PUT ${put.status}`);
+
+      const done = await call<{ files: { id: string; permalink?: string }[] }>(
+        "files.completeUploadExternal",
+        botToken,
+        {
+          files: [{ id: reserve.file_id, title }],
+          channel_id: channel,
+          ...(threadTs !== undefined && { thread_ts: threadTs }),
+        }
+      );
+      const file = done.files[0];
+      return {
+        id: file?.id ?? reserve.file_id,
+        ...(file?.permalink && { permalink: file.permalink }),
+      };
     },
   };
 }

@@ -270,6 +270,72 @@ export function dashboardMessage(
   return { text: `${payload.title} — ${payload.widgets.length} widgets`, blocks };
 }
 
+/**
+ * The image-led message: the rendered dashboard as one picture, with the title,
+ * the provenance line and the live-page button around it.
+ *
+ * The `alt_text` and the notification `text` are not decoration — they are the
+ * whole message for a screen reader, for a notification preview, and for search.
+ * A picture that says nothing when it cannot be seen is a regression from the
+ * text rendering it replaced, so the summary is carried either way.
+ */
+export function dashboardImageMessage(
+  payload: DashboardPayload,
+  fileId: string,
+  options: DashboardMessageOptions = {}
+): { text: string; blocks: SlackBlock[] } {
+  const summary = payload.widgets
+    .map((w) => `${w.title ?? w.id}: ${describeWidget(w)}`)
+    .join(" · ");
+  const blocks: SlackBlock[] = [
+    { type: "header", text: { type: "plain_text", text: clamp(payload.title, 150), emoji: true } },
+  ];
+  if (options.subtitle !== undefined) blocks.push(context(escapeMrkdwn(options.subtitle)));
+  blocks.push({
+    type: "image",
+    slack_file: { id: fileId },
+    alt_text: clamp(`${payload.title}. ${summary}`, 1900),
+  });
+  const footer = `updated ${payload.fetchedAt.replace("T", " ").slice(0, 16)} UTC`;
+  if (options.publicUrl !== undefined) {
+    blocks.push({
+      type: "section",
+      text: { type: "mrkdwn", text: footer },
+      accessory: {
+        type: "button",
+        text: { type: "plain_text", text: "Open live dashboard", emoji: true },
+        url: options.publicUrl,
+        action_id: "genui_open_live",
+      },
+    });
+  } else {
+    blocks.push(context(footer));
+  }
+  return { text: `${payload.title} — ${summary}`, blocks };
+}
+
+/** A one-line description of a widget, for alt text and notifications. */
+function describeWidget(widget: DashboardWidget): string {
+  if (widget.text !== undefined) return clamp(widget.text, 120);
+  if (widget.data === undefined) return widget.unavailable ?? "no data";
+  const d = widget.data;
+  switch (d.type) {
+    case "metric":
+      return `${fmtNum(d.value)}${d.unit ? ` ${d.unit}` : ""}`;
+    case "bars":
+      return d.bars
+        .slice(0, 3)
+        .map((b) => `${b.label} ${fmtNum(b.value)}`)
+        .join(", ");
+    case "timeseries":
+      return d.series.map((s) => `${s.label} ${fmtNum(s.points.at(-1)?.value ?? 0)}`).join(", ");
+    case "table":
+      return `${d.rows.length} rows (${d.columns.slice(0, 4).join(", ")})`;
+    case "status":
+      return `${d.level}: ${d.headline}`;
+  }
+}
+
 /** The published dashboards, as a pickable list. */
 export function dashboardListMessage(
   dashboards: readonly { token: string; title: string; source: string }[]
