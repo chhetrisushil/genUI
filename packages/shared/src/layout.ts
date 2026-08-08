@@ -1,3 +1,5 @@
+import type { FilterCatalogue } from "./filters.js";
+
 /**
  * The Public UI Schema (vision doc §7.1). This is everything the client is
  * allowed to know about a dashboard: visual structure plus opaque data
@@ -87,6 +89,14 @@ export interface PublicLayoutSchema {
   /** Present when the dashboard has time-bound widgets: the default window the
    * time-range picker seeds from (derived from the generated widgets). */
   timeRange?: TimeRange;
+  /**
+   * Every dimension this dashboard can be re-scoped by, captured at generation
+   * time from the widgets' TOOL INPUT SCHEMAS — page-level filters (accepted by
+   * two or more widgets) and each widget's own. Parameter NAMES and their value
+   * domains are public (a viewer must be able to pick one); which tool, and how
+   * it is called, stays in the private manifest (§7.1).
+   */
+  filters?: FilterCatalogue;
 }
 
 /** The layout's views, defaulting a viewless (legacy/dashboard) layout to one

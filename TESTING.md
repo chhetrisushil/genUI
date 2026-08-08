@@ -58,6 +58,8 @@ store, domain tools, MCP wire, and the HTTP API end to end.
   generate, refine, checkpoints, comments, publish, admin, ask→agent-surface, RBAC).
 - `nonfunctional.itest.ts` — a security/IDOR sweep + a perf smoke.
 - `viewer-auth.itest.ts` — per-viewer scoping (NFR3): a scoped token sees only its regions.
+- `filters.itest.ts` — filter capture: generation records both levels on the layout,
+  and hydrating through a captured filter re-scopes exactly the widgets it claims to.
 - `mcp-apps.itest.ts` — genUI served over **MCP Apps**: the extension declaration, the
   pinned `ui://` template, tool/audience visibility, and a render payload that carries
   data but no provider spec (unpublishing stops serving it).

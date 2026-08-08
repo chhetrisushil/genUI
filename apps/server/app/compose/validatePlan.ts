@@ -60,7 +60,8 @@ export async function validatePlan(
     }
   }
   const pins = new Map(tools.map((t) => [t.name, t.schemaHash]));
-  const artifacts = planToArtifacts(plan, blueprintId, title, pins);
+  const schemas = new Map(tools.map((t) => [t.name, t.inputSchema]));
+  const artifacts = planToArtifacts(plan, blueprintId, title, pins, schemas);
   if (failures.length > 0) return { artifacts, data: {}, failures };
 
   const { manifest } = artifacts;

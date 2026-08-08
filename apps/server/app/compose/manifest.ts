@@ -34,6 +34,18 @@ export interface ManifestNode {
    * (tool, componentType). */
   reshape: { script?: string };
   priority: HydrationPriority;
+  /**
+   * Parameters this node's TOOL accepts as filters, captured from its input
+   * schema at compose time (and pinned by the same `expectedSchemaHash`).
+   *
+   * A superset of the keys in `params`: generation bakes only what the plan
+   * asked for, while the tool may accept more — a region filter is real whether
+   * or not the composer thought to set one. Holding the whole accepted set is
+   * what lets a viewer filter by a dimension the plan never touched, WITHOUT
+   * reintroducing the hazard the old rule guarded against: an override is still
+   * only ever applied to a node whose schema declares it.
+   */
+  filterable?: string[];
 }
 
 export interface PrivateExecutionManifest {
@@ -128,8 +140,11 @@ function adaptiveGranularity(fromIso: string, toIso: string): "hour" | "day" | "
  * `fromIso` — so the whole dashboard re-fetches for the picked window.
  *
  * When `paramOverrides` is provided (a control/filter panel), each override is
- * applied ONLY to nodes that already DECLARE that parameter — so a filter reaches
- * every widget parameterized by it, and never injects a param a tool won't accept.
+ * applied ONLY to nodes whose TOOL accepts that parameter — either because the
+ * plan baked it or because the node's captured `filterable` set (read from the
+ * pinned input schema at compose time) names it. So a filter reaches every
+ * widget parameterized by it, including ones the plan left at the tool's own
+ * default, and still never injects a param a tool won't accept.
  * A blank value (""/[]) clears the filter (the baked default is kept).
  */
 export function resolveParams(
@@ -162,7 +177,12 @@ export function resolveParams(
   // are ignored so an "All" selection falls back to the widget's baked default.
   if (paramOverrides !== undefined) {
     for (const [key, value] of Object.entries(paramOverrides)) {
-      if (key === "__user" || !(key in node.params)) continue;
+      if (key === "__user") continue;
+      // Accepted = baked by the plan, or named by the schema-derived filterable
+      // set. A node bound to a dependency template is excluded at capture time:
+      // overriding an argument fed by another node breaks the DAG, not the filter.
+      const accepted = key in node.params || (node.filterable?.includes(key) ?? false);
+      if (!accepted) continue;
       const blank = value === "" || (Array.isArray(value) && value.length === 0);
       if (!blank) out[key] = value;
     }

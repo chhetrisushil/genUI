@@ -1,4 +1,5 @@
 import type { CanonicalDataShape, PublicLayoutSchema, TokenUsage } from "@genui/shared";
+import { pruneFilterCatalogue } from "@genui/shared";
 import { flow$ } from "@loom/core";
 import type { FlowRunner, RegisteredFlow } from "@loom/workflow-runtime";
 import { z } from "zod";
@@ -113,11 +114,18 @@ const runner: FlowRunner<GenerateInput, GenerateOutput> = async (ctx, input) => 
     // Partial success on the final attempt: keep the components that validated.
     if (attempt === 1 && Object.keys(result.data).length > 0) {
       const goodHandles = new Set(Object.keys(result.data));
+      const components = result.artifacts.layout.components.filter(
+        (c) => c.opaqueHandle !== undefined && goodHandles.has(c.opaqueHandle)
+      );
+      const filters = pruneFilterCatalogue(
+        result.artifacts.layout.filters,
+        components.map((c) => c.id)
+      );
       const layout = {
         ...result.artifacts.layout,
-        components: result.artifacts.layout.components.filter(
-          (c) => c.opaqueHandle !== undefined && goodHandles.has(c.opaqueHandle)
-        ),
+        components,
+        // Dropping a widget narrows what the dashboard can be filtered by.
+        ...(filters === undefined ? {} : { filters }),
       };
       const manifest = {
         nodes: result.artifacts.manifest.nodes.filter((n) => goodHandles.has(n.outputHandle)),
