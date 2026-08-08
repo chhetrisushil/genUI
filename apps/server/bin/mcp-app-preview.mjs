@@ -21,11 +21,31 @@
 //   → http://localhost:8790
 
 import * as http from "node:http";
+import * as path from "node:path";
+
+// Read the same repo-root .env the server reads (values already in the
+// environment win). Without this the bearer token has to be re-exported by hand
+// for a tool whose whole point is a fast loop.
+try {
+  process.loadEnvFile(path.resolve(import.meta.dirname, "../../../.env"));
+} catch {
+  // no .env — rely on the ambient environment
+}
 
 const MCP_URL = process.env.GENUI_MCP_APPS_URL ?? "http://localhost:8789";
 const MCP_TOKEN = process.env.GENUI_MCP_APPS_TOKEN;
 const PORT = Number(process.env.GENUI_MCP_PREVIEW_PORT ?? 8790);
-const TOKEN = process.argv[2];
+const ARG = process.argv[2];
+
+// The two tokens in play look alike and mean opposite things. Passing the bearer
+// token where the dashboard token belongs is the obvious slip, so name it.
+const MISTAKEN_BEARER = ARG !== undefined && ARG === MCP_TOKEN;
+if (MISTAKEN_BEARER) {
+  console.error(
+    "The argument is the DASHBOARD's public token (from genui_list_dashboards), not GENUI_MCP_APPS_TOKEN — that one is read from the environment. Ignoring it; paste a dashboard token in the page."
+  );
+}
+const TOKEN = MISTAKEN_BEARER ? undefined : ARG;
 
 let seq = 0;
 async function rpc(method, params) {
@@ -37,6 +57,13 @@ async function rpc(method, params) {
     },
     body: JSON.stringify({ jsonrpc: "2.0", id: ++seq, method, params }),
   });
+  if (res.status === 401) {
+    throw new Error(
+      MCP_TOKEN === undefined
+        ? `${MCP_URL} requires a bearer token and none was found — set GENUI_MCP_APPS_TOKEN (it lives in the repo-root .env).`
+        : `${MCP_URL} rejected the bearer token — GENUI_MCP_APPS_TOKEN does not match the running server's.`
+    );
+  }
   if (!res.ok) throw new Error(`MCP server said HTTP ${res.status}`);
   const body = await res.json();
   if (body.error) throw new Error(body.error.message);
