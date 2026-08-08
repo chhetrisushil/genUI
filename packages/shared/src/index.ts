@@ -1,5 +1,6 @@
 export * from "./layout.js";
 export * from "./filters.js";
+export * from "./chart-svg.js";
 export * from "./data.js";
 export * from "./hydration.js";
 export * from "./api.js";

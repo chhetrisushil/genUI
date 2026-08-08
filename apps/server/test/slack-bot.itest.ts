@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createBot } from "../app/slack/bot";
-import type { PostedMessage, SlackClient } from "../app/slack/client";
+import type { PostedMessage, SlackClient, UploadedFile } from "../app/slack/client";
 import type { SlackEvent } from "../app/slack/socket";
 import { migrateLoomDb, seedDomainDb } from "./db";
 
@@ -23,8 +23,16 @@ interface Sent {
   threadTs?: string;
 }
 
-function fakeSlack(): { client: SlackClient; sent: Sent[] } {
+interface Uploaded {
+  filename: string;
+  bytes: number;
+  /** The PNG magic number — proof it really is an image, not a stringified SVG. */
+  isPng: boolean;
+}
+
+function fakeSlack(): { client: SlackClient; sent: Sent[]; uploads: Uploaded[] } {
   const sent: Sent[] = [];
+  const uploads: Uploaded[] = [];
   let n = 0;
   const client: SlackClient = {
     async botUserId() {
@@ -45,8 +53,16 @@ function fakeSlack(): { client: SlackClient; sent: Sent[] } {
     async openSocket() {
       throw new Error("not used");
     },
+    async uploadImage({ filename, bytes }): Promise<UploadedFile> {
+      uploads.push({
+        filename,
+        bytes: bytes.length,
+        isPng: bytes.subarray(0, 8).toString("hex") === "89504e470d0a1a0a",
+      });
+      return { id: `F${uploads.length}` };
+    },
   };
-  return { client, sent };
+  return { client, sent, uploads };
 }
 
 const message = (text: string, threadTs?: string): SlackEvent => ({
@@ -80,8 +96,8 @@ afterAll(async () => {
 });
 
 describe("a sentence becomes a dashboard", () => {
-  it("builds, publishes and renders it into the thread", async () => {
-    const { client, sent } = fakeSlack();
+  it("builds, publishes and posts the rendered dashboard into the thread", async () => {
+    const { client, sent, uploads } = fakeSlack();
     const bot = createBot({ client, principal: "alice", publicOrigin: "https://genui.test" });
 
     const event = message("<@U01BOT2XYZ> sales overview");
@@ -94,10 +110,39 @@ describe("a sentence becomes a dashboard", () => {
     expect(answer.threadTs).toBe(event.ts);
     expect(answer.blocks?.[0]).toMatchObject({ type: "header" });
 
-    const body = bodyOf(answer);
-    expect(body).toContain("Built in");
-    expect(body).toContain("https://genui.test/p/pub_"); // the live page, published
-    // Real data, rendered in Slack's vocabulary rather than described.
+    // The dashboard went up as a real PNG…
+    expect(uploads).toHaveLength(1);
+    expect(uploads[0].isPng).toBe(true);
+    expect(uploads[0].bytes).toBeGreaterThan(5000);
+    // …and the message shows it.
+    const image = (answer.blocks as { type: string; alt_text?: string }[]).find(
+      (b) => b.type === "image"
+    );
+    expect(image).toBeDefined();
+    // Alt text is the whole message for a screen reader and a notification, so
+    // it carries the numbers rather than "a dashboard".
+    expect(image?.alt_text).toMatch(/\d/);
+    expect(bodyOf(answer)).toContain("Built in");
+    expect(bodyOf(answer)).toContain("https://genui.test/p/pub_");
+  }, 120_000);
+
+  it("falls back to text when the image cannot be produced", async () => {
+    const { client, sent } = fakeSlack();
+    // An upload failure must not cost the answer — a dashboard described is far
+    // better than a dashboard missing.
+    const failing = {
+      ...client,
+      uploadImage: async () => {
+        throw new Error("slack is down");
+      },
+    };
+    const bot = createBot({ client: failing, principal: "alice" });
+
+    await bot.handle(message("<@U01BOT2XYZ> sales overview"), BOT_USER);
+    expect(sent).toHaveLength(1);
+    const body = bodyOf(sent[0]);
+    expect(body).not.toContain('"type":"image"');
+    // The text rendering, in full: unicode charts, not an apology.
     expect(body).toMatch(/[█▁▂▃▄▅▆▇]|\*\d/);
   }, 120_000);
 
@@ -132,7 +177,13 @@ describe("a sentence becomes a dashboard", () => {
 
     // Open one of the names the bot itself just offered, rather than a title
     // this test assumes exists.
-    const name = /\*([^*]+)\* {2}`pub_/.exec(listed)?.[1];
+    // The list escapes for Slack mrkdwn; a human types what they SEE, so decode
+    // the entities the way reading the rendered message does.
+    const name = /\*([^*]+)\* {2}`pub_/
+      .exec(listed)?.[1]
+      ?.replace(/&amp;/g, "&")
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">");
     expect(name, "list should offer at least one studio dashboard").toBeDefined();
 
     await bot.handle(message(`<@U01BOT2XYZ> open ${name}`, undefined), BOT_USER);
@@ -140,7 +191,7 @@ describe("a sentence becomes a dashboard", () => {
     // No generation: the answer is the dashboard, and it came back in seconds.
     expect(opened.text).not.toContain("Building");
     expect(JSON.parse(bodyOf(opened))[0]).toMatchObject({ type: "header" });
-    expect(bodyOf(opened)).toContain(name as string);
+    expect(opened.text).toContain(name as string);
   }, 120_000);
 
   it("ignores its own messages and every other bot", async () => {

@@ -4,8 +4,9 @@ import { generateDashboard, publishDashboard, refineDashboard } from "../service
 import { newId } from "../store/db";
 import { getPublishedLink } from "../store/published-links";
 import { rememberThreadDashboard, threadDashboard } from "../store/slackThreads";
-import { dashboardListMessage, dashboardMessage } from "./blocks";
+import { dashboardImageMessage, dashboardListMessage, dashboardMessage } from "./blocks";
 import type { SlackClient } from "./client";
+import { renderDashboardImage } from "./image";
 import { HELP_TEXT, findDashboard, parseCommand } from "./intent";
 import type { SlackEvent } from "./socket";
 
@@ -27,6 +28,11 @@ export interface BotDeps {
   principal: string;
   /** Origin for the "Open live dashboard" button; omitted ⇒ no button. */
   publicOrigin?: string;
+  /**
+   * Draw the dashboard as an image. Off ⇒ the text rendering, which is also
+   * what any image failure falls back to.
+   */
+  images?: boolean;
   log?: (message: string) => void;
 }
 
@@ -64,10 +70,30 @@ export function createBot(deps: BotDeps) {
   }): Promise<void> {
     const payload = await resolveDashboardPayload(input.token);
     const url = publicUrl(deps.publicOrigin, input.token);
-    const message = dashboardMessage(payload, {
+    const options = {
       subtitle: input.subtitle,
       ...(url !== undefined && { publicUrl: url }),
-    });
+    };
+
+    // Picture first, words if anything about the picture fails. A dashboard that
+    // arrives as text is a worse answer; a dashboard that never arrives because
+    // a font was missing or an upload timed out is not an answer at all.
+    let message = dashboardMessage(payload, options);
+    if (deps.images !== false) {
+      try {
+        const image = renderDashboardImage(payload, { subtitle: input.subtitle });
+        const file = await client.uploadImage({
+          channel: input.channel,
+          threadTs: input.threadTs,
+          filename: `${payload.token}.png`,
+          title: payload.title,
+          bytes: image.png,
+        });
+        message = dashboardImageMessage(payload, file.id, options);
+      } catch (err) {
+        log(`image render failed, falling back to text: ${String(err)}`);
+      }
+    }
     await client.update({ channel: input.channel, ts: input.placeholderTs, ...message });
     // Bind the thread only when there is something a reply could refine.
     if (input.dashboardId !== undefined) {

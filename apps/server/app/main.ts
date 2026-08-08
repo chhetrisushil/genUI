@@ -61,6 +61,16 @@ async function startSlack(): Promise<{ stop: () => Promise<void> } | undefined> 
   const { createSlackClient } = await import("./slack/client");
   const { createBot } = await import("./slack/bot");
   const { connectSocketMode } = await import("./slack/socket");
+  const { canRenderText } = await import("./slack/image");
+
+  // resvg silently drops text it has no font for, so a fontless container would
+  // post charts with invisible labels. Decide once, loudly, at boot.
+  const images = canRenderText();
+  if (!images) {
+    console.warn(
+      "[genui] no usable font for chart rendering — the Slack bot will post its text rendering instead of images (install a font package, e.g. fonts-dejavu, to enable them)"
+    );
+  }
 
   const log = (message: string): void => console.log(`[slack] ${message}`);
   const client = createSlackClient(SLACK_BOT_TOKEN);
@@ -69,6 +79,7 @@ async function startSlack(): Promise<{ stop: () => Promise<void> } | undefined> 
     client,
     principal: SLACK_PRINCIPAL,
     ...(PUBLIC_ORIGIN !== undefined && { publicOrigin: PUBLIC_ORIGIN }),
+    images,
     log,
   });
   const connection = await connectSocketMode({
@@ -77,7 +88,9 @@ async function startSlack(): Promise<{ stop: () => Promise<void> } | undefined> 
     onEvent: (event) => bot.handle(event, botUserId),
     log,
   });
-  console.log(`[genui] Slack bot connected as ${botUserId}, building as ${SLACK_PRINCIPAL}`);
+  console.log(
+    `[genui] Slack bot connected as ${botUserId}, building as ${SLACK_PRINCIPAL} (${images ? "image" : "text"} rendering)`
+  );
   return connection;
 }
 

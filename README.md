@@ -191,14 +191,21 @@ you   ↳ add a table of top products      (in the thread)
 bot   ↳ Updated in 9s — …
 ```
 
-Also: `list` (published dashboards), `open <name>`, `help`. Charts are Block Kit
-— unicode bars, sparklines and fixed-width tables — not images: they render
-instantly on every client, stay searchable and screen-readable, and survive a
-mobile notification. The live page is one button away for the full thing.
+Also: `list` (published dashboards), `open <name>`, `help`.
+
+The dashboard is posted as a **rendered image** — the real charts, laid out on the
+same 12-column grid as the web page. genUI builds the SVG server-side
+(`packages/shared/src/chart-svg.ts`, pure and isomorphic) and rasterises it with
+resvg; no headless browser. The message still carries the numbers in its
+`alt_text` and notification text, so a screen reader, a phone preview and Slack
+search all get the content rather than "an image". If anything in the image path
+fails — no font in the container, an upload error — it **falls back to the text
+rendering** (unicode bars, sparklines, fixed-width tables) rather than losing the
+answer.
 
 Setup — create a Slack app, enable **Socket Mode**, add the bot scopes
-`app_mentions:read`, `chat:write`, `im:history`, `im:read`, subscribe to the
-`app_mention` and `message.im` events, then:
+`app_mentions:read`, `chat:write`, `files:write`, `im:history`, `im:read`,
+subscribe to the `app_mention` and `message.im` events, then:
 
 ```bash
 SLACK_BOT_TOKEN=xoxb-…            # OAuth & Permissions → Bot User OAuth Token
@@ -215,6 +222,8 @@ them in Slack's own renderer:
 
 ```bash
 node apps/server/bin/slack-preview.mjs <dashboard-public-token>
+# → writes the PNG the bot would post, and a Block Kit Builder link for the
+#   text fallback
 ```
 
 ## Serving dashboards into an AI chat (MCP Apps)
