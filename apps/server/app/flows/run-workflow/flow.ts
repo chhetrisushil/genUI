@@ -138,6 +138,21 @@ export const RunWorkflowFlow: RegisteredFlow = {
     version: "1.0.0",
     inputSchema: z.object({}).passthrough() as unknown as z.ZodType<RunWorkflowInput>,
     outputSchema: z.object({}).passthrough() as unknown as z.ZodType<RunWorkflowOutput>,
+    // NO `resumeSchemas` here, deliberately — do not add one (ADR 0077).
+    //
+    // This flow's gate payload is the answers to a FORM whose fields come from the
+    // workflow spec at runtime (FormField.name, authored per dashboard), so its keys
+    // cannot be enumerated statically. A `z.object({…})` would strip every one of
+    // them — and because the parsed value is BOTH what is appended and what
+    // ctx.suspend returns, the erasure would not stop at the log: downstream steps
+    // reading {{steps.<gateId>.output.<field>}} would template against undefined, and
+    // replay would reproduce that forever. `z.record` would keep the keys but assert
+    // only "is an object".
+    //
+    // There is nothing to gain either way: respondToGate already re-derives the
+    // PARKED gate's own FormSpec from durable state and runs validateForm against it
+    // before resuming (services/dashboards.ts). That is a per-gate, dynamic contract —
+    // strictly stronger than any static schema could express here.
     steps: [],
   }),
   runner: runner as FlowRunner<unknown, unknown>,

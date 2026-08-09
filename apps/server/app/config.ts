@@ -19,7 +19,7 @@ import {
 import { middleware } from "./middleware";
 import { LOOM_DB_URL, env } from "./store/db";
 import { handleAgentSurfacePatch } from "./surface/agentSurface";
-import { agentLlm, llm, mcpClient, scripts } from "./wiring";
+import { SANDBOX_LIMITS, agentLlm, llm, mcpClient, scripts } from "./wiring";
 
 // The composition root: durable Postgres event log (branching on, for forks
 // and time-travel), durable timers (the tool-watch cron), and the four effect
@@ -69,11 +69,10 @@ export const app = defineConfig({
     registerMcpInvoke(mcpClient, fx, { server: "genui-domain", toolsTtlMs: 0 });
     // Assert explicit resource limits rather than relying on plugin defaults —
     // an LLM-authored reshape script is untrusted input. QuickJS already
-    // isolates host globals; these bound memory, CPU (interrupt ticks), and
-    // wall-clock so a runaway/memory-bomb script can't wedge a hydration.
-    registerSandboxEval(fx, scripts, {
-      limits: { memoryBytes: 32 * 1024 * 1024, interruptBudget: 10_000, wallClockMs: 2_000 },
-    });
+    // isolates host globals; these bound memory, CPU (interrupt ticks),
+    // wall-clock, and emitted output so a runaway/memory-bomb script can't wedge
+    // a hydration or bloat the event log. See SANDBOX_LIMITS for the reasoning.
+    registerSandboxEval(fx, scripts, { limits: SANDBOX_LIMITS });
     registerLlmEffects(fx, llm);
     // ReAct agents (run-workflow "agent" steps) dispatch to this effect. `agentLlm`
     // is the agent-tuned Gemini (capped thinking budget + tighter deadline); per-run

@@ -1,6 +1,8 @@
+import { registerSandboxEval } from "@loom/plugin-sandbox";
 import { describe, expect, it } from "vitest";
 import { buildHarness, fakeMcpInvoke, runFlow } from "../../../test/loomHarness";
 import type { ManifestNode } from "../../compose/manifest";
+import { OUTPUT_CEILING_MESSAGE, SANDBOX_LIMITS, scripts } from "../../wiring";
 import { HydrateBlueprintFlow } from "./flow";
 import type { HydrateOutput } from "./flow";
 
@@ -81,6 +83,56 @@ describe("hydrate-blueprint — LLM-free interpreter", () => {
     expect(output.reshapeDrift).toHaveLength(1);
     expect(output.reshapeDrift[0].nodeId).toBe("bad");
     expect(output.reshapeDrift[0].rawSample).toEqual(SUMMARY_RAW);
+  });
+
+  it("reports an output-ceiling overrun as a node ERROR, never as drift", async () => {
+    // The repair agent is never told about the ceiling, so routing this to drift
+    // would re-author the same correct script — an LLM round-trip per dashboard
+    // open that lands right back here. A ceiling is a ceiling; say so.
+    const tightHarness = buildHarness({
+      flows: [HydrateBlueprintFlow],
+      registerEffects: (fx) => {
+        fakeMcpInvoke({ "sales.summary": SUMMARY_RAW })(fx);
+        registerSandboxEval(fx, scripts, { limits: { ...SANDBOX_LIMITS, maxOutputBytes: 512 } });
+      },
+    });
+    // A correct script whose result is simply larger than the cap.
+    const fat = `(() => ({ type: "table", columns: ["a"], rows: Array.from({ length: 400 }, (_, i) => ["row-" + i]) }))()`;
+
+    const { output } = await runFlow<HydrateOutput>(
+      tightHarness,
+      HydrateBlueprintFlow,
+      INPUT([node({ id: "big", componentType: "data_table", reshape: { script: fat } })])
+    );
+
+    expect(output.reshapeDrift).toEqual([]);
+    const r = output.results.find((x) => x.nodeId === "big");
+    expect(r?.status).toBe("ERROR");
+    expect(r?.error).toBe(OUTPUT_CEILING_MESSAGE);
+  });
+
+  it("still routes the OTHER limitExceeded kinds to drift-repair", async () => {
+    // The discrimination is on `kind`, not on `limitExceeded` broadly. A script
+    // burning CPU is doing too much work and an LLM can plausibly rewrite it
+    // cheaper — that is a legitimate repair, and must keep reaching the agent.
+    const cpuBound = buildHarness({
+      flows: [HydrateBlueprintFlow],
+      registerEffects: (fx) => {
+        fakeMcpInvoke({ "sales.summary": SUMMARY_RAW })(fx);
+        registerSandboxEval(fx, scripts, { limits: { ...SANDBOX_LIMITS, interruptBudget: 200 } });
+      },
+    });
+    const spin = "(() => { let n = 0; while (true) { n++; } })()";
+
+    const { output } = await runFlow<HydrateOutput>(
+      cpuBound,
+      HydrateBlueprintFlow,
+      INPUT([node({ id: "spin", reshape: { script: spin } })])
+    );
+
+    expect(output.reshapeDrift.map((d) => d.nodeId)).toEqual(["spin"]);
+    expect(output.reshapeDrift[0].error).toContain("limitExceeded");
+    expect(output.results.find((x) => x.nodeId === "spin")).toBeUndefined();
   });
 
   it("hydrates independent nodes and surfaces one drift alongside one success", async () => {
