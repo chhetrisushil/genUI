@@ -1,4 +1,5 @@
 import type { EventEnvelope } from "@loom/core";
+import { BoundedMap } from "../boundedMap";
 import { pushEvent } from "./sse";
 
 // Staged generation progress: the durable log itself is the progress signal.
@@ -11,7 +12,12 @@ interface Registration {
   requestId: string;
 }
 
-const registry = new Map<string, Registration>();
+// Bounded: `untrackExecution` is called when a generation SETTLES, so an execution
+// that never settles — a crashed worker, a request abandoned before the flow
+// finished — leaves an entry forever. In-flight generations are few (they are
+// interactive and short), so a cap this far above the real concurrent count only
+// ever sheds entries that were already abandoned.
+const registry = new BoundedMap<string, Registration>(2_000);
 
 export function trackExecution(executionId: string, userId: string, requestId: string): void {
   registry.set(executionId, { userId, requestId });
@@ -41,7 +47,9 @@ function stageFor(stepId: string): string | undefined {
   return undefined;
 }
 
-const lastStage = new Map<string, string>();
+// Same reasoning as `registry` — this one already carried a comment saying it grows
+// one entry per execution, with the delete as its only defence.
+const lastStage = new BoundedMap<string, string>(2_000);
 
 /** Resolve the tracked registration for an execution, walking up child-workflow
  * ancestors (childId = `<parentId>::<key>`). When generation runs through the

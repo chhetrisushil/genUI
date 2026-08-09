@@ -1,5 +1,6 @@
 import { defineConfig } from "@loom/app";
 import type { EffectRuntime } from "@loom/effect-runtime";
+import { ProfilingEventStore } from "@loom/event-runtime";
 import { type ChildSupervisor, superviseChildren } from "@loom/orchestration";
 import { registerMcpInvoke } from "@loom/plugin-mcp";
 import { PostgresTimerStore, postgresStorage } from "@loom/plugin-postgres";
@@ -17,6 +18,7 @@ import {
   toolModules,
 } from "./loom.gen";
 import { middleware } from "./middleware";
+import { PROFILE_ENABLED, bindWriteProfiler } from "./profile";
 import { LOOM_DB_URL, env } from "./store/db";
 import { handleAgentSurfacePatch } from "./surface/agentSurface";
 import { SANDBOX_LIMITS, agentLlm, llm, mcpClient, scripts } from "./wiring";
@@ -41,9 +43,20 @@ export let effectRuntime: EffectRuntime | undefined;
 // biome-ignore lint/style/useConst: declared here, assigned once below after defineConfig(); onEvent reads it by closure.
 let childSupervisor: ChildSupervisor | undefined;
 
+// Durable storage, with the event store wrapped so every append is timed. The wrapper
+// is what makes ADR 0065's gate-1 question answerable from real traffic rather than
+// intuition — see profile.ts. GENUI_PROFILE=0 leaves the raw store in place, so the
+// instrumentation is genuinely absent rather than merely unreported.
+//
+// A URL, not a shared Pool: loom cannot receive one of our pools across the `link:`
+// boundary — see the note in store/db.ts.
+const storage = postgresStorage({ url: LOOM_DB_URL, branching: true });
+const eventStore = PROFILE_ENABLED ? new ProfilingEventStore(storage.eventStore) : undefined;
+if (eventStore !== undefined) bindWriteProfiler(eventStore);
+
 // NOTE: main.ts runs migratePostgresStores BEFORE importing this module.
 export const app = defineConfig({
-  storage: postgresStorage({ url: LOOM_DB_URL, branching: true }),
+  storage: eventStore !== undefined ? { ...storage, eventStore } : storage,
   // Determinism gate: loom analyzes every registered flow for nondeterminism
   // (Date.now/Math.random leaking into recorded steps) and loop-identity issues,
   // warning at boot. "warn" surfaces findings without failing startup — durable
