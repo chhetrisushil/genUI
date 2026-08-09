@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type * as http from "node:http";
 import type {
   CreateExperimentRequest,
@@ -21,6 +22,7 @@ import { STYLE_TOKEN_VARS } from "@genui/shared";
 import { getChat } from "../chat/surface";
 import { injectUserRender } from "../compose/publicLayout";
 import type { DomainMcpServer } from "../domain/mcpServer";
+import { profileReport, resetProfile } from "../profile";
 import * as access from "../services/access";
 import * as authoring from "../services/blueprints";
 import * as codegen from "../services/codegen";
@@ -145,8 +147,15 @@ export function createApiRouter(
           json(res, err.status, { error: err.message });
         } else {
           // Never leak internal error text (DB/constraint/LLM detail) to clients.
-          console.error(`[api] ${method} ${path} failed:`, err);
-          if (!res.headersSent) json(res, 500, { error: "internal error" });
+          //
+          // The id is what makes that silence diagnosable: the response says nothing
+          // useful by design, so without a correlation key a user reporting "it broke"
+          // gives an operator no way to find which of the day's errors was theirs. Same
+          // reasoning loom applies to its own 500s — the id is the whole point, because
+          // it makes the response traceable without making it informative.
+          const errorId = randomUUID();
+          console.error(`[api] ${method} ${path} failed (errorId: ${errorId}):`, err);
+          if (!res.headersSent) json(res, 500, { error: "internal error", errorId });
         }
       }
       return true;
@@ -745,6 +754,24 @@ export function createApiRouter(
       return handle(async () => {
         if (!isAdmin(userId)) return json(res, 403, { error: "admin only" });
         json(res, 200, { drifted: ctx.mcp.driftSummaryTool(), tool: "sales.summary" });
+      });
+    }
+    // Where the time goes: effect latency vs durable-write latency, with the ADR 0065
+    // gate-1 verdict computed rather than left to the reader. Admin only — the per-tool
+    // breakdown names internal tools and step ids.
+    if (method === "GET" && path === "/api/admin/profile") {
+      return handle(async () => {
+        if (!isAdmin(userId)) return json(res, 403, { error: "admin only" });
+        json(res, 200, profileReport());
+      });
+    }
+    // Zero the counters, so a measurement can be scoped to one deliberate workload
+    // instead of averaging over everything since boot.
+    if (method === "POST" && path === "/api/admin/profile/reset") {
+      return handle(async () => {
+        if (!isAdmin(userId)) return json(res, 403, { error: "admin only" });
+        resetProfile();
+        json(res, 200, { ok: true });
       });
     }
     // Set a user's password (enables password auth for them). Admin only.

@@ -18,6 +18,7 @@ import type {
 } from "@genui/shared";
 import { DISPLAY_CONFIG_KEYS, pruneFilterCatalogue, validateForm } from "@genui/shared";
 import type { LoomApp } from "@loom/app";
+import { BoundedMap } from "../boundedMap";
 import { appendChatMessage } from "../chat/surface";
 import { shapeFor } from "../compose/catalogue";
 import type { PrivateExecutionManifest } from "../compose/manifest";
@@ -605,7 +606,12 @@ interface WizardSession {
    * uses reportWizardPrompt instead. */
   promptTemplate?: string;
 }
-const wizardSessions = new Map<string, WizardSession>();
+// Bounded: deleted on completion and on cancel, but a user who closes the tab
+// mid-wizard does neither, so an abandoned session was retained for the life of the
+// process. A wizard is interactive and short-lived, so a cap well above the plausible
+// concurrent count evicts only sessions nobody is coming back to — and an evicted one
+// degrades to exactly what an unknown executionId already returns.
+const wizardSessions = new BoundedMap<string, WizardSession>(1_000);
 
 /** Ensure step ids are unique (LLM plans may repeat them) — the id is a gate's
  * durable correlation key, so collisions would break the chain. */
