@@ -1,3 +1,4 @@
+import { TypedFailure } from "@loom/core";
 import type { LlmProvider } from "@loom/llm";
 import { InMemoryContentStore } from "@loom/plugin-content";
 import { McpClient } from "@loom/plugin-mcp";
@@ -90,6 +91,49 @@ export const agentLlm: LlmProvider = offlineForced
 export async function ensureScript(source: string): Promise<{ __loomContent: string }> {
   const ref = await scripts.put(new TextEncoder().encode(source));
   return { __loomContent: ref.__loomContent };
+}
+
+/**
+ * Resource ceilings for every LLM-authored reshape script. Asserted explicitly
+ * rather than inherited from the plugin, because an LLM-authored script is
+ * untrusted input and the defaults are loom's judgement, not ours.
+ *
+ * `maxOutputBytes` bounds what a script EMITS (the other three bound what it
+ * consumes). It matters beyond the sandbox: a script's return value becomes a
+ * durable STEP_COMPLETED payload in the append-only log on the durable hydrate
+ * and validate paths, so an unbounded one lets a single widget bloat the log.
+ * 4 MiB, not loom's 1 MiB default — a wide data_table over a long range is
+ * legitimately a few MB of JSON, and a viewer whose dashboard silently stopped
+ * rendering is a worse failure than a large row. Raise it here, in one place,
+ * if a real widget ever needs more.
+ */
+export const SANDBOX_LIMITS = {
+  memoryBytes: 32 * 1024 * 1024,
+  interruptBudget: 10_000,
+  wallClockMs: 2_000,
+  maxOutputBytes: 4 * 1024 * 1024,
+} as const;
+
+/**
+ * Did the sandbox refuse this script because its OUTPUT hit the ceiling?
+ *
+ * Kept apart from the other `limitExceeded` kinds on purpose. cpu/memory/wallClock
+ * describe a script that is doing too much work, and an LLM can plausibly rewrite it
+ * cheaper — that is a legitimate repair. An output overrun describes a script that is
+ * correct and a result that is large: the repair agent is never told about the ceiling,
+ * so it would author the same script again, and the caller would spend an LLM round-trip
+ * per dashboard open to arrive back here. Surface it as the resource ceiling it is.
+ */
+/** Shown on a widget whose reshape output exceeded {@link SANDBOX_LIMITS}.maxOutputBytes. */
+export const OUTPUT_CEILING_MESSAGE =
+  "this widget's data exceeds the size limit — narrow the date range or filters";
+
+export function isOutputCeiling(err: unknown): boolean {
+  return (
+    err instanceof TypedFailure &&
+    err.channel === "limitExceeded" &&
+    (err.payload as { kind?: string } | undefined)?.kind === "output"
+  );
 }
 
 export interface ToolInfo {

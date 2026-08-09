@@ -3,7 +3,7 @@ import type { LlmProvider } from "@loom/llm";
 import { registerSandboxEval } from "@loom/plugin-sandbox";
 import { registerLlmEffects } from "../app/llm/effects";
 import { OfflineLlmProvider } from "../app/llm/offline";
-import { type ToolInfo, scripts } from "../app/wiring";
+import { SANDBOX_LIMITS, type ToolInfo, scripts } from "../app/wiring";
 import { fakeMcpInvoke } from "./loomHarness";
 
 // ── Compose-flow fixtures (generate / refine / remap / repair) ───────────────
@@ -81,7 +81,7 @@ export function offlineComposeEffects(
 ): void {
   registerLlmEffects(fx, provider);
   fakeMcpInvoke(DOMAIN_TOOL_RAW)(fx);
-  registerSandboxEval(fx, scripts, {
-    limits: { memoryBytes: 32 * 1024 * 1024, interruptBudget: 10_000, wallClockMs: 2_000 },
-  });
+  // The SAME ceilings production runs under — a test that passes against looser
+  // limits than the server enforces is not evidence about the server.
+  registerSandboxEval(fx, scripts, { limits: SANDBOX_LIMITS });
 }

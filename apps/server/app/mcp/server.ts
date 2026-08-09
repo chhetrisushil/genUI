@@ -323,6 +323,17 @@ export function createGenuiMcpServer(port: number = MCP_APPS_PORT): GenuiMcpServ
     tools: tools(),
     authorize,
     audienceOf,
+    // Transport-level failures now answer the caller with an opaque `errorId` and
+    // nothing else (loom hardened this so an unauthenticated caller cannot read a
+    // Postgres constraint or a filesystem path out of a 500). This callback is the
+    // ONLY place the real error surfaces — without it the detail is discarded and
+    // an operator holding an errorId has nothing to grep for.
+    //
+    // Not the path a failing TOOL takes: that is an in-band `isError` result
+    // carrying the tool's own message, which is what lets a model react to it.
+    onError: (errorId, err) => {
+      console.error(`[genui] mcp-apps transport error ${errorId}:`, err);
+    },
     // App-originated journaled calls stay denied (loom's default): a View must
     // not be able to spend LLM budget or mint public links on the flow's authority.
   });

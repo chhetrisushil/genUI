@@ -7,7 +7,7 @@ import { builtinReshape } from "../compose/reshapers";
 import { CanonicalDataShapeSchema } from "../compose/validate";
 import { effectRuntime } from "../config";
 import type { HydrateInput, HydrateOutput, NodeResult } from "../flows/hydrate-blueprint/flow";
-import { ensureScript } from "../wiring";
+import { OUTPUT_CEILING_MESSAGE, ensureScript, isOutputCeiling } from "../wiring";
 
 // ── Transient (non-durable) hydration ────────────────────────────────────────
 // Hydration is a READ: it walks the immutable manifest DAG, fetches live data,
@@ -131,6 +131,12 @@ export async function transientHydrate(
       try {
         scriptShapedById.set(node.id, await execSandbox(scriptInputs[i]));
       } catch (evalErr) {
+        // An output overrun is a ceiling, not drift: repairing it would re-author
+        // the same correct script every open. Report it instead.
+        if (isOutputCeiling(evalErr)) {
+          nodeError.set(node.id, OUTPUT_CEILING_MESSAGE);
+          return;
+        }
         reshapeDrift.push({
           nodeId: node.id,
           tool: node.tool,
@@ -166,7 +172,10 @@ export async function transientHydrate(
 
   fetched.forEach((node, i) => {
     if (shaped[i] === undefined) {
-      if (!reshapeDrift.some((d) => d.nodeId === node.id))
+      // `nodeError.has` guard: a node already carrying a specific reason (an
+      // output ceiling, say) must keep it — this generic fallback is for nodes
+      // that produced nothing with nothing else recorded about why.
+      if (!reshapeDrift.some((d) => d.nodeId === node.id) && !nodeError.has(node.id))
         nodeError.set(node.id, "reshape produced no output");
       return;
     }
