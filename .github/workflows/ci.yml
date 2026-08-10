@@ -81,9 +81,14 @@ jobs:
         working-directory: genUI
         run: pnpm install --frozen-lockfile
 
+      # `pnpm typecheck` / `pnpm test`, NOT `pnpm -r …`: the root scripts build the
+      # packages/* libraries first, and every one of them is consumed as a built
+      # artifact (`types`/`exports` point at dist/). Calling the recursive form
+      # directly skips that and fails on a fresh checkout with TS2307 / "Failed to
+      # resolve entry for package @genui/shared".
       - name: Typecheck
         working-directory: genUI
-        run: pnpm -r typecheck
+        run: pnpm typecheck
 
       - name: Lint (biome)
         working-directory: genUI
@@ -91,7 +96,7 @@ jobs:
 
       - name: Unit tests
         working-directory: genUI
-        run: pnpm -r test
+        run: pnpm test
 
       # Create the second database (the service only creates genui_loom).
       - name: Create domain database
