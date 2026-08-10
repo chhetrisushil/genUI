@@ -19,7 +19,7 @@ import {
 } from "./loom.gen";
 import { middleware } from "./middleware";
 import { PROFILE_ENABLED, bindWriteProfiler } from "./profile";
-import { LOOM_DB_URL, env } from "./store/db";
+import { env, loomDb } from "./store/db";
 import { handleAgentSurfacePatch } from "./surface/agentSurface";
 import { SANDBOX_LIMITS, agentLlm, llm, mcpClient, scripts } from "./wiring";
 
@@ -48,9 +48,9 @@ let childSupervisor: ChildSupervisor | undefined;
 // intuition — see profile.ts. GENUI_PROFILE=0 leaves the raw store in place, so the
 // instrumentation is genuinely absent rather than merely unreported.
 //
-// A URL, not a shared Pool: loom cannot receive one of our pools across the `link:`
-// boundary — see the note in store/db.ts.
-const storage = postgresStorage({ url: LOOM_DB_URL, branching: true });
+// One pool for every loom store — built by loom's own `postgresPool` so it survives
+// the `link:` boundary; see the note in store/db.ts for why that detail is load-bearing.
+const storage = postgresStorage({ url: loomDb, branching: true });
 const eventStore = PROFILE_ENABLED ? new ProfilingEventStore(storage.eventStore) : undefined;
 if (eventStore !== undefined) bindWriteProfiler(eventStore);
 
@@ -72,7 +72,9 @@ export const app = defineConfig({
   scheduleModules,
   effectMiddleware: middleware,
   timers: {
-    store: new PostgresTimerStore(LOOM_DB_URL),
+    // The same pool: the timer poll used to open its own, so it competed for
+    // connections against a budget nobody had counted it into.
+    store: new PostgresTimerStore(loomDb),
     pollMs: 2000,
   },
   registerEffects: (fx) => {
