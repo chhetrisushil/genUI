@@ -8,6 +8,7 @@ import { z } from "zod";
 import { type ManifestNode, resolveParams, selectWaves } from "../../compose/manifest";
 import { builtinReshape } from "../../compose/reshapers";
 import { CanonicalDataShapeSchema } from "../../compose/validate";
+import { describeEffectFailure, rethrowIfSuspension } from "../../errors";
 import { OUTPUT_CEILING_MESSAGE, ensureScript, isOutputCeiling } from "../../wiring";
 
 // ── hydrate-blueprint — the LLM-free interpreter (vision §2.1, §8) ───────────
@@ -76,7 +77,10 @@ const runner: FlowRunner<HydrateInput, HydrateOutput> = async (ctx, input) => {
       const outs = await fanout$(ctx, mcpInvoke$(`fetch#w${w}`), invokeInputs, { limit: 4 });
       wave.forEach((node, i) => raw.set(node.id, outs[i]));
     } catch (err) {
-      if (!(err instanceof TypedFailure)) throw err;
+      // Same reasoning as the reshape batch below: one node's tool failing — typed
+      // or not — must cost that node, not the execution. A transport-level throw
+      // from a single backend used to abort every wave.
+      rethrowIfSuspension(err);
       // Re-walk the wave serially: recorded frames substitute for free; the
       // failed node re-runs — drifted pins under a re-minted #repair identity.
       for (const [i, node] of wave.entries()) {
@@ -84,6 +88,7 @@ const runner: FlowRunner<HydrateInput, HydrateOutput> = async (ctx, input) => {
           const out = await ctx.run(mcpInvoke$(`fetch#w${w}#${i}`), invokeInputs[i]);
           raw.set(node.id, out);
         } catch (nodeErr) {
+          rethrowIfSuspension(nodeErr);
           if (nodeErr instanceof TypedFailure && nodeErr.channel === "schemaDrift") {
             const payload = nodeErr.payload as { observedHash: string };
             inputDrift.push({
@@ -97,10 +102,8 @@ const runner: FlowRunner<HydrateInput, HydrateOutput> = async (ctx, input) => {
               expectedSchemaHash: payload.observedHash,
             });
             raw.set(node.id, out);
-          } else if (nodeErr instanceof TypedFailure) {
-            nodeError.set(node.id, `${nodeErr.channel}: ${JSON.stringify(nodeErr.payload)}`);
           } else {
-            nodeError.set(node.id, String(nodeErr));
+            nodeError.set(node.id, describeEffectFailure(nodeErr));
           }
         }
       }
@@ -126,12 +129,22 @@ const runner: FlowRunner<HydrateInput, HydrateOutput> = async (ctx, input) => {
     try {
       scriptShaped = await fanout$(ctx, sandboxEval$("reshape"), scriptInputs, { limit: 4 });
     } catch (err) {
-      if (!(err instanceof TypedFailure)) throw err;
+      // A reshape script is LLM-authored, so it fails two ways: a typed outcome
+      // (limitExceeded / shapeMismatch) or an ordinary bug — a ReferenceError to an
+      // undefined variable, a TypeError — which the sandbox surfaces as a plain,
+      // UNTYPED Error by design (ADR 0064: an environment violation is not a domain
+      // channel). Both are ONE widget's problem. The old `instanceof TypedFailure`
+      // guard re-threw the untyped case and failed the whole durable execution, so a
+      // single bad script took every other widget's data down with it — and, being
+      // durable, replay reproduced it. compose/validatePlan.ts had already fixed this
+      // exact class on its own path; this one was missed.
+      rethrowIfSuspension(err);
       scriptShaped = [];
       for (const [i, node] of scriptNodes.entries()) {
         try {
           scriptShaped[i] = await ctx.run(sandboxEval$(`reshape#${i}`), scriptInputs[i]);
         } catch (evalErr) {
+          rethrowIfSuspension(evalErr);
           scriptShaped[i] = undefined;
           // An output overrun is a ceiling, not drift: repairing it would re-author
           // the same correct script every open. Report it instead.
@@ -144,10 +157,7 @@ const runner: FlowRunner<HydrateInput, HydrateOutput> = async (ctx, input) => {
             tool: node.tool,
             oldScript: node.reshape.script ?? "",
             rawSample: raw.get(node.id),
-            error:
-              evalErr instanceof TypedFailure
-                ? `${evalErr.channel}: ${JSON.stringify(evalErr.payload)}`
-                : String(evalErr),
+            error: describeEffectFailure(evalErr),
           });
         }
       }

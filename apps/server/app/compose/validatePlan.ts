@@ -4,6 +4,7 @@ import { fanout$ } from "@loom/orchestration";
 import { mcpInvoke$ } from "@loom/plugin-mcp";
 import { sandboxEval$ } from "@loom/plugin-sandbox";
 import type { ExecutionContext } from "@loom/workflow-runtime";
+import { describeEffectFailure, rethrowIfSuspension } from "../errors";
 import type { ToolInfo } from "../wiring";
 import { ensureScript } from "../wiring";
 import { shapeFor } from "./catalogue";
@@ -109,7 +110,11 @@ export async function validatePlan(
       scriptShaped = await fanout$(ctx, sandboxEval$(`vshape${attemptTag}`), scriptInputs, {
         limit: 4,
       });
-    } catch {
+    } catch (err) {
+      // Everything EXCEPT loom's suspension signal: a bare `catch` here would also
+      // swallow the SuspendError `ctx.run` throws to park an in-doubt effect, and the
+      // run would carry on with `undefined` instead of waiting to be resolved.
+      rethrowIfSuspension(err);
       // The batch aborts on the FIRST failing script, losing the results of
       // siblings that DID succeed — so re-run each script in isolation. An
       // LLM-authored script can fail two ways: a TYPED outcome (limitExceeded /
@@ -128,9 +133,10 @@ export async function validatePlan(
             scriptInputs[i]
           );
         } catch (evalErr) {
+          rethrowIfSuspension(evalErr);
           scriptShaped[i] = undefined;
           failuresFor(node.componentId).push(
-            `component "${node.componentId}": reshape script crashed: ${evalErr instanceof TypedFailure ? `${evalErr.channel}: ${JSON.stringify(evalErr.payload)}` : String(evalErr)}`
+            `component "${node.componentId}": reshape script crashed: ${describeEffectFailure(evalErr)}`
           );
         }
       }

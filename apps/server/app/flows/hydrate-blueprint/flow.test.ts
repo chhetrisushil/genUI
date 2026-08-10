@@ -111,6 +111,41 @@ describe("hydrate-blueprint — LLM-free interpreter", () => {
     expect(r?.error).toBe(OUTPUT_CEILING_MESSAGE);
   });
 
+  it("costs ONE widget when a script crashes with an ordinary JS error", async () => {
+    // The regression this exists for. A reshape script is LLM-authored, so a
+    // ReferenceError is an expected failure mode — and the sandbox reports it as a
+    // plain, UNTYPED Error (ADR 0064). The old `instanceof TypedFailure` guard
+    // re-threw that and failed the whole durable execution, so one bad script took
+    // every other widget's data with it and replay reproduced the outcome.
+    const sandboxHarness = buildHarness({
+      flows: [HydrateBlueprintFlow],
+      registerEffects: (fx) => {
+        fakeMcpInvoke({ "sales.summary": SUMMARY_RAW })(fx);
+        registerSandboxEval(fx, scripts, { limits: SANDBOX_LIMITS });
+      },
+    });
+    const broken = "(() => nope.missing)()"; // ReferenceError inside the VM
+
+    const { output } = await runFlow<HydrateOutput>(
+      sandboxHarness,
+      HydrateBlueprintFlow,
+      INPUT([
+        node({ id: "ok" }), // built-in reshaper, must survive its neighbour
+        node({ id: "boom", reshape: { script: broken } }),
+      ])
+    );
+
+    // The healthy widget still has its data — the point of the fix.
+    const ok = output.results.find((r) => r.nodeId === "ok");
+    expect(ok?.status).toBe("SUCCESS");
+    expect(ok?.data).toMatchObject({ type: "metric" });
+
+    // The broken one degrades to drift, so repair can rewrite the script.
+    expect(output.reshapeDrift.map((d) => d.nodeId)).toEqual(["boom"]);
+    expect(output.reshapeDrift[0].error).toMatch(/nope/);
+    expect(output.reshapeDrift[0].oldScript).toBe(broken);
+  });
+
   it("still routes the OTHER limitExceeded kinds to drift-repair", async () => {
     // The discrimination is on `kind`, not on `limitExceeded` broadly. A script
     // burning CPU is doing too much work and an LLM can plausibly rewrite it
