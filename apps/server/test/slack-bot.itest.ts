@@ -96,12 +96,27 @@ beforeAll(async () => {
   // Bound to `MCP_PORT` rather than a port of our own: `wiring` resolves that at
   // import time (this file's imports reach it through slack/bot), so it is already
   // fixed by the time this hook runs, and it is the port `mcpClient` will call.
+  //
+  // If something is ALREADY serving that port, borrow it instead of failing. The
+  // something is almost always `pnpm dev:server`, and a developer running the app
+  // while running its tests is doing a normal thing — the alternative is an
+  // EADDRINUSE that looks like a broken test suite. A borrowed server is not ours
+  // to close, hence the `owned` flag.
   const { startDomainMcpServer } = await import("../app/domain/mcpServer");
   const { domainDb } = await import("../app/store/db");
   const { cachedAllowedRegions } = await import("../app/store/users");
   const { composeRegionResolver } = await import("../app/store/viewerScope");
   const { MCP_PORT, mcpClient } = await import("../app/wiring");
-  mcp = await startDomainMcpServer(domainDb, composeRegionResolver(cachedAllowedRegions), MCP_PORT);
+  try {
+    mcp = await startDomainMcpServer(
+      domainDb,
+      composeRegionResolver(cachedAllowedRegions),
+      MCP_PORT
+    );
+  } catch (err) {
+    if ((err as { code?: string }).code !== "EADDRINUSE") throw err;
+    console.log(`[slack-bot.itest] reusing the domain MCP server already on :${MCP_PORT}`);
+  }
   await mcpClient.connect();
 
   const { bindApp } = await import("../app/services/dashboards");
