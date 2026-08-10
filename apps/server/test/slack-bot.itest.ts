@@ -78,6 +78,7 @@ const message = (text: string, threadTs?: string): SlackEvent => ({
 const bodyOf = (m: Sent): string => JSON.stringify(m.blocks ?? m.text);
 
 let close: (() => Promise<void>) | undefined;
+let mcp: { close: () => Promise<void> } | undefined;
 
 beforeAll(async () => {
   // The bot talks to the services directly, so the app tables and the domain
@@ -85,6 +86,28 @@ beforeAll(async () => {
   const [loom, domain] = await Promise.all([migrateLoomDb(), seedDomainDb()]);
   await Promise.all([loom.end(), domain.end()]);
   process.env.GENUI_LLM_OFFLINE = "1";
+
+  // Generation fetches its data over MCP, so the domain tool server has to be
+  // listening — the sibling suites get one from `startTestServer`, and this file
+  // has none because it drives the services in-process instead of over HTTP.
+  // Without it every generation fails with a bare `TypeError: fetch failed` and
+  // the bot answers with its apology text, which is what the assertions then see.
+  //
+  // Bound to `MCP_PORT` rather than a port of our own: `wiring` resolves that at
+  // import time (this file's imports reach it through slack/bot), so it is already
+  // fixed by the time this hook runs, and it is the port `mcpClient` will call.
+  const { startDomainMcpServer } = await import("../app/domain/mcpServer");
+  const { domainDb } = await import("../app/store/db");
+  const { cachedAllowedRegions } = await import("../app/store/users");
+  const { composeRegionResolver } = await import("../app/store/viewerScope");
+  const { MCP_PORT, mcpClient } = await import("../app/wiring");
+  mcp = await startDomainMcpServer(
+    domainDb,
+    composeRegionResolver(cachedAllowedRegions),
+    MCP_PORT
+  );
+  await mcpClient.connect();
+
   const { bindApp } = await import("../app/services/dashboards");
   const { app } = await import("../app/config");
   bindApp(app);
@@ -93,6 +116,7 @@ beforeAll(async () => {
 }, 90_000);
 
 afterAll(async () => {
+  await mcp?.close();
   await close?.();
 });
 
