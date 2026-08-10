@@ -103,7 +103,8 @@ describe("figmaToIR", () => {
 
 describe("heuristicTextToIR", () => {
   it("turns headings + bullets into sections of slots", () => {
-    const prd = `# Sales Report\n## Revenue\n- Total revenue\n- Revenue over time\n## Operations\n- Recent orders table\n- System status`;
+    const prd =
+      "# Sales Report\n## Revenue\n- Total revenue\n- Revenue over time\n## Operations\n- Recent orders table\n- System status";
     const ir = heuristicTextToIR(prd, "Untitled");
     expect(IngestIRSchema.safeParse(ir).success).toBe(true);
     if (ir.root.kind !== "container") throw new Error();
