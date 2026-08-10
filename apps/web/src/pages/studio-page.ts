@@ -498,9 +498,9 @@ export class StudioPage extends LitElement {
     if (total === 0) return nothing;
     const last = this.lastRefineTokens;
     const lastTotal = last ? last.input + last.output : 0;
-    const title =
-      `${this.totalTokens.input.toLocaleString()} in · ${this.totalTokens.output.toLocaleString()} out` +
-      (last && lastTotal > 0 ? ` · last refine +${lastTotal.toLocaleString()}` : "");
+    const title = `${this.totalTokens.input.toLocaleString()} in · ${this.totalTokens.output.toLocaleString()} out${
+      last && lastTotal > 0 ? ` · last refine +${lastTotal.toLocaleString()}` : ""
+    }`;
     return html`<span class="tokens" title=${title}>
       🔢 ${formatTokens(total)}${last && lastTotal > 0 ? html` <span class="delta">+${formatTokens(lastTotal)}</span>` : nothing}
     </span>`;

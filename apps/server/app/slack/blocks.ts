@@ -34,6 +34,9 @@ const BAR_WIDTH = 18;
 const MAX_BARS = 8;
 const MAX_TABLE_ROWS = 8;
 const MAX_TABLE_COLS = 5;
+/** Slack's code-fence marker. Named because a literal one inside a template literal
+ * has to be backslash-escaped three times over, which reads far worse than this. */
+const FENCE = "```";
 
 export interface SlackBlock {
   type: string;
@@ -134,7 +137,7 @@ function renderBars(data: Extract<CanonicalDataShape, { type: "bars" }>): string
     return `${padEnd(b.label, width)} ${"█".repeat(filled)} ${fmtNum(b.value)}${unit}`;
   });
   if (bars.length > MAX_BARS) lines.push(`… ${bars.length - MAX_BARS} more`);
-  return "```\n" + lines.join("\n") + "\n```";
+  return `${FENCE}\n${lines.join("\n")}\n${FENCE}`;
 }
 
 function renderTimeseries(data: Extract<CanonicalDataShape, { type: "timeseries" }>): string {
@@ -154,7 +157,7 @@ function renderTimeseries(data: Extract<CanonicalDataShape, { type: "timeseries"
     const unit = s.unit ? ` ${s.unit}` : "";
     return `${padEnd(s.label, width)} ${sparkline(values)}  ${fmtNum(last)}${unit}${change}`;
   });
-  return "```\n" + lines.join("\n") + "\n```";
+  return `${FENCE}\n${lines.join("\n")}\n${FENCE}`;
 }
 
 function renderTable(data: Extract<CanonicalDataShape, { type: "table" }>): string {
@@ -182,7 +185,7 @@ function renderTable(data: Extract<CanonicalDataShape, { type: "table" }>): stri
   if (data.columns.length > MAX_TABLE_COLS)
     hidden.push(`${data.columns.length - MAX_TABLE_COLS} more columns`);
   if (hidden.length > 0) out.push(`… ${hidden.join(", ")}`);
-  return "```\n" + out.join("\n") + "\n```";
+  return `${FENCE}\n${out.join("\n")}\n${FENCE}`;
 }
 
 function renderStatus(data: Extract<CanonicalDataShape, { type: "status" }>): string {

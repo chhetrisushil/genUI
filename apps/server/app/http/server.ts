@@ -26,7 +26,9 @@ function serveStatic(res: http.ServerResponse, urlPath: string): void {
     fs.readFile(path.join(distDir, "embed.html"), (err, html) => {
       if (err) {
         res.writeHead(404, { "content-type": "application/json" });
-        res.end(JSON.stringify({ error: "web app not built (run pnpm --filter @genui/web build)" }));
+        res.end(
+          JSON.stringify({ error: "web app not built (run pnpm --filter @genui/web build)" })
+        );
         return;
       }
       res.writeHead(200, {
