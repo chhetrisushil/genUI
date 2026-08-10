@@ -31,14 +31,14 @@ import { SANDBOX_LIMITS, agentLlm, llm, mcpClient, scripts } from "./wiring";
 // The registered EffectRuntime, captured so the read path (hydration) can invoke
 // mcp.invoke / sandbox.eval effects TRANSIENTLY — outside a durable execution,
 // with no event-log writes (loom's prescribed pattern for reads; see
-// hydrate/transient.ts). Set synchronously inside defineConfig's registerEffects.
+// hydrate/transient.ts). Set synchronously inside defineConfig's execution.registerEffects.
 export let effectRuntime: EffectRuntime | undefined;
 
 // Child-workflow supervision (@loom/orchestration): run-workflow's capability
 // steps call awaitChild, which records a spawn intent + suspends the parent; the
 // supervisor turns those into child executions and resumes the parent with each
 // child's output. It needs `app.runtime`, which defineConfig creates — so it is
-// assigned just below, and onEvent reads it by closure. Safe: no event fires
+// assigned just below, and observability.onEvent reads it by closure. Safe: no event fires
 // before defineConfig returns.
 // biome-ignore lint/style/useConst: declared here, assigned once below after defineConfig(); onEvent reads it by closure.
 let childSupervisor: ChildSupervisor | undefined;
@@ -61,7 +61,7 @@ export const app = defineConfig({
   // (Date.now/Math.random leaking into recorded steps) and loop-identity issues,
   // warning at boot. "warn" surfaces findings without failing startup — durable
   // replay depends on deterministic flows, so regressions get caught early.
-  verify: "warn",
+  checks: { verify: "warn" },
   flowModules,
   // Agents are invoked as run-workflow "agent" steps (via the agent.run effect),
   // not through A2A/A2UI, so their definitions are NOT passed to defineConfig —
@@ -70,39 +70,43 @@ export const app = defineConfig({
   skillModules,
   projectionModules,
   scheduleModules,
-  effectMiddleware: middleware,
   timers: {
     // The same pool: the timer poll used to open its own, so it competed for
     // connections against a budget nobody had counted it into.
     store: new PostgresTimerStore(loomDb),
     pollMs: 2000,
   },
-  registerEffects: (fx) => {
-    effectRuntime = fx; // captured for the transient (non-durable) read path
-    // toolsTtlMs 0: re-list per invoke batch so backend deploys are observed
-    // immediately (single-flight dedupes the refresh inside a fan-out).
-    registerMcpInvoke(mcpClient, fx, { server: "genui-domain", toolsTtlMs: 0 });
-    // Assert explicit resource limits rather than relying on plugin defaults —
-    // an LLM-authored reshape script is untrusted input. QuickJS already
-    // isolates host globals; these bound memory, CPU (interrupt ticks),
-    // wall-clock, and emitted output so a runaway/memory-bomb script can't wedge
-    // a hydration or bloat the event log. See SANDBOX_LIMITS for the reasoning.
-    registerSandboxEval(fx, scripts, { limits: SANDBOX_LIMITS });
-    registerLlmEffects(fx, llm);
-    // ReAct agents (run-workflow "agent" steps) dispatch to this effect. `agentLlm`
-    // is the agent-tuned Gemini (capped thinking budget + tighter deadline); per-run
-    // tool adapters inject __user. maxIterations is env-tunable (default 5).
-    const maxIterations = Number(env("GENUI_AGENT_MAX_ITERATIONS", "5"));
-    registerAgentRunEffect(fx, agentLlm, { maxIterations });
+  execution: {
+    effectMiddleware: middleware,
+    registerEffects: (fx) => {
+      effectRuntime = fx; // captured for the transient (non-durable) read path
+      // toolsTtlMs 0: re-list per invoke batch so backend deploys are observed
+      // immediately (single-flight dedupes the refresh inside a fan-out).
+      registerMcpInvoke(mcpClient, fx, { server: "genui-domain", toolsTtlMs: 0 });
+      // Assert explicit resource limits rather than relying on plugin defaults —
+      // an LLM-authored reshape script is untrusted input. QuickJS already
+      // isolates host globals; these bound memory, CPU (interrupt ticks),
+      // wall-clock, and emitted output so a runaway/memory-bomb script can't wedge
+      // a hydration or bloat the event log. See SANDBOX_LIMITS for the reasoning.
+      registerSandboxEval(fx, scripts, { limits: SANDBOX_LIMITS });
+      registerLlmEffects(fx, llm);
+      // ReAct agents (run-workflow "agent" steps) dispatch to this effect. `agentLlm`
+      // is the agent-tuned Gemini (capped thinking budget + tighter deadline); per-run
+      // tool adapters inject __user. maxIterations is env-tunable (default 5).
+      const maxIterations = Number(env("GENUI_AGENT_MAX_ITERATIONS", "5"));
+      registerAgentRunEffect(fx, agentLlm, { maxIterations });
+    },
   },
-  onEvent: (event) => {
-    onLoomEvent(event);
-    childSupervisor?.onEvent(event);
-    notifyExecution(event.executionId, event.eventType);
-    // Emitter bridge: fold an agent-authored A2UI surface patch into genUI's
-    // durable per-dashboard store + broadcast it. A no-op for every non-agent
-    // surface event, so the common path stays cheap.
-    void handleAgentSurfacePatch(event);
+  observability: {
+    onEvent: (event) => {
+      onLoomEvent(event);
+      childSupervisor?.onEvent(event);
+      notifyExecution(event.executionId, event.eventType);
+      // Emitter bridge: fold an agent-authored A2UI surface patch into genUI's
+      // durable per-dashboard store + broadcast it. A no-op for every non-agent
+      // surface event, so the common path stays cheap.
+      void handleAgentSurfacePatch(event);
+    },
   },
 });
 
