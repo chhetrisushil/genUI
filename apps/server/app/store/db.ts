@@ -1,4 +1,5 @@
 import * as path from "node:path";
+import { postgresPool } from "@loom/plugin-postgres";
 import { Pool } from "pg";
 
 // Load the repo-root .env (Node ≥21 ships process.loadEnvFile; values already
@@ -39,37 +40,45 @@ export const appDb = new Pool({ connectionString: LOOM_DB_URL, ...POOL_OPTS });
 /** Demo-domain pool (genui_domain — what the MCP tools query). */
 export const domainDb = new Pool({ connectionString: DOMAIN_DB_URL, ...POOL_OPTS });
 
-// ── Why loom's stores are NOT handed one of our pools ────────────────────────
-//
-// `PgConfig = string | PoolConfig | Pool`, so in principle genUI could build one pool
-// here and pass it to `postgresStorage` and `PostgresTimerStore`, collapsing two pools
-// into one. It does not work across the `link:` boundary, and it fails SILENTLY.
-//
-// loom resolves `pg` from its own node_modules; genUI resolves a second, identical copy
-// from its own (`pg@8.22.0` in both stores — verified: the two `Pool` constructors are
-// not the same function object). loom's `toPool` dispatches on `config instanceof Pool`
-// against ITS `Pool`, so a genUI-built pool fails that check, falls through to the
-// PoolConfig branch, and is spread into `new Pool(ourPoolObject)`. The result is a pool
-// whose connection parameters are objects — which surfaces far away as
-// `ERR_INVALID_ARG_TYPE` inside pg's startup packet, not as an error at the boundary.
-//
-// loom ships `postgresPool()` for exactly this — it builds the pool with loom's OWN pg,
-// which would satisfy the instanceof — but it is defined in `preset.ts` and never
-// re-exported from the package index, so it cannot be imported. Until that export
-// exists, passing a URL string and letting loom own its pools is the only safe wiring.
-//
-// Cost of doing it the safe way: loom opens 2 pools (storage + timers) instead of 1.
-// The 2026-08-09 update already cut storage from 3 pools to 1, so this is 3 total
-// against `max_connections=100`, not the 5 it used to be.
+/**
+ * The single pool every loom store runs on — event log, snapshots, branch registry,
+ * and the durable timer store.
+ *
+ * It MUST come from loom's own `postgresPool`, not from `new Pool(...)` here. loom's
+ * `toPool` dispatches on `config instanceof Pool` against the `pg` IT resolved, and
+ * genUI resolves a second, identical copy from its own node_modules (`pg@8.22.0` in
+ * both stores — the two `Pool` constructors are not the same function object, because
+ * loom is consumed via `link:` to a sibling checkout). A pool built here therefore fails
+ * that check. Loom now refuses such a pool with an explanatory error; before that fix it
+ * fell through to the PoolConfig branch and was spread into `new Pool(ourPoolObject)`,
+ * surfacing far away as `ERR_INVALID_ARG_TYPE` inside pg's startup packet.
+ *
+ * `postgresPool` builds it with loom's `pg`, so the instanceof holds and every store
+ * BORROWS this one pool instead of opening its own. Borrowed means loom never ends it:
+ * the lifetime is ours, and `closePools` is the single place it closes.
+ *
+ * The point is the TUNING, not the connection count — measured, both wirings settle to
+ * the same idle count, because pg releases idle connections either way. What changes is
+ * what those connections run under. A pool loom builds from a bare URL takes pg's
+ * defaults, and `SHOW statement_timeout` on it returns `0`: no limit. So the event log,
+ * the snapshot store and the 2s timer poll had NO statement cap while every app query
+ * was held to 15s — a stuck query on the event log could hang indefinitely. Borrowing
+ * this pool puts them under the same ceiling (verified: `15s`).
+ *
+ * Secondary: the worst-case connection budget drops from 12 + 10 + 10 (app + loom's two
+ * pg-default pools) to 12 + 12, against `max_connections = 100`.
+ */
+export const loomDb = postgresPool({ connectionString: LOOM_DB_URL, ...POOL_OPTS });
 
 // An idle client dropped by the server emits 'error' on the pool; unhandled it
 // would crash the process. Log and let the pool retire the client.
 appDb.on("error", (err) => console.error("[db] appDb idle client error:", err.message));
 domainDb.on("error", (err) => console.error("[db] domainDb idle client error:", err.message));
+loomDb.on("error", (err) => console.error("[db] loomDb idle client error:", err.message));
 
-/** Close both pools (graceful shutdown). */
+/** Close every pool (graceful shutdown). */
 export async function closePools(): Promise<void> {
-  await Promise.allSettled([appDb.end(), domainDb.end()]);
+  await Promise.allSettled([appDb.end(), domainDb.end(), loomDb.end()]);
 }
 
 export function newId(prefix: string): string {
