@@ -101,11 +101,7 @@ beforeAll(async () => {
   const { cachedAllowedRegions } = await import("../app/store/users");
   const { composeRegionResolver } = await import("../app/store/viewerScope");
   const { MCP_PORT, mcpClient } = await import("../app/wiring");
-  mcp = await startDomainMcpServer(
-    domainDb,
-    composeRegionResolver(cachedAllowedRegions),
-    MCP_PORT
-  );
+  mcp = await startDomainMcpServer(domainDb, composeRegionResolver(cachedAllowedRegions), MCP_PORT);
   await mcpClient.connect();
 
   const { bindApp } = await import("../app/services/dashboards");
