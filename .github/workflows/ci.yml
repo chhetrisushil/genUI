@@ -98,6 +98,14 @@ jobs:
         working-directory: genUI
         run: pnpm test
 
+      # loom's pre-flight tier. `doctor` runs every check whose input it can
+      # discover and NAMES the ones it skipped, so partial coverage reads as
+      # partial rather than as a pass. The flow-graph check needs the compiler
+      # manifest, which loom:analyze emits.
+      - name: loom doctor
+        working-directory: genUI/apps/server
+        run: pnpm loom:doctor
+
       # Create the second database (the service only creates genui_loom).
       - name: Create domain database
         env:

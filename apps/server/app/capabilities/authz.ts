@@ -1,0 +1,49 @@
+import { randomBytes } from "node:crypto";
+import { DelegationAuthorizer, GrantTable } from "@loom/effect-runtime";
+import type { CapabilityAuthorizer } from "@loom/effect-runtime";
+import { FLOW_GRANTS } from "./grants";
+
+// ── K2 + K12.4 — the protection ring, and delegation on top of it ────────────
+// Two layers, one authorizer:
+//
+//   GrantTable          the CEILING. flowId → effects, from grants.ts. Consulted
+//                       for every effect, delegated or not.
+//   DelegationAuthorizer the ATTENUATION. A capability child spawned by
+//                       `awaitChild({ grants })` carries a signed token naming the
+//                       subset its parent conferred; an effect is admitted only in
+//                       the INTERSECTION of that subset and the ceiling above.
+//
+// A call with no delegation — every top-level flow, and the transient read path —
+// falls through to the ceiling alone, which is the behaviour genUI needs for the
+// paths that were never delegated to begin with.
+
+export const DELEGATION_SECRET = (() => {
+  const fromEnv = process.env.GENUI_DELEGATION_SECRET;
+  if (fromEnv && fromEnv.length >= 16) return fromEnv;
+  // Dev fallback, same shape as http/auth.ts. A delegation is minted when a child
+  // starts and verified while it runs, so an ephemeral secret is coherent within
+  // one process — but a child that OUTLIVES a restart (these are durable
+  // executions, so that is normal, not exotic) would present a token minted under
+  // the old secret. loom re-derives the mint on recovery, so this stays correct;
+  // set the env var in production anyway, and across a fleet, where two replicas
+  // must agree.
+  console.warn(
+    "[authz] GENUI_DELEGATION_SECRET not set (or too short) — using an ephemeral " +
+      "per-boot secret. Set GENUI_DELEGATION_SECRET in production."
+  );
+  return randomBytes(32).toString("hex");
+})();
+
+/**
+ * The app's capability authorizer.
+ *
+ * `GrantTable`'s default principal is `req.workflowId`, which is the grain
+ * `FLOW_GRANTS` is keyed by — including loom's own `"transient"` workflowId for
+ * the ambient (non-durable) hydrate seam.
+ */
+export function capabilityAuthorizer(): CapabilityAuthorizer {
+  return new DelegationAuthorizer({
+    secret: DELEGATION_SECRET,
+    base: new GrantTable(FLOW_GRANTS),
+  });
+}

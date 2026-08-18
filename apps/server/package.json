@@ -9,6 +9,8 @@
     "test:coverage": "vitest run --coverage --passWithNoTests",
     "test:integration": "vitest run --config vitest.integration.config.ts",
     "gen": "loom gen --dir app",
+    "loom:analyze": "loom-compile app .loom && cp .loom/loom-manifest.json loom-manifest.json",
+    "loom:doctor": "pnpm loom:analyze && loom doctor",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
@@ -40,6 +42,7 @@
   },
   "devDependencies": {
     "@loom/cli": "link:../../../loom/tools/cli",
+    "@loom/compiler": "link:../../../loom/tools/compiler",
     "@types/jsdom": "^30.0.0",
     "@types/node": "^22.0.0",
     "@types/pg": "^8.11.0",
