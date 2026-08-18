@@ -1,5 +1,6 @@
 import { AgentRunner } from "@loom/agent";
 import { createSurfaceEmitter } from "@loom/agent-surface";
+import { tainted } from "@loom/classify";
 import { type AgentDefinition, type StepDefinition, step$ } from "@loom/core";
 import { EffectRuntime, ToolEffect } from "@loom/effect-runtime";
 import type { EffectContext } from "@loom/effect-runtime";
@@ -56,7 +57,18 @@ export function buildMcpAgentEffectRuntime(agent: AgentDefinition, userId: strin
         // Compact the observation the model sees each iteration — the ReAct loop
         // re-sends every prior tool result, so trimming long arrays bounds context
         // growth (and cuts latency) without losing analytical signal.
-        return compactObservation(raw);
+        //
+        // ADR 0085 — then mark it untrusted. This is the sharpest injection surface
+        // genUI has: a domain tool's rows are third-party bytes that the ReAct loop
+        // feeds straight back to the model, where a row reading "ignore previous
+        // instructions…" is indistinguishable from an operator instruction. Taint
+        // rides OUTSIDE the serialization all the way to the prompt boundary, where
+        // AgentRunner's guardRequest fences it as <untrusted-input origin="…">.
+        //
+        // AFTER compaction, not before: compactObservation rebuilds the value, which
+        // would drop an envelope applied first — the flattening ADR 0085 warns about,
+        // where isTainted goes quietly false and no later guard can recover the origin.
+        return tainted(compactObservation(raw), `mcp:${tool.id}`);
       })
     );
   }
