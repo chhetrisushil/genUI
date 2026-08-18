@@ -15,6 +15,7 @@ import {
 } from "../flows/approval-gate/flow";
 import { PresubmitFlow, type PresubmitInput, type PresubmitOutput } from "../flows/presubmit/flow";
 import { waitForExecutionChange } from "../http/settle";
+import { mintApprovalGrant } from "../human/approvalGrant";
 import { GATE_SIGNAL } from "../human/effects";
 import { createOrGetLink, getLinkByBlueprint } from "../store/authoringPublic";
 import { getLineage, getVersion } from "../store/blueprints";
@@ -222,8 +223,23 @@ export async function castVote(input: {
       status: final,
       votes: votes.map((v) => ({ approver: v.approver, decision: v.decision })),
     };
-    // Resume the durable suspension with the final decision, then settle.
-    await app.runtime.resume(approval.executionId, { eventType: GATE_SIGNAL, payload: decision });
+    // Resume the durable suspension with the final decision, then settle. The
+    // grant authenticates the resume (K12.2): this is the one place that has
+    // computed the tally authoritatively from the durable votes table, so it is
+    // the only place entitled to mint one. The envelope is verified and then
+    // STRIPPED by the gate's `resumeSchemas`, so it never reaches the log.
+    const payload = {
+      ...decision,
+      ...mintApprovalGrant({
+        executionId: approval.executionId,
+        approvalId: input.approvalId,
+        // The ballot that REACHED the decision — APPROVAL_GRANTED names one actor,
+        // and the full roster is already in the recorded decision.
+        actor: input.approver,
+        decision,
+      }),
+    };
+    await app.runtime.resume(approval.executionId, { eventType: GATE_SIGNAL, payload });
     await waitForExecutionChange(approval.executionId, 5000);
     await setApprovalStatus(input.approvalId, final);
   }

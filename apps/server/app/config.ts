@@ -9,6 +9,7 @@ import { registerAgentRunEffect } from "./agents/execute";
 import { capabilityChildFlows } from "./capabilities/registry";
 import { onLoomEvent } from "./http/progress";
 import { notifyExecution } from "./http/settle";
+import { approvalAuthenticator } from "./human/approvalGrant";
 import { registerLlmEffects } from "./llm/effects";
 import {
   flowModules,
@@ -62,6 +63,11 @@ export const app = defineConfig({
   // warning at boot. "warn" surfaces findings without failing startup — durable
   // replay depends on deterministic flows, so regressions get caught early.
   checks: { verify: "warn" },
+  // K12.2 — authenticate the resume that settles a promotion gate, so "who
+  // approved" is a durable APPROVAL_GRANTED fact rather than a claim
+  // reconstructed from the votes table. Returns "not-applicable" for the form
+  // gates that make up most of our resumes, so they are unaffected.
+  security: { resumeAuthenticator: approvalAuthenticator },
   flowModules,
   // Agents are invoked as run-workflow "agent" steps (via the agent.run effect),
   // not through A2A/A2UI, so their definitions are NOT passed to defineConfig —
