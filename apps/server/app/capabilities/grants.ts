@@ -1,6 +1,6 @@
 import { MCP_INVOKE_TOOL_ID } from "@loom/plugin-mcp";
 import { SANDBOX_TOOL_ID } from "@loom/plugin-sandbox";
-import { AGENT_RUN_TOOL_ID } from "../agents/execute";
+import { AGENT_EFFECT_IDS } from "../agents/loop";
 import { SCAN_TOOLS_STEP_ID } from "../flows/tool-watch/flow";
 import {
   LLM_GENERATE,
@@ -81,10 +81,15 @@ export const FLOW_GRANTS: Record<string, readonly string[]> = {
   "remap-component": [LLM_RESHAPE, MCP_INVOKE_TOOL_ID, SANDBOX_TOOL_ID],
   "repair-manifest": [LLM_REPAIR, SANDBOX_TOOL_ID],
 
-  // The spine: dispatches tool steps directly and agent steps through agent.run.
-  // It holds NEITHER llm.* nor sandbox.eval — those belong to the children it
-  // spawns, each confined to its own row by the delegated token.
-  "run-workflow": [AGENT_RUN_TOOL_ID, MCP_INVOKE_TOOL_ID],
+  // The spine: dispatches tool steps directly, and runs the ReAct loop in its own
+  // runner body (ADR 0087) — so the model call and every agent tool are ITS
+  // effects now. That row growth is not new authority: under the old `agent.run`
+  // effect these ran on a private EffectRuntime built per request, outside K2,
+  // metering and retry entirely. Making them visible is the point.
+  //
+  // It still holds NEITHER llm.* nor sandbox.eval — those belong to the capability
+  // children it spawns, each confined to its own row by the delegated token.
+  "run-workflow": [MCP_INVOKE_TOOL_ID, ...AGENT_EFFECT_IDS],
 
   // Authoring / hydration.
   "hydrate-blueprint": [MCP_INVOKE_TOOL_ID, SANDBOX_TOOL_ID],
@@ -109,7 +114,7 @@ export const FLOW_GRANTS: Record<string, readonly string[]> = {
  * The capability subset to confer on a child spawned for `flowId` (K12.4).
  *
  * A child gets exactly its own flow's authority, so the delegated token can only
- * ever NARROW — the parent (`run-workflow`) holds `agent.run`/`mcp.invoke`, and a
+ * ever NARROW — the parent (`run-workflow`) holds the agent effects + `mcp.invoke`, and a
  * `remap-component` child receives neither. `DelegationAuthorizer` then admits an
  * effect only in the INTERSECTION of this set and the callee's own grants, so a
  * widened token cannot escalate: the table above is still the ceiling.

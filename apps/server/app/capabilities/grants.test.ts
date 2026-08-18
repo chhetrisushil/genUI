@@ -3,7 +3,7 @@ import path from "node:path";
 import { MCP_INVOKE_TOOL_ID } from "@loom/plugin-mcp";
 import { SANDBOX_TOOL_ID } from "@loom/plugin-sandbox";
 import { describe, expect, it } from "vitest";
-import { AGENT_RUN_TOOL_ID } from "../agents/execute";
+import { AGENT_EFFECT_IDS } from "../agents/loop";
 import * as LLM from "../llm/effects";
 import { FLOW_GRANTS, TRANSIENT_PRINCIPAL } from "./grants";
 
@@ -26,7 +26,6 @@ const APP = path.resolve(__dirname, "..");
 const FACTORY: Record<string, string> = {
   mcpInvoke$: MCP_INVOKE_TOOL_ID,
   sandboxEval$: SANDBOX_TOOL_ID,
-  agentRunStep$: AGENT_RUN_TOOL_ID,
 };
 
 const LLM_IDS = Object.entries(LLM).filter(
@@ -47,6 +46,14 @@ function resolveImport(from: string, spec: string): string | undefined {
 /** Effect ids a single module can dispatch to. */
 function effectsIn(src: string): Set<string> {
   const out = new Set<string>();
+  // ADR 0087 — the ReAct loop dispatches by TOOL NAME through ctx.execute, and
+  // those names live in a data table (AGENT_TOOL_SPECS), not in a step$ call, so
+  // no amount of source scanning finds them. A module that runs the loop reaches
+  // the whole menu. AGENT_EFFECT_IDS is the single declaration both this check and
+  // the grant row read, so the two move together by construction — the drift that
+  // IS possible (registered but undeclared, or the reverse) is caught in
+  // agents/taint.test.ts against the real registration.
+  if (/\brunAgentLoop\s*\(/.test(src)) for (const id of AGENT_EFFECT_IDS) out.add(id);
   for (const [factory, id] of Object.entries(FACTORY)) {
     if (new RegExp(`\\b${factory.replace("$", "\\$")}\\s*[(<]`).test(src)) out.add(id);
   }

@@ -5,7 +5,7 @@ import { type ChildSupervisor, superviseChildren } from "@loom/orchestration";
 import { registerMcpInvoke } from "@loom/plugin-mcp";
 import { PostgresTimerStore, postgresStorage } from "@loom/plugin-postgres";
 import { registerSandboxEval } from "@loom/plugin-sandbox";
-import { registerAgentRunEffect } from "./agents/execute";
+import { registerAgentLoopEffects } from "./agents/loop";
 import { DELEGATION_SECRET, capabilityAuthorizer } from "./capabilities/authz";
 import { capabilityChildFlows } from "./capabilities/registry";
 import { onLoomEvent } from "./http/progress";
@@ -86,7 +86,7 @@ export const app = defineConfig({
     authorizer: capabilityAuthorizer(),
   },
   flowModules,
-  // Agents are invoked as run-workflow "agent" steps (via the agent.run effect),
+  // Agents are invoked as run-workflow "agent" steps (the loop runs in its runner),
   // not through A2A/A2UI, so their definitions are NOT passed to defineConfig —
   // doing so with neither flag enabled only emits an "unwired" boot warning.
   toolModules,
@@ -121,11 +121,17 @@ export const app = defineConfig({
       // a hydration or bloat the event log. See SANDBOX_LIMITS for the reasoning.
       registerSandboxEval(fx, scripts, { limits: SANDBOX_LIMITS });
       registerLlmEffects(fx, llm);
-      // ReAct agents (run-workflow "agent" steps) dispatch to this effect. `agentLlm`
-      // is the agent-tuned Gemini (capped thinking budget + tighter deadline); per-run
-      // tool adapters inject __user. maxIterations is env-tunable (default 5).
-      const maxIterations = Number(env("GENUI_AGENT_MAX_ITERATIONS", "5"));
-      registerAgentRunEffect(fx, agentLlm, { maxIterations });
+      // ReAct agents (run-workflow "agent" steps). ADR 0087 — the loop runs in
+      // run-workflow's RUNNER body, so what registers here is the seam it reaches:
+      // the model call plus one effect per agent tool. `agentLlm` is the
+      // agent-tuned Gemini (capped thinking budget + tighter deadline).
+      //
+      // Both were previously invisible to the runtime — the old `agent.run` effect
+      // built a private EffectRuntime per request, so the model call and every tool
+      // call ran outside K2, metering and retry. They are now inside all three.
+      registerAgentLoopEffects(fx, agentLlm, {
+        stream: process.env.GENUI_LLM_STREAM === "1",
+      });
     },
   },
   observability: {

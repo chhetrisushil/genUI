@@ -4,11 +4,12 @@ import { z } from "zod";
 
 // ── Agent tool surface ───────────────────────────────────────────────────────
 // genUI's read-only MCP tools, exposed to ReAct agents. Each tool's `id` MUST
-// match the MCP tool name so AgentRunner's effectRuntime.execute(name, …) reaches
-// the per-run adapter (see agents/execute.ts). AgentRunner shows the model only
-// the id + description (it doesn't forward the input schema), so the description
-// carries the parameter hints. These are the sampling/read tools — no mutating
-// tools are exposed to agents.
+// match the MCP tool name, because ADR 0087's loop dispatches a tool call as
+// `ctx.execute({ toolId: <the model's chosen name> })` — so the id is what has to
+// resolve to a registered effect (agents/loop.ts registers one per spec here) AND
+// what the K2 grant row authorizes. The model sees only the id + description (no
+// input schema), so the description carries the parameter hints. These are the
+// sampling/read tools — no mutating tools are exposed to agents.
 
 const anyInput = z.record(z.unknown());
 const anyOutput = z.unknown();

@@ -185,7 +185,7 @@ export class OfflineLlmProvider implements LlmProvider {
   async complete(request: LlmRequest): Promise<LlmResponse> {
     // Tool-calling (ReAct agent) requests can't be served offline — there's no
     // model to decide which tool to call. Return a safe terminal turn (end_turn,
-    // no tool calls) so AgentRunner breaks its loop and degrades gracefully
+    // no tool calls) so the ReAct loop ends after one turn and degrades gracefully
     // instead of throwing. Callers must tolerate a zero-tool-call agent turn.
     if (request.tools && request.tools.length > 0) {
       return {

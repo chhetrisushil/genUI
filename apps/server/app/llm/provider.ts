@@ -214,7 +214,7 @@ export class GeminiJsonProvider implements LlmProvider {
   ): LlmResponse {
     const content = parts.map((p) => p.text ?? "").join("");
     // Gemini has no per-call tool-use id; synthesize a deterministic one
-    // (name + index) so replay stays stable and AgentRunner can correlate
+    // (name + index) so replay stays stable and the ReAct loop can correlate
     // each tool result back to its call.
     const toolCalls: LlmToolCall[] = parts
       .filter(

@@ -3,7 +3,7 @@ import { awaitChild } from "@loom/orchestration";
 import { mcpInvoke$ } from "@loom/plugin-mcp";
 import type { ExecutionContext, FlowRunner, RegisteredFlow } from "@loom/workflow-runtime";
 import { z } from "zod";
-import { agentRunStep$ } from "../../agents/execute";
+import { runAgentLoop } from "../../agents/loop";
 import { delegatedGrantsFor } from "../../capabilities/grants";
 import { capabilityFlowId } from "../../capabilities/registry";
 import {
@@ -80,14 +80,19 @@ async function runStep(
       if (step.ref === undefined) throw new Error(`tool step "${step.id}" requires a ref`);
       return ctx.run(mcpInvoke$(`tool:${step.id}`), { toolName: step.ref, args: inputs });
     case "agent": {
-      // ReAct leaf: a bounded agent turn with live tool-calling, dispatched to
-      // the "agent.run" effect as one durable step. The task/goal is the step's
-      // inputs.prompt (template-resolvable from prior outputs).
+      // ReAct leaf: a bounded agent turn with live tool-calling. The task/goal is
+      // the step's inputs.prompt (template-resolvable from prior outputs).
+      //
+      // ADR 0087 — run the loop HERE, in the runner body, rather than inside one
+      // `agent.run` effect. A handler holds only `emit`, so the whole loop was a
+      // single frame: a crash on the last turn re-ran every earlier model call and
+      // every tool call already paid for. `agentLoop$` issues `ctx.execute` per
+      // turn, so a re-drive serves completed turns from the log.
       if (step.ref === undefined) throw new Error(`agent step "${step.id}" requires a ref`);
       const prompt = typeof inputs.prompt === "string" ? inputs.prompt : undefined;
       if (prompt === undefined)
         throw new Error(`agent step "${step.id}" requires an inputs.prompt`);
-      return ctx.run(agentRunStep$(step.id), { agentId: step.ref, prompt, context });
+      return runAgentLoop(ctx, { agentId: step.ref, prompt, context });
     }
     case "gate":
       // Human-in-the-loop: park the workflow durably (ctx.suspend) until a resume
