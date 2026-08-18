@@ -44,6 +44,7 @@
   "devDependencies": {
     "@loom/cli": "link:../../../loom/tools/cli",
     "@loom/compiler": "link:../../../loom/tools/compiler",
+    "@loom/conformance": "link:../../../loom/packages/conformance",
     "@types/jsdom": "^30.0.0",
     "@types/node": "^22.0.0",
     "@types/pg": "^8.11.0",

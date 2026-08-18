@@ -118,6 +118,9 @@ importers:
       '@loom/compiler':
         specifier: link:../../../loom/tools/compiler
         version: link:../../../loom/tools/compiler
+      '@loom/conformance':
+        specifier: link:../../../loom/packages/conformance
+        version: link:../../../loom/packages/conformance
       '@types/jsdom':
         specifier: ^30.0.0
         version: 30.0.0
