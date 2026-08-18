@@ -35,15 +35,17 @@ class StubToolProvider implements LlmProvider {
 function build(
   provider: LlmProvider = new StubToolProvider(),
   onTool?: () => void,
-  eventStore: InMemoryAsyncEventStore = new InMemoryAsyncEventStore()
+  eventStore: InMemoryAsyncEventStore = new InMemoryAsyncEventStore(),
+  onToolArgs?: (toolId: string, args: Record<string, unknown>) => void
 ): WorkflowRuntime {
   const holder: { supervisor?: ChildSupervisor } = {};
   const fx = new EffectRuntime();
   // ADR 0087 — the loop runs in run-workflow's runner, so what registers here is
   // the model seam plus one effect per agent tool. `toolCall` stands in for MCP.
   registerAgentLoopEffects(fx, provider, {
-    toolCall: async () => {
+    toolCall: async (toolId, args) => {
       onTool?.();
+      onToolArgs?.(toolId, args);
       return SUMMARY_RESULT;
     },
   });
@@ -181,5 +183,51 @@ describe("run-workflow — agent step (ReAct leaf)", () => {
     // And emphatically NOT a single opaque frame for the whole loop.
     expect(stepIds).not.toContain("agent.run");
     expect(stepIds.filter((id) => id.startsWith("data-analyst#turn:")).length).toBeGreaterThan(2);
+  });
+
+  it("scopes tool calls to the viewer even when the agent runs AFTER a gate resume", async () => {
+    // The defect this pins, found by running it live rather than by any test
+    // here: loom carries the K12.1 principal in RunOptions, PER CALL, and does
+    // not persist it — so an execution that parks on a gate and is resumed
+    // arrives with none. Every genUI agent turn is preceded by a clarification
+    // gate, so that is the normal path. The tool call failed closed
+    // ("ran with no principal") after the model had already chosen its tool.
+    //
+    // Every earlier test started the flow directly with a principal and never
+    // resumed through a gate first, which is exactly why they all passed.
+    const seen: Record<string, unknown>[] = [];
+    const runtime = build(new StubToolProvider(), undefined, undefined, (_id, args) => {
+      seen.push(args);
+    });
+    const executionId = `wf-gate-${Math.random().toString(36).slice(2)}`;
+    await runtime.start(
+      RunWorkflowFlow as unknown as Parameters<WorkflowRuntime["start"]>[0],
+      {
+        spec: {
+          goal: "analyze after a gate",
+          steps: [
+            { id: "clarify", kind: "gate", inputs: {} },
+            { id: "a", kind: "agent", ref: "data-analyst", inputs: { prompt: "revenue?" } },
+          ],
+        },
+        context: { userId: "u_alice" },
+      },
+      // NOTE: no principal, deliberately — the resume below cannot carry one
+      // either, which is the whole point.
+      { executionId }
+    );
+    // Wait for the gate to park before answering it.
+    for (let i = 0; i < 400; i++) {
+      if ((await runtime.loadState(executionId))?.status === "suspended") break;
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    await runtime.resume(executionId, { eventType: "gate", payload: { ok: true } });
+    const out = await settle(runtime, executionId);
+
+    expect(out.ok, `agent step failed: ${JSON.stringify(out.steps.map((s) => s.error))}`).toBe(
+      true
+    );
+    expect(seen).toHaveLength(1);
+    expect(seen[0].__user).toBe("u_alice");
   });
 });

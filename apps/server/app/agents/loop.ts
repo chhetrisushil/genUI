@@ -5,6 +5,7 @@ import { ToolEffect } from "@loom/effect-runtime";
 import type { EffectContext, EffectRuntime } from "@loom/effect-runtime";
 import type { LlmProvider } from "@loom/llm";
 import type { ExecutionContext } from "@loom/workflow-runtime";
+import { resolveTimeToken } from "../compose/manifest";
 import { agentSurfaceId, answerToView } from "../surface/agentSurface";
 import { mcpClient } from "../wiring";
 import { type AgentRunInput, agentById, agentResultText, compactObservation } from "./execute";
@@ -45,28 +46,73 @@ export { AGENT_EFFECT_IDS, AGENT_MODEL_TOOL_ID };
 // change that, and it is a product decision, not an upgrade step.
 
 /**
+ * executionId → the viewer this run's MCP calls are scoped to.
+ *
+ * WHY A MAP AND NOT THE PRINCIPAL. `agentLoop$` dispatches tools through the
+ * APP's runtime, so the effect has no per-request registry to close over and the
+ * viewer has to reach it some other way. K12.1's principal looks like the answer
+ * and is not: loom carries it in `RunOptions`, per CALL, and does not persist it
+ * — so an execution that parks on a gate and is RESUMED arrives with none. Every
+ * genUI agent turn is preceded by a clarification gate, so that is the normal
+ * path, not an edge case. It failed closed in production with
+ * "ran with no principal" after the model had already chosen its tool.
+ *
+ * The runner body re-runs from the top on every resume and re-drive (completed
+ * frames are served from the log, but the runner still executes), so populating
+ * this here is guaranteed to happen before any tool call dispatches — on the
+ * first pass and on every subsequent one. That also covers resumes genUI does not
+ * initiate, such as the child supervisor waking a parent after `awaitChild`.
+ *
+ * Bounded by the `finally` in {@link runAgentLoop}; a crash takes the process and
+ * the map with it.
+ */
+const viewerByExecution = new Map<string, string>();
+
+/**
  * The viewer an agent's MCP calls are scoped to (RBAC).
  *
- * Under `agent.run` this was a closure variable in a per-request EffectRuntime.
- * `agentLoop$` dispatches tools through the APP's runtime, so there is no
- * per-request registry to close over and the identity has to travel with the
- * execution instead — which is what loom's K12.1 principal is: established at the
- * trust boundary and threaded into every effect. `services/dashboards.ts` sets it
- * when it starts run-workflow.
- *
- * FAILS CLOSED. An unscoped MCP call would return another tenant's rows, so a
- * missing principal is refused rather than defaulted. The alternative — falling
- * back to `context.userId` — would silently re-open the hole the moment the
- * principal stopped being threaded.
+ * FAILS CLOSED. An unscoped MCP call would return another tenant's rows, so an
+ * unknown viewer is refused rather than defaulted. The principal is still
+ * consulted as a second source — it is correct whenever loom supplies one — but
+ * nothing here silently proceeds without an identity.
  */
 function viewerOf(ctx: EffectContext, toolId: string): string {
-  const actor = ctx.principal?.actor;
+  const actor = viewerByExecution.get(ctx.executionId) ?? ctx.principal?.actor;
   if (typeof actor !== "string" || actor.length === 0) {
     throw new Error(
-      `agent tool "${toolId}" ran with no principal — refusing an unscoped MCP call. Start the execution with { principal: { actor: <userId> } }.`
+      `agent tool "${toolId}" ran with no viewer — refusing an unscoped MCP call for execution "${ctx.executionId}".`
     );
   }
   return actor;
+}
+
+/**
+ * Resolve the relative-time tokens the tool descriptions invite the model to use.
+ *
+ * `AGENT_TOOL_SPECS` advertises "from, to (ISO or relative like $now-30d)", and
+ * nothing on the agent path ever resolved them — the old `agent.run` adapter
+ * forwarded the model's arguments verbatim too. So a model that took the hint
+ * sent `$now-30d` to Postgres and got
+ * `invalid input syntax for type timestamp with time zone`. It surfaced only
+ * under a live model: the stub providers in the test suite emit ISO dates.
+ *
+ * The hydrate path has resolved these all along (compose/manifest.ts); this
+ * reuses that exact resolver so the two cannot drift on what `$now-1w` means.
+ *
+ * Reading the clock here is safe despite living inside a durable step: the
+ * step's OUTPUT is journaled, so a replay serves the recorded rows rather than
+ * re-resolving against a later `now`.
+ */
+function resolveAgentParams(input: unknown): Record<string, unknown> {
+  if (typeof input !== "object" || input === null) return {};
+  const now = new Date();
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(input as Record<string, unknown>)) {
+    // Never let the model set the RBAC key; viewerOf supplies it below.
+    if (k === "__user") continue;
+    out[k] = resolveTimeToken(v, now);
+  }
+  return out;
 }
 
 /**
@@ -97,7 +143,7 @@ export function registerAgentLoopEffects(
       spec.id,
       new ToolEffect(async (input: unknown, ctx: EffectContext) => {
         const raw = await call(spec.id, {
-          ...(input as Record<string, unknown>),
+          ...resolveAgentParams(input),
           __user: viewerOf(ctx, spec.id),
         });
         // Compact first, then taint — compaction rebuilds the value, so a mark
@@ -128,15 +174,27 @@ export async function runAgentLoop(
   const agent = agentById(input.agentId);
   if (agent === undefined) throw new Error(`unknown agent "${input.agentId}"`);
 
-  const result = await agentLoop$(
-    ctx,
-    {
-      definition: agent,
-      modelToolId: AGENT_MODEL_TOOL_ID,
-      maxIterations,
-    },
-    { prompt: input.prompt, context: input.context }
-  );
+  // Register the viewer BEFORE the loop can dispatch a tool, and on every pass —
+  // see viewerByExecution for why the principal alone is not enough.
+  const viewer = typeof input.context?.userId === "string" ? input.context.userId : undefined;
+  if (viewer !== undefined) viewerByExecution.set(ctx.executionId, viewer);
+
+  let result: unknown;
+  try {
+    result = await agentLoop$(
+      ctx,
+      {
+        definition: agent,
+        modelToolId: AGENT_MODEL_TOOL_ID,
+        maxIterations,
+      },
+      { prompt: input.prompt, context: input.context }
+    );
+  } finally {
+    // Includes the SuspendError path: a parked run re-enters this function on
+    // resume and re-registers, so dropping the entry here cannot strand it.
+    viewerByExecution.delete(ctx.executionId);
+  }
 
   const dashboardId =
     typeof input.context?.dashboardId === "string" ? input.context.dashboardId : undefined;
