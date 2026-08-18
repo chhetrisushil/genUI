@@ -1,4 +1,5 @@
 import { TypedFailure, flow$ } from "@loom/core";
+import { SANDBOX_TOOL_ID } from "@loom/plugin-sandbox";
 import { sandboxEval$ } from "@loom/plugin-sandbox";
 import type { FlowRunner, RegisteredFlow } from "@loom/workflow-runtime";
 import { z } from "zod";
@@ -10,6 +11,7 @@ import {
 } from "../../compose/validate";
 import { LLM_REPAIR, type RepairInput as RepairLlmInput, llmStep$ } from "../../llm/effects";
 import { ensureScript } from "../../wiring";
+import { reaches$, reachesAll$ } from "../declare";
 
 // ── repair-manifest — the drift-repair loop (vision §8) ──────────────────────
 // A backend deploy changed a tool's OUTPUT shape; the stored reshape script now
@@ -93,7 +95,8 @@ export const RepairManifestFlow: RegisteredFlow = {
     version: "1.0.0",
     inputSchema: z.object({}).passthrough() as unknown as z.ZodType<RepairFlowInput>,
     outputSchema: z.object({}).passthrough() as unknown as z.ZodType<RepairFlowOutput>,
-    steps: [],
+    steps: [reaches$(LLM_REPAIR), reaches$(SANDBOX_TOOL_ID)],
+    effectClass: "model",
   }),
   runner: runner as FlowRunner<unknown, unknown>,
 };

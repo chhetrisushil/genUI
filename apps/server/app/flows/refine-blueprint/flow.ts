@@ -10,7 +10,9 @@ import type { FlowRunner, RegisteredFlow } from "@loom/workflow-runtime";
 import { z } from "zod";
 import type { LlmParsed } from "../../compose/validate";
 import { sumUsage } from "../../compose/validate";
+import { LLM_REFINE } from "../../llm/effects";
 import { LLM_REFINE_BP, type RefineBpLlmInput, llmStep$ } from "../../llm/effects";
+import { reaches$, reachesAll$ } from "../declare";
 
 // ── refine-blueprint ─────────────────────────────────────────────────────────
 // Conversational refinement (design §3.4 / Phase 3). The model turns a natural-
@@ -71,7 +73,8 @@ export const RefineBlueprintFlow: RegisteredFlow = {
     version: "1.0.0",
     inputSchema: z.object({}).passthrough() as unknown as z.ZodType<RefineBpFlowInput>,
     outputSchema: z.object({}).passthrough() as unknown as z.ZodType<RefineBpFlowOutput>,
-    steps: [],
+    steps: [reaches$(LLM_REFINE_BP)],
+    effectClass: "model",
   }),
   runner: runner as FlowRunner<unknown, unknown>,
 };

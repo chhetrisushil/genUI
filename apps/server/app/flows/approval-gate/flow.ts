@@ -68,6 +68,7 @@ export const ApprovalGateFlow: RegisteredFlow = {
     // discover on replay.
     resumeSchemas: { [GATE_SIGNAL]: ApprovalDecision },
     steps: [],
+    effectClass: "pure",
   }),
   runner: runner as FlowRunner<unknown, unknown>,
 };

@@ -8,7 +8,10 @@ import type { ExecutionContext } from "@loom/workflow-runtime";
 import { agentSurfaceId, answerToView } from "../surface/agentSurface";
 import { mcpClient } from "../wiring";
 import { type AgentRunInput, agentById, agentResultText, compactObservation } from "./execute";
+import { AGENT_EFFECT_IDS, AGENT_MODEL_TOOL_ID } from "./ids";
 import { AGENT_TOOL_SPECS } from "./tools";
+
+export { AGENT_EFFECT_IDS, AGENT_MODEL_TOOL_ID };
 
 // ── The ReAct loop as a RUNNER BODY (loom ADR 0087) ──────────────────────────
 // The old shape wrapped the whole loop in ONE effect (`agent.run`), and an effect
@@ -40,21 +43,6 @@ import { AGENT_TOOL_SPECS } from "./tools";
 // — there is no decision to learn from yet. Adopting the substrate first would be
 // machinery ahead of the thing it measures. Wiring `reasoning` here is what would
 // change that, and it is a product decision, not an upgrade step.
-
-/** The effect id `agentLoop$` resolves its model call to. */
-export const AGENT_MODEL_TOOL_ID = "agent.model";
-
-/**
- * Every effect id an agent turn can reach — the model plus the tool menu.
- *
- * Exported because it IS the grant row: `capabilities/grants.ts` includes it for
- * run-workflow, and `grants.test.ts` cross-checks the two, so adding a tool to
- * `AGENT_TOOL_SPECS` cannot silently outrun its authorization.
- */
-export const AGENT_EFFECT_IDS: readonly string[] = [
-  AGENT_MODEL_TOOL_ID,
-  ...AGENT_TOOL_SPECS.map((t) => t.id),
-];
 
 /**
  * The viewer an agent's MCP calls are scoped to (RBAC).

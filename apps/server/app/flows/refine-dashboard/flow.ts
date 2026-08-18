@@ -1,5 +1,7 @@
 import type { CanonicalDataShape, PublicLayoutSchema, TokenUsage } from "@genui/shared";
 import { flow$ } from "@loom/core";
+import { MCP_INVOKE_TOOL_ID } from "@loom/plugin-mcp";
+import { SANDBOX_TOOL_ID } from "@loom/plugin-sandbox";
 import type { FlowRunner, RegisteredFlow } from "@loom/workflow-runtime";
 import { z } from "zod";
 import { catalogueDocFor } from "../../compose/catalogue";
@@ -10,6 +12,7 @@ import { validatePlan } from "../../compose/validatePlan";
 import { LLM_REFINE, type RefineInput as RefineLlmInput, llmStep$ } from "../../llm/effects";
 import type { ToolInfo } from "../../wiring";
 import { formatToolDocs } from "../../wiring";
+import { reaches$, reachesAll$ } from "../declare";
 
 // ── refine-dashboard ─────────────────────────────────────────────────────────
 // Current plan (reconstructed from the head checkpoint) + user instruction →
@@ -125,7 +128,8 @@ export const RefineDashboardFlow: RegisteredFlow = {
     version: "1.0.0",
     inputSchema: z.object({}).passthrough() as unknown as z.ZodType<RefineFlowInput>,
     outputSchema: z.object({}).passthrough() as unknown as z.ZodType<RefineFlowOutput>,
-    steps: [],
+    steps: [reaches$(LLM_REFINE), reaches$(MCP_INVOKE_TOOL_ID), reaches$(SANDBOX_TOOL_ID)],
+    effectClass: "model",
   }),
   runner: runner as FlowRunner<unknown, unknown>,
 };

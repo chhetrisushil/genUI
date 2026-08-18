@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { LlmParsed } from "../../compose/validate";
 import { sumUsage } from "../../compose/validate";
 import { type IngestLlmInput, LLM_INGEST, llmStep$ } from "../../llm/effects";
+import { reaches$, reachesAll$ } from "../declare";
 
 // ── ingest-blueprint ─────────────────────────────────────────────────────────
 // The layout-first / intent-first ingestion adapters (design §4) converging on
@@ -64,7 +65,8 @@ export const IngestBlueprintFlow: RegisteredFlow = {
     version: "1.0.0",
     inputSchema: z.object({}).passthrough() as unknown as z.ZodType<IngestFlowInput>,
     outputSchema: z.object({}).passthrough() as unknown as z.ZodType<IngestFlowOutput>,
-    steps: [],
+    steps: [reaches$(LLM_INGEST)],
+    effectClass: "model",
   }),
   runner: runner as FlowRunner<unknown, unknown>,
 };

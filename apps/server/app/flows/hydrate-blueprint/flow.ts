@@ -1,7 +1,9 @@
 import type { CanonicalDataShape } from "@genui/shared";
 import { TypedFailure, flow$ } from "@loom/core";
 import { fanout$ } from "@loom/orchestration";
+import { MCP_INVOKE_TOOL_ID } from "@loom/plugin-mcp";
 import { mcpInvoke$ } from "@loom/plugin-mcp";
+import { SANDBOX_TOOL_ID } from "@loom/plugin-sandbox";
 import { sandboxEval$ } from "@loom/plugin-sandbox";
 import type { FlowRunner, RegisteredFlow } from "@loom/workflow-runtime";
 import { z } from "zod";
@@ -10,6 +12,7 @@ import { builtinReshape } from "../../compose/reshapers";
 import { CanonicalDataShapeSchema } from "../../compose/validate";
 import { describeEffectFailure, rethrowIfSuspension } from "../../errors";
 import { OUTPUT_CEILING_MESSAGE, ensureScript, isOutputCeiling } from "../../wiring";
+import { reaches$, reachesAll$ } from "../declare";
 
 // ── hydrate-blueprint — the LLM-free interpreter (vision §2.1, §8) ───────────
 // Walks the PrivateExecutionManifest DAG: topo waves → mcpInvoke$ per node
@@ -236,7 +239,8 @@ export const HydrateBlueprintFlow: RegisteredFlow = {
     version: "1.0.0",
     inputSchema: z.object({}).passthrough() as unknown as z.ZodType<HydrateInput>,
     outputSchema: z.object({}).passthrough() as unknown as z.ZodType<HydrateOutput>,
-    steps: [],
+    steps: [reaches$(MCP_INVOKE_TOOL_ID), reaches$(SANDBOX_TOOL_ID)],
+    effectClass: "read",
   }),
   runner: runner as FlowRunner<unknown, unknown>,
 };

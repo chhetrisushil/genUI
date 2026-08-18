@@ -1,8 +1,10 @@
 import { SuspendError, flow$ } from "@loom/core";
 import { awaitChild } from "@loom/orchestration";
+import { MCP_INVOKE_TOOL_ID } from "@loom/plugin-mcp";
 import { mcpInvoke$ } from "@loom/plugin-mcp";
 import type { ExecutionContext, FlowRunner, RegisteredFlow } from "@loom/workflow-runtime";
 import { z } from "zod";
+import { AGENT_EFFECT_IDS } from "../../agents/ids";
 import { runAgentLoop } from "../../agents/loop";
 import { delegatedGrantsFor } from "../../capabilities/grants";
 import { capabilityFlowId } from "../../capabilities/registry";
@@ -14,6 +16,7 @@ import {
 } from "../../compose/workflow";
 import { topoWaves } from "../../dag/executor";
 import { GATE_SIGNAL } from "../../human/effects";
+import { reaches$, reachesAll$ } from "../declare";
 
 // ── run-workflow — the task-DAG interpreter (declarative spine) ──────────────
 // Walks a WorkflowSpec in dependency waves and executes each step by kind:
@@ -172,7 +175,12 @@ export const RunWorkflowFlow: RegisteredFlow = {
     // PARKED gate's own FormSpec from durable state and runs validateForm against it
     // before resuming (services/dashboards.ts). That is a per-gate, dynamic contract —
     // strictly stronger than any static schema could express here.
-    steps: [],
+    // The spine reaches mcp.invoke for "tool" steps, and the whole agent menu —
+    // model plus every tool — because ADR 0087's loop dispatches them from THIS
+    // runner. Capability children are NOT here: they run as their own executions
+    // under their own workflowId, with only the subset awaitChild confers.
+    steps: [reaches$(MCP_INVOKE_TOOL_ID), ...reachesAll$(AGENT_EFFECT_IDS)],
+    effectClass: "model",
   }),
   runner: runner as FlowRunner<unknown, unknown>,
 };
