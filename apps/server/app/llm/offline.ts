@@ -1,4 +1,4 @@
-import type { LlmProvider, LlmRequest, LlmResponse } from "@loom/llm";
+import type { LlmProvider, LlmRequest, LlmResponse, LlmStreamChunk } from "@loom/llm";
 import { isQuotaError } from "./provider";
 
 // ── Offline fallback provider ────────────────────────────────────────────────
@@ -409,12 +409,70 @@ export class FallbackProvider implements LlmProvider {
     try {
       return await this.primary.complete(request);
     } catch (err) {
-      const networkError = err instanceof TypeError; // fetch failed (offline host)
-      if (isQuotaError(err) || networkError) {
+      if (this.isDegraded(err)) {
         this.onFallback?.(err);
         return this.offline.complete(request);
       }
       throw err;
     }
   }
+
+  /**
+   * The streamed turn, with the SAME degrade-to-offline policy.
+   *
+   * This method has to exist for streaming to happen at all, and its absence was
+   * silent: loom's `createLlmEffect` uses `complete` whenever
+   * `provider.stream === undefined` — deliberately, so swapping a provider can
+   * never turn into a runtime failure. genUI wires a `FallbackProvider`, not the
+   * Gemini provider, so `GENUI_LLM_STREAM=1` switched on a path that then chose
+   * `complete` anyway. Nothing failed; it just never streamed.
+   *
+   * FALLBACK IS ONLY POSSIBLE BEFORE THE FIRST DELTA. Once a chunk has been
+   * yielded the caller holds partial text, and quietly restarting on the offline
+   * provider would either duplicate it or replace a real answer with a canned
+   * one mid-sentence. After that point the error propagates, exactly as it would
+   * on a non-fallback provider. Every degradable failure here — quota, DNS,
+   * connection refused — happens on the HTTP status or the connect, before any
+   * body is read, so the window covers the cases that actually degrade.
+   */
+  async *stream(request: LlmRequest): AsyncIterable<LlmStreamChunk> {
+    if (this.primary.stream === undefined) {
+      // A primary that cannot stream still has to honour the fallback policy, so
+      // route through `complete` and present the result as one chunk sequence.
+      yield* asChunks(await this.complete(request));
+      return;
+    }
+    let delivered = false;
+    try {
+      for await (const chunk of this.primary.stream(request)) {
+        delivered = true;
+        yield chunk;
+      }
+    } catch (err) {
+      if (delivered || !this.isDegraded(err)) throw err;
+      this.onFallback?.(err);
+      yield* asChunks(await this.offline.complete(request));
+    }
+  }
+
+  /** Quota exhaustion or a dead host — the two things offline mode exists for. */
+  private isDegraded(err: unknown): boolean {
+    return isQuotaError(err) || err instanceof TypeError; // TypeError = fetch failed
+  }
+}
+
+/**
+ * Present a completed response as the chunk sequence a stream would have
+ * produced: the text as one delta, then exactly one terminal chunk carrying the
+ * fields a ReAct loop branches on. `assembleStream` refuses anything else.
+ */
+function* asChunks(res: LlmResponse): Generator<LlmStreamChunk> {
+  if (res.content.length > 0) yield { delta: res.content, done: false };
+  yield {
+    delta: "",
+    done: true,
+    ...(res.toolCalls !== undefined && { toolCalls: res.toolCalls }),
+    ...(res.stopReason !== undefined && { stopReason: res.stopReason }),
+    ...(res.usage !== undefined && { usage: res.usage }),
+  };
 }
