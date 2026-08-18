@@ -142,6 +142,19 @@ export function registerAgentRunEffect(
         effectRuntime: buildToolRuntime(agent, userId),
         maxIterations,
         parallelTools,
+        // loom R6 — stream each turn so an INTERRUPTED one keeps what it already
+        // paid for. On the `complete` path an abort throws with the response body
+        // unread, so a cancelled analysis discards both the partial text and the
+        // record of which tools had already run; the expensive half of the work is
+        // exactly the half that was being thrown away. Falls back to `complete`
+        // when the provider cannot stream, so the offline provider is unaffected.
+        //
+        // No `guard` here: AgentRunner does not forward one to collectStream, so
+        // K8.4 is reachable only through createLlmEffect (see llm/effects.ts).
+        // `maxIterations` remains this loop's bound.
+        // Same flag as the single-shot effects (llm/effects.ts) — one switch for
+        // the streamed wire call, so a live smoke check validates both at once.
+        stream: process.env.GENUI_LLM_STREAM === "1",
       });
       const t0 = performance.now();
       const result = await runner.run({ prompt, context }, ctx);

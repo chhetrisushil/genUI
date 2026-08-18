@@ -1,4 +1,4 @@
-import type { LlmProvider, LlmRequest, LlmResponse, LlmToolCall } from "@loom/llm";
+import type { LlmProvider, LlmRequest, LlmResponse, LlmStreamChunk, LlmToolCall } from "@loom/llm";
 
 // A Gemini provider with JSON mode. Loom's own GeminiProvider doesn't set
 // generationConfig.responseMimeType (its buildBody is private), so this is the
@@ -144,13 +144,16 @@ export class GeminiJsonProvider implements LlmProvider {
     return this.apiKey.length > 0;
   }
 
-  async complete(request: LlmRequest): Promise<LlmResponse> {
-    if (!this.hasKey()) {
-      throw new LlmQuotaError(
-        "GEMINI_API_KEY is not set — live generation needs a Gemini key in .env",
-        401
-      );
-    }
+  /**
+   * The request body, shared by `complete` and `stream`.
+   *
+   * Extracted rather than duplicated because the two calls MUST send the same
+   * body: loom's R8 parity contract requires a streamed result to equal the
+   * completed one, and two hand-maintained copies of this construction is exactly
+   * how that stops being true (a `thinkingConfig` added to one, a temperature
+   * default changed in the other).
+   */
+  private buildBody(request: LlmRequest): string {
     const systemText = [
       ...request.messages.filter((m) => m.role === "system").map((m) => m.content),
       ...(request.system !== undefined ? [request.system] : []),
@@ -195,7 +198,72 @@ export class GeminiJsonProvider implements LlmProvider {
           }),
       },
     });
+    return bodyJson;
+  }
 
+  /**
+   * Gemini's response shape → loom's `LlmResponse`. Shared with `stream`, which
+   * assembles an equivalent object from accumulated chunks, so the projection
+   * rules (synthesized tool-call ids, the stopReason ladder, thoughts folded into
+   * output tokens) live in one place and cannot drift between the two paths.
+   */
+  private project(
+    parts: GeminiPart[],
+    finishReason: string | undefined,
+    usage: GeminiResponse["usageMetadata"]
+  ): LlmResponse {
+    const content = parts.map((p) => p.text ?? "").join("");
+    // Gemini has no per-call tool-use id; synthesize a deterministic one
+    // (name + index) so replay stays stable and AgentRunner can correlate
+    // each tool result back to its call.
+    const toolCalls: LlmToolCall[] = parts
+      .filter(
+        (p): p is GeminiPart & { functionCall: NonNullable<GeminiPart["functionCall"]> } =>
+          p.functionCall !== undefined
+      )
+      .map((p, i) => ({
+        id: `${p.functionCall.name}-${i}`,
+        name: p.functionCall.name,
+        input: p.functionCall.args ?? {},
+      }));
+    // functionCall parts signal tool_use even though Gemini reports STOP.
+    const stopReason: LlmResponse["stopReason"] =
+      toolCalls.length > 0 ? "tool_use" : finishReason === "MAX_TOKENS" ? "max_tokens" : "end_turn";
+    return {
+      content,
+      ...(toolCalls.length > 0 && { toolCalls }),
+      stopReason,
+      ...(usage !== undefined && {
+        usage: {
+          inputTokens: usage.promptTokenCount ?? 0,
+          // Fold thinking-model reasoning tokens into output so input+output is
+          // the TRUE billed total (Gemini reports thoughts separately from
+          // candidates); otherwise a thinking model's total is undercounted.
+          outputTokens: (usage.candidatesTokenCount ?? 0) + (usage.thoughtsTokenCount ?? 0),
+        },
+      }),
+    };
+  }
+
+  /**
+   * POST to `path` with the shared body, applying the retry/backoff policy.
+   *
+   * Extracted so `complete` and `stream` retry IDENTICALLY. Streaming can afford
+   * the same policy for a precise reason: every retryable condition here is an
+   * HTTP STATUS, decided before a single byte of the body is read, so a retry can
+   * never duplicate or discard output a caller has already seen. That is what
+   * makes it safe — not that streaming is somehow special.
+   *
+   * Returns a Response that is `ok`; anything else has already thrown.
+   */
+  private async fetchWithRetry(path: string, request: LlmRequest): Promise<Response> {
+    if (!this.hasKey()) {
+      throw new LlmQuotaError(
+        "GEMINI_API_KEY is not set — live generation needs a Gemini key in .env",
+        401
+      );
+    }
+    const bodyJson = this.buildBody(request);
     let waited = 0;
     for (let attempt = 0; ; attempt++) {
       // Per-attempt deadline: without it, a connection that's accepted then
@@ -203,10 +271,9 @@ export class GeminiJsonProvider implements LlmProvider {
       const timeout = AbortSignal.timeout(this.requestTimeoutMs);
       const signal =
         request.signal !== undefined ? AbortSignal.any([request.signal, timeout]) : timeout;
-      const t0 = performance.now();
       let resp: Response;
       try {
-        resp = await fetch(`${this.baseUrl}/v1beta/models/${this.model}:generateContent`, {
+        resp = await fetch(`${this.baseUrl}/v1beta/models/${this.model}:${path}`, {
           method: "POST",
           headers: { "content-type": "application/json", "x-goog-api-key": this.apiKey },
           body: bodyJson,
@@ -222,61 +289,7 @@ export class GeminiJsonProvider implements LlmProvider {
         throw err;
       }
 
-      if (resp.ok) {
-        const data = (await resp.json()) as GeminiResponse;
-        // Opt-in latency/token instrumentation (GENUI_LLM_TIMING=1). Isolates the
-        // model round-trip and surfaces `thoughtsTokens` — the direct readout of
-        // whether the thinking-budget cap is biting.
-        if (process.env.GENUI_LLM_TIMING === "1") {
-          const u = data.usageMetadata;
-          console.log(
-            `[llm] ${this.model} ${useTools ? "agent" : "single"} ${Math.round(
-              performance.now() - t0
-            )}ms prompt=${u?.promptTokenCount ?? 0} out=${u?.candidatesTokenCount ?? 0} thoughts=${
-              u?.thoughtsTokenCount ?? 0
-            } budget=${this.thinkingBudget ?? "dynamic"}`
-          );
-        }
-        const candidate = data.candidates?.[0];
-        const parts = candidate?.content?.parts ?? [];
-        const content = parts.map((p) => p.text ?? "").join("");
-        // Gemini has no per-call tool-use id; synthesize a deterministic one
-        // (name + index) so replay stays stable and AgentRunner can correlate
-        // each tool result back to its call.
-        const toolCalls: LlmToolCall[] = parts
-          .filter(
-            (p): p is GeminiPart & { functionCall: NonNullable<GeminiPart["functionCall"]> } =>
-              p.functionCall !== undefined
-          )
-          .map((p, i) => ({
-            id: `${p.functionCall.name}-${i}`,
-            name: p.functionCall.name,
-            input: p.functionCall.args ?? {},
-          }));
-        // functionCall parts signal tool_use even though Gemini reports STOP.
-        const stopReason: LlmResponse["stopReason"] =
-          toolCalls.length > 0
-            ? "tool_use"
-            : candidate?.finishReason === "MAX_TOKENS"
-              ? "max_tokens"
-              : "end_turn";
-        return {
-          content,
-          ...(toolCalls.length > 0 && { toolCalls }),
-          stopReason,
-          ...(data.usageMetadata !== undefined && {
-            usage: {
-              inputTokens: data.usageMetadata.promptTokenCount ?? 0,
-              // Fold thinking-model reasoning tokens into output so input+output is
-              // the TRUE billed total (Gemini reports thoughts separately from
-              // candidates); otherwise a thinking model's total is undercounted.
-              outputTokens:
-                (data.usageMetadata.candidatesTokenCount ?? 0) +
-                (data.usageMetadata.thoughtsTokenCount ?? 0),
-            },
-          }),
-        };
-      }
+      if (resp.ok) return resp;
 
       const text = (await resp.text()).slice(0, 2000);
       const retryable = resp.status === 429 || resp.status === 503;
@@ -300,6 +313,97 @@ export class GeminiJsonProvider implements LlmProvider {
       waited += backoff;
       await sleep(backoff, request.signal);
     }
+  }
+
+  async complete(request: LlmRequest): Promise<LlmResponse> {
+    const t0 = performance.now();
+    const resp = await this.fetchWithRetry("generateContent", request);
+    const data = (await resp.json()) as GeminiResponse;
+    // Opt-in latency/token instrumentation (GENUI_LLM_TIMING=1). Isolates the
+    // model round-trip and surfaces `thoughtsTokens` — the direct readout of
+    // whether the thinking-budget cap is biting.
+    if (process.env.GENUI_LLM_TIMING === "1") {
+      const u = data.usageMetadata;
+      console.log(
+        `[llm] ${this.model} ${(request.tools?.length ?? 0) > 0 ? "agent" : "single"} ${Math.round(
+          performance.now() - t0
+        )}ms prompt=${u?.promptTokenCount ?? 0} out=${u?.candidatesTokenCount ?? 0} thoughts=${
+          u?.thoughtsTokenCount ?? 0
+        } budget=${this.thinkingBudget ?? "dynamic"}`
+      );
+    }
+    const candidate = data.candidates?.[0];
+    return this.project(
+      candidate?.content?.parts ?? [],
+      candidate?.finishReason,
+      data.usageMetadata
+    );
+  }
+
+  /**
+   * The same turn, streamed (loom R9) — `:streamGenerateContent?alt=sse`.
+   *
+   * WHAT THIS BUYS, since the outcome is identical by loom's R8 parity contract
+   * and every genUI effect parses JSON rather than showing prose to a human:
+   *   • K8.4. `streamTokenBudget` can sever a generation WHILE it generates.
+   *     `maxOutputTokens` already caps a single call, but it cannot see what a
+   *     retry has already spent; the guard reads `ctx.resources` and so bounds the
+   *     CUMULATIVE spend of a step across its attempts.
+   *   • R6. An aborted turn keeps the text produced so far. On `complete` an abort
+   *     throws with the response body unread, so there is nothing to hand back.
+   *
+   * Retries on 429/503 exactly as `complete` does, through the shared
+   * `fetchWithRetry`. Worth stating because the instinct is that a stream cannot
+   * safely retry: it can here, because every retryable condition is an HTTP
+   * status decided before the body is read, so no delta has reached the caller
+   * yet. Enabling streaming therefore costs no rate-limit resilience — which it
+   * would have, had the two paths kept separate loops.
+   */
+  async *stream(request: LlmRequest): AsyncIterable<LlmStreamChunk> {
+    const resp = await this.fetchWithRetry("streamGenerateContent?alt=sse", request);
+    if (resp.body === null) throw new Error("Gemini stream returned no body");
+
+    // Accumulated across the whole stream so the terminal chunk can be projected
+    // by exactly the same code `complete` uses — that shared projection is what
+    // makes the parity contract hold rather than merely be asserted.
+    const parts: GeminiPart[] = [];
+    let finishReason: string | undefined;
+    let usage: GeminiResponse["usageMetadata"];
+
+    for await (const event of sseEvents(resp.body, request.signal)) {
+      let data: GeminiResponse;
+      try {
+        data = JSON.parse(event) as GeminiResponse;
+      } catch {
+        continue; // a keep-alive or a comment frame, not a candidate
+      }
+      const candidate = data.candidates?.[0];
+      if (candidate?.finishReason !== undefined) finishReason = candidate.finishReason;
+      // Gemini reports usage cumulatively; the last one seen is the total.
+      if (data.usageMetadata !== undefined) usage = data.usageMetadata;
+      for (const part of candidate?.content?.parts ?? []) {
+        parts.push(part);
+        // Only text is a DELTA. A functionCall part carries no text, and emitting
+        // one as a delta would put JSON that the model did not write into the
+        // assembled content — breaking parity with `complete`, which joins
+        // `part.text` alone.
+        if (part.text !== undefined && part.text.length > 0) {
+          yield { delta: part.text, done: false };
+        }
+      }
+    }
+
+    const projected = this.project(parts, finishReason, usage);
+    // Exactly one terminal chunk, carrying the fields a ReAct loop branches on.
+    // Without them a stream could deliver prose and nothing else, turning a
+    // tool-using turn into a text answer.
+    yield {
+      delta: "",
+      done: true,
+      ...(projected.toolCalls !== undefined && { toolCalls: projected.toolCalls }),
+      ...(projected.stopReason !== undefined && { stopReason: projected.stopReason }),
+      ...(projected.usage !== undefined && { usage: projected.usage }),
+    };
   }
 
   /**
@@ -354,4 +458,74 @@ export class GeminiJsonProvider implements LlmProvider {
       },
     };
   }
+}
+
+/**
+ * Yield the `data:` payload of each SSE frame from a byte stream.
+ *
+ * Frames are separated by a blank line and a single frame may carry several
+ * `data:` lines, which the spec joins with a newline. Written as its own reader
+ * rather than inlined because the subtle part is the BUFFER: a JSON object is
+ * routinely split across TCP reads, so parsing per-read rather than per-frame
+ * produces intermittent syntax errors under exactly the load that makes them
+ * hardest to reproduce.
+ */
+async function* sseEvents(
+  body: ReadableStream<Uint8Array>,
+  signal?: AbortSignal
+): AsyncGenerator<string> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+
+  /** Yield every COMPLETE frame in the buffer, leaving any partial tail behind. */
+  function* drain(flush: boolean): Generator<string> {
+    for (;;) {
+      const sep = buffer.indexOf("\n\n");
+      if (sep === -1) break;
+      const frame = buffer.slice(0, sep);
+      buffer = buffer.slice(sep + 2);
+      const payload = framePayload(frame);
+      if (payload !== undefined) yield payload;
+    }
+    // End of stream: the last frame is not always followed by a blank line, and
+    // dropping it silently loses the terminal chunk — the one carrying
+    // stopReason/usage/toolCalls.
+    if (flush && buffer.trim().length > 0) {
+      const payload = framePayload(buffer);
+      buffer = "";
+      if (payload !== undefined) yield payload;
+    }
+  }
+
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (signal?.aborted === true) throw signal.reason ?? new Error("aborted");
+      // Normalise CRLF on the way in. SSE permits CRLF line endings and Gemini
+      // uses them, so a raw `indexOf("\n\n")` finds NOTHING in a real response:
+      // "\r\n\r\n" has a \r between the newlines. That produced a stream which
+      // yielded zero deltas and an empty terminal chunk — against a mock written
+      // with "\n\n" it passed, and only a live call showed it.
+      buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
+      yield* drain(false);
+    }
+    buffer += decoder.decode();
+    yield* drain(true);
+  } finally {
+    // Releasing matters on the abort path: an un-released reader keeps the socket
+    // checked out, so a severed generation would leak a connection per call.
+    reader.releaseLock();
+  }
+}
+
+/** The joined `data:` payload of one frame, or undefined when it carries none. */
+function framePayload(frame: string): string | undefined {
+  const payload = frame
+    .split("\n")
+    .filter((l) => l.startsWith("data:"))
+    .map((l) => l.slice(5).trimStart())
+    .join("\n");
+  return payload.length > 0 && payload !== "[DONE]" ? payload : undefined;
 }
