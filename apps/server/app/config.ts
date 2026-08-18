@@ -60,10 +60,19 @@ if (eventStore !== undefined) bindWriteProfiler(eventStore);
 export const app = defineConfig({
   storage: eventStore !== undefined ? { ...storage, eventStore } : storage,
   // Determinism gate: loom analyzes every registered flow for nondeterminism
-  // (Date.now/Math.random leaking into recorded steps) and loop-identity issues,
-  // warning at boot. "warn" surfaces findings without failing startup — durable
-  // replay depends on deterministic flows, so regressions get caught early.
-  checks: { verify: "warn" },
+  // (Date.now/Math.random leaking into recorded steps), loop-identity issues and
+  // suspension safety, reporting at boot.
+  //
+  // STRICT IN CI, ADVISORY IN PRODUCTION. "warn" alone means a finding can sit in
+  // the log unnoticed indefinitely — which is exactly what happened to the K12
+  // suspension-safety error until loom's reach analysis made it fire. "error"
+  // everywhere is the wrong correction: a finding is a reason to stop a DEPLOY,
+  // not to refuse to boot a replica that is already carrying traffic, and the
+  // rules gain new checks whenever loom is upgraded.
+  //
+  // So CI sets GENUI_VERIFY_STRICT=1 and fails the build; a running server logs
+  // and serves. Both read the same rules over the same flows.
+  checks: { verify: process.env.GENUI_VERIFY_STRICT === "1" ? "error" : "warn" },
   security: {
     // K12.2 — authenticate the resume that settles a promotion gate, so "who
     // approved" is a durable APPROVAL_GRANTED fact rather than a claim
@@ -96,6 +105,14 @@ export const app = defineConfig({
       effectRuntime = fx; // captured for the transient (non-durable) read path
       // toolsTtlMs 0: re-list per invoke batch so backend deploys are observed
       // immediately (single-flight dedupes the refresh inside a fan-out).
+      // `resultFidelity` stays at its "value" default, deliberately. The half of
+      // ADR 0072 D3 worth having — MCP_UI_OBSERVED, which records a dispatch's
+      // ui:// resource URI + content hash + pin state — is emitted UNCONDITIONALLY:
+      // loom reads the full CallToolResult either way and fidelity decides only
+      // what is handed BACK. So "full" would buy nothing here and cost a lot: the
+      // mcp.invoke output shape is a durable step contract that every hydrate
+      // consumer reads, and hydration RENDERS data rather than prompting with it.
+      // Revisit if genUI ever consumes a third-party UI-bearing MCP server.
       registerMcpInvoke(mcpClient, fx, { server: "genui-domain", toolsTtlMs: 0 });
       // Assert explicit resource limits rather than relying on plugin defaults —
       // an LLM-authored reshape script is untrusted input. QuickJS already

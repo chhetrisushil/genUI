@@ -5,6 +5,7 @@ import type { StepDefinition } from "@loom/core";
 import type { EffectRuntime } from "@loom/effect-runtime";
 import { createLlmEffect } from "@loom/llm";
 import type { LlmProvider } from "@loom/llm";
+import { streamTokenBudget } from "@loom/middleware";
 import { z } from "zod";
 import {
   type ComposePlan,
@@ -117,11 +118,54 @@ export interface ReshapeInput extends Retryable {
   rawSampleJson: string;
 }
 
+// ── Streaming + the K8.4 mid-flight budget (loom R9 / ADR 0020 A8) ───────────
+// Applied to every effect below. What each half is actually for, since the
+// outcome is identical either way (loom's R8 parity contract, pinned for our
+// provider by geminiStream.test.ts):
+//
+// `stream: true` — nothing user-visible. These effects emit JSON that gets
+// parsed, not prose shown to a human, so there is no partial to render. It is
+// here because it is the ONLY way to reach `guard`: K3's other ceilings are
+// admission control, deciding whether the NEXT effect runs, so a model that
+// emits 100K tokens was billed in full and stopped afterwards. Streaming is what
+// makes "stop it WHILE it generates" expressible at all. It costs no rate-limit
+// resilience — `stream` and `complete` share one retry/backoff loop.
+//
+// `guard` — a backstop BELOW the provider's own ceiling, not a duplicate of it.
+// The request already carries `maxOutputTokens` (16384), which Gemini enforces;
+// this fires when that does not hold — a model that overruns its cap, or a
+// request built with a larger one. On breach it emits QUOTA_EXCEEDED (the same
+// durable fact metering writes) and throws.
+//
+// HONEST LIMIT: the guard adds `ctx.resources.tokens` to its estimate so the cap
+// is CUMULATIVE across a step's attempts. genUI wires no metering middleware, so
+// that term is 0 today and this bounds the current generation only. Wiring
+// metering would make it cumulative with no change here.
+const STEP_TOKEN_BUDGET = Number(process.env.GENUI_LLM_STEP_TOKEN_BUDGET ?? 20_000);
+
+// DEFAULT OFF, and deliberately so. The streamed path is covered by loom's
+// parity conformance against a mock built from the real wire format — but the
+// first live call revealed a framing bug the mock had not modelled, and its
+// failure mode was SILENT: zero deltas, empty content, a parse failure, and a
+// quiet degrade to the offline provider that still produced a plausible
+// dashboard. Nothing alarmed. That is the kind of regression a flag exists for.
+//
+// Flip GENUI_LLM_STREAM=1 after a live smoke check (generate a dashboard and
+// confirm the summary does NOT say "Offline fallback"). Until then production
+// keeps the `complete` path it has always used, and the guard below is inert —
+// K8.4 needs a stream to observe.
+const STREAM_ENABLED = process.env.GENUI_LLM_STREAM === "1";
+
+const STREAMING = STREAM_ENABLED
+  ? { stream: true, guard: streamTokenBudget({ maxTokens: STEP_TOKEN_BUDGET }) }
+  : {};
+
 export function registerLlmEffects(fx: EffectRuntime, provider: LlmProvider): void {
   fx.register(
     LLM_GENERATE,
     createLlmEffect<GenerateLlmInput, LlmParsed<GeneratePlan>>({
       provider,
+      ...STREAMING,
       buildRequest: (input) => ({
         system: GENERATE_SYSTEM,
         messages: [
@@ -148,6 +192,7 @@ export function registerLlmEffects(fx: EffectRuntime, provider: LlmProvider): vo
     LLM_INGEST,
     createLlmEffect<IngestLlmInput, LlmParsed<IngestIR>>({
       provider,
+      ...STREAMING,
       buildRequest: (input) => ({
         system: INGEST_SYSTEM,
         messages: [
@@ -166,6 +211,7 @@ export function registerLlmEffects(fx: EffectRuntime, provider: LlmProvider): vo
     LLM_REFINE_BP,
     createLlmEffect<RefineBpLlmInput, LlmParsed<RefinePlan>>({
       provider,
+      ...STREAMING,
       buildRequest: (input) => ({
         system: REFINE_BLUEPRINT_SYSTEM,
         messages: [
@@ -184,6 +230,7 @@ export function registerLlmEffects(fx: EffectRuntime, provider: LlmProvider): vo
     LLM_INTENT,
     createLlmEffect<IntentInput, LlmParsed<IntentSpec>>({
       provider,
+      ...STREAMING,
       buildRequest: (input) => ({
         system: INTENT_SYSTEM,
         messages: [
@@ -202,6 +249,7 @@ export function registerLlmEffects(fx: EffectRuntime, provider: LlmProvider): vo
     LLM_COMPOSE,
     createLlmEffect<ComposeInput, LlmParsed<ComposePlan>>({
       provider,
+      ...STREAMING,
       buildRequest: (input) => ({
         system: COMPOSE_SYSTEM,
         messages: [
@@ -226,6 +274,7 @@ export function registerLlmEffects(fx: EffectRuntime, provider: LlmProvider): vo
     LLM_REFINE,
     createLlmEffect<RefineInput, LlmParsed<ComposePlan>>({
       provider,
+      ...STREAMING,
       buildRequest: (input) => ({
         system: REFINE_SYSTEM,
         messages: [
@@ -252,6 +301,7 @@ export function registerLlmEffects(fx: EffectRuntime, provider: LlmProvider): vo
     LLM_RESHAPE,
     createLlmEffect<ReshapeInput, LlmParsed<RepairOutput>>({
       provider,
+      ...STREAMING,
       buildRequest: (input) => ({
         system: RESHAPE_SYSTEM,
         messages: [
@@ -281,6 +331,7 @@ export function registerLlmEffects(fx: EffectRuntime, provider: LlmProvider): vo
     LLM_REPAIR,
     createLlmEffect<RepairInput, LlmParsed<RepairOutput>>({
       provider,
+      ...STREAMING,
       buildRequest: (input) => ({
         system: REPAIR_SYSTEM,
         messages: [

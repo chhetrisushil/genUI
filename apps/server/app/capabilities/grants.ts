@@ -52,6 +52,15 @@ import {
 // confines a child. The test asserts this table EQUALS the closure, so a new
 // `ctx.run` anywhere in a flow's reachable source fails the build.
 
+// A NOTE ON `checks.verify.effectClasses` (ADR 0084), which would be the natural
+// static companion to this table: it is a NO-OP for genUI and is deliberately not
+// wired. loom builds a flow's effect list from `FlowDefinition.steps`, and eleven
+// of our twelve flows declare `steps: []` because they dispatch through `ctx.run`
+// with step factories. Declaring an effect-class vocabulary would therefore make
+// `effect-class` report clean over flows it never examined — the vacuous-pass
+// shape, and worse than leaving it off, because it would read as coverage. The
+// import-closure check in grants.test.ts is what actually covers this ground.
+
 /**
  * The principal loom stamps on `EffectRuntime.invokeTransient` — genUI's read
  * path (hydration outside a durable execution, ADR 0066). It is not a flow, so it

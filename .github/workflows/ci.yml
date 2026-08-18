@@ -94,8 +94,13 @@ jobs:
         working-directory: genUI
         run: pnpm lint
 
+      # GENUI_VERIFY_STRICT: loom's pre-flight rules fail the build here rather
+      # than only logging, which is what makes a new finding a blocked deploy
+      # instead of a line in a log nobody reads. A running server stays advisory.
       - name: Unit tests
         working-directory: genUI
+        env:
+          GENUI_VERIFY_STRICT: "1"
         run: pnpm test
 
       # loom's pre-flight tier. `doctor` runs every check whose input it can
