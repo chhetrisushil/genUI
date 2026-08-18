@@ -1,11 +1,12 @@
-import { EffectRuntime, ToolEffect } from "@loom/effect-runtime";
+import { unwrapTainted } from "@loom/classify";
+import { EffectRuntime } from "@loom/effect-runtime";
 import { InMemoryAsyncEventStore } from "@loom/event-runtime";
 import type { LlmProvider, LlmRequest, LlmResponse } from "@loom/llm";
 import { type ChildSupervisor, superviseChildren } from "@loom/orchestration";
 import { InMemoryAsyncSnapshotStore } from "@loom/snapshot-runtime";
 import { type RegisteredFlow, WorkflowRuntime } from "@loom/workflow-runtime";
 import { describe, expect, it } from "vitest";
-import { registerAgentRunEffect } from "../../agents/execute";
+import { registerAgentLoopEffects } from "../../agents/loop";
 import type { RunWorkflowOutput } from "./flow";
 import { RunWorkflowFlow } from "./flow";
 
@@ -31,20 +32,23 @@ class StubToolProvider implements LlmProvider {
   }
 }
 
-function build(): WorkflowRuntime {
+function build(
+  provider: LlmProvider = new StubToolProvider(),
+  onTool?: () => void,
+  eventStore: InMemoryAsyncEventStore = new InMemoryAsyncEventStore()
+): WorkflowRuntime {
   const holder: { supervisor?: ChildSupervisor } = {};
   const fx = new EffectRuntime();
-  // Register the agent.run effect with a stub provider + fake tools (no MCP).
-  registerAgentRunEffect(fx, new StubToolProvider(), {
-    buildToolRuntime: () => {
-      const toolFx = new EffectRuntime();
-      toolFx.register("sales.summary", new ToolEffect(async () => SUMMARY_RESULT));
-      return toolFx;
+  // ADR 0087 — the loop runs in run-workflow's runner, so what registers here is
+  // the model seam plus one effect per agent tool. `toolCall` stands in for MCP.
+  registerAgentLoopEffects(fx, provider, {
+    toolCall: async () => {
+      onTool?.();
+      return SUMMARY_RESULT;
     },
-    maxIterations: 5,
   });
   const runtime = new WorkflowRuntime({
-    eventStore: new InMemoryAsyncEventStore(),
+    eventStore,
     snapshotStore: new InMemoryAsyncSnapshotStore(),
     effectRuntime: fx,
     onEvent: (e) => holder.supervisor?.onEvent(e),
@@ -54,13 +58,29 @@ function build(): WorkflowRuntime {
   return runtime;
 }
 
-async function run(spec: unknown, context: Record<string, unknown>): Promise<RunWorkflowOutput> {
-  const runtime = build();
+/** Poll to a terminal state, returning the flow output. */
+async function settle(runtime: WorkflowRuntime, executionId: string): Promise<RunWorkflowOutput> {
+  for (let i = 0; i < 400; i++) {
+    const st = await runtime.loadState(executionId);
+    if (st?.status === "completed" || st?.status === "failed" || st?.status === "cancelled") {
+      return st.variables._output as RunWorkflowOutput;
+    }
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  throw new Error("run-workflow did not reach a terminal state");
+}
+
+async function run(
+  spec: unknown,
+  context: Record<string, unknown>,
+  runtime: WorkflowRuntime = build()
+): Promise<RunWorkflowOutput> {
   const executionId = `wf-${Math.random().toString(36).slice(2)}`;
   await runtime.start(
     RunWorkflowFlow as unknown as Parameters<WorkflowRuntime["start"]>[0],
     { spec, context },
-    { executionId }
+    // K12.1 — agent tool effects read the viewer from here and refuse without it.
+    { executionId, principal: { actor: String(context.userId ?? "u") } }
   );
   for (let i = 0; i < 400; i++) {
     const s = await runtime.loadState(executionId);
@@ -99,7 +119,9 @@ describe("run-workflow — agent step (ReAct leaf)", () => {
     expect(output.iterations).toBe(2); // tool_use turn + end_turn turn
     expect(output.toolCallLog).toHaveLength(1);
     expect(output.toolCallLog[0].toolName).toBe("sales.summary");
-    expect(output.toolCallLog[0].toolOutput).toEqual(SUMMARY_RESULT);
+    // Tainted at ingress (ADR 0085) — the log records the envelope, which is the
+    // point: a replay hands back a value that is still marked untrusted.
+    expect(unwrapTainted(output.toolCallLog[0].toolOutput)).toEqual(SUMMARY_RESULT);
     expect(output.content).toMatch(/revenue/i);
   });
 
@@ -119,5 +141,45 @@ describe("run-workflow — agent step (ReAct leaf)", () => {
     );
     expect(out.ok).toBe(false);
     expect(out.steps[0].error).toMatch(/requires an inputs.prompt/);
+  });
+
+  it("journals ONE frame per turn and per tool call, not one for the whole loop", async () => {
+    // The reason ADR 0087 exists, asserted where genUI can actually observe it.
+    // Under the old `agent.run` effect the entire loop was a SINGLE step frame, so
+    // a crash anywhere re-ran every model call and every tool call from the top.
+    // `agentLoop$` issues ctx.execute per turn with ids minted #turn:<i> and
+    // #turn:<i>:tool:<j>, both pure functions of logged inputs — which is what lets
+    // the kernel serve a completed turn from the log on a re-drive instead of
+    // re-invoking it. (That serving is loom's own behaviour, crash-injected in its
+    // agentLoopCrash suite; what is genUI's to prove is the granularity.)
+    const eventStore = new InMemoryAsyncEventStore();
+    const runtime = build(new StubToolProvider(), undefined, eventStore);
+    const executionId = `wf-frames-${Math.random().toString(36).slice(2)}`;
+    await runtime.start(
+      RunWorkflowFlow as unknown as Parameters<WorkflowRuntime["start"]>[0],
+      {
+        spec: {
+          goal: "analyze revenue",
+          steps: [{ id: "a", kind: "agent", ref: "data-analyst", inputs: { prompt: "revenue?" } }],
+        },
+        context: { userId: "u_alice" },
+      },
+      { executionId, principal: { actor: "u_alice" } }
+    );
+    const out = await settle(runtime, executionId);
+    expect(out.ok).toBe(true);
+
+    const events = await eventStore.read(executionId);
+    const stepIds = events
+      .filter((e) => e.eventType === "STEP_COMPLETED")
+      .map((e) => (e.payload as { stepId?: string }).stepId ?? "");
+
+    // Two model turns (tool_use, then end_turn) and the one tool call between them.
+    expect(stepIds).toContain("data-analyst#turn:0");
+    expect(stepIds).toContain("data-analyst#turn:0:tool:0");
+    expect(stepIds).toContain("data-analyst#turn:1");
+    // And emphatically NOT a single opaque frame for the whole loop.
+    expect(stepIds).not.toContain("agent.run");
+    expect(stepIds.filter((id) => id.startsWith("data-analyst#turn:")).length).toBeGreaterThan(2);
   });
 });

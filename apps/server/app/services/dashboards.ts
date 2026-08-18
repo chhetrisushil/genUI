@@ -109,8 +109,16 @@ export async function runWorkflowSpec(
   executionId: string
 ): Promise<WorkflowRunResult> {
   const input: RunWorkflowInput = { spec, context };
+  // K12.1 — carry the viewer as the execution's principal. An agent's tool calls
+  // now dispatch through the APP's EffectRuntime (ADR 0087), so there is no
+  // per-request registry to close the viewer over; the identity has to travel with
+  // the execution. `agents/loop.ts` reads it to scope each MCP call (`__user`) and
+  // REFUSES when it is absent, so this is load-bearing for RBAC rather than
+  // decorative — an agent step on a principal-less execution fails closed.
+  const actor = typeof context.userId === "string" ? context.userId : undefined;
   await app.runtime.start(RunWorkflowFlow as Parameters<LoomApp["runtime"]["start"]>[0], input, {
     executionId,
+    ...(actor !== undefined && { principal: { actor } }),
   });
   return settleWorkflow(executionId, spec);
 }

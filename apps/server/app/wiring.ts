@@ -83,7 +83,7 @@ export const offlineForced = process.env.GENUI_LLM_OFFLINE === "1" || !gemini.ha
 export const llm: LlmProvider = offlineForced
   ? new OfflineLlmProvider()
   : new FallbackProvider(gemini, new OfflineLlmProvider(), onFallback);
-/** Provider for the agent effect (config.ts wires this into registerAgentRunEffect). */
+/** Provider for the agent model effect (config.ts wires this into registerAgentLoopEffects). */
 export const agentLlm: LlmProvider = offlineForced
   ? new OfflineLlmProvider()
   : new FallbackProvider(agentGemini, new OfflineLlmProvider(), onFallback);
