@@ -1,6 +1,8 @@
 import type { CanonicalDataShape } from "@genui/shared";
 import { TypedFailure, flow$ } from "@loom/core";
+import { MCP_INVOKE_TOOL_ID } from "@loom/plugin-mcp";
 import { mcpInvoke$ } from "@loom/plugin-mcp";
+import { SANDBOX_TOOL_ID } from "@loom/plugin-sandbox";
 import { sandboxEval$ } from "@loom/plugin-sandbox";
 import type { FlowRunner, RegisteredFlow } from "@loom/workflow-runtime";
 import { z } from "zod";
@@ -13,6 +15,7 @@ import {
 } from "../../compose/validate";
 import { LLM_RESHAPE, type ReshapeInput, llmStep$ } from "../../llm/effects";
 import { ensureScript } from "../../wiring";
+import { reaches$, reachesAll$ } from "../declare";
 
 // ── remap-component — no-code data-source remapping (Flow 2 §3.1) ────────────
 // A developer repoints a widget to a different MCP tool + params. The LLM writes
@@ -118,7 +121,8 @@ export const RemapComponentFlow: RegisteredFlow = {
     version: "1.0.0",
     inputSchema: z.object({}).passthrough() as unknown as z.ZodType<RemapInput>,
     outputSchema: z.object({}).passthrough() as unknown as z.ZodType<RemapOutput>,
-    steps: [],
+    steps: [reaches$(LLM_RESHAPE), reaches$(MCP_INVOKE_TOOL_ID), reaches$(SANDBOX_TOOL_ID)],
+    effectClass: "model",
   }),
   runner: runner as FlowRunner<unknown, unknown>,
 };

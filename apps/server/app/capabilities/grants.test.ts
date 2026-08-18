@@ -3,8 +3,10 @@ import path from "node:path";
 import { MCP_INVOKE_TOOL_ID } from "@loom/plugin-mcp";
 import { SANDBOX_TOOL_ID } from "@loom/plugin-sandbox";
 import { describe, expect, it } from "vitest";
-import { AGENT_EFFECT_IDS } from "../agents/loop";
+import { AGENT_EFFECT_IDS } from "../agents/ids";
+import { SCAN_TOOLS_STEP_ID } from "../flows/tool-watch/ids";
 import * as LLM from "../llm/effects";
+import { flowModules } from "../loom.gen";
 import { FLOW_GRANTS, TRANSIENT_PRINCIPAL } from "./grants";
 
 // ── The grant table must equal what each flow can statically reach ───────────
@@ -22,11 +24,32 @@ import { FLOW_GRANTS, TRANSIENT_PRINCIPAL } from "./grants";
 
 const APP = path.resolve(__dirname, "..");
 
+/** Every registered flow, by its declared id — the same set defineConfig gets. */
+const FLOWS_BY_ID = new Map(
+  flowModules
+    .flatMap((m) => Object.values(m as Record<string, unknown>))
+    .filter(
+      (
+        v
+      ): v is {
+        definition: {
+          id: string;
+          effectClass?: string;
+          steps: readonly { id: string; toolId?: string; effectClass?: string }[];
+        };
+      } => typeof v === "object" && v !== null && "definition" in v
+    )
+    .map((f) => [f.definition.id, f])
+);
+
 /** Step factories → the effect each dispatches to. */
 const FACTORY: Record<string, string> = {
   mcpInvoke$: MCP_INVOKE_TOOL_ID,
   sandboxEval$: SANDBOX_TOOL_ID,
 };
+
+/** Step-id constants that live in their own leaf module (see flows/tool-watch/ids.ts). */
+const KNOWN_IDS: Record<string, string> = { SCAN_TOOLS_STEP_ID };
 
 const LLM_IDS = Object.entries(LLM).filter(
   ([k, v]) => k.startsWith("LLM_") && typeof v === "string"
@@ -53,7 +76,7 @@ function effectsIn(src: string): Set<string> {
   // the grant row read, so the two move together by construction — the drift that
   // IS possible (registered but undeclared, or the reverse) is caught in
   // agents/taint.test.ts against the real registration.
-  if (/\brunAgentLoop\s*\(/.test(src)) for (const id of AGENT_EFFECT_IDS) out.add(id);
+  if (/(?<!function )\brunAgentLoop\s*\(/.test(src)) for (const id of AGENT_EFFECT_IDS) out.add(id);
   for (const [factory, id] of Object.entries(FACTORY)) {
     if (new RegExp(`\\b${factory.replace("$", "\\$")}\\s*[(<]`).test(src)) out.add(id);
   }
@@ -72,8 +95,10 @@ function effectsIn(src: string): Set<string> {
     if (toolId) out.add(toolId);
     else if (id?.[1]) out.add(id[1]);
     else if (id?.[2]) {
-      // `id: SOME_CONST` — resolve it from the same module.
-      const val = new RegExp(`${id[2]}\\s*=\\s*"([^"]+)"`).exec(src)?.[1];
+      // `id: SOME_CONST` — from this module, or from the small set of id
+      // constants that are deliberately exported as leaves so the grant table and
+      // the effect-class map can name them without importing a flow.
+      const val = new RegExp(`${id[2]}\\s*=\\s*"([^"]+)"`).exec(src)?.[1] ?? KNOWN_IDS[id[2]];
       expect(val, `unresolvable step id constant ${id[2]}`).toBeDefined();
       if (val) out.add(val);
     }
@@ -157,5 +182,32 @@ describe("FLOW_GRANTS", () => {
     // without itself holding llm.generate.
     expect(FLOW_GRANTS["run-workflow"]).not.toContain(LLM.LLM_GENERATE);
     expect(FLOW_GRANTS["generate-dashboard"]).toContain(LLM.LLM_GENERATE);
+  });
+
+  it("matches what each flow DECLARES it reaches (flow$ steps)", () => {
+    // Three artifacts now describe the same set, and all three must agree:
+    //   • the import closure — what the source actually reaches (this file)
+    //   • FLOW_GRANTS       — what K2 permits at runtime
+    //   • flow$({ steps })  — what loom's verify tier examines
+    // loom's own `capability-compat` compares the last two, so it cannot catch a
+    // `ctx.run` that nobody declared: both sides would be equally wrong. The
+    // closure is the only one derived from reality, which is why it anchors this.
+    for (const [flowId, needed] of reach) {
+      const declared = new Set(
+        (FLOWS_BY_ID.get(flowId)?.definition.steps ?? []).map((s) => s.toolId ?? s.id)
+      );
+      expect([...declared].sort(), `flow$({ steps }) for "${flowId}"`).toEqual([...needed].sort());
+    }
+  });
+
+  it("declares an effect class for every flow and every declared step", () => {
+    // An unclassified effect makes `effect-class` report "partially verified"
+    // rather than clean — honest, but it is coverage we can simply have.
+    for (const [flowId, flow] of FLOWS_BY_ID) {
+      expect(flow.definition.effectClass, `flow "${flowId}" declares no effectClass`).toBeDefined();
+      for (const step of flow.definition.steps) {
+        expect(step.effectClass, `step "${step.id}" in "${flowId}"`).toBeDefined();
+      }
+    }
   });
 });

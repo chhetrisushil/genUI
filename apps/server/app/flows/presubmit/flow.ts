@@ -59,6 +59,7 @@ export const PresubmitFlow: RegisteredFlow = {
     inputSchema: z.object({}).passthrough() as unknown as z.ZodType<PresubmitInput>,
     outputSchema: z.object({}).passthrough() as unknown as z.ZodType<PresubmitOutput>,
     steps: [],
+    effectClass: "pure",
   }),
   runner: runner as FlowRunner<unknown, unknown>,
 };

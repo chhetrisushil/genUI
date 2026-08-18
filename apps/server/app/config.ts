@@ -8,6 +8,7 @@ import { registerSandboxEval } from "@loom/plugin-sandbox";
 import { registerAgentLoopEffects } from "./agents/loop";
 import { DELEGATION_SECRET, capabilityAuthorizer } from "./capabilities/authz";
 import { capabilityChildFlows } from "./capabilities/registry";
+import { EFFECT_CLASSES } from "./flows/declare";
 import { onLoomEvent } from "./http/progress";
 import { notifyExecution } from "./http/settle";
 import { approvalAuthenticator } from "./human/approvalGrant";
@@ -72,7 +73,22 @@ export const app = defineConfig({
   //
   // So CI sets GENUI_VERIFY_STRICT=1 and fails the build; a running server logs
   // and serves. Both read the same rules over the same flows.
-  checks: { verify: process.env.GENUI_VERIFY_STRICT === "1" ? "error" : "warn" },
+  checks: {
+    // Structural flow-graph validation: a declared step whose toolId has no
+    // registered effect would throw "No effect registered" the moment it was
+    // reached. Worth switching on only now — with `steps: []` everywhere it had
+    // nothing to inspect. Same gate as `verify`: fatal in CI, advisory in a
+    // running server.
+    validate: process.env.GENUI_VERIFY_STRICT === "1" ? "error" : "warn",
+    verify: {
+      mode: process.env.GENUI_VERIFY_STRICT === "1" ? "error" : "warn",
+      // EF (ADR 0084) — the vocabulary turns the effect-class rule on. It was a
+      // no-op until the flows declared what they reach: loom derives a flow's
+      // effect set from `FlowDefinition.steps`, and ours were all empty, so the
+      // rule reported clean over flows it had never examined.
+      effectClasses: EFFECT_CLASSES,
+    },
+  },
   security: {
     // K12.2 — authenticate the resume that settles a promotion gate, so "who
     // approved" is a durable APPROVAL_GRANTED fact rather than a claim

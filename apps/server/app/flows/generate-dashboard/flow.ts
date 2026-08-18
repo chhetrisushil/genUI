@@ -1,6 +1,8 @@
 import type { CanonicalDataShape, PublicLayoutSchema, TokenUsage } from "@genui/shared";
 import { pruneFilterCatalogue } from "@genui/shared";
 import { flow$ } from "@loom/core";
+import { MCP_INVOKE_TOOL_ID } from "@loom/plugin-mcp";
+import { SANDBOX_TOOL_ID } from "@loom/plugin-sandbox";
 import type { FlowRunner, RegisteredFlow } from "@loom/workflow-runtime";
 import { z } from "zod";
 import { catalogueDocFor } from "../../compose/catalogue";
@@ -11,6 +13,7 @@ import { validatePlan } from "../../compose/validatePlan";
 import { type GenerateLlmInput, LLM_GENERATE, llmStep$ } from "../../llm/effects";
 import type { ToolInfo } from "../../wiring";
 import { formatToolDocs } from "../../wiring";
+import { reaches$, reachesAll$ } from "../declare";
 
 // ── generate-dashboard ───────────────────────────────────────────────────────
 // NL prompt (+ optional PRD) → ONE generate call (intent WHAT/WHY + composed
@@ -156,7 +159,8 @@ export const GenerateDashboardFlow: RegisteredFlow = {
     version: "1.0.0",
     inputSchema: z.object({}).passthrough() as unknown as z.ZodType<GenerateInput>,
     outputSchema: z.object({}).passthrough() as unknown as z.ZodType<GenerateOutput>,
-    steps: [],
+    steps: [reaches$(LLM_GENERATE), reaches$(MCP_INVOKE_TOOL_ID), reaches$(SANDBOX_TOOL_ID)],
+    effectClass: "model",
   }),
   runner: runner as FlowRunner<unknown, unknown>,
 };

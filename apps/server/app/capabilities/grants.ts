@@ -1,7 +1,7 @@
 import { MCP_INVOKE_TOOL_ID } from "@loom/plugin-mcp";
 import { SANDBOX_TOOL_ID } from "@loom/plugin-sandbox";
-import { AGENT_EFFECT_IDS } from "../agents/loop";
-import { SCAN_TOOLS_STEP_ID } from "../flows/tool-watch/flow";
+import { AGENT_EFFECT_IDS } from "../agents/ids";
+import { SCAN_TOOLS_STEP_ID } from "../flows/tool-watch/ids";
 import {
   LLM_GENERATE,
   LLM_INGEST,

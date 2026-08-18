@@ -35,15 +35,41 @@ export const DELEGATION_SECRET = (() => {
 })();
 
 /**
- * The app's capability authorizer.
+ * The app's capability authorizer: delegation-aware at runtime, and INSPECTABLE
+ * as a grant table at build time.
  *
  * `GrantTable`'s default principal is `req.workflowId`, which is the grain
  * `FLOW_GRANTS` is keyed by — including loom's own `"transient"` workflowId for
  * the ambient (non-durable) hydrate seam.
+ *
+ * WHY IT EXTENDS `GrantTable` RATHER THAN WRAPPING ONE. loom's verify adapter
+ * reads the grant table via `authorizer instanceof GrantTable ? authorizer.view()`,
+ * and treats anything else as opaque — so `capability-compat`, the rule that
+ * checks every effect a flow reaches against its grants, was SKIPPED entirely for
+ * genUI. A plain `DelegationAuthorizer` is not a `GrantTable`, and that was the
+ * second reason the verify tier was inert (the first being `steps: []`).
+ *
+ * Exposing the CEILING to a static checker is the correct projection, not a
+ * convenient one: delegation only ever narrows, and it narrows per execution, so
+ * the ceiling is the only thing a build-time rule could meaningfully check.
+ *
+ * The delegating authorizer's `base` is a SEPARATE `GrantTable` over the same
+ * rows, not `this` — `authorize` below is the delegating one, so passing `this`
+ * would recurse.
  */
+class GenuiCapabilityAuthorizer extends GrantTable {
+  private readonly delegating: DelegationAuthorizer;
+
+  constructor(grants: Record<string, readonly string[]>, secret: string) {
+    super(grants);
+    this.delegating = new DelegationAuthorizer({ secret, base: new GrantTable(grants) });
+  }
+
+  override authorize(req: Parameters<CapabilityAuthorizer["authorize"]>[0]) {
+    return this.delegating.authorize(req);
+  }
+}
+
 export function capabilityAuthorizer(): CapabilityAuthorizer {
-  return new DelegationAuthorizer({
-    secret: DELEGATION_SECRET,
-    base: new GrantTable(FLOW_GRANTS),
-  });
+  return new GenuiCapabilityAuthorizer(FLOW_GRANTS, DELEGATION_SECRET);
 }

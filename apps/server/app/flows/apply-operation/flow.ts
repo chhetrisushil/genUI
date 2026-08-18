@@ -52,6 +52,7 @@ export const ApplyOperationFlow: RegisteredFlow = {
     inputSchema: z.object({}).passthrough() as unknown as z.ZodType<ApplyOperationInput>,
     outputSchema: z.object({}).passthrough() as unknown as z.ZodType<ApplyOperationOutput>,
     steps: [],
+    effectClass: "pure",
   }),
   runner: runner as FlowRunner<unknown, unknown>,
 };

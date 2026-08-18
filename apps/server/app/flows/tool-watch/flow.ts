@@ -2,19 +2,17 @@ import { flow$, handler$, step$ } from "@loom/core";
 import type { FlowRunner, RegisteredFlow } from "@loom/workflow-runtime";
 import { z } from "zod";
 import { type ScanSummary, scanTools } from "../../domain/toolWatch";
+import { SCAN_TOOLS_STEP_ID } from "./ids";
 
 // One occurrence of the MCP tool-watch schedule (cron "* * * * *"): a single
 // recorded step running the poll+hash diff. Deterministic executionIds
 // (`tool-watch@<occurrence>`) make firing idempotent across restarts.
 
-/** The step id, which is also the toolId the K2 ring authorizes it under —
- * loom resolves a step's effect as `toolId ?? id`, so a `handler$` step that
- * declares no toolId is still gated, under its own id. */
-export const SCAN_TOOLS_STEP_ID = "scan-tools";
-
 const ScanStep = step$({
   id: SCAN_TOOLS_STEP_ID,
   name: "Scan MCP tools for changes",
+  // An MCP tools/list read (see flows/declare.ts for the ladder).
+  effectClass: "read",
   inputSchema: z.object({}),
   outputSchema: z.object({
     discovered: z.array(z.string()),
@@ -35,6 +33,9 @@ export const ToolWatchFlow: RegisteredFlow = {
     inputSchema: z.object({}).passthrough(),
     outputSchema: z.object({}).passthrough(),
     steps: [ScanStep],
+    // ScanStep is a handler$ step, so loom gates it under its own id; the class
+    // says what it costs — an MCP tools/list read.
+    effectClass: "read",
   }),
   runner: runner as FlowRunner<unknown, unknown>,
 };
