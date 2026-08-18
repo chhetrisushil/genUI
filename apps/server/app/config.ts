@@ -6,6 +6,7 @@ import { registerMcpInvoke } from "@loom/plugin-mcp";
 import { PostgresTimerStore, postgresStorage } from "@loom/plugin-postgres";
 import { registerSandboxEval } from "@loom/plugin-sandbox";
 import { registerAgentRunEffect } from "./agents/execute";
+import { DELEGATION_SECRET, capabilityAuthorizer } from "./capabilities/authz";
 import { capabilityChildFlows } from "./capabilities/registry";
 import { onLoomEvent } from "./http/progress";
 import { notifyExecution } from "./http/settle";
@@ -63,11 +64,18 @@ export const app = defineConfig({
   // warning at boot. "warn" surfaces findings without failing startup — durable
   // replay depends on deterministic flows, so regressions get caught early.
   checks: { verify: "warn" },
-  // K12.2 — authenticate the resume that settles a promotion gate, so "who
-  // approved" is a durable APPROVAL_GRANTED fact rather than a claim
-  // reconstructed from the votes table. Returns "not-applicable" for the form
-  // gates that make up most of our resumes, so they are unaffected.
-  security: { resumeAuthenticator: approvalAuthenticator },
+  security: {
+    // K12.2 — authenticate the resume that settles a promotion gate, so "who
+    // approved" is a durable APPROVAL_GRANTED fact rather than a claim
+    // reconstructed from the votes table. Returns "not-applicable" for the form
+    // gates that make up most of our resumes, so they are unaffected.
+    resumeAuthenticator: approvalAuthenticator,
+    // K2 + K12.4 — the protection ring. Least privilege per flow, with a
+    // capability child confined to the subset its parent conferred. The grant
+    // table is cross-checked against ADR 0086 reach analysis in grants.test.ts,
+    // so it cannot drift away from what the flows actually invoke.
+    authorizer: capabilityAuthorizer(),
+  },
   flowModules,
   // Agents are invoked as run-workflow "agent" steps (via the agent.run effect),
   // not through A2A/A2UI, so their definitions are NOT passed to defineConfig —
@@ -122,5 +130,10 @@ export const app = defineConfig({
 childSupervisor = superviseChildren({
   runtime: app.runtime,
   flows: capabilityChildFlows(),
+  // K12.4 — mint the child's delegated grant at start time, bound to its own
+  // execution id. The signed token is never written to the log (an append-only,
+  // archived log is the wrong place for a bearer credential); the log records the
+  // conferred subset and the mint is re-derived on recovery.
+  delegation: { secret: DELEGATION_SECRET },
   onError: (err) => console.error(`[genui] child supervision: ${String(err).slice(0, 200)}`),
 });

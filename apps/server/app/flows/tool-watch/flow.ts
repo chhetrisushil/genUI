@@ -7,8 +7,13 @@ import { type ScanSummary, scanTools } from "../../domain/toolWatch";
 // recorded step running the poll+hash diff. Deterministic executionIds
 // (`tool-watch@<occurrence>`) make firing idempotent across restarts.
 
+/** The step id, which is also the toolId the K2 ring authorizes it under —
+ * loom resolves a step's effect as `toolId ?? id`, so a `handler$` step that
+ * declares no toolId is still gated, under its own id. */
+export const SCAN_TOOLS_STEP_ID = "scan-tools";
+
 const ScanStep = step$({
-  id: "scan-tools",
+  id: SCAN_TOOLS_STEP_ID,
   name: "Scan MCP tools for changes",
   inputSchema: z.object({}),
   outputSchema: z.object({

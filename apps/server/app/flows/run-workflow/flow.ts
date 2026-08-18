@@ -4,6 +4,7 @@ import { mcpInvoke$ } from "@loom/plugin-mcp";
 import type { ExecutionContext, FlowRunner, RegisteredFlow } from "@loom/workflow-runtime";
 import { z } from "zod";
 import { agentRunStep$ } from "../../agents/execute";
+import { delegatedGrantsFor } from "../../capabilities/grants";
 import { capabilityFlowId } from "../../capabilities/registry";
 import {
   type WorkflowSpec,
@@ -60,7 +61,20 @@ async function runStep(
       const flowId = capabilityFlowId(step.ref);
       if (flowId === undefined) throw new Error(`unknown capability "${step.ref}"`);
       // Capability input = shared context + the step's (template-resolved) inputs.
-      return awaitChild(ctx, { key: step.id, flowId, input: { ...context, ...inputs } });
+      //
+      // K12.4 — confer only the child's OWN authority. run-workflow holds
+      // agent.run + mcp.invoke; a `remap-component` child receives neither, so the
+      // spine's authority does not leak into everything it spawns. The supervisor
+      // signs this subset into a token bound to the child's execution id, and the
+      // authorizer admits an effect only in the intersection of the token and the
+      // child's own row — so a widened token still cannot escalate.
+      const grants = delegatedGrantsFor(flowId);
+      return awaitChild(ctx, {
+        key: step.id,
+        flowId,
+        input: { ...context, ...inputs },
+        ...(grants !== undefined && { grants }),
+      });
     }
     case "tool":
       if (step.ref === undefined) throw new Error(`tool step "${step.id}" requires a ref`);

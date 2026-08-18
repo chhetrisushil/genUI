@@ -115,6 +115,9 @@ importers:
       '@loom/cli':
         specifier: link:../../../loom/tools/cli
         version: link:../../../loom/tools/cli
+      '@loom/compiler':
+        specifier: link:../../../loom/tools/compiler
+        version: link:../../../loom/tools/compiler
       '@types/jsdom':
         specifier: ^30.0.0
         version: 30.0.0
