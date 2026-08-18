@@ -59,17 +59,21 @@ describe("agent tool effects", () => {
     }
   });
 
-  it("scope each call to the execution principal", async () => {
+  it("scope each call to the viewer", async () => {
     callTool.mockResolvedValue({ ok: true });
-    await ring().execute(TOOL, { from: "$now-7d" }, ctx("alice"));
-    expect(callTool).toHaveBeenCalledWith(TOOL, { from: "$now-7d", __user: "alice" });
+    // A literal param, so this asserts the RBAC key alone — time-token
+    // resolution has its own test below.
+    await ring().execute(TOOL, { region: "EMEA" }, ctx("alice"));
+    expect(callTool).toHaveBeenCalledWith(TOOL, { region: "EMEA", __user: "alice" });
   });
 
-  it("REFUSE a call with no principal rather than running it unscoped", async () => {
-    // The whole reason the principal is threaded. An unscoped MCP call returns
-    // another tenant's rows, so absence must fail closed — never default.
+  it("REFUSE a call with no viewer rather than running it unscoped", async () => {
+    // An unscoped MCP call returns another tenant's rows, so absence must fail
+    // closed — never default. This fired in production when the viewer was taken
+    // from the principal alone: loom does not persist a principal across a
+    // resume, so a gate-parked run arrived without one (see agents/loop.ts).
     callTool.mockResolvedValue({ ok: true });
-    await expect(ring().execute(TOOL, {}, ctx())).rejects.toThrow(/no principal/);
+    await expect(ring().execute(TOOL, {}, ctx())).rejects.toThrow(/no viewer/);
     expect(callTool).not.toHaveBeenCalled();
   });
 
@@ -100,5 +104,25 @@ describe("agent tool effects", () => {
     const out = await ring().execute(TOOL, {}, ctx("alice"));
     expect(isTainted(out)).toBe(true);
     expect((unwrapTainted(out) as { rows: unknown[] }).rows.length).toBeLessThan(200);
+  });
+
+  it("resolve the relative-time tokens the tool descriptions invite", async () => {
+    // AGENT_TOOL_SPECS advertises "$now-30d", and nothing on this path resolved
+    // it — the old agent.run adapter forwarded model arguments verbatim too. A
+    // live model took the hint and Postgres rejected it with
+    // "invalid input syntax for type timestamp with time zone". The stub
+    // providers in this suite emit ISO dates, which is why it hid until a real
+    // model ran.
+    callTool.mockResolvedValue({ ok: true });
+    await ring().execute(TOOL, { from: "$now-30d", to: "$now", limit: 5 }, ctx("alice"));
+
+    const args = callTool.mock.calls[0][1] as Record<string, string | number>;
+    expect(args.from).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    expect(args.to).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    expect(Date.parse(String(args.to)) - Date.parse(String(args.from))).toBeCloseTo(
+      30 * 86_400_000,
+      -4
+    );
+    expect(args.limit).toBe(5); // non-time params pass through untouched
   });
 });
