@@ -1,4 +1,5 @@
 import { type IngestIR, IngestIRSchema, type RefinePlan, RefinePlanSchema } from "@genui/shared";
+import { tainted } from "@loom/classify";
 import { step$ } from "@loom/core";
 import type { StepDefinition } from "@loom/core";
 import type { EffectRuntime } from "@loom/effect-runtime";
@@ -259,10 +260,16 @@ export function registerLlmEffects(fx: EffectRuntime, provider: LlmProvider): vo
             content: [
               `TARGET TOOL: ${input.tool}`,
               `REQUIRED CANONICAL SHAPE:\n${input.contract}`,
-              `LIVE RAW OUTPUT SAMPLE:\n${input.rawSampleJson}`,
-              `Write the reshape script now.${retryNote(input)}`,
+              "The LIVE RAW OUTPUT SAMPLE follows in the next message.",
             ].join("\n\n"),
           },
+          // ADR 0085 — the sample is a third party's bytes, so it gets its own
+          // message and its own taint rather than being interpolated into the
+          // operator's instructions. Interpolation is what makes injection work:
+          // once it is inside the template string it reads exactly like something
+          // we wrote. Fenced by guardRequest as <untrusted-input origin="mcp:…">.
+          { role: "user", content: tainted(input.rawSampleJson, `mcp:${input.tool}`) },
+          { role: "user", content: `Write the reshape script now.${retryNote(input)}` },
         ],
         temperature: 0.2,
       }),
@@ -283,10 +290,15 @@ export function registerLlmEffects(fx: EffectRuntime, provider: LlmProvider): vo
               `TOOL: ${input.tool}`,
               `OLD RESHAPE SCRIPT:\n${input.oldScript}`,
               `REQUIRED CANONICAL SHAPE:\n${input.contract}`,
-              `LIVE RAW OUTPUT SAMPLE (the NEW shape):\n${input.rawSampleJson}`,
-              `Write the new reshape script now.${retryNote(input)}`,
+              "The LIVE RAW OUTPUT SAMPLE (the NEW shape) follows in the next message.",
             ].join("\n\n"),
           },
+          // ADR 0085 — see the note on LLM_RESHAPE above. This path is the more
+          // exposed of the two: a repair runs precisely BECAUSE a tool's output
+          // changed shape, so the sample reaching the model is, by construction,
+          // something the tool started returning that we did not expect.
+          { role: "user", content: tainted(input.rawSampleJson, `mcp:${input.tool}`) },
+          { role: "user", content: `Write the new reshape script now.${retryNote(input)}` },
         ],
         temperature: 0.2,
       }),

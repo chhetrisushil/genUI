@@ -18,6 +18,7 @@
     "@loom/app": "link:../../../loom/packages/app",
     "@loom/blueprint-runtime": "link:../../../loom/packages/blueprint-runtime",
     "@loom/capability": "link:../../../loom/packages/capability",
+    "@loom/classify": "link:../../../loom/packages/classify",
     "@loom/core": "link:../../../loom/packages/core",
     "@loom/effect-runtime": "link:../../../loom/packages/effect-runtime",
     "@loom/event-runtime": "link:../../../loom/packages/event-runtime",
