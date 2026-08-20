@@ -1,3 +1,5 @@
+import { t } from "@genui/i18n/browser";
+import { localized } from "@genui/i18n/lit";
 import type { DashboardSummary } from "@genui/shared";
 import { formatTokens } from "@genui/shared";
 import { LitElement, css, html, nothing } from "lit";
@@ -6,14 +8,20 @@ import { watch } from "../lib/signal-controller.js";
 import { go } from "../router.js";
 import { client, session, showToast } from "../state.js";
 
-const EXAMPLE_PROMPTS = [
-  "Show me sales trends vs inventory levels over the last week",
-  "Which products are at risk of stockout?",
-  "Revenue by region this month, and why is EMEA down?",
+// Evaluated per render rather than once at module load: t() has to run after the
+// locale is active, and again after the user switches it.
+const examplePrompts = (): string[] => [
+  t("Show me sales trends vs inventory levels over the last week"),
+  t("Which products are at risk of stockout?"),
+  t("Revenue by region this month, and why is EMEA down?"),
 ];
 
-const GENERATION_STAGES = ["Understanding intent", "Composing layout", "Wiring data sources"];
+/** The first stage, shown until the server pushes a real one. */
+const firstStage = (): string => t("Understanding intent");
 
+// Deliberately NOT translated: this is sample input for the agent, not UI copy. It
+// is dropped into the textarea for the user to edit, and the generation pipeline
+// reasons about it in English.
 const SAMPLE_PRD = `# PRD: Regional Sales War Room
 
 ## Goal
@@ -286,6 +294,7 @@ export class HomePage extends LitElement {
   constructor() {
     super();
     watch(this, session);
+    localized(this);
   }
 
   connectedCallback(): void {
@@ -320,31 +329,32 @@ export class HomePage extends LitElement {
         ${
           this.applicationId
             ? html`<div class="appctx">
-                Authoring a page for
-                <strong>${this.appName || "your application"}</strong> — generated on-brand and
-                added to it.
+                ${t("Authoring a page for")}
+                <strong>${this.appName || t("your application")}</strong>
+                ${t("— generated on-brand and added to it.")}
                 <span class="leave" @click=${() => go(`/console/a/${this.applicationId}`)}
-                  >← Back to app</span
+                  >${t("← Back to app")}</span
                 >
               </div>`
             : nothing
         }
-        <h1><span class="spark">✦</span> What do you want to see?</h1>
+        <h1><span class="spark">✦</span> ${t("What do you want to see?")}</h1>
         <div class="sub">
-          Describe it — the agent parses your intent, wires live data through MCP tools, and
-          renders a dashboard you can refine, share, and fork.
+          ${t(
+            "Describe it — the agent parses your intent, wires live data through MCP tools, and renders a dashboard you can refine, share, and fork."
+          )}
         </div>
         <div class="modes">
-          <button class=${this.mode === "prompt" ? "on" : ""} @click=${() => (this.mode = "prompt")}>Prompt</button>
-          <button class=${this.mode === "prd" ? "on" : ""} @click=${() => (this.mode = "prd")}>From a PRD</button>
-          <button @click=${() => this.openReportForm()}>📋 Report form</button>
-          <button @click=${() => this.openWizard()}>🧭 Report wizard</button>
+          <button class=${this.mode === "prompt" ? "on" : ""} @click=${() => (this.mode = "prompt")}>${t("Prompt")}</button>
+          <button class=${this.mode === "prd" ? "on" : ""} @click=${() => (this.mode = "prd")}>${t("From a PRD")}</button>
+          <button @click=${() => this.openReportForm()}>📋 ${t("Report form")}</button>
+          <button @click=${() => this.openWizard()}>🧭 ${t("Report wizard")}</button>
         </div>
         ${
           this.mode === "prompt"
             ? html`<div class="promptbox">
               <textarea
-                placeholder="e.g. Show me sales trends vs inventory levels over the last week"
+                placeholder=${t("e.g. Show me sales trends vs inventory levels over the last week")}
                 .value=${this.prompt}
                 ?disabled=${this.generating}
                 @input=${(e: Event) => (this.prompt = (e.target as HTMLTextAreaElement).value)}
@@ -356,13 +366,15 @@ export class HomePage extends LitElement {
                 }}
               ></textarea>
               <button class="gen-btn" ?disabled=${this.generating || this.prompt.trim().length === 0} @click=${() => this.generate()}>
-                ${this.generating ? "Generating…" : "Generate"}
+                ${this.generating ? t("Generating…") : t("Generate")}
               </button>
             </div>`
             : html`<div class="promptbox prd">
               <textarea
                 class="doc"
-                placeholder="Paste a product requirements document, or drop a .md/.txt file here. The agent grounds the dashboard in the requirements it describes."
+                placeholder=${t(
+                  "Paste a product requirements document, or drop a .md/.txt file here. The agent grounds the dashboard in the requirements it describes."
+                )}
                 .value=${this.document}
                 ?disabled=${this.generating}
                 @input=${(e: Event) => (this.document = (e.target as HTMLTextAreaElement).value)}
@@ -370,16 +382,18 @@ export class HomePage extends LitElement {
                 @drop=${(e: DragEvent) => this.onDropFile(e)}
               ></textarea>
               <button class="gen-btn" ?disabled=${this.generating || this.document.trim().length < 20} @click=${() => this.generate()}>
-                ${this.generating ? "Generating…" : "Generate from PRD"}
+                ${this.generating ? t("Generating…") : t("Generate from PRD")}
               </button>
             </div>`
         }
         ${
           this.generating
-            ? html`<div class="stage"><span class="dot"></span>${this.stage || GENERATION_STAGES[0]}…</div>`
+            ? // The stage arrives from the server as English text; it is msg()-marked
+              // there, so translating it here always finds a key. See http/progress.ts.
+              html`<div class="stage"><span class="dot"></span>${t(this.stage || firstStage())}…</div>`
             : this.mode === "prompt"
               ? html`<div class="chips">
-                ${EXAMPLE_PROMPTS.map(
+                ${examplePrompts().map(
                   (p) =>
                     html`<span class="chip" @click=${() => {
                       this.prompt = p;
@@ -387,15 +401,15 @@ export class HomePage extends LitElement {
                     }}>${p}</span>`
                 )}
               </div>`
-              : html`<div class="chips"><span class="chip" @click=${() => (this.document = SAMPLE_PRD)}>Load a sample PRD</span></div>`
+              : html`<div class="chips"><span class="chip" @click=${() => (this.document = SAMPLE_PRD)}>${t("Load a sample PRD")}</span></div>`
         }
       </div>
 
       <div class="gallery">
-        <h2>Your workspaces</h2>
+        <h2>${t("Your workspaces")}</h2>
         ${
           this.dashboards.length === 0
-            ? html`<div class="empty">Nothing yet — generate your first dashboard above.</div>`
+            ? html`<div class="empty">${t("Nothing yet — generate your first dashboard above.")}</div>`
             : html`<div class="cards">
               ${this.dashboards.map(
                 (d) => html`
@@ -404,17 +418,20 @@ export class HomePage extends LitElement {
                     <div class="meta">
                       ${
                         d.published
-                          ? html`<span class="badge published">Published</span>
-                            ${d.hasUnpublishedChanges ? html`<span class="badge changes">unpublished edits</span>` : nothing}`
-                          : html`<span class="badge draft">Draft</span>`
+                          ? html`<span class="badge published">${t("Published")}</span>
+                            ${d.hasUnpublishedChanges ? html`<span class="badge changes">${t("unpublished edits")}</span>` : nothing}`
+                          : html`<span class="badge draft">${t("Draft")}</span>`
                       }
-                      <span>v${d.checkpointCount}</span>
-                      <span>${new Date(d.updatedAt).toLocaleDateString()}</span>
+                      <span>${t("v{n}", { n: d.checkpointCount })}</span>
+                      <span>${t("{date, date, medium}", { date: new Date(d.updatedAt) })}</span>
                       ${
                         d.totalTokens && d.totalTokens.input + d.totalTokens.output > 0
                           ? html`<span
                               class="tokens"
-                              title="${d.totalTokens.input.toLocaleString()} in · ${d.totalTokens.output.toLocaleString()} out"
+                              title=${t("{input, number} in · {output, number} out", {
+                                input: d.totalTokens.input,
+                                output: d.totalTokens.output,
+                              })}
                               >🔢 ${formatTokens(d.totalTokens.input + d.totalTokens.output)}</span
                             >`
                           : nothing
@@ -422,7 +439,7 @@ export class HomePage extends LitElement {
                     </div>
                     <button
                       class="del"
-                      title="Delete"
+                      title=${t("Delete")}
                       @click=${(e: Event) => {
                         e.stopPropagation();
                         void this.removeDashboard(d.id);
@@ -469,7 +486,7 @@ export class HomePage extends LitElement {
     const document = isPrd ? this.document.trim() : undefined;
     if ((isPrd ? (document?.length ?? 0) < 20 : prompt.length === 0) || this.generating) return;
     this.generating = true;
-    this.stage = GENERATION_STAGES[0];
+    this.stage = firstStage();
     try {
       const requestId = `req_${Date.now()}`;
       const res = await client.generate(

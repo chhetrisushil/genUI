@@ -1,3 +1,5 @@
+import { t } from "@genui/i18n/browser";
+import { localized } from "@genui/i18n/lit";
 import type { WizardStepView } from "@genui/shared";
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
@@ -27,6 +29,11 @@ export class WizardPage extends LitElement {
   @state() private generating = false;
   @state() private error = "";
   @state() private fieldErrors: Record<string, string> = {};
+
+  constructor() {
+    super();
+    localized(this);
+  }
 
   static styles = [
     formFieldStyles,
@@ -157,17 +164,17 @@ export class WizardPage extends LitElement {
   render() {
     if (this.generating) {
       return html`<div class="card">
-        <div class="state"><span class="dot"></span>Generating your report…</div>
+        <div class="state"><span class="dot"></span>${t("Generating your report…")}</div>
       </div>`;
     }
     if (this.loading) {
-      const msg = this.prompt.trim() ? "Designing your wizard…" : "Preparing the wizard…";
+      const msg = this.prompt.trim() ? t("Designing your wizard…") : t("Preparing the wizard…");
       return html`<div class="card"><div class="state"><span class="dot"></span>${msg}</div></div>`;
     }
     if (this.error) {
       return html`<div class="card">
         <div class="state err">${this.error}</div>
-        <div class="actions"><button class="ghost" @click=${() => go("/")}>Back home</button></div>
+        <div class="actions"><button class="ghost" @click=${() => go("/")}>${t("Back home")}</button></div>
       </div>`;
     }
     const v = this.view;
@@ -175,8 +182,8 @@ export class WizardPage extends LitElement {
     return html`
       <div class="card">
         <div class="head">
-          <h1>${v.title ?? "Report wizard"}</h1>
-          <span class="step-count">Step ${v.step} of ${v.totalSteps}</span>
+          <h1>${v.title ?? t("Report wizard")}</h1>
+          <span class="step-count">${t("Step {step} of {total}", { step: v.step, total: v.totalSteps })}</span>
         </div>
         <div class="progress">
           ${Array.from({ length: v.totalSteps }, (_, i) => html`<span class="seg ${i < v.step ? "done" : ""}"></span>`)}
@@ -186,9 +193,9 @@ export class WizardPage extends LitElement {
           ${v.form.fields.map((f) => renderField(f, this.fieldErrors[f.name]))}
         </div>
         <div class="actions">
-          <button class="ghost" ?disabled=${this.busy} @click=${() => this.cancel()}>Cancel</button>
+          <button class="ghost" ?disabled=${this.busy} @click=${() => this.cancel()}>${t("Cancel")}</button>
           <button class="primary" ?disabled=${this.busy} @click=${() => this.submit()}>
-            ${v.form.submitLabel ?? "Next"}
+            ${v.form.submitLabel ?? t("Next")}
           </button>
         </div>
       </div>

@@ -1,3 +1,5 @@
+import { t } from "@genui/i18n/browser";
+import { localized } from "@genui/i18n/lit";
 import type { CommentInfo, UIComponent } from "@genui/shared";
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
@@ -13,6 +15,10 @@ export class CommentsPanel extends LitElement {
   @property({ attribute: false }) components: UIComponent[] = [];
   @property() focusedComponent: string | null = null;
   @state() private draft = "";
+  constructor() {
+    super();
+    localized(this);
+  }
 
   static styles = css`
     :host {
@@ -139,8 +145,8 @@ export class CommentsPanel extends LitElement {
   render() {
     const titleOf = (cid: string | null) =>
       cid === null
-        ? "General"
-        : (this.components.find((c) => c.id === cid)?.title ?? "(removed widget)");
+        ? t("General")
+        : (this.components.find((c) => c.id === cid)?.title ?? t("(removed widget)"));
     const groups = new Map<string | null, CommentInfo[]>();
     for (const c of this.comments) {
       const key = c.componentId;
@@ -148,18 +154,20 @@ export class CommentsPanel extends LitElement {
       groups.get(key)!.push(c);
     }
     const focusTitle = this.focusedComponent
-      ? (this.components.find((c) => c.id === this.focusedComponent)?.title ?? "widget")
+      ? (this.components.find((c) => c.id === this.focusedComponent)?.title ?? t("widget"))
       : null;
 
     return html`
       <header>
-        Comments
+        ${t("Comments")}
         <button class="x" @click=${() => this.dispatchEvent(new CustomEvent("close", { bubbles: true, composed: true }))}>✕</button>
       </header>
       <div class="list">
         ${
           this.comments.length === 0
-            ? html`<div class="empty">No comments yet. Click a widget, then leave a note — it follows the widget if the layout changes.</div>`
+            ? html`<div class="empty">
+              ${t("No comments yet. Click a widget, then leave a note — it follows the widget if the layout changes.")}
+            </div>`
             : [...groups.entries()].map(
                 ([cid, list]) => html`
                 <div>
@@ -169,13 +177,13 @@ export class CommentsPanel extends LitElement {
                   ${list.map(
                     (c) => html`
                       <div class="comment ${c.resolved ? "resolved" : ""}">
-                        <div class="who"><span>${c.authorName}</span><span>${new Date(c.createdAt).toLocaleDateString()}</span></div>
+                        <div class="who"><span>${c.authorName}</span><span>${t("{date, date, medium}", { date: new Date(c.createdAt) })}</span></div>
                         <div class="body">${c.body}</div>
                         <div class="row">
                           <button @click=${() => this.dispatchEvent(new CustomEvent("resolve-comment", { detail: { id: c.id, resolved: !c.resolved }, bubbles: true, composed: true }))}>
-                            ${c.resolved ? "Reopen" : "Resolve"}
+                            ${c.resolved ? t("Reopen") : t("Resolve")}
                           </button>
-                          <button @click=${() => this.dispatchEvent(new CustomEvent("delete-comment", { detail: c.id, bubbles: true, composed: true }))}>Delete</button>
+                          <button @click=${() => this.dispatchEvent(new CustomEvent("delete-comment", { detail: c.id, bubbles: true, composed: true }))}>${t("Delete")}</button>
                         </div>
                       </div>
                     `
@@ -187,14 +195,25 @@ export class CommentsPanel extends LitElement {
       </div>
       <div class="composer">
         <div class="target">
-          ${focusTitle ? html`On <b>${focusTitle}</b> · <button class="x" style="font-size:11px" @click=${() => this.dispatchEvent(new CustomEvent("focus-widget", { detail: null, bubbles: true, composed: true }))}>clear</button>` : "General comment (click a widget to pin)"}
+          ${
+            focusTitle
+              ? html`${t("On")} <b>${focusTitle}</b> ·
+                  <button
+                    class="x"
+                    style="font-size:11px"
+                    @click=${() => this.dispatchEvent(new CustomEvent("focus-widget", { detail: null, bubbles: true, composed: true }))}
+                  >
+                    ${t("clear")}
+                  </button>`
+              : t("General comment (click a widget to pin)")
+          }
         </div>
         <textarea
           .value=${this.draft}
-          placeholder="Leave a comment…"
+          placeholder=${t("Leave a comment…")}
           @input=${(e: Event) => (this.draft = (e.target as HTMLTextAreaElement).value)}
         ></textarea>
-        <button class="send" ?disabled=${this.draft.trim().length === 0} @click=${() => this.submit()}>Comment</button>
+        <button class="send" ?disabled=${this.draft.trim().length === 0} @click=${() => this.submit()}>${t("Comment")}</button>
       </div>
     `;
   }

@@ -1,3 +1,5 @@
+import { t } from "@genui/i18n/browser";
+import { localized } from "@genui/i18n/lit";
 import {
   type AuthoringBinding,
   type CanonicalDataShape,
@@ -49,6 +51,11 @@ export class CanvasGrid extends LitElement {
   /** Current step index per wizard view (by view id) — client-side pagination
    * over a generated wizard view's components. */
   @state() private wizardStep: Record<string, number> = {};
+
+  constructor() {
+    super();
+    localized(this);
+  }
 
   private unsubs: (() => void)[] = [];
   private ro?: ResizeObserver;
@@ -360,7 +367,7 @@ export class CanvasGrid extends LitElement {
       <div class="grid ${this.editMode ? "edit" : ""}" @drag-preview=${this.onDragPreview}>
         ${
           components.length === 0
-            ? html`<div class="empty">No widgets — ask the agent to add some.</div>`
+            ? html`<div class="empty">${t("No widgets — ask the agent to add some.")}</div>`
             : nothing
         }
         ${repeat(
@@ -391,7 +398,7 @@ export class CanvasGrid extends LitElement {
       <div class="stack">
         ${
           components.length === 0
-            ? html`<div class="empty">No content.</div>`
+            ? html`<div class="empty">${t("No content.")}</div>`
             : repeat(
                 components,
                 (c) => c.id,
@@ -407,7 +414,7 @@ export class CanvasGrid extends LitElement {
   // just shows/hides sections client-side; the hidden steps hydrate lazily when
   // first shown.
   private renderWizard(viewId: string, components: UIComponent[]) {
-    if (components.length === 0) return html`<div class="empty">No steps.</div>`;
+    if (components.length === 0) return html`<div class="empty">${t("No steps.")}</div>`;
     const idx = Math.min(this.wizardStep[viewId] ?? 0, components.length - 1);
     const current = components[idx];
     const last = idx === components.length - 1;
@@ -415,15 +422,15 @@ export class CanvasGrid extends LitElement {
       <div class="wizard">
         <div class="wizard-progress">
           ${components.map((_, i) => html`<span class="wstep ${i === idx ? "on" : ""} ${i < idx ? "done" : ""}"></span>`)}
-          <span class="wcount">Step ${idx + 1} of ${components.length}</span>
+          <span class="wcount">${t("Step {step} of {total}", { step: idx + 1, total: components.length })}</span>
         </div>
         <div class="wizard-body">${this.widget(current, "")}</div>
         <div class="wizard-nav">
-          <button class="ghost" ?disabled=${idx === 0} @click=${() => this.setWizardStep(viewId, idx - 1)}>Back</button>
+          <button class="ghost" ?disabled=${idx === 0} @click=${() => this.setWizardStep(viewId, idx - 1)}>${t("Back")}</button>
           ${
             last
               ? nothing
-              : html`<button @click=${() => this.setWizardStep(viewId, idx + 1)}>Next</button>`
+              : html`<button @click=${() => this.setWizardStep(viewId, idx + 1)}>${t("Next")}</button>`
           }
         </div>
       </div>

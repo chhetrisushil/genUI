@@ -2,7 +2,7 @@
   "name": "genui",
   "private": true,
   "version": "0.0.1",
-  "description": "GenUI — Generative UI platform built on loom",
+  "description": "GenUI \u2014 Generative UI platform built on loom",
   "scripts": {
     "db:local:start": "bash scripts/pg-local.sh start",
     "db:local:stop": "bash scripts/pg-local.sh stop",
@@ -18,12 +18,17 @@
     "test:integration": "pnpm build:libs && pnpm --filter @genui/server test:integration",
     "test:e2e": "playwright test --config e2e/playwright.config.ts",
     "probe": "node scripts/prober.mjs",
-    "//build:libs": "Every packages/* library is consumed as a BUILT artifact — package.json points `types` and `exports` at dist/, not src/. So a checkout with no dist/ cannot typecheck or test: tsc reports TS2307 and vitest 'Failed to resolve entry for package'. tsc -b is incremental, so the commands below pay for this once. Kept as an explicit prerequisite rather than a `prepare` hook, so `pnpm install` never fails on a type error.",
+    "//build:libs": "Every packages/* library is consumed as a BUILT artifact \u2014 package.json points `types` and `exports` at dist/, not src/. So a checkout with no dist/ cannot typecheck or test: tsc reports TS2307 and vitest 'Failed to resolve entry for package'. tsc -b is incremental, so the commands below pay for this once. Kept as an explicit prerequisite rather than a `prepare` hook, so `pnpm install` never fails on a type error.",
     "build:libs": "pnpm --filter \"./packages/*\" build",
     "typecheck": "pnpm build:libs && pnpm -r typecheck",
     "lint": "biome check .",
     "lint:fix": "biome check --write .",
-    "gen": "pnpm --filter @genui/server gen"
+    "gen": "pnpm --filter @genui/server gen",
+    "//i18n": "The English catalogue is generated FROM the source, never hand-edited: `t(\"\u2026\")` calls are the source of truth. `i18n:extract` rewrites locales/en.json and reports which keys appeared and disappeared; `i18n:check` is the CI gate that fails when a new string was never extracted. The translation team consumes locales/en.json and returns locales/<tag>.json.",
+    "i18n:extract": "pnpm --filter @genui/i18n build && pnpm --filter @genui/i18n extract",
+    "i18n:check": "pnpm --filter @genui/i18n build && pnpm --filter @genui/i18n exec node dist/cli.js extract --check",
+    "i18n:status": "pnpm --filter @genui/i18n build && pnpm --filter @genui/i18n status",
+    "i18n:pseudo": "pnpm --filter @genui/i18n build && pnpm --filter @genui/i18n pseudo"
   },
   "devDependencies": {
     "@biomejs/biome": "1.9.4",

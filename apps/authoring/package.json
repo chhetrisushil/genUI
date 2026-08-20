@@ -11,6 +11,7 @@
     "test": "echo 'no tests'"
   },
   "dependencies": {
+    "@genui/i18n": "workspace:*",
     "@genui/shared": "workspace:*",
     "@genui/widgets-lit": "workspace:*",
     "lit": "^3.2.1"

@@ -1,3 +1,5 @@
+import { t } from "@genui/i18n/browser";
+import { localized } from "@genui/i18n/lit";
 import type { CanonicalDataShape } from "@genui/shared";
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
@@ -15,6 +17,10 @@ export class GxDataTable extends LitElement {
   @state() private sortCol: number | null = null;
   @state() private sortDir: 1 | -1 = -1;
   @state() private visibleRows = INITIAL_ROWS;
+  constructor() {
+    super();
+    localized(this);
+  }
 
   // Memoize the per-column numeric detection so it isn't recomputed (O(rows×cols))
   // on every sort click — only when the underlying data reference changes.
@@ -147,8 +153,10 @@ export class GxDataTable extends LitElement {
       ${
         shown < total
           ? html`<div class="more">
-            Showing ${shown.toLocaleString()} of ${total.toLocaleString()} rows
-            <button @click=${this.showMore}>Show ${Math.min(ROW_STEP, total - shown)} more</button>
+            ${t("Showing {shown, number} of {total, number} rows", { shown, total })}
+            <button @click=${this.showMore}>
+              ${t("Show {count, number} more", { count: Math.min(ROW_STEP, total - shown) })}
+            </button>
           </div>`
           : nothing
       }

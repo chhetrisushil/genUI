@@ -7,6 +7,7 @@ import { type Studio, StudioContext, createStudioUi, useServices, useStudio } fr
 import { useMouse } from "../hooks/useMouse.js";
 import { useSignal } from "../hooks/useSignal.js";
 import { useTerminalSize } from "../hooks/useTerminalSize.js";
+import { t } from "../i18n.js";
 import { CanvasGrid } from "../studio/CanvasGrid.js";
 import { ChatPanel } from "../studio/ChatPanel.js";
 import { HelpOverlay } from "../studio/HelpOverlay.js";
@@ -68,7 +69,9 @@ export function StudioScreen({ dashboardId }: { dashboardId: string }): React.Re
         if (messages.length === 0) {
           store.addChat({
             author: "agent",
-            text: `Loaded "${res.meta.title}" — live data, no LLM. Ask me to refine it.`,
+            text: t('Loaded "{title}" — live data, no LLM. Ask me to refine it.', {
+              title: res.meta.title,
+            }),
           });
         }
         try {
@@ -183,7 +186,7 @@ function StudioBody(): React.ReactElement {
     const ctx = ui.refineContext.get();
     ui.refineContext.set(null); // consumed
     store.busy.set(true);
-    store.replaceProgress("Thinking");
+    store.replaceProgress(t("Thinking"));
     // Chat is server-authoritative: the server posts the user's message (with its
     // widget context) + the agent's reply and broadcasts both to every surface,
     // deduped by id. Echoing locally here would double-post (local id ≠ server id).
@@ -239,7 +242,10 @@ function StudioBody(): React.ReactElement {
       store.layout.set(res.layout);
       hydration.invalidateAll();
       await store.refreshCheckpoints(dashboardId);
-      store.addChat({ author: "system", text: `Restored v${ckpt.seq} as a new checkpoint` });
+      store.addChat({
+        author: "system",
+        text: t("Restored v{seq} as a new checkpoint", { seq: ckpt.seq }),
+      });
     } catch (err) {
       store.addChat({
         author: "system",
@@ -410,7 +416,7 @@ function StudioBody(): React.ReactElement {
   if (!layout) {
     return (
       <Box padding={1}>
-        <Text color={theme.dim}>Loading dashboard…</Text>
+        <Text color={theme.dim}>{t("Loading dashboard…")}</Text>
       </Box>
     );
   }

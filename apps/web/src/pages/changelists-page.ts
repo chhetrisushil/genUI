@@ -1,3 +1,5 @@
+import { t } from "@genui/i18n/browser";
+import { localized } from "@genui/i18n/lit";
 import type { ChangelistInfo } from "@genui/shared";
 import { LitElement, css, html } from "lit";
 import { customElement, state } from "lit/decorators.js";
@@ -7,11 +9,20 @@ import { client, showToast } from "../state.js";
 // The changelist queue (Flow 2 §3.3): generated-code CLs routed to owning teams
 // for standard CI/CD. Simulated review/merge, mirroring the legacy handoff.
 
+/** Status is a wire value, so it is mapped to copy rather than rendered raw. */
+const statusLabel = (status: string): string =>
+  t("{status, select, open {Open} merged {Merged} other {{status}}}", { status });
+
 @customElement("changelists-page")
 export class ChangelistsPage extends LitElement {
   @state() private changelists: ChangelistInfo[] = [];
   @state() private active: ChangelistInfo | null = null;
   @state() private activeFile = 0;
+
+  constructor() {
+    super();
+    localized(this);
+  }
 
   static styles = css`
     :host { display: flex; flex: 1; min-height: 0; }
@@ -59,12 +70,14 @@ export class ChangelistsPage extends LitElement {
   render() {
     return html`
       <div class="list">
-        <span class="back" @click=${() => go("/")}>← workspaces</span>
-        <h1>Changelists</h1>
-        <div class="sub">Generated-code CLs routed to owning teams for CI/CD.</div>
+        <span class="back" @click=${() => go("/")}>${t("← workspaces")}</span>
+        <h1>${t("Changelists")}</h1>
+        <div class="sub">${t("Generated-code CLs routed to owning teams for CI/CD.")}</div>
         ${
           this.changelists.length === 0
-            ? html`<div class="sub">No changelists yet. Generate code from a dashboard's Author menu and submit it.</div>`
+            ? html`<div class="sub">
+              ${t("No changelists yet. Generate code from a dashboard's Author menu and submit it.")}
+            </div>`
             : this.changelists.map(
                 (
                   cl
@@ -74,15 +87,15 @@ export class ChangelistsPage extends LitElement {
                 }}>
                 <div class="t">${cl.title}</div>
                 <div class="row">
-                  <span class="badge ${cl.status}">${cl.status}</span>
+                  <span class="badge ${cl.status}">${statusLabel(cl.status)}</span>
                   <span>→ ${cl.team}</span>
-                  <span>${cl.files.length} files</span>
+                  <span>${t("{count, plural, one {# file} other {# files}}", { count: cl.files.length })}</span>
                 </div>
               </div>`
               )
         }
       </div>
-      ${this.active ? this.renderDetail(this.active) : html`<div class="empty">Select a changelist</div>`}
+      ${this.active ? this.renderDetail(this.active) : html`<div class="empty">${t("Select a changelist")}</div>`}
     `;
   }
 
@@ -92,12 +105,12 @@ export class ChangelistsPage extends LitElement {
       <div class="detail">
         <div class="dhead">
           <h2>${cl.title}</h2>
-          <span class="badge ${cl.status}">${cl.status}</span>
+          <span class="badge ${cl.status}">${statusLabel(cl.status)}</span>
           <span class="spacer"></span>
           ${
             cl.status === "open"
-              ? html`<button class="act" @click=${() => this.merge(cl.id)}>Approve &amp; merge</button>`
-              : html`<span style="color:#4ade80;font-size:12px">✓ merged to ${cl.team}</span>`
+              ? html`<button class="act" @click=${() => this.merge(cl.id)}>${t("Approve & merge")}</button>`
+              : html`<span style="color:#4ade80;font-size:12px">${t("✓ merged to {team}", { team: cl.team })}</span>`
           }
         </div>
         <div class="files">
@@ -110,7 +123,7 @@ export class ChangelistsPage extends LitElement {
 
   private async merge(id: string): Promise<void> {
     await client.mergeChangelist(id);
-    showToast("Changelist merged");
+    showToast(t("Changelist merged"));
     await this.refresh();
   }
 }

@@ -1,3 +1,5 @@
+import { msg, t } from "@genui/i18n/browser";
+import { localized } from "@genui/i18n/lit";
 import type {
   AccessLevel,
   AuthoringBinding,
@@ -70,6 +72,11 @@ export class StudioPage extends LitElement {
   private hydration!: HydrationController;
   /** A checkpoint-scoped controller for previewing history (read-only). */
   @state() private historyHydration: HydrationController | null = null;
+
+  constructor() {
+    super();
+    localized(this);
+  }
   private unsubEvents?: () => void;
 
   private get canEdit(): boolean {
@@ -427,12 +434,12 @@ export class StudioPage extends LitElement {
       if (this.published) {
         await client.unpublish(this.dashboardId);
         this.published = false;
-        showToast("Unpublished");
+        showToast(t("Unpublished"));
       } else {
         await client.publish(this.dashboardId);
         this.published = true;
         this.unpublishedChanges = false;
-        showToast("Published — this version is now live for end-users");
+        showToast(t("Published — this version is now live for end-users"));
       }
       await this.store.refreshCheckpoints(this.dashboardId);
     } catch (err) {
@@ -455,7 +462,7 @@ export class StudioPage extends LitElement {
       this.hydration.invalidateAll();
       this.hydration.seed(res.data as Record<string, CanonicalDataShape>);
       await Promise.all([this.store.refreshCheckpoints(this.dashboardId), this.loadAuthoring()]);
-      showToast(`Repointed to ${tool}`);
+      showToast(t("Repointed to {tool}", { tool }));
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), true);
     } finally {
@@ -498,9 +505,17 @@ export class StudioPage extends LitElement {
     if (total === 0) return nothing;
     const last = this.lastRefineTokens;
     const lastTotal = last ? last.input + last.output : 0;
-    const title = `${this.totalTokens.input.toLocaleString()} in · ${this.totalTokens.output.toLocaleString()} out${
-      last && lastTotal > 0 ? ` · last refine +${lastTotal.toLocaleString()}` : ""
-    }`;
+    const title =
+      last && lastTotal > 0
+        ? t("{input, number} in · {output, number} out · last refine +{delta, number}", {
+            input: this.totalTokens.input,
+            output: this.totalTokens.output,
+            delta: lastTotal,
+          })
+        : t("{input, number} in · {output, number} out", {
+            input: this.totalTokens.input,
+            output: this.totalTokens.output,
+          });
     return html`<span class="tokens" title=${title}>
       🔢 ${formatTokens(total)}${last && lastTotal > 0 ? html` <span class="delta">+${formatTokens(lastTotal)}</span>` : nothing}
     </span>`;
@@ -508,14 +523,14 @@ export class StudioPage extends LitElement {
 
   render() {
     if (this.notFound)
-      return html`<div class="missing">Dashboard not found, or you don't have access.</div>`;
+      return html`<div class="missing">${t("Dashboard not found, or you don't have access.")}</div>`;
     const viewing = this.store?.viewingCheckpoint.get() ?? null;
     const layout = viewing?.layout ?? this.store?.layout.get() ?? null;
     const checkpoints = this.store?.checkpoints.get() ?? [];
 
     return html`
       <div class="topbar">
-        ${this.guestShareToken ? html`<span class="guest">co-authoring a shared draft</span>` : nothing}
+        ${this.guestShareToken ? html`<span class="guest">${t("co-authoring a shared draft")}</span>` : nothing}
         <input
           class="title-input"
           .value=${this.dashTitle}
@@ -523,8 +538,8 @@ export class StudioPage extends LitElement {
           @change=${(e: Event) => this.rename((e.target as HTMLInputElement).value)}
         />
         <div class="seg">
-          <button class=${this.mode === "preview" ? "active" : ""} @click=${() => (this.mode = "preview")}>Preview</button>
-          ${this.canEdit ? html`<button class=${this.mode === "edit" ? "active" : ""} @click=${() => (this.mode = "edit")}>Edit</button>` : nothing}
+          <button class=${this.mode === "preview" ? "active" : ""} @click=${() => (this.mode = "preview")}>${t("Preview")}</button>
+          ${this.canEdit ? html`<button class=${this.mode === "edit" ? "active" : ""} @click=${() => (this.mode = "edit")}>${t("Edit")}</button>` : nothing}
         </div>
         ${
           layout?.timeRange && !viewing
@@ -539,26 +554,28 @@ export class StudioPage extends LitElement {
         <button class="btn ${this.commentsOpen ? "on" : ""}" @click=${() => (this.commentsOpen = !this.commentsOpen)}>
           💬 ${this.comments.filter((c) => !c.resolved).length || ""}
         </button>
-        <button class="btn" @click=${() => (this.historyOpen = !this.historyOpen)}>⏱ History</button>
+        <button class="btn" @click=${() => (this.historyOpen = !this.historyOpen)}>⏱ ${t("History")}</button>
         ${
           this.canEdit
             ? html`<button class="btn" @click=${() => {
                 this.planOpen = true;
                 void this.loadAuthoring();
-              }}>⚡ Plan</button>`
+              }}>⚡ ${t("Plan")}</button>`
             : nothing
         }
         ${
           this.canEdit
             ? html`<div class="menu">
-              <button class="btn" @click=${() => (this.menuOpen = !this.menuOpen)}>Author ▾</button>
+              <button class="btn" @click=${() => (this.menuOpen = !this.menuOpen)}>${t("Author ▾")}</button>
               ${
                 this.menuOpen
                   ? html`<div class="dropdown" @click=${() => (this.menuOpen = false)}>
-                    <div class="hint">Edit mode → click a widget's ⚙ → Data source to repoint it (no code).</div>
-                    <button @click=${() => (this.experimentsOpen = true)}>A/B test this dashboard</button>
-                    <button @click=${() => (this.codegenOpen = true)}>Generate frontend code…</button>
-                    <button @click=${() => (this.componentsOpen = true)}>Manage components…</button>
+                    <div class="hint">
+                      ${t("Edit mode → click a widget's ⚙ → Data source to repoint it (no code).")}
+                    </div>
+                    <button @click=${() => (this.experimentsOpen = true)}>${t("A/B test this dashboard")}</button>
+                    <button @click=${() => (this.codegenOpen = true)}>${t("Generate frontend code…")}</button>
+                    <button @click=${() => (this.componentsOpen = true)}>${t("Manage components…")}</button>
                   </div>`
                   : nothing
               }
@@ -568,9 +585,15 @@ export class StudioPage extends LitElement {
         ${
           this.isOwner
             ? html`<button class="btn ${this.published ? "published" : ""}" @click=${() => this.publishToggle()}>
-                ${this.published ? (this.unpublishedChanges ? "Publish changes" : "Published ✓") : "Publish"}
+                ${
+                  this.published
+                    ? this.unpublishedChanges
+                      ? t("Publish changes")
+                      : t("Published ✓")
+                    : t("Publish")
+                }
               </button>
-              <button class="btn primary" @click=${() => (this.shareOpen = true)}>Share</button>`
+              <button class="btn primary" @click=${() => (this.shareOpen = true)}>${t("Share")}</button>`
             : nothing
         }
       </div>
@@ -600,10 +623,13 @@ export class StudioPage extends LitElement {
           ${
             viewing
               ? html`<div class="banner">
-                Viewing v${viewing.seq} of ${checkpoints.length - 1} — read-only
-                ${this.canEdit ? html`<button @click=${() => this.restore(viewing)}>Restore this version</button>` : nothing}
-                <button @click=${() => this.fork(viewing)}>Fork from here</button>
-                <button @click=${() => this.viewCheckpoint(null)}>Back to latest</button>
+                ${t("Viewing v{seq} of {total} — read-only", {
+                  seq: viewing.seq,
+                  total: checkpoints.length - 1,
+                })}
+                ${this.canEdit ? html`<button @click=${() => this.restore(viewing)}>${t("Restore this version")}</button>` : nothing}
+                <button @click=${() => this.fork(viewing)}>${t("Fork from here")}</button>
+                <button @click=${() => this.viewCheckpoint(null)}>${t("Back to latest")}</button>
               </div>`
               : nothing
           }
@@ -719,7 +745,7 @@ export class StudioPage extends LitElement {
     }
     this.refineContext = null; // consumed
     this.store.busy.set(true);
-    this.store.replaceProgress("Thinking");
+    this.store.replaceProgress(t("Thinking"));
     // Chat is server-authoritative: the server posts the user's message + the
     // agent's reply and broadcasts both to every surface (this tab included),
     // deduped by id — so we don't echo locally.
@@ -815,7 +841,7 @@ export class StudioPage extends LitElement {
   ): Promise<void> {
     if (this.store.busy.get()) return;
     this.store.busy.set(true);
-    if (payload.cancel !== true) this.store.replaceProgress("Running the analyst");
+    if (payload.cancel !== true) this.store.replaceProgress(t("Running the analyst"));
     try {
       const res = await client.respondGate(this.dashboardId, executionId, payload);
       // Server-authoritative validation rejected the values: the gate is still
@@ -823,7 +849,7 @@ export class StudioPage extends LitElement {
       if (res.status === "invalid") {
         this.store.clearProgress();
         showToast(
-          res.errors?.map((e) => `${e.field}: ${e.message}`).join("; ") ?? "Invalid input",
+          res.errors?.map((e) => `${e.field}: ${e.message}`).join("; ") ?? t("Invalid input"),
           true
         );
         return;
@@ -845,11 +871,14 @@ export class StudioPage extends LitElement {
   }
 
   private async applyOp(op: LayoutOp): Promise<void> {
+    // These become the checkpoint's durable label, stored server-side and read back
+    // by every collaborator — so they stay English on the wire and are translated
+    // where they are displayed (history-drawer). msg() puts them in the catalogue.
     const labels: Record<LayoutOp["op"], string> = {
-      move: "Moved a widget",
-      resize: "Resized a widget",
-      configure: "Configured a widget",
-      remove: "Removed a widget",
+      move: msg("Moved a widget"),
+      resize: msg("Resized a widget"),
+      configure: msg("Configured a widget"),
+      remove: msg("Removed a widget"),
     };
     try {
       await this.store.applyOps(this.dashboardId, [op], labels[op.op]);
@@ -864,12 +893,12 @@ export class StudioPage extends LitElement {
     this.store.layout.set(res.layout);
     this.hydration.invalidateAll();
     await this.store.refreshCheckpoints(this.dashboardId);
-    showToast(`Restored v${ckpt.seq} as a new checkpoint`);
+    showToast(t("Restored v{seq} as a new checkpoint", { seq: ckpt.seq }));
   }
 
   private async fork(ckpt: CheckpointDetail): Promise<void> {
     const res = await client.forkCheckpoint(this.dashboardId, ckpt.id);
-    showToast("Forked — you're now on the copy");
+    showToast(t("Forked — you're now on the copy"));
     go(`/d/${res.dashboardId}`);
   }
 
@@ -879,7 +908,7 @@ export class StudioPage extends LitElement {
     promptTemplate: string,
     values: Record<string, unknown>
   ): Promise<void> {
-    showToast("Generating your dashboard…");
+    showToast(t("Generating your dashboard…"));
     try {
       const res = await client.submitForm(promptTemplate, values, `req_${Date.now()}`);
       go(`/d/${res.dashboardId}`);

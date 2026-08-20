@@ -1,6 +1,7 @@
 import type { TimeRange } from "@genui/shared";
 import { Box, Text } from "ink";
 import type { Mode, Pane } from "../context.js";
+import { t } from "../i18n.js";
 import { theme } from "../theme.js";
 import { PRESETS, activePreset } from "./timerange.js";
 
@@ -63,19 +64,21 @@ export function TopBar({
       </Text>
       <Text> </Text>
       <Text color={mode === "edit" ? theme.warning : theme.dim}>
-        [{mode === "edit" ? "EDIT" : "preview"}]
+        [{mode === "edit" ? t("EDIT") : t("preview")}]
       </Text>
-      {viewingSeq != null ? <Text color={theme.warning}> · v{viewingSeq}</Text> : null}
-      {busy ? <Text color={theme.accent}> · working…</Text> : null}
+      {viewingSeq != null ? (
+        <Text color={theme.warning}> · {t("v{n}", { n: viewingSeq })}</Text>
+      ) : null}
+      {busy ? <Text color={theme.accent}> · {t("working…")}</Text> : null}
       <Text> </Text>
       <TimeRangeBar range={range} />
       <Box flexGrow={1} />
-      <Text color={pane === "canvas" ? theme.accent : theme.dim}>canvas</Text>
+      <Text color={pane === "canvas" ? theme.accent : theme.dim}>{t("canvas")}</Text>
       <Text color={theme.dim}> · </Text>
-      <Text color={pane === "chat" ? theme.accent : theme.dim}>chat</Text>
+      <Text color={pane === "chat" ? theme.accent : theme.dim}>{t("chat")}</Text>
       <Text color={theme.dim}> · </Text>
-      <Text color={pane === "history" ? theme.accent : theme.dim}>history</Text>
-      <Text color={theme.dim}> ? help</Text>
+      <Text color={pane === "history" ? theme.accent : theme.dim}>{t("history")}</Text>
+      <Text color={theme.dim}> {t("? help")}</Text>
     </Box>
   );
 }

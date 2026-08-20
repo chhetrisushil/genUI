@@ -1,3 +1,4 @@
+import { msg } from "@genui/i18n";
 import type { EventEnvelope } from "@loom/core";
 import { BoundedMap } from "../boundedMap";
 import { pushEvent } from "./sse";
@@ -37,13 +38,20 @@ export function untrackExecution(executionId: string): void {
   lastStage.delete(executionId); // else this map grows one entry per execution
 }
 
+/**
+ * Stages travel over SSE as English text, and each is `msg()`-marked so it lands in
+ * the catalogue. The server cannot translate them itself — an SSE push has no
+ * request to read a locale from, and the same execution may be watched from surfaces
+ * in different languages — so the receiving client translates the value it gets.
+ */
 function stageFor(stepId: string): string | undefined {
-  if (stepId.startsWith("generate")) return "Understanding intent & composing layout";
-  if (stepId.startsWith("intent")) return "Understanding intent";
-  if (stepId.startsWith("compose") || stepId.startsWith("refine")) return "Composing layout";
-  if (stepId.startsWith("sample")) return "Wiring data sources";
-  if (stepId.startsWith("vshape")) return "Validating data mappings";
-  if (stepId.startsWith("repair") || stepId.startsWith("reshape")) return "Repairing data mapping";
+  if (stepId.startsWith("generate")) return msg("Understanding intent & composing layout");
+  if (stepId.startsWith("intent")) return msg("Understanding intent");
+  if (stepId.startsWith("compose") || stepId.startsWith("refine")) return msg("Composing layout");
+  if (stepId.startsWith("sample")) return msg("Wiring data sources");
+  if (stepId.startsWith("vshape")) return msg("Validating data mappings");
+  if (stepId.startsWith("repair") || stepId.startsWith("reshape"))
+    return msg("Repairing data mapping");
   return undefined;
 }
 

@@ -1,3 +1,5 @@
+import { t } from "@genui/i18n/browser";
+import { localized } from "@genui/i18n/lit";
 import type {
   A2UIView,
   AuthoringBinding,
@@ -80,6 +82,11 @@ export class WidgetFrame extends LitElement {
   @state() private formErrors: Record<string, string> = {};
   /** Inline validation errors for a control-panel component (field → message). */
   @state() private controlErrors: Record<string, string> = {};
+
+  constructor() {
+    super();
+    localized(this);
+  }
 
   static styles = [
     formFieldStyles,
@@ -408,16 +415,16 @@ export class WidgetFrame extends LitElement {
     return html`
       <div
         class="bar ${this.editMode ? "editable" : ""}"
-        title="Click to reference this widget in chat"
+        title=${t("Click to reference this widget in chat")}
         @pointerdown=${this.editMode ? (e: PointerEvent) => this.startDrag(e, "move") : nothing}
         @click=${(e: MouseEvent) => this.onBarClick(e)}
       >
-        ${c.role === "what" ? html`<span class="tag what">PRIMARY</span>` : nothing}
-        ${this.selected ? html`<span class="selected-tag">IN CHAT</span>` : nothing}
+        ${c.role === "what" ? html`<span class="tag what">${t("PRIMARY")}</span>` : nothing}
+        ${this.selected ? html`<span class="selected-tag">${t("IN CHAT")}</span>` : nothing}
         <span class="title">${c.title ?? c.id}</span>
         ${
           this.hydration.status === "ready" && this.hydration.repaired
-            ? html`<span class="tag repaired" title="The data mapping was auto-repaired after a backend change">REPAIRED</span>`
+            ? html`<span class="tag repaired" title=${t("The data mapping was auto-repaired after a backend change")}>${t("REPAIRED")}</span>`
             : nothing
         }
         <span class="spacer"></span>
@@ -425,7 +432,7 @@ export class WidgetFrame extends LitElement {
           this.filters.length > 0
             ? html`<button
               class="pin ${this.filtersActive > 0 ? "has" : ""}"
-              title="Filter this widget"
+              title=${t("Filter this widget")}
               @pointerdown=${(e: Event) => e.stopPropagation()}
               @click=${(e: Event) => {
                 e.stopPropagation();
@@ -438,7 +445,7 @@ export class WidgetFrame extends LitElement {
           this.commentsMode || this.commentCount > 0
             ? html`<button
               class="pin ${this.commentCount > 0 ? "has" : ""}"
-              title="Comment on this widget"
+              title=${t("Comment on this widget")}
               @pointerdown=${(e: Event) => e.stopPropagation()}
               @click=${(e: Event) => {
                 e.stopPropagation();
@@ -452,11 +459,11 @@ export class WidgetFrame extends LitElement {
         ${
           this.editMode
             ? html`<span class="actions">
-              <button title="Configure" @click=${(e: Event) => {
+              <button title=${t("Configure")} @click=${(e: Event) => {
                 e.stopPropagation();
                 this.configOpen = !this.configOpen;
               }} @pointerdown=${(e: Event) => e.stopPropagation()}>⚙</button>
-              <button title="Remove" @pointerdown=${(e: Event) => e.stopPropagation()} @click=${() => this.emitOp({ op: "remove", componentId: c.id })}>✕</button>
+              <button title=${t("Remove")} @pointerdown=${(e: Event) => e.stopPropagation()} @click=${() => this.emitOp({ op: "remove", componentId: c.id })}>✕</button>
             </span>`
             : nothing
         }
@@ -482,15 +489,15 @@ export class WidgetFrame extends LitElement {
     const fields = filterFields(this.filters);
     return html`
       <div class="popover filters" @pointerdown=${(e: Event) => e.stopPropagation()} @click=${(e: Event) => e.stopPropagation()}>
-        <div class="pop-title">Filter this widget</div>
+        <div class="pop-title">${t("Filter this widget")}</div>
         ${repeat(
           fields,
           (f) => `${this.filterGeneration}:${f.name}`,
           (f) => renderField(f)
         )}
         <div class="pop-actions">
-          <button class="ghost" @click=${this.clearFilters}>Clear</button>
-          <button @click=${this.applyFilters}>Apply</button>
+          <button class="ghost" @click=${this.clearFilters}>${t("Clear")}</button>
+          <button @click=${this.applyFilters}>${t("Apply")}</button>
         </div>
       </div>
     `;
@@ -563,7 +570,7 @@ export class WidgetFrame extends LitElement {
     if (view) return this.renderA2ui(view, data);
     const code = a2uiCodeOf(cfg);
     if (code) return this.renderSandbox(code, data);
-    return html`<div class="error">unknown widget type</div>`;
+    return html`<div class="error">${t("unknown widget type")}</div>`;
   }
 
   private renderA2ui(view: A2UIView, data: unknown) {
@@ -580,7 +587,7 @@ export class WidgetFrame extends LitElement {
       <div class="form-widget">
         ${cfg.form.fields.map((f) => renderField(f, this.formErrors[f.name]))}
         <button class="form-submit" @click=${(e: Event) => this.submitFormComponent(e, cfg)}>
-          ${cfg.submit.label ?? "Submit"}
+          ${cfg.submit.label ?? t("Submit")}
         </button>
       </div>
     `;
@@ -616,7 +623,7 @@ export class WidgetFrame extends LitElement {
           ${cfg.controls.fields.map((f) => renderField(f, this.controlErrors[f.name]))}
         </div>
         <button class="form-submit" @click=${(e: Event) => this.submitControlsComponent(e, cfg)}>
-          ${cfg.submitLabel ?? cfg.controls.submitLabel ?? "Apply"}
+          ${cfg.submitLabel ?? cfg.controls.submitLabel ?? t("Apply")}
         </button>
       </div>
     `;
@@ -654,8 +661,8 @@ export class WidgetFrame extends LitElement {
         ${
           this.binding
             ? html`<div class="tabs">
-              <button class=${this.configTab === "widget" ? "on" : ""} @click=${() => (this.configTab = "widget")}>Widget</button>
-              <button class=${this.configTab === "data" ? "on" : ""} @click=${() => this.openDataTab()}>Data source</button>
+              <button class=${this.configTab === "widget" ? "on" : ""} @click=${() => (this.configTab = "widget")}>${t("Widget")}</button>
+              <button class=${this.configTab === "data" ? "on" : ""} @click=${() => this.openDataTab()}>${t("Data source")}</button>
             </div>`
             : nothing
         }
@@ -675,25 +682,26 @@ export class WidgetFrame extends LitElement {
   private renderDataTab() {
     const b = this.binding!;
     return html`
-      <label>Backing tool (repoint — no code)</label>
+      <label>${t("Backing tool (repoint — no code)")}</label>
       <select .value=${this.remapTool} @change=${(e: Event) => (this.remapTool = (e.target as HTMLSelectElement).value)}>
-        ${this.catalog.map((t) => html`<option value=${t.name} ?selected=${t.name === this.remapTool}>${t.name}</option>`)}
+        ${this.catalog.map((tool) => html`<option value=${tool.name} ?selected=${tool.name === this.remapTool}>${tool.name}</option>`)}
       </select>
-      <label>Parameters (JSON; use $now-7d style tokens)</label>
+      <label>${t("Parameters (JSON; use $now-7d style tokens)")}</label>
       <textarea
         class="params"
         .value=${this.remapParams}
         @input=${(e: Event) => (this.remapParams = (e.target as HTMLTextAreaElement).value)}
       ></textarea>
       <div style="font-size:10px;color:var(--gx-text-dim);margin:4px 0">
-        Requires shape <b>${b.requiredShape}</b>. The agent writes & validates the reshape automatically.
+        ${t("Requires shape")} <b>${b.requiredShape}</b>.
+        ${t("The agent writes & validates the reshape automatically.")}
       </div>
       <button
         style="width:100%;background:var(--gx-accent);color:#fff;border:none;border-radius:6px;padding:6px;cursor:pointer;font:inherit;font-weight:600"
         ?disabled=${this.remapping}
         @click=${() => this.doRemap()}
       >
-        ${this.remapping ? "Remapping…" : "Remap data source"}
+        ${this.remapping ? t("Remapping…") : t("Remap data source")}
       </button>
     `;
   }
@@ -705,7 +713,7 @@ export class WidgetFrame extends LitElement {
     } catch {
       this.dispatchEvent(
         new CustomEvent("remap-error", {
-          detail: "Parameters must be valid JSON",
+          detail: t("Parameters must be valid JSON"),
           bubbles: true,
           composed: true,
         })
@@ -732,7 +740,7 @@ export class WidgetFrame extends LitElement {
 
   private renderWidgetTab(c: UIComponent) {
     return html`
-        <label>Title</label>
+        <label>${t("Title")}</label>
         <input
           .value=${c.title ?? ""}
           @change=${(e: Event) =>
@@ -743,7 +751,7 @@ export class WidgetFrame extends LitElement {
               title: (e.target as HTMLInputElement).value,
             })}
         />
-        <label>Hydration priority</label>
+        <label>${t("Hydration priority")}</label>
         <select
           .value=${c.priority}
           @change=${(e: Event) =>
@@ -754,9 +762,9 @@ export class WidgetFrame extends LitElement {
               priority: (e.target as HTMLSelectElement).value as HydrationPriority,
             })}
         >
-          <option value="P0" ?selected=${c.priority === "P0"}>P0 — immediate</option>
-          <option value="P1" ?selected=${c.priority === "P1"}>P1 — batched</option>
-          <option value="P2" ?selected=${c.priority === "P2"}>P2 — lazy (on scroll)</option>
+          <option value="P0" ?selected=${c.priority === "P0"}>${t("P0 — immediate")}</option>
+          <option value="P1" ?selected=${c.priority === "P1"}>${t("P1 — batched")}</option>
+          <option value="P2" ?selected=${c.priority === "P2"}>${t("P2 — lazy (on scroll)")}</option>
         </select>
         ${
           this.binding
@@ -773,7 +781,7 @@ export class WidgetFrame extends LitElement {
                 );
               }}
             >
-              🧪 A/B test this widget
+              🧪 ${t("A/B test this widget")}
             </button>`
             : nothing
         }
@@ -782,7 +790,7 @@ export class WidgetFrame extends LitElement {
             style="width:100%; background:var(--gx-panel); border:1px solid var(--gx-border); color:var(--gx-text); border-radius:6px; padding:5px; cursor:pointer"
             @click=${() => (this.configOpen = false)}
           >
-            Done
+            ${t("Done")}
           </button>
         </label>
     `;

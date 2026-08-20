@@ -1,3 +1,5 @@
+import { t } from "@genui/i18n/browser";
+import { localized } from "@genui/i18n/lit";
 import { type LayoutNode, sampleDataFor } from "@genui/shared";
 import "@genui/widgets-lit"; // side-effect: registers the gx-* custom elements
 import { rendererTag } from "@genui/widgets-lit";
@@ -52,6 +54,10 @@ export class PreviewCanvas extends LitElement {
   @property({ attribute: false }) root?: LayoutNode;
   /** handle → live CanonicalDataShape (from executeBlueprint); absent ⇒ sample. */
   @property({ attribute: false }) hydrated?: Record<string, unknown>;
+  constructor() {
+    super();
+    localized(this);
+  }
 
   private bodyClass(component: string): string {
     if (component === "timeseries_chart" || component === "bar_chart") return "chart";
@@ -74,7 +80,7 @@ export class PreviewCanvas extends LitElement {
       <div class="card">
         <div class="title">
           <span>${title}</span>
-          ${live ? html`<span class="tag live">live</span>` : handle ? html`<span class="tag err">no data</span>` : html`<span class="tag">sample</span>`}
+          ${live ? html`<span class="tag live">${t("live")}</span>` : handle ? html`<span class="tag err">${t("no data")}</span>` : html`<span class="tag">${t("sample")}</span>`}
         </div>
         <div class="body ${this.bodyClass(node.component.name)}">${body}</div>
       </div>

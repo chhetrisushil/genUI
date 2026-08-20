@@ -49,6 +49,27 @@ export interface DashboardPayload {
   widgets: DashboardWidget[];
   /** When the data was read — the template shows it as the freshness stamp. */
   fetchedAt: string;
+  /** BCP-47 tag the strings below are in; the template formats its clock with it. */
+  locale: string;
+  /**
+   * The template's own chrome text, already translated.
+   *
+   * The `ui://` template is CONTENT-PINNED: its body is hashed and the hash is
+   * reviewed, so the server cannot substitute translated markup into it per
+   * request without invalidating the pin for everyone. Shipping the strings as
+   * data keeps one reviewed template serving every language.
+   */
+  strings: DashboardStrings;
+}
+
+/** Chrome text the template renders. Keys are stable; values are localized. */
+export interface DashboardStrings {
+  refresh: string;
+  untitled: string;
+  empty: string;
+  refreshFailed: string;
+  /** Already-formatted "3 widgets · live data 14:05" — plural rules are ours, not JS's. */
+  meta: string;
 }
 
 /** Widgets that render from `config`/`props` instead of hydrated data. */

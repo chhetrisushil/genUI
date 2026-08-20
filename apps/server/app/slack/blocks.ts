@@ -1,6 +1,24 @@
 import type { CanonicalDataShape } from "@genui/shared";
 import type { DashboardPayload, DashboardWidget } from "../mcp/payload";
+import { t } from "./i18n";
 import { nativeProjection } from "./native";
+
+/**
+ * "updated 2026-08-08 09:30 UTC". UTC deliberately, not the reader's zone: a Slack
+ * message is read by a whole channel across time zones, so a stamp that means the
+ * same thing to everyone beats one that is right for whoever the server is.
+ */
+function updatedFooter(fetchedAt: string): string {
+  return t("updated {when} UTC", { when: fetchedAt.replace("T", " ").slice(0, 16) });
+}
+
+/** The notification line and screen-reader fallback — never decoration. */
+function titleSummary(title: string, widgetCount: number): string {
+  return t("{title} — {count, plural, one {# widget} other {# widgets}}", {
+    title,
+    count: widgetCount,
+  });
+}
 
 // ── A genUI dashboard as Slack Block Kit ─────────────────────────────────────
 //
@@ -252,7 +270,7 @@ export function dashboardMessage(
   const footer: string[] = [];
   if (dropped > 0)
     footer.push(`${dropped} more widget${dropped === 1 ? "" : "s"} on the live page`);
-  footer.push(`updated ${payload.fetchedAt.replace("T", " ").slice(0, 16)} UTC`);
+  footer.push(updatedFooter(payload.fetchedAt));
 
   blocks.push({ type: "divider" });
   if (options.publicUrl !== undefined) {
@@ -261,7 +279,7 @@ export function dashboardMessage(
       text: { type: "mrkdwn", text: footer.join(" · ") },
       accessory: {
         type: "button",
-        text: { type: "plain_text", text: "Open live dashboard", emoji: true },
+        text: { type: "plain_text", text: t("Open live dashboard"), emoji: true },
         url: options.publicUrl,
         action_id: "genui_open_live",
       },
@@ -271,7 +289,7 @@ export function dashboardMessage(
   }
 
   // `text` is the notification and the screen-reader fallback — never decoration.
-  return { text: `${payload.title} — ${payload.widgets.length} widgets`, blocks };
+  return { text: titleSummary(payload.title, payload.widgets.length), blocks };
 }
 
 /**
@@ -302,7 +320,7 @@ export function dashboardNativeMessage(
   blocks.push(...widgetBlocks);
 
   return {
-    text: `${payload.title} — ${payload.widgets.length} widgets`,
+    text: titleSummary(payload.title, payload.widgets.length),
     blocks,
     overflow,
   };
@@ -329,7 +347,7 @@ export function footerBlocks(
       text: { type: "mrkdwn", text: footer },
       accessory: {
         type: "button",
-        text: { type: "plain_text", text: "Open live dashboard", emoji: true },
+        text: { type: "plain_text", text: t("Open live dashboard"), emoji: true },
         url: options.publicUrl,
         action_id: "genui_open_live",
       },
@@ -373,14 +391,14 @@ export function dashboardImageMessage(
     slack_file: { id: fileId },
     alt_text: clamp(`${payload.title}. ${summary}`, 1900),
   });
-  const footer = `updated ${payload.fetchedAt.replace("T", " ").slice(0, 16)} UTC`;
+  const footer = updatedFooter(payload.fetchedAt);
   if (options.publicUrl !== undefined) {
     blocks.push({
       type: "section",
       text: { type: "mrkdwn", text: footer },
       accessory: {
         type: "button",
-        text: { type: "plain_text", text: "Open live dashboard", emoji: true },
+        text: { type: "plain_text", text: t("Open live dashboard"), emoji: true },
         url: options.publicUrl,
         action_id: "genui_open_live",
       },
@@ -419,16 +437,18 @@ export function dashboardListMessage(
 ): { text: string; blocks: SlackBlock[] } {
   if (dashboards.length === 0) {
     return {
-      text: "No published dashboards yet.",
-      blocks: [section("No published dashboards yet — describe one and I'll build it.")],
+      text: t("No published dashboards yet."),
+      blocks: [section(t("No published dashboards yet — describe one and I'll build it."))],
     };
   }
   const lines = dashboards.slice(0, 20).map((d) => `• *${escapeMrkdwn(d.title)}*  \`${d.token}\``);
   return {
-    text: `${dashboards.length} published dashboards`,
+    text: t("{count, plural, one {# published dashboard} other {# published dashboards}}", {
+      count: dashboards.length,
+    }),
     blocks: [
-      section(`*Published dashboards*\n${lines.join("\n")}`),
-      context("Say `open <name or token>` to render one here."),
+      section(`*${t("Published dashboards")}*\n${lines.join("\n")}`),
+      context(t("Say `open <name or token>` to render one here.")),
     ],
   };
 }

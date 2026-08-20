@@ -24,6 +24,7 @@
     "start": "node --experimental-eventsource dist/cli.js"
   },
   "dependencies": {
+    "@genui/i18n": "workspace:*",
     "@genui/shared": "workspace:*",
     "@genui/ui-sdk": "workspace:*"
   },

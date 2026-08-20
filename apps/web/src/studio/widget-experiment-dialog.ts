@@ -1,3 +1,5 @@
+import { t } from "@genui/i18n/browser";
+import { localized } from "@genui/i18n/lit";
 import type {
   AuthoringBinding,
   ComponentType,
@@ -31,10 +33,15 @@ export class WidgetExperimentDialog extends LitElement {
   @state() private bTool = "";
   @state() private bParams = "";
   @state() private bTitle = "";
-  @state() private name = "Widget A/B";
-  @state() private goal = "Interacted with the widget";
+  // Empty means "use the localized default", resolved at render time.
+  @state() private name = "";
+  @state() private goal = "";
   @state() private split = 50;
   @state() private working = false;
+  constructor() {
+    super();
+    localized(this);
+  }
 
   static styles = css`
     .backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; z-index: 60; }
@@ -74,43 +81,48 @@ export class WidgetExperimentDialog extends LitElement {
         if (e.target === e.currentTarget) this.close();
       }}>
         <div class="dialog">
-          <h2>A/B test this widget</h2>
-          <div class="sub">Serve two versions of “${b?.title}” to live traffic and compare a goal. The rest of the dashboard stays identical.</div>
+          <h2>${t("A/B test this widget")}</h2>
+          <div class="sub">
+            ${t(
+              "Serve two versions of “{widget}” to live traffic and compare a goal. The rest of the dashboard stays identical.",
+              { widget: b?.title ?? "" }
+            )}
+          </div>
 
           <div class="variants">
             <div class="card a">
-              <h3>Variant A (current)</h3>
+              <h3>${t("Variant A (current)")}</h3>
               <div class="ro">${b?.title}</div>
               <div class="ro">${b?.type}</div>
               <div class="ro"><span class="tool">${b?.tool}</span></div>
             </div>
             <div class="card b">
-              <h3>Variant B</h3>
-              <label>Widget type</label>
+              <h3>${t("Variant B")}</h3>
+              <label>${t("Widget type")}</label>
               <select .value=${this.bType} @change=${(e: Event) => (this.bType = (e.target as HTMLSelectElement).value as ComponentType)}>
-                ${TYPES.map((t) => html`<option value=${t} ?selected=${t === this.bType}>${t}</option>`)}
+                ${TYPES.map((type) => html`<option value=${type} ?selected=${type === this.bType}>${type}</option>`)}
               </select>
-              <label>Data source (tool)</label>
+              <label>${t("Data source (tool)")}</label>
               <select .value=${this.bTool} @change=${(e: Event) => (this.bTool = (e.target as HTMLSelectElement).value)}>
-                ${this.catalog.map((t) => html`<option value=${t.name} ?selected=${t.name === this.bTool}>${t.name}</option>`)}
+                ${this.catalog.map((tool) => html`<option value=${tool.name} ?selected=${tool.name === this.bTool}>${tool.name}</option>`)}
               </select>
-              <label>Params (JSON)</label>
+              <label>${t("Params (JSON)")}</label>
               <textarea .value=${this.bParams} @input=${(e: Event) => (this.bParams = (e.target as HTMLTextAreaElement).value)}></textarea>
-              <label>Title</label>
+              <label>${t("Title")}</label>
               <input .value=${this.bTitle} @input=${(e: Event) => (this.bTitle = (e.target as HTMLInputElement).value)} />
             </div>
           </div>
 
           <div class="two">
-            <div><label>Experiment name</label><input .value=${this.name} @input=${(e: Event) => (this.name = (e.target as HTMLInputElement).value)} /></div>
-            <div><label>Traffic to B (%)</label><input type="number" min="0" max="100" .value=${String(this.split)} @input=${(e: Event) => (this.split = Number((e.target as HTMLInputElement).value))} /></div>
+            <div><label>${t("Experiment name")}</label><input .value=${this.name || t("Widget A/B")} @input=${(e: Event) => (this.name = (e.target as HTMLInputElement).value)} /></div>
+            <div><label>${t("Traffic to B (%)")}</label><input type="number" min="0" max="100" .value=${String(this.split)} @input=${(e: Event) => (this.split = Number((e.target as HTMLInputElement).value))} /></div>
           </div>
-          <label>Conversion goal (label for the demo button)</label>
-          <input .value=${this.goal} @input=${(e: Event) => (this.goal = (e.target as HTMLInputElement).value)} />
+          <label>${t("Conversion goal (label for the demo button)")}</label>
+          <input .value=${this.goal || t("Interacted with the widget")} @input=${(e: Event) => (this.goal = (e.target as HTMLInputElement).value)} />
 
           <div class="actions">
-            <button @click=${() => this.close()}>Cancel</button>
-            <button class="primary" ?disabled=${this.working} @click=${() => this.launch()}>${this.working ? "Building…" : "Launch A/B test"}</button>
+            <button @click=${() => this.close()}>${t("Cancel")}</button>
+            <button class="primary" ?disabled=${this.working} @click=${() => this.launch()}>${this.working ? t("Building…") : t("Launch A/B test")}</button>
           </div>
         </div>
       </div>
@@ -122,7 +134,7 @@ export class WidgetExperimentDialog extends LitElement {
     try {
       params = this.bParams.trim() ? JSON.parse(this.bParams) : {};
     } catch {
-      showToast("Params must be valid JSON", true);
+      showToast(t("Params must be valid JSON"), true);
       return;
     }
     const variant: WidgetVariant = {
@@ -135,12 +147,14 @@ export class WidgetExperimentDialog extends LitElement {
     try {
       const exp = await client.createWidgetExperiment(this.dashboardId, {
         componentId: this.binding.componentId,
-        name: this.name,
-        goal: this.goal,
+        // Mirror the placeholders the inputs display, so an untouched form submits
+        // what the user actually saw rather than an empty string.
+        name: this.name || t("Widget A/B"),
+        goal: this.goal || t("Interacted with the widget"),
         split: this.split,
         variant,
       });
-      showToast("A/B test launched");
+      showToast(t("A/B test launched"));
       this.close();
       go(`/x/${exp.id}`);
     } catch (err) {

@@ -1,5 +1,6 @@
 import { Box, Text } from "ink";
-import { KEYMAP } from "../keymap.js";
+import { t } from "../i18n.js";
+import { keymap } from "../keymap.js";
 import { theme } from "../theme.js";
 
 // Full-screen cheatsheet rendered from the single keymap source of truth.
@@ -13,10 +14,10 @@ export function HelpOverlay(): React.ReactElement {
       paddingY={1}
     >
       <Text bold color={theme.accent}>
-        GenUI TUI — keys
+        {t("GenUI TUI — keys")}
       </Text>
       <Box flexDirection="row" flexWrap="wrap">
-        {KEYMAP.map((section) => (
+        {keymap().map((section) => (
           <Box key={section.title} flexDirection="column" width={40} marginTop={1} marginRight={2}>
             <Text bold color={theme.text}>
               {section.title}
@@ -31,7 +32,7 @@ export function HelpOverlay(): React.ReactElement {
         ))}
       </Box>
       <Box marginTop={1}>
-        <Text color={theme.dim}>press ? or Esc to close</Text>
+        <Text color={theme.dim}>{t("press ? or Esc to close")}</Text>
       </Box>
     </Box>
   );

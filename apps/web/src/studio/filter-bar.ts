@@ -1,3 +1,5 @@
+import { t } from "@genui/i18n/browser";
+import { localized } from "@genui/i18n/lit";
 import type { FilterSpec, TimeRange } from "@genui/shared";
 import { filterFields, filterParams, paramFilters, timeRangeFilter } from "@genui/shared";
 import { LitElement, css, html, nothing } from "lit";
@@ -37,6 +39,11 @@ export class FilterBar extends LitElement {
   @state() private generation = 0;
   /** Filters currently overriding a widget's baked value (for the count badge). */
   @state() private active = 0;
+
+  constructor() {
+    super();
+    localized(this);
+  }
 
   static styles = [
     formFieldStyles,
@@ -131,7 +138,7 @@ export class FilterBar extends LitElement {
     return html`
       <div class="bar" @change=${this.onChange}>
         <span class="lead">
-          Filters ${this.active > 0 ? html`<span class="count">${this.active}</span>` : nothing}
+          ${t("Filters")} ${this.active > 0 ? html`<span class="count">${this.active}</span>` : nothing}
         </span>
         ${
           window !== undefined
@@ -146,7 +153,7 @@ export class FilterBar extends LitElement {
         <span class="spacer"></span>
         ${
           this.active > 0
-            ? html`<button class="clear" @click=${this.clear}>Clear</button>`
+            ? html`<button class="clear" @click=${this.clear}>${t("Clear")}</button>`
             : nothing
         }
       </div>

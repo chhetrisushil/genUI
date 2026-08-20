@@ -1,3 +1,5 @@
+import { t } from "@genui/i18n/browser";
+import { localized } from "@genui/i18n/lit";
 import { LitElement, css, html } from "lit";
 import { customElement, state } from "lit/decorators.js";
 import { client } from "../api.js";
@@ -5,16 +7,30 @@ import { tokens } from "./tokens.js";
 
 type Kind = "blank" | "prompt" | "prd" | "figma" | "screenshot";
 
-const SOURCES: { kind: Kind; label: string; hint: string }[] = [
-  { kind: "blank", label: "Blank", hint: "Start from an empty root grid." },
-  { kind: "prompt", label: "Prompt", hint: "Describe the dashboard in a sentence or two." },
+// Built per render, not once at module load: t() must run after the locale is
+// active, and again after the user switches it.
+const sources = (): { kind: Kind; label: string; hint: string }[] => [
+  { kind: "blank", label: t("Blank"), hint: t("Start from an empty root grid.") },
+  {
+    kind: "prompt",
+    label: t("Prompt"),
+    hint: t("Describe the dashboard in a sentence or two."),
+  },
   {
     kind: "prd",
-    label: "PRD",
-    hint: "Paste a product requirements doc; sections become a layout.",
+    label: t("PRD"),
+    hint: t("Paste a product requirements doc; sections become a layout."),
   },
-  { kind: "figma", label: "Figma", hint: "Paste a Figma REST node tree (file or nodes JSON)." },
-  { kind: "screenshot", label: "Screenshot", hint: "Upload a UI screenshot (vision → sketch)." },
+  {
+    kind: "figma",
+    label: t("Figma"),
+    hint: t("Paste a Figma REST node tree (file or nodes JSON)."),
+  },
+  {
+    kind: "screenshot",
+    label: t("Screenshot"),
+    hint: t("Upload a UI screenshot (vision → sketch)."),
+  },
 ];
 
 // New-blueprint dialog: pick an ingestion source and create a blueprint from it.
@@ -50,6 +66,10 @@ export class IngestDialog extends LitElement {
   @state() private fileName = "";
   @state() private busy = false;
   @state() private err = "";
+  constructor() {
+    super();
+    localized(this);
+  }
 
   private close() {
     this.dispatchEvent(new CustomEvent("close", { bubbles: true, composed: true }));
@@ -81,7 +101,7 @@ export class IngestDialog extends LitElement {
     try {
       const title = this.titleInput.trim() || undefined;
       if (this.kind === "blank") {
-        const view = await client.createBlueprint(title ?? "Untitled blueprint");
+        const view = await client.createBlueprint(title ?? t("Untitled blueprint"));
         return this.done(view.lineage.id, false);
       }
       if (this.kind === "figma") {
@@ -89,13 +109,13 @@ export class IngestDialog extends LitElement {
         try {
           figma = JSON.parse(this.figma);
         } catch {
-          throw new Error("Figma input is not valid JSON");
+          throw new Error(t("Figma input is not valid JSON"));
         }
         const r = await client.ingest({ kind: "figma", figma, ...(title && { title }) });
         return this.done(r.lineage.id, r.fellBack);
       }
       if (this.kind === "prompt" || this.kind === "prd") {
-        if (!this.text.trim()) throw new Error("Enter some text first");
+        if (!this.text.trim()) throw new Error(t("Enter some text first"));
         const r = await client.ingest({
           kind: this.kind,
           text: this.text,
@@ -104,7 +124,7 @@ export class IngestDialog extends LitElement {
         return this.done(r.lineage.id, r.fellBack);
       }
       // screenshot
-      if (!this.imageBase64) throw new Error("Choose an image first");
+      if (!this.imageBase64) throw new Error(t("Choose an image first"));
       const r = await client.ingest({
         kind: "screenshot",
         imageBase64: this.imageBase64,
@@ -122,39 +142,40 @@ export class IngestDialog extends LitElement {
   private renderBody() {
     switch (this.kind) {
       case "blank":
-        return html`<p class="hint">A fresh lineage with an empty root grid — build it up with operations.</p>`;
+        return html`<p class="hint">${t("A fresh lineage with an empty root grid — build it up with operations.")}</p>`;
       case "figma":
         return html`
           <textarea placeholder='{"document": { "type": "FRAME", "layoutMode": "VERTICAL", "children": [ … ] }}' .value=${this.figma} @input=${(e: Event) => (this.figma = (e.target as HTMLTextAreaElement).value)}></textarea>
-          <p class="hint fig-sample">Auto-layout frames → containers; named layers (e.g. "Revenue chart") → widgets.</p>
+          <p class="hint fig-sample">${t('Auto-layout frames → containers; named layers (e.g. "Revenue chart") → widgets.')}</p>
         `;
       case "screenshot":
         return html`
           <div class="file">
             <input type="file" accept="image/*" @change=${(e: Event) => this.onFile(e)} />
-            ${this.fileName ? html`<p class="hint">${this.fileName} ready</p>` : html`<p class="hint">Vision reads the layout; falls back to a labeled sketch offline.</p>`}
+            ${this.fileName ? html`<p class="hint">${t("{file} ready", { file: this.fileName })}</p>` : html`<p class="hint">${t("Vision reads the layout; falls back to a labeled sketch offline.")}</p>`}
           </div>
         `;
       default:
-        return html`<textarea placeholder=${this.kind === "prd" ? "Paste the PRD…" : "e.g. A sales overview with revenue KPIs, a monthly trend, and a breakdown by region"} .value=${this.text} @input=${(e: Event) => (this.text = (e.target as HTMLTextAreaElement).value)}></textarea>`;
+        return html`<textarea placeholder=${this.kind === "prd" ? t("Paste the PRD…") : t("e.g. A sales overview with revenue KPIs, a monthly trend, and a breakdown by region")} .value=${this.text} @input=${(e: Event) => (this.text = (e.target as HTMLTextAreaElement).value)}></textarea>`;
     }
   }
 
   render() {
-    const source = SOURCES.find((s) => s.kind === this.kind) as (typeof SOURCES)[number];
+    const all = sources();
+    const source = all.find((s) => s.kind === this.kind) as (typeof all)[number];
     return html`
       <div class="modal card" @click=${(e: Event) => e.stopPropagation()}>
-        <h2>New blueprint</h2>
+        <h2>${t("New blueprint")}</h2>
         <div class="tabs">
-          ${SOURCES.map((s) => html`<span class="tab ${this.kind === s.kind ? "on" : ""}" @click=${() => (this.kind = s.kind)}>${s.label}</span>`)}
+          ${all.map((s) => html`<span class="tab ${this.kind === s.kind ? "on" : ""}" @click=${() => (this.kind = s.kind)}>${s.label}</span>`)}
         </div>
         <p class="hint">${source.hint}</p>
-        <input type="text" placeholder="Title (optional)" .value=${this.titleInput} @input=${(e: Event) => (this.titleInput = (e.target as HTMLInputElement).value)} />
+        <input type="text" placeholder=${t("Title (optional)")} .value=${this.titleInput} @input=${(e: Event) => (this.titleInput = (e.target as HTMLInputElement).value)} />
         ${this.renderBody()}
         ${this.err ? html`<p class="err">${this.err}</p>` : ""}
         <div class="actions">
-          <button @click=${() => this.close()}>Cancel</button>
-          <button class="primary" ?disabled=${this.busy} @click=${() => this.submit()}>${this.busy ? "Creating…" : "Create"}</button>
+          <button @click=${() => this.close()}>${t("Cancel")}</button>
+          <button class="primary" ?disabled=${this.busy} @click=${() => this.submit()}>${this.busy ? t("Creating…") : t("Create")}</button>
         </div>
       </div>
     `;

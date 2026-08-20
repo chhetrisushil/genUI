@@ -1,4 +1,5 @@
-import { type FormField, fieldErrorMap } from "@genui/shared";
+import { t } from "@genui/i18n/browser";
+import { type FormField, fieldErrorMap as sharedFieldErrorMap } from "@genui/shared";
 import { type TemplateResult, css, html, nothing } from "lit";
 import { ifDefined } from "lit/directives/if-defined.js";
 
@@ -9,7 +10,16 @@ import { ifDefined } from "lit/directives/if-defined.js";
 // validateForm). Each host pulls in `formFieldStyles` so the markup is themed
 // consistently inside its own shadow root.
 
-export { fieldErrorMap };
+/**
+ * @genui/shared owns the validation rules and the server runs the very same
+ * function as the authoritative gate; it takes a translator so each side can render
+ * the messages in its own locale. Every client caller goes through this binding, so
+ * inline validation is localized without any of them having to remember.
+ */
+export const fieldErrorMap = (
+  fields: FormField[],
+  values: Record<string, unknown>
+): Record<string, string> => sharedFieldErrorMap(fields, values, t);
 
 /** Shared styles for the `.ff` field markup renderField emits. Add to a host's
  * `static styles` array alongside its own component styles. */

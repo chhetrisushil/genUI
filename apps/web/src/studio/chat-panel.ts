@@ -1,3 +1,5 @@
+import { t } from "@genui/i18n/browser";
+import { localized } from "@genui/i18n/lit";
 import type { AgentPanel, ChatEntry } from "@genui/ui-sdk";
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property } from "lit/decorators.js";
@@ -10,7 +12,9 @@ import { collectFieldValues, fieldErrorMap, formFieldStyles, renderField } from 
 
 /** Response time for a chat message: 640 → "640ms", 2300 → "2.3s". */
 function fmtDuration(ms: number): string {
-  return ms < 1000 ? `${Math.round(ms)}ms` : `${(ms / 1000).toFixed(1)}s`;
+  return ms < 1000
+    ? t("{ms, number}ms", { ms: Math.round(ms) })
+    : t("{s}s", { s: (ms / 1000).toFixed(1) });
 }
 
 @customElement("chat-panel")
@@ -21,9 +25,16 @@ export class ChatPanel extends LitElement {
   @property({ attribute: false }) agentPanels: AgentPanel[] = [];
   @property({ type: Boolean }) busy = false;
   @property({ type: Boolean }) autofocusInput = false;
-  @property() placeholder = "Refine this dashboard…";
+  /** Empty means "use the default", which has to be resolved at render time — a
+   * default assigned here would be captured before the locale is active. */
+  @property() placeholder = "";
   /** Title of a widget the user clicked to scope the next message. */
   @property() contextTitle: string | null = null;
+
+  constructor() {
+    super();
+    localized(this);
+  }
 
   /** Per-gate field errors (keyed by executionId) for inline validation. */
   private formErrors: Record<string, Record<string, string>> = {};
@@ -271,14 +282,18 @@ export class ChatPanel extends LitElement {
       ${
         this.contextTitle
           ? html`<div class="context-chip">
-            <span>↳ referencing <b>${this.contextTitle}</b></span>
-            <button title="Clear" @click=${() => this.dispatchEvent(new CustomEvent("clear-context", { bubbles: true, composed: true }))}>✕</button>
+            <span>↳ ${t("referencing")} <b>${this.contextTitle}</b></span>
+            <button title=${t("Clear")} @click=${() => this.dispatchEvent(new CustomEvent("clear-context", { bubbles: true, composed: true }))}>✕</button>
           </div>`
           : nothing
       }
       <div class="composer">
         <textarea
-          placeholder=${this.contextTitle ? `Change "${this.contextTitle}"…` : this.placeholder}
+          placeholder=${
+            this.contextTitle
+              ? t('Change "{widget}"…', { widget: this.contextTitle })
+              : this.placeholder || t("Refine this dashboard…")
+          }
           ?disabled=${this.busy}
           @keydown=${(ev: KeyboardEvent) => {
             if (ev.key === "Enter" && !ev.shiftKey) {
@@ -287,10 +302,16 @@ export class ChatPanel extends LitElement {
             }
           }}
         ></textarea>
-        <button class="send" ?disabled=${this.busy} title="Ask the data analyst" @click=${() => this.submitAsk()}>🔎</button>
-        <button class="send" ?disabled=${this.busy} title="Send" @click=${() => this.submit()}>➤</button>
+        <button class="send" ?disabled=${this.busy} title=${t("Ask the data analyst")} @click=${() => this.submitAsk()}>🔎</button>
+        <button class="send" ?disabled=${this.busy} title=${t("Send")} @click=${() => this.submit()}>➤</button>
       </div>
-      <div class="hint">${this.contextTitle ? 'e.g. "make it bigger", "add orders", "remove it"' : "⏎ refine · 🔎 ask the analyst · click a widget to reference it"}</div>
+      <div class="hint">
+        ${
+          this.contextTitle
+            ? t('e.g. "make it bigger", "add orders", "remove it"')
+            : t("⏎ refine · 🔎 ask the analyst · click a widget to reference it")
+        }
+      </div>
     `;
   }
 
@@ -315,13 +336,15 @@ export class ChatPanel extends LitElement {
         ${e.text}
         ${
           typeof e.durationMs === "number"
-            ? html`<div class="msg-time" title="Time to respond">⏱ ${fmtDuration(e.durationMs)}</div>`
+            ? html`<div class="msg-time" title=${t("Time to respond")}>⏱ ${fmtDuration(e.durationMs)}</div>`
             : nothing
         }
       </div>`;
     }
     if (e.kind === "progress") {
-      return html`<div class="msg system progress"><span class="dot"></span>${e.text}…</div>`;
+      // Progress text is written by the server (msg()-marked there) or by the
+      // studio; either way it arrives as an English catalogue key.
+      return html`<div class="msg system progress"><span class="dot"></span>${t(e.text)}…</div>`;
     }
     return html`
       <div class="msg system ${e.kind ?? ""}">
@@ -331,8 +354,8 @@ export class ChatPanel extends LitElement {
             ? this.renderForm(e.gate)
             : e.gate
               ? html`<div class="action">
-                <button @click=${() => this.dispatchGate(e.gate!.executionId, { values: {} })}>Approve</button>
-                <button class="ghost" @click=${() => this.dispatchGate(e.gate!.executionId, { cancel: true })}>Reject</button>
+                <button @click=${() => this.dispatchGate(e.gate!.executionId, { values: {} })}>${t("Approve")}</button>
+                <button class="ghost" @click=${() => this.dispatchGate(e.gate!.executionId, { cancel: true })}>${t("Reject")}</button>
               </div>`
               : e.action
                 ? html`<div class="action">
@@ -363,10 +386,10 @@ export class ChatPanel extends LitElement {
         ${form.fields.map((f) => renderField(f, errors[f.name]))}
         <div class="action">
           <button ?disabled=${this.busy} @click=${(ev: Event) => this.submitForm(ev, gate)}>
-            ${form.submitLabel ?? "Submit"}
+            ${form.submitLabel ?? t("Submit")}
           </button>
           <button class="ghost" ?disabled=${this.busy} @click=${() => this.dispatchGate(gate.executionId, { cancel: true })}>
-            Cancel
+            ${t("Cancel")}
           </button>
         </div>
       </div>

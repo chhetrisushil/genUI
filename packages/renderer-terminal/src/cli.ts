@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { GenUIClient, HydrationController } from "@genui/ui-sdk";
 import { TerminalRenderer } from "./TerminalRenderer.js";
+import { t } from "./i18n.js";
 
 // A live terminal surface for a GenUI dashboard. Reuses the headless SDK exactly
 // as the web client does — the only difference is the render target. Usage:
@@ -33,7 +34,9 @@ function parseArgs(argv: string[]): CliArgs {
 async function main(): Promise<void> {
   const { dashboardId, userId, baseUrl } = parseArgs(process.argv.slice(2));
   if (!dashboardId) {
-    process.stderr.write("usage: genui-terminal <dashboardId> [--user <id>] [--base <url>]\n");
+    process.stderr.write(
+      `${t("usage: genui-terminal <dashboardId> [--user <id>] [--base <url>]")}\n`
+    );
     process.exit(2);
   }
 

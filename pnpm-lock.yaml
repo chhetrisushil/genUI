@@ -17,6 +17,9 @@ importers:
 
   apps/authoring:
     dependencies:
+      '@genui/i18n':
+        specifier: workspace:*
+        version: link:../../packages/i18n
       '@genui/shared':
         specifier: workspace:*
         version: link:../../packages/shared
@@ -36,6 +39,9 @@ importers:
 
   apps/server:
     dependencies:
+      '@genui/i18n':
+        specifier: workspace:*
+        version: link:../../packages/i18n
       '@genui/shared':
         specifier: workspace:*
         version: link:../../packages/shared
@@ -148,6 +154,9 @@ importers:
 
   apps/tui:
     dependencies:
+      '@genui/i18n':
+        specifier: workspace:*
+        version: link:../../packages/i18n
       '@genui/renderer-terminal':
         specifier: workspace:*
         version: link:../../packages/renderer-terminal
@@ -197,6 +206,9 @@ importers:
 
   apps/web:
     dependencies:
+      '@genui/i18n':
+        specifier: workspace:*
+        version: link:../../packages/i18n
       '@genui/shared':
         specifier: workspace:*
         version: link:../../packages/shared
@@ -220,8 +232,23 @@ importers:
         specifier: ^5.4.11
         version: 5.4.21(@types/node@22.20.1)
 
+  packages/i18n:
+    devDependencies:
+      '@types/node':
+        specifier: ^22.0.0
+        version: 22.20.1
+      typescript:
+        specifier: ^5.6.3
+        version: 5.9.3
+      vitest:
+        specifier: ^2.1.8
+        version: 2.1.9(@types/node@22.20.1)(happy-dom@15.11.7)(jsdom@30.0.1)
+
   packages/renderer-terminal:
     dependencies:
+      '@genui/i18n':
+        specifier: workspace:*
+        version: link:../i18n
       '@genui/shared':
         specifier: workspace:*
         version: link:../shared
@@ -241,6 +268,9 @@ importers:
 
   packages/shared:
     dependencies:
+      '@genui/i18n':
+        specifier: workspace:*
+        version: link:../i18n
       zod:
         specifier: ^3.23.8
         version: 3.25.76
@@ -273,6 +303,9 @@ importers:
 
   packages/widgets-lit:
     dependencies:
+      '@genui/i18n':
+        specifier: workspace:*
+        version: link:../i18n
       '@genui/shared':
         specifier: workspace:*
         version: link:../shared

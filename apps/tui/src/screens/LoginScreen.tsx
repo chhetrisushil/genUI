@@ -1,9 +1,11 @@
+import { formatListWith } from "@genui/i18n";
 import type { UserInfo } from "@genui/shared";
 import { Box, Text, useInput } from "ink";
 import SelectInput from "ink-select-input";
 import Spinner from "ink-spinner";
 import { useEffect, useMemo, useState } from "react";
 import { useServices } from "../context.js";
+import { locale, t } from "../i18n.js";
 import { theme } from "../theme.js";
 
 // The RBAC demo lever, mirrored from the web app-shell: pick who you are, then
@@ -34,7 +36,11 @@ export function LoginScreen(): React.ReactElement {
   const items = useMemo(
     () =>
       (users ?? []).map((u) => ({
-        label: `${u.name}  ${u.allowedRegions.length ? `(${u.allowedRegions.join(", ")})` : "(all regions)"}`,
+        label: `${u.name}  ${
+          u.allowedRegions.length
+            ? t("({regions})", { regions: formatListWith(u.allowedRegions, locale) })
+            : t("(all regions)")
+        }`,
         value: u.id,
       })),
     [users]
@@ -61,28 +67,28 @@ export function LoginScreen(): React.ReactElement {
     <Box flexDirection="column" padding={1}>
       <Text bold color={theme.accent}>
         GenUI
-        <Text color={theme.dim}> — sign in</Text>
+        <Text color={theme.dim}> {t("— sign in")}</Text>
       </Text>
       <Box marginTop={1} flexDirection="column">
         {error ? <Text color={theme.critical}>⚠ {error}</Text> : null}
         {busy ? (
           <Text color={theme.accent}>
-            <Spinner type="dots" /> signing in…
+            <Spinner type="dots" /> {t("signing in…")}
           </Text>
         ) : users === null ? (
           <Text color={theme.dim}>
-            <Spinner type="dots" /> loading users…
+            <Spinner type="dots" /> {t("loading users…")}
           </Text>
         ) : items.length === 0 ? (
           <Text color={theme.critical}>
-            No users found — has the database been seeded (pnpm db:setup)?
+            {t("No users found — has the database been seeded (pnpm db:setup)?")}
           </Text>
         ) : (
           <SelectInput items={items} onSelect={(item) => void pick(item.value)} />
         )}
       </Box>
       <Box marginTop={1}>
-        <Text color={theme.dim}>↑↓ choose · ⏎ sign in · q quit</Text>
+        <Text color={theme.dim}>{t("↑↓ choose · ⏎ sign in · q quit")}</Text>
       </Box>
     </Box>
   );

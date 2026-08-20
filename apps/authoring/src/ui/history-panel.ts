@@ -1,3 +1,5 @@
+import { t } from "@genui/i18n/browser";
+import { localized } from "@genui/i18n/lit";
 import type { Operation } from "@genui/shared";
 import { LitElement, css, html } from "lit";
 import { customElement, property } from "lit/decorators.js";
@@ -7,19 +9,30 @@ import { shortHash, tokens } from "./tokens.js";
 function summarize(op: Operation): string {
   switch (op.type) {
     case "insertNode":
-      return `insert ${op.node.kind} ${op.node.id} under ${op.parentId}`;
+      return t("insert {kind} {id} under {parent}", {
+        kind: op.node.kind,
+        id: op.node.id,
+        parent: op.parentId,
+      });
     case "removeNode":
-      return `remove ${op.nodeId}`;
+      return t("remove {id}", { id: op.nodeId });
     case "moveNode":
-      return `move ${op.nodeId} → ${op.newParentId}`;
+      return t("move {id} → {parent}", { id: op.nodeId, parent: op.newParentId });
     case "setProps":
-      return `setProps ${op.nodeId} {${Object.keys(op.patch).join(", ")}}`;
+      // The braces around the key list are literal, so they are ICU-escaped.
+      return t("setProps {id} '{'{keys}'}'", {
+        id: op.nodeId,
+        keys: Object.keys(op.patch).join(", "),
+      });
     case "bindProvider":
-      return `bind ${op.nodeId} ← ${op.opaqueHandle}`;
+      return t("bind {id} ← {handle}", { id: op.nodeId, handle: op.opaqueHandle });
     case "remapProvider":
-      return `remap ${op.opaqueHandle}`;
+      return t("remap {handle}", { handle: op.opaqueHandle });
     case "prompt":
-      return `prompt "${op.text.slice(0, 40)}" (${op.materialized.length} ops)`;
+      return t('prompt "{text}" ({count, plural, one {# op} other {# ops}})', {
+        text: op.text.slice(0, 40),
+        count: op.materialized.length,
+      });
   }
 }
 
@@ -49,6 +62,10 @@ export class HistoryPanel extends LitElement {
   @property({ attribute: false }) scrub?: ScrubResult;
   /** seq currently being previewed, or undefined when showing live head. */
   @property({ type: Number }) previewSeq?: number;
+  constructor() {
+    super();
+    localized(this);
+  }
 
   private go(uptoSeq: number | undefined) {
     this.dispatchEvent(
@@ -61,25 +78,40 @@ export class HistoryPanel extends LitElement {
       ${
         this.scrub
           ? html`<div class="banner ${this.scrub.matchesStored ? "ok" : "bad"}">
-            ${this.scrub.matchesStored ? "✓" : "✗"} replay of ${this.scrub.atSeq + 1} op(s) ${this.scrub.matchesStored ? "reproduced" : "did NOT reproduce"} the stored version
-            <span class="mono muted">${shortHash(this.scrub.storedVersion)}</span> — zero model invocations
+            ${
+              this.scrub.matchesStored
+                ? t(
+                    "✓ replay of {count, plural, one {# op} other {# ops}} reproduced the stored version",
+                    {
+                      count: this.scrub.atSeq + 1,
+                    }
+                  )
+                : t(
+                    "✗ replay of {count, plural, one {# op} other {# ops}} did NOT reproduce the stored version",
+                    {
+                      count: this.scrub.atSeq + 1,
+                    }
+                  )
+            }
+            <span class="mono muted">${shortHash(this.scrub.storedVersion)}</span>
+            ${t("— zero model invocations")}
           </div>`
           : ""
       }
       <div class="op ${this.previewSeq === undefined ? "at" : ""}">
         <span class="seq">·</span>
-        <span class="desc">live head</span>
-        <button @click=${() => this.go(undefined)}>view</button>
+        <span class="desc">${t("live head")}</span>
+        <button @click=${() => this.go(undefined)}>${t("view")}</button>
       </div>
       ${
         this.operations.length === 0
-          ? html`<div class="empty">No operations yet — insert a node to start the log.</div>`
+          ? html`<div class="empty">${t("No operations yet — insert a node to start the log.")}</div>`
           : this.operations.map(
               (r) => html`
               <div class="op ${this.previewSeq === r.seq ? "at" : ""}">
                 <span class="seq">${r.seq}</span>
                 <span class="desc">${summarize(r.op)}</span>
-                <button title="Scrub: replay up to and including this op" @click=${() => this.go(r.seq)}>⟲ here</button>
+                <button title=${t("Scrub: replay up to and including this op")} @click=${() => this.go(r.seq)}>${t("⟲ here")}</button>
               </div>
             `
             )

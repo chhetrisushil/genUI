@@ -16,6 +16,7 @@ import type {
   WizardResponse,
   WizardStepView,
 } from "@genui/shared";
+import type { Translate } from "@genui/shared";
 import { DISPLAY_CONFIG_KEYS, pruneFilterCatalogue, validateForm } from "@genui/shared";
 import type { LoomApp } from "@loom/app";
 import { BoundedMap } from "../boundedMap";
@@ -143,7 +144,9 @@ async function parkedGateForm(executionId: string): Promise<FormSpec | undefined
 export async function respondToGate(
   executionId: string,
   payload: unknown,
-  spec?: WorkflowSpec
+  spec?: WorkflowSpec,
+  /** Request locale for the validation messages; English when omitted. */
+  t?: Translate
 ): Promise<WorkflowRunResult> {
   // Capture the gate we're resuming, so the settle loop waits PAST it rather than
   // returning the same (still-suspended, mid-resume) gate as if it were new.
@@ -154,7 +157,7 @@ export async function respondToGate(
   // for direct API calls / future task gates). The run stays parked, resumable.
   const form = await parkedGateForm(executionId);
   if (form !== undefined && payload !== null && typeof payload === "object") {
-    const errors = validateForm(form.fields, payload as Record<string, unknown>);
+    const errors = validateForm(form.fields, payload as Record<string, unknown>, t);
     if (errors.length > 0) {
       throw new UserFacingError(
         `invalid form input: ${errors.map((e) => `${e.field}: ${e.message}`).join("; ")}`,
@@ -282,7 +285,9 @@ export async function askDashboard(
 export async function respondAsk(
   dashboardId: string,
   executionId: string,
-  payload: { cancel?: boolean; values?: Record<string, unknown> }
+  payload: { cancel?: boolean; values?: Record<string, unknown> },
+  /** Request locale for the validation messages; English when omitted. */
+  t?: Translate
 ): Promise<AskResult> {
   const startedAt = Date.now(); // server time to answer this query (shown per message)
   if (payload.cancel === true) {
@@ -295,7 +300,7 @@ export async function respondAsk(
   const values = payload.values ?? {};
   const form = await parkedGateForm(executionId);
   if (form !== undefined) {
-    const errors = validateForm(form.fields, values);
+    const errors = validateForm(form.fields, values, t);
     if (errors.length > 0) return { status: "invalid", executionId, form, errors };
   }
   const result = await respondToGate(executionId, values);
@@ -732,7 +737,9 @@ export async function startWizard(userId: string, prompt?: string): Promise<Wiza
 export async function respondWizard(
   userId: string,
   executionId: string,
-  payload: { cancel?: boolean; values?: Record<string, unknown> }
+  payload: { cancel?: boolean; values?: Record<string, unknown> },
+  /** Request locale for the validation messages; English when omitted. */
+  t?: Translate
 ): Promise<WizardResponse> {
   if (payload.cancel === true) {
     wizardSessions.delete(executionId);
@@ -745,7 +752,7 @@ export async function respondWizard(
   const gateId = state?.suspendedOn?.correlationKey;
   const view = gateId !== undefined ? wizardStepView(executionId, gateId) : undefined;
   if (view !== undefined) {
-    const errors = validateForm(view.form.fields, values);
+    const errors = validateForm(view.form.fields, values, t);
     if (errors.length > 0) return { status: "invalid", view, errors };
   }
   const result = await respondToGate(executionId, values);

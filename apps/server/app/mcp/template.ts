@@ -117,7 +117,7 @@ export const DASHBOARD_HOST_TEMPLATE = `<!DOCTYPE html>
     <span class="title" id="title"></span>
     <span class="meta" id="meta"></span>
     <span class="spacer"></span>
-    <button class="btn" id="refresh" type="button">Refresh</button>
+    <button class="btn" id="refresh" type="button"></button>
   </div>
   <div class="grid" id="grid"></div>
   <div class="err" id="error" hidden></div>
@@ -394,17 +394,25 @@ export const DASHBOARD_HOST_TEMPLATE = `<!DOCTYPE html>
   }
 
   // ── Paint ─────────────────────────────────────────────────────────────────
+  // Chrome text arrives WITH the payload, already translated, because this
+  // template's body is content-pinned — the server cannot substitute a language
+  // into the markup without breaking the pin for every host that prefetched it.
+  // The English defaults are the fallback for a payload from an older server.
+  function str(key, fallback) {
+    return (payload && payload.strings && payload.strings[key]) || fallback;
+  }
+
   function paint() {
-    titleEl.textContent = (payload && payload.title) || "genUI dashboard";
+    titleEl.textContent = (payload && payload.title) || str("untitled", "genUI dashboard");
     var widgets = (payload && payload.widgets) || [];
-    var when = payload && payload.fetchedAt ? new Date(payload.fetchedAt) : null;
-    metaEl.textContent = widgets.length === 0 ? "" :
-      widgets.length + " widget" + (widgets.length === 1 ? "" : "s") +
-      (when && !isNaN(when.getTime()) ? " · live data " + when.toLocaleTimeString() : "");
+    refreshEl.textContent = str("refresh", "Refresh");
+    // Pluralisation and the clock format are the server's: it knows the locale and
+    // has the CLDR rules, whereas this frame only knows what it was handed.
+    metaEl.textContent = widgets.length === 0 ? "" : str("meta", widgets.length + " widgets");
 
     gridEl.textContent = "";
     if (widgets.length === 0) {
-      gridEl.appendChild(el("div", "empty", "This dashboard has no widgets."));
+      gridEl.appendChild(el("div", "empty", str("empty", "This dashboard has no widgets.")));
     } else {
       widgets.forEach(function (w) { gridEl.appendChild(renderWidget(w)); });
     }
@@ -442,7 +450,9 @@ export const DASHBOARD_HOST_TEMPLATE = `<!DOCTYPE html>
       if (res && res.isError) throw new Error("refresh rejected");
       adopt(res && res.structuredContent);
     }).catch(function () {
-      if (manual) setError("Could not refresh — the dashboard's data source did not respond.");
+      if (manual) {
+        setError(str("refreshFailed", "Could not refresh — the dashboard's data source did not respond."));
+      }
     }).then(function () { refreshEl.disabled = false; });
   }
 

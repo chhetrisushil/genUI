@@ -1,3 +1,5 @@
+import { t } from "@genui/i18n/browser";
+import { localized } from "@genui/i18n/lit";
 import { LitElement, css, html } from "lit";
 import { customElement, property } from "lit/decorators.js";
 import type { VersionSummary } from "../api.js";
@@ -36,6 +38,10 @@ export class VersionGraph extends LitElement {
   @property({ attribute: false }) versions: VersionSummary[] = [];
   @property() head = "";
   @property({ attribute: false }) mergePicks: string[] = [];
+  constructor() {
+    super();
+    localized(this);
+  }
 
   private act(action: VersionAction, hash: string) {
     this.dispatchEvent(
@@ -55,15 +61,15 @@ export class VersionGraph extends LitElement {
             <div class="meta">
               <div><span class="hash">${shortHash(v.versionHash)}</span> ${isHead ? html`<span class="tag" style="color:var(--gx-accent)">HEAD</span>` : ""}</div>
               <div class="sub muted">
-                ${v.sourceKind} · ${new Date(v.createdAt).toLocaleTimeString()}
-                ${v.parents.length > 0 ? html`· <span class="parents">←&nbsp;${v.parents.map(shortHash).join(", ")}</span>` : html`· genesis`}
+                ${v.sourceKind} · ${t("{when, time, short}", { when: new Date(v.createdAt) })}
+                ${v.parents.length > 0 ? html`· <span class="parents">←&nbsp;${v.parents.map(shortHash).join(", ")}</span>` : html`· ${t("genesis")}`}
               </div>
             </div>
             <div class="acts">
-              <button title="Inspect this version" @click=${() => this.act("inspect", v.versionHash)}>view</button>
-              <button title="Fork a new lineage at this version" @click=${() => this.act("fork", v.versionHash)}>fork</button>
-              <button title="Rebase this lineage's ops onto this version" @click=${() => this.act("rebase", v.versionHash)}>rebase→</button>
-              <button title="Pick for a three-plane merge" class=${picked ? "primary" : ""} @click=${() => this.act("merge-pick", v.versionHash)}>${picked ? "picked" : "merge"}</button>
+              <button title=${t("Inspect this version")} @click=${() => this.act("inspect", v.versionHash)}>${t("view")}</button>
+              <button title=${t("Fork a new lineage at this version")} @click=${() => this.act("fork", v.versionHash)}>${t("fork")}</button>
+              <button title=${t("Rebase this lineage's ops onto this version")} @click=${() => this.act("rebase", v.versionHash)}>${t("rebase→")}</button>
+              <button title=${t("Pick for a three-plane merge")} class=${picked ? "primary" : ""} @click=${() => this.act("merge-pick", v.versionHash)}>${picked ? t("picked") : t("merge")}</button>
             </div>
           </div>
         `;

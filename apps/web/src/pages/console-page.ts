@@ -1,3 +1,5 @@
+import { t } from "@genui/i18n/browser";
+import { localized } from "@genui/i18n/lit";
 import type { ApplicationSummary } from "@genui/shared";
 import { LitElement, css, html } from "lit";
 import { customElement, state } from "lit/decorators.js";
@@ -25,6 +27,11 @@ export class ConsolePage extends LitElement {
   @state() private name = "";
   @state() private slug = "";
 
+  constructor() {
+    super();
+    localized(this);
+  }
+
   connectedCallback(): void {
     super.connectedCallback();
     void this.load();
@@ -48,11 +55,11 @@ export class ConsolePage extends LitElement {
     const name = this.name.trim();
     const slug = this.effectiveSlug;
     if (name === "") {
-      showToast("Enter an application name", true);
+      showToast(t("Enter an application name"), true);
       return;
     }
     if (slug === "") {
-      showToast("Add a letter or number so the URL has a slug", true);
+      showToast(t("Add a letter or number so the URL has a slug"), true);
       return;
     }
     try {
@@ -83,35 +90,35 @@ export class ConsolePage extends LitElement {
 
   render() {
     return html`
-      <h1>Applications</h1>
-      <p class="sub">Group pages into a target application and link them into its navigation.</p>
+      <h1>${t("Applications")}</h1>
+      <p class="sub">${t("Group pages into a target application and link them into its navigation.")}</p>
       <div class="create">
         <input
-          placeholder="Name (e.g. Sales Console)"
+          placeholder=${t("Name (e.g. Sales Console)")}
           .value=${this.name}
           @input=${(e: Event) => {
             this.name = (e.target as HTMLInputElement).value;
           }}
         />
         <input
-          placeholder="URL slug (optional)"
+          placeholder=${t("URL slug (optional)")}
           .value=${this.slug}
           @input=${(e: Event) => {
             this.slug = (e.target as HTMLInputElement).value;
           }}
         />
-        <button @click=${() => this.create()}>Create application</button>
+        <button @click=${() => this.create()}>${t("Create application")}</button>
       </div>
       ${
         this.name.trim() !== "" || this.slug.trim() !== ""
           ? html`<div class="preview">
-              URL: <code>/${this.effectiveSlug || "…"}</code>
+              ${t("URL:")} <code>/${this.effectiveSlug || "…"}</code>
             </div>`
           : ""
       }
       ${
         this.apps.length === 0
-          ? html`<div class="empty">No applications yet — create one above.</div>`
+          ? html`<div class="empty">${t("No applications yet — create one above.")}</div>`
           : this.apps.map(
               (a) => html`<div class="app" @click=${() => go(`/console/a/${a.id}`)}>
                 <div class="t">${a.name}</div>

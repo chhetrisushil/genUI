@@ -6,6 +6,7 @@ import "./gx-status-card.js";
 import "./gx-time-range-picker.js";
 import "./gx-a2ui-view.js";
 import "./gx-sandbox.js";
+import "./gx-locale-picker.js";
 
 export { GxTimeseries } from "./gx-timeseries.js";
 export { GxBarChart } from "./gx-bar-chart.js";
@@ -15,6 +16,7 @@ export { GxStatusCard } from "./gx-status-card.js";
 export { GxTimeRangePicker } from "./gx-time-range-picker.js";
 export { GxA2UIView } from "./gx-a2ui-view.js";
 export { GxSandbox } from "./gx-sandbox.js";
+export { GxLocalePicker } from "./gx-locale-picker.js";
 export * from "./charts/svg.js";
 export { showTooltip, hideTooltip, type ShowTooltipOptions } from "./tooltip.js";
 

@@ -1,0 +1,264 @@
+import * as fs from "node:fs";
+import * as path from "node:path";
+import {
+  type CatalogDiff,
+  coverage,
+  diffCatalogs,
+  extract,
+  readCatalog,
+  toSourceCatalog,
+  writeCatalog,
+} from "./extract.js";
+import { SOURCE_LOCALE } from "./negotiate.js";
+
+// genui-i18n — the workspace's localization tooling.
+//
+//   extract [--check]   rebuild locales/en.json from the source, report the churn
+//   status              per-locale translation coverage
+//   pseudo              generate a pseudo-locale for testing without translators
+
+/** Every directory holding translatable source, relative to the workspace root. */
+const ROOTS = [
+  "apps/web/src",
+  "apps/authoring/src",
+  "apps/tui/src",
+  "apps/server/app",
+  "packages/shared/src",
+  "packages/ui-sdk/src",
+  "packages/widgets-lit/src",
+  "packages/renderer-terminal/src",
+];
+
+function repoRoot(): string {
+  let dir = process.cwd();
+  for (;;) {
+    if (fs.existsSync(path.join(dir, "pnpm-workspace.yaml"))) return dir;
+    const parent = path.dirname(dir);
+    if (parent === dir) throw new Error("not inside the genUI workspace");
+    dir = parent;
+  }
+}
+
+const BOLD = "\u001b[1m";
+const DIM = "\u001b[2m";
+const RED = "\u001b[31m";
+const YELLOW = "\u001b[33m";
+const GREEN = "\u001b[32m";
+const RESET = "\u001b[0m";
+
+function reportDiff(diff: CatalogDiff): void {
+  if (diff.added.length === 0 && diff.removed.length === 0) {
+    console.log(`${DIM}no change — ${diff.unchanged} messages${RESET}`);
+    return;
+  }
+  console.log(
+    `${diff.unchanged} unchanged, ${GREEN}+${diff.added.length}${RESET} new, ${YELLOW}-${diff.removed.length}${RESET} gone`
+  );
+  for (const key of diff.added) console.log(`  ${GREEN}+${RESET} ${JSON.stringify(key)}`);
+  for (const key of diff.removed) console.log(`  ${YELLOW}-${RESET} ${JSON.stringify(key)}`);
+  if (diff.added.length > 0 && diff.removed.length > 0) {
+    // The whole hazard of English-as-key in one line, at the moment it can be acted on.
+    console.log(
+      [
+        `\n${YELLOW}note${RESET} the key IS the English text, so edited copy shows up as one`,
+        "     removed key plus one added key — and every existing translation of the",
+        "     old wording is now obsolete. Check the pairs above before handing off.",
+      ].join("\n")
+    );
+  }
+}
+
+function cmdExtract(root: string, check: boolean): number {
+  const result = extract(
+    ROOTS.map((r) => path.join(root, r)),
+    root
+  );
+  const next = toSourceCatalog(result.messages);
+  const file = path.join(root, "locales", `${SOURCE_LOCALE}.json`);
+  const diff = diffCatalogs(readCatalog(file), next);
+
+  console.log(
+    `${BOLD}Extracted ${result.messages.size} messages${RESET} from ${ROOTS.length} roots`
+  );
+  reportDiff(diff);
+
+  if (result.malformed.length > 0) {
+    console.log(
+      `\n${RED}${result.malformed.length} malformed message(s)${RESET} — these render as raw text:`
+    );
+    for (const m of result.malformed) {
+      console.log(`  ${m.at.file}:${m.at.line}  ${JSON.stringify(m.message)}\n    ${m.reason}`);
+    }
+  }
+  if (result.dynamic.length > 0) {
+    console.log(
+      `\n${YELLOW}${result.dynamic.length} t() call(s) with a non-literal argument${RESET} — these can never be translated:`
+    );
+    for (const d of result.dynamic) console.log(`  ${d.file}:${d.line}`);
+    console.log(`  ${DIM}write t("Hi {name}", { name }) rather than t(\`Hi \${name}\`)${RESET}`);
+  }
+
+  const dirty = diff.added.length > 0 || diff.removed.length > 0;
+  if (check) {
+    // CI gate: a string added to the source but never extracted would ship
+    // untranslatable, and nobody would find out until the locale file came back short.
+    if (dirty) {
+      console.error(
+        `\n${RED}locales/en.json is out of date${RESET} — run \`pnpm i18n:extract\` and commit the result.`
+      );
+      return 1;
+    }
+    if (result.malformed.length > 0) return 1;
+    console.log(`\n${GREEN}locales/en.json is up to date${RESET}`);
+    return 0;
+  }
+
+  writeCatalog(file, next);
+  console.log(`\nwrote ${path.relative(root, file)}`);
+  return result.malformed.length > 0 ? 1 : 0;
+}
+
+function cmdStatus(root: string): number {
+  const dir = path.join(root, "locales");
+  const source = readCatalog(path.join(dir, `${SOURCE_LOCALE}.json`));
+  const total = Object.keys(source).length;
+  if (total === 0) {
+    console.error(
+      `${RED}no locales/${SOURCE_LOCALE}.json${RESET} — run \`pnpm i18n:extract\` first.`
+    );
+    return 1;
+  }
+  const locales = fs
+    .readdirSync(dir)
+    .filter((f) => f.endsWith(".json") && f !== "index.json" && f !== `${SOURCE_LOCALE}.json`)
+    .map((f) => f.slice(0, -".json".length))
+    .sort();
+
+  console.log(`${BOLD}${total}${RESET} source messages\n`);
+  if (locales.length === 0) {
+    console.log(`${DIM}no translated locales yet${RESET}`);
+    return 0;
+  }
+  for (const locale of locales) {
+    const report = coverage(source, locale, readCatalog(path.join(dir, `${locale}.json`)));
+    const pct = Math.round((report.translated / total) * 100);
+    const colour = pct === 100 ? GREEN : pct >= 80 ? YELLOW : RED;
+    const obsolete =
+      report.obsolete.length > 0 ? `  ${YELLOW}${report.obsolete.length} obsolete${RESET}` : "";
+    console.log(
+      `  ${locale.padEnd(8)} ${colour}${String(pct).padStart(3)}%${RESET}  ${report.translated}/${total}${obsolete}`
+    );
+  }
+  return 0;
+}
+
+/**
+ * A machine-translated stand-in that is obviously not English, still readable, and
+ * ~35% longer — long enough to expose layouts that only fit English. Lets anyone
+ * exercise the whole locale path before a single real translation exists.
+ */
+function cmdPseudo(root: string): number {
+  const dir = path.join(root, "locales");
+  const source = readCatalog(path.join(dir, `${SOURCE_LOCALE}.json`));
+  if (Object.keys(source).length === 0) {
+    console.error(
+      `${RED}no locales/${SOURCE_LOCALE}.json${RESET} — run \`pnpm i18n:extract\` first.`
+    );
+    return 1;
+  }
+  const ACCENTS: Record<string, string> = {
+    a: "á",
+    b: "ƃ",
+    c: "ç",
+    d: "ð",
+    e: "é",
+    f: "ƒ",
+    g: "ĝ",
+    h: "ĥ",
+    i: "í",
+    j: "ĵ",
+    k: "ķ",
+    l: "ł",
+    m: "ɱ",
+    n: "ñ",
+    o: "ó",
+    p: "þ",
+    q: " q",
+    r: "ř",
+    s: "š",
+    t: "ť",
+    u: "ú",
+    v: "ṽ",
+    w: "ŵ",
+    x: "ẋ",
+    y: "ý",
+    z: "ž",
+    A: "Á",
+    B: "Ɓ",
+    C: "Ç",
+    D: "Ð",
+    E: "É",
+    F: "Ƒ",
+    G: "Ĝ",
+    H: "Ĥ",
+    I: "Í",
+    J: "Ĵ",
+    K: "Ķ",
+    L: "Ł",
+    M: "Ṁ",
+    N: "Ñ",
+    O: "Ó",
+    P: "Þ",
+    Q: "Q",
+    R: "Ř",
+    S: "Š",
+    T: "Ť",
+    U: "Ú",
+    V: "Ṽ",
+    W: "Ŵ",
+    X: "Ẋ",
+    Y: "Ý",
+    Z: "Ž",
+  };
+  const catalog: Record<string, string> = {};
+  for (const key of Object.keys(source)) {
+    // Everything inside braces is ICU structure, not prose — accenting an argument
+    // name or a plural category would break the message rather than test the layout.
+    let out = "";
+    let depth = 0;
+    for (const ch of key) {
+      if (ch === "{") depth++;
+      if (depth > 0) {
+        out += ch;
+        if (ch === "}") depth--;
+        continue;
+      }
+      out += ACCENTS[ch] ?? ch;
+    }
+    const padding = "·".repeat(Math.max(1, Math.round(key.length * 0.35)));
+    catalog[key] = `[${out}${padding}]`;
+  }
+  const file = path.join(dir, "en-XA.json");
+  writeCatalog(file, catalog);
+  console.log(`wrote ${path.relative(root, file)} (${Object.keys(catalog).length} messages)`);
+  console.log(`${DIM}view it with ?locale=en-XA${RESET}`);
+  return 0;
+}
+
+function main(argv: string[]): number {
+  const [command = "extract", ...flags] = argv;
+  const root = repoRoot();
+  switch (command) {
+    case "extract":
+      return cmdExtract(root, flags.includes("--check"));
+    case "status":
+      return cmdStatus(root);
+    case "pseudo":
+      return cmdPseudo(root);
+    default:
+      console.error(`unknown command "${command}" — expected extract, status or pseudo`);
+      return 2;
+  }
+}
+
+process.exitCode = main(process.argv.slice(2));

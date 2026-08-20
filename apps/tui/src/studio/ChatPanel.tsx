@@ -3,6 +3,7 @@ import { Box, Text } from "ink";
 import Spinner from "ink-spinner";
 import TextInput from "ink-text-input";
 import { useState } from "react";
+import { t } from "../i18n.js";
 import { theme } from "../theme.js";
 
 function authorColor(e: ChatEntry): string {
@@ -60,7 +61,7 @@ export function ChatPanel({
       </Text>
       <Box flexDirection="column" flexGrow={1}>
         {shown.length === 0 ? (
-          <Text color={theme.dim}>Ask the agent to refine this dashboard…</Text>
+          <Text color={theme.dim}>{t("Ask the agent to refine this dashboard…")}</Text>
         ) : (
           shown.map((e) => (
             <Box key={e.id}>

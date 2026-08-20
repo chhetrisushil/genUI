@@ -1,3 +1,5 @@
+import { formatList, formatRelative, t } from "@genui/i18n/browser";
+import { localized } from "@genui/i18n/lit";
 import type { NotificationInfo } from "@genui/shared";
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, state } from "lit/decorators.js";
@@ -14,36 +16,42 @@ function describe(n: NotificationInfo): { icon: string; text: string } {
   const tool = String(p.tool ?? "");
   switch (n.type) {
     case "tool_discovered":
-      return { icon: "🧭", text: `New capability: ${tool}` };
+      return { icon: "🧭", text: t("New capability: {tool}", { tool }) };
     case "tool_changed":
-      return { icon: "🔀", text: `${tool} changed on the backend` };
+      return { icon: "🔀", text: t("{tool} changed on the backend", { tool }) };
     case "tool_removed":
-      return { icon: "⚠️", text: `${tool} was removed` };
+      return { icon: "⚠️", text: t("{tool} was removed", { tool }) };
     case "drift_repaired":
       return {
         icon: "🔧",
-        text: `Auto-repaired data mapping (${String((p.tools as string[] | undefined)?.join(", ") ?? "")})`,
+        text: t("Auto-repaired data mapping ({tools})", {
+          tools: formatList((p.tools as string[] | undefined) ?? []),
+        }),
       };
     case "comment_added":
-      return { icon: "💬", text: `New comment from ${String(p.by ?? "someone")}` };
+      return {
+        icon: "💬",
+        text: t("New comment from {who}", { who: String(p.by ?? t("someone")) }),
+      };
     default:
       return { icon: "•", text: n.type };
   }
 }
 
-function ago(iso: string): string {
-  const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
-  if (s < 60) return "just now";
-  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
-  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
-  return `${Math.floor(s / 86400)}d ago`;
-}
+// Intl.RelativeTimeFormat rather than a hand-built "3m ago": it already knows the
+// wording, the plural rules and the abbreviation conventions for every locale.
+const ago = (iso: string): string => formatRelative(iso);
 
 @customElement("notifications-bell")
 export class NotificationsBell extends LitElement {
   @state() private items: NotificationInfo[] = [];
   @state() private unread = 0;
   @state() private open = false;
+
+  constructor() {
+    super();
+    localized(this);
+  }
   private unsub?: () => void;
   private onDocClick = (e: MouseEvent) => {
     if (this.open && !e.composedPath().includes(this)) this.open = false;
@@ -201,22 +209,24 @@ export class NotificationsBell extends LitElement {
 
   render() {
     return html`
-      <button class="bell" title="Notifications" @click=${() => this.toggle()}>
+      <button class="bell" title=${t("Notifications")} @click=${() => this.toggle()}>
         🔔${this.unread > 0 ? html`<span class="badge">${this.unread > 9 ? "9+" : this.unread}</span>` : nothing}
       </button>
       ${
         this.open
           ? html`<div class="panel">
-            <div class="head">Notifications</div>
+            <div class="head">${t("Notifications")}</div>
             ${
               this.items.length === 0
-                ? html`<div class="empty">No notifications yet. You'll hear about new backend capabilities and auto-repairs here.</div>`
+                ? html`<div class="empty">
+                  ${t("No notifications yet. You'll hear about new backend capabilities and auto-repairs here.")}
+                </div>`
                 : this.items.slice(0, 30).map((n) => {
                     const d = describe(n);
                     const clickable = this.dashOf(n) !== undefined;
                     return html`<div
                     class="item ${n.read ? "" : "unread"} ${clickable ? "clickable" : ""}"
-                    title=${clickable ? "Open dashboard" : ""}
+                    title=${clickable ? t("Open dashboard") : ""}
                     @click=${() => this.onItem(n)}
                   >
                     <span class="icon">${d.icon}</span>

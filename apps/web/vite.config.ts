@@ -38,6 +38,13 @@ export default defineConfig({
         target: "http://localhost:8787",
         changeOrigin: false,
       },
+      // Locale catalogues live in repo-root locales/ and are served by the API
+      // server, not bundled — so dev has to reach the same place prod does.
+      // Without this Vite's SPA fallback would answer them with index.html.
+      "/locales": {
+        target: "http://localhost:8787",
+        changeOrigin: false,
+      },
     },
   },
   optimizeDeps: {
