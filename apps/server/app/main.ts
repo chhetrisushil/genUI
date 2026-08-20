@@ -184,6 +184,24 @@ async function main(): Promise<void> {
   const componentCount = await loadUserComponentsIntoRegistry();
   if (componentCount > 0) console.log(`[genui] loaded ${componentCount} user component(s)`);
 
+  // Say which languages this deployment offers.
+  //
+  // Worth a line because the language picker HIDES itself when there is only one —
+  // a dropdown with a single option is worse than no dropdown — so on a default
+  // install the whole localization feature is invisible with nothing to explain it.
+  // This is the one place someone would look.
+  const { serverI18n } = await import("./i18n");
+  const available = serverI18n.available();
+  if (available.length > 1) {
+    console.log(`[genui] locales: ${available.join(", ")}`);
+  } else {
+    console.log(
+      "[genui] locales: en only — the language picker stays hidden until there is a second one.\n" +
+        "        Add locales/<tag>.json, or set GENUI_LOCALES=de,fr to offer a language before\n" +
+        "        its catalogue exists (generated dashboard content is translated at runtime)."
+    );
+  }
+
   // Load durable token revocations; when clustered, subscribe to the cross-
   // instance bus so SSE events, generation progress, and revocations reach the
   // replica holding each user's connection.
