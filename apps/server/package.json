@@ -12,7 +12,8 @@
     "//loom:analyze": "loom-compile writes its manifest into <outDir> but never creates <outDir> itself \u2014 it only mkdirs per transformed file, so a clean checkout with nothing to transform fails with ENOENT. mkdir -p makes the step independent of that.",
     "loom:analyze": "mkdir -p .loom && loom-compile app .loom && cp .loom/loom-manifest.json loom-manifest.json",
     "loom:doctor": "pnpm loom:analyze && loom doctor",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "i18n:backfill": "tsx scripts/backfill-translations.ts"
   },
   "dependencies": {
     "@genui/i18n": "workspace:*",

@@ -28,7 +28,9 @@
     "i18n:extract": "pnpm --filter @genui/i18n build && pnpm --filter @genui/i18n extract",
     "i18n:check": "pnpm --filter @genui/i18n build && pnpm --filter @genui/i18n exec node dist/cli.js extract --check",
     "i18n:status": "pnpm --filter @genui/i18n build && pnpm --filter @genui/i18n status",
-    "i18n:pseudo": "pnpm --filter @genui/i18n build && pnpm --filter @genui/i18n pseudo"
+    "i18n:pseudo": "pnpm --filter @genui/i18n build && pnpm --filter @genui/i18n pseudo",
+    "//i18n:backfill": "Localization needs no DATA migration \u2014 the projection happens on read, so existing dashboards and blueprints already render in any locale and their stored bytes are untouched. What they lack is a warm cache: publishing warms a page from now on, so this warms everything published before that. Idempotent and safe to re-run; --dry-run reports the cost first.",
+    "i18n:backfill": "pnpm --filter @genui/server i18n:backfill"
   },
   "devDependencies": {
     "@biomejs/biome": "1.9.4",

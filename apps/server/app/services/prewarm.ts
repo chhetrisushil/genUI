@@ -1,6 +1,11 @@
 import { SOURCE_LOCALE } from "@genui/i18n";
 import type { CanonicalDataShape, TranslatableText } from "@genui/shared";
-import { collectBlueprintText, collectDataText, collectLayoutText } from "@genui/shared";
+import {
+  collectBlueprintText,
+  collectDataText,
+  collectLayoutText,
+  mergeTranslatable,
+} from "@genui/shared";
 import { serverI18n } from "../i18n";
 import { resolveTranslations } from "./translate";
 
@@ -91,16 +96,8 @@ function pageText(
   layoutText: TranslatableText[],
   data: Record<string, CanonicalDataShape | undefined>
 ): TranslatableText[] {
-  // Deduped across both halves by the collectors; a measure name that is also a
-  // widget title is one string to translate, not two.
-  const seen = new Map<string, TranslatableText>();
-  for (const item of [...layoutText, ...collectDataText(data)]) {
-    const previous = seen.get(item.text);
-    if (previous === undefined || (previous.origin === "authored" && item.origin === "data")) {
-      seen.set(item.text, item);
-    }
-  }
-  return [...seen.values()];
+  // A measure name that is also a widget title is one string to translate, not two.
+  return mergeTranslatable(layoutText, collectDataText(data));
 }
 
 /**
