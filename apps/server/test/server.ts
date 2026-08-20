@@ -46,7 +46,9 @@ async function waitForHealth(baseUrl: string, timeoutMs: number, log: () => stri
  * Offline (deterministic) by default; pass `{ offline: false }` to run the REAL
  * model (loads GEMINI_API_KEY from the repo .env) — used only by the opt-in
  * live-LLM verification, never the hermetic suite. */
-export async function startTestServer(opts: { offline?: boolean } = {}): Promise<TestServer> {
+export async function startTestServer(
+  opts: { offline?: boolean; localesDir?: string } = {}
+): Promise<TestServer> {
   // Prepare schema + seed + users before boot (main.ts exits without them).
   const [loom, domain] = await Promise.all([migrateLoomDb(), seedDomainDb()]);
   await Promise.all([loom.end(), domain.end()]);
@@ -68,12 +70,9 @@ export async function startTestServer(opts: { offline?: boolean } = {}): Promise
       GENUI_MCP_APPS_TOKEN: MCP_APPS_TOKEN,
       GENUI_AUTH_SECRET: "test-secret",
       GENUI_ADMIN_USERS: "alice",
-      // A locale with no catalogue file, so the content-localization tests exercise
-      // the machine tier end to end (the offline provider stands in for the model).
-      GENUI_LOCALES: "de",
-      // Warming is a background side effect; these tests assert what a REQUEST
-      // returns, and a warm racing them would only add noise.
-      GENUI_PREWARM_LOCALES: "off",
+      // Point the server at a fixture catalogue when a suite supplies one, so a
+      // localization test never depends on — or writes into — the repo's locales/.
+      ...(opts.localesDir !== undefined && { GENUI_LOCALES_DIR: opts.localesDir }),
     },
     stdio: ["ignore", "pipe", "pipe"],
   });

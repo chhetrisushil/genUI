@@ -1,46 +1,25 @@
 import type { CanonicalDataShape, PublicLayoutSchema } from "@genui/shared";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-// The three tiers are mocked so precedence is tested as pure logic — no Postgres,
-// no model, no app boot.
-vi.mock("../store/translations");
+// Only the catalogue is mocked, because the catalogue is now the only input:
+// content localization is a lookup, with no cache and no model behind it.
 vi.mock("../i18n", () => ({ serverI18n: { catalog: vi.fn(() => ({})) } }));
-vi.mock("../config", () => ({ effectRuntime: { invokeTransient: vi.fn() } }));
 
-import { effectRuntime } from "../config";
 import { serverI18n } from "../i18n";
-import { getTranslations, putTranslations } from "../store/translations";
 import {
   isSourceLocale,
   localizeChat,
+  localizeGenerated,
   localizeHydration,
   localizeLayout,
   resolveTranslations,
 } from "./translate";
 
 const catalog = serverI18n.catalog as unknown as ReturnType<typeof vi.fn>;
-const cacheRead = getTranslations as unknown as ReturnType<typeof vi.fn>;
-const cacheWrite = putTranslations as unknown as ReturnType<typeof vi.fn>;
-const model = (effectRuntime as { invokeTransient: unknown }).invokeTransient as ReturnType<
-  typeof vi.fn
->;
-
-/** A model reply: the effect returns LlmParsed, keyed by the ids we sent. */
-const replies = (fn: (byId: Record<string, string>) => Record<string, string>) =>
-  model.mockImplementation(async (_id: string, input: unknown) => {
-    const { authored, data } = input as {
-      authored: Record<string, string>;
-      data: Record<string, string>;
-    };
-    return { ok: true, value: fn({ ...authored, ...data }) };
-  });
 
 beforeEach(() => {
   vi.clearAllMocks();
   catalog.mockReturnValue({});
-  cacheRead.mockResolvedValue({});
-  cacheWrite.mockResolvedValue(undefined);
-  model.mockResolvedValue({ ok: true, value: {} });
 });
 
 const authored = (...texts: string[]) =>
@@ -50,125 +29,41 @@ describe("isSourceLocale", () => {
   it("is only the source locale itself", () => {
     expect(isSourceLocale("en")).toBe(true);
     expect(isSourceLocale("de")).toBe(false);
-    // A variant is NOT the source: it may carry a catalogue of its own (a shipped
-    // en-GB glossary, or the generated pseudo-locale), which still has to apply.
-    // What it does not get is a model call — see the "English variants" tests.
+    // A variant may carry a catalogue of its own — a shipped en-GB glossary, or
+    // the generated pseudo-locale — so it is not treated as the source.
     expect(isSourceLocale("en-GB")).toBe(false);
   });
 });
 
-describe("precedence", () => {
-  it("prefers the human catalogue over everything else", async () => {
-    // The whole point of keying the chrome catalogue by English text: a word the
-    // translation team has ruled on governs generated content too.
-    catalog.mockReturnValue({ Revenue: "Erlöse" });
-    cacheRead.mockResolvedValue({ Revenue: "MACHINE" });
-
-    expect(await resolveTranslations(authored("Revenue"), "de")).toEqual({ Revenue: "Erlöse" });
-    expect(model).not.toHaveBeenCalled();
+describe("resolveTranslations", () => {
+  it("returns what the locale file has", () => {
+    catalog.mockReturnValue({ Revenue: "Umsatz" });
+    expect(resolveTranslations(authored("Revenue"), "de")).toEqual({ Revenue: "Umsatz" });
   });
 
-  it("falls to the machine cache when the catalogue has nothing", async () => {
-    cacheRead.mockResolvedValue({ Revenue: "Umsatz" });
-    expect(await resolveTranslations(authored("Revenue"), "de")).toEqual({ Revenue: "Umsatz" });
-    expect(model).not.toHaveBeenCalled();
-  });
-
-  it("only asks the model for what neither tier had", async () => {
-    catalog.mockReturnValue({ Revenue: "Erlöse" });
-    cacheRead.mockResolvedValue({ Orders: "Bestellungen" });
-    replies(() => ({ "0": "Kunden" }));
-
-    const out = await resolveTranslations(authored("Revenue", "Orders", "Customers"), "de");
-    expect(out).toEqual({ Revenue: "Erlöse", Orders: "Bestellungen", Customers: "Kunden" });
-
-    const [, input] = model.mock.calls[0] as [string, { authored: Record<string, string> }];
-    expect(Object.values(input.authored)).toEqual(["Customers"]);
-  });
-
-  it("caches what the model returned", async () => {
-    replies(() => ({ "0": "Umsatz" }));
-    await resolveTranslations(authored("Revenue"), "de");
-    expect(cacheWrite).toHaveBeenCalledWith("de", [
-      { sourceText: "Revenue", translated: "Umsatz" },
-    ]);
-  });
-
-  it("does nothing at all for the source locale", async () => {
-    expect(await resolveTranslations(authored("Revenue"), "en")).toEqual({});
-    expect(cacheRead).not.toHaveBeenCalled();
-    expect(model).not.toHaveBeenCalled();
-  });
-});
-
-describe("provenance", () => {
-  it("sends tool-derived text as data so it reaches the model fenced", async () => {
-    // ADR 0085: a measure name is bytes a backend chose. It must not arrive
-    // interpolated into our instruction message.
-    replies(() => ({}));
-    await resolveTranslations(
-      [
-        { text: "Revenue", origin: "data" },
-        { text: "Sales overview", origin: "authored" },
-      ],
-      "de"
-    );
-    const [, input] = model.mock.calls[0] as [
-      string,
-      { authored: Record<string, string>; data: Record<string, string> },
-    ];
-    expect(Object.values(input.data)).toEqual(["Revenue"]);
-    expect(Object.values(input.authored)).toEqual(["Sales overview"]);
-  });
-});
-
-describe("degrading to English", () => {
-  it("survives the model being unavailable", async () => {
-    model.mockRejectedValue(new Error("no quota"));
-    expect(await resolveTranslations(authored("Revenue"), "de")).toEqual({});
-  });
-
-  it("survives a refusal or malformed reply", async () => {
-    model.mockResolvedValue({ ok: false });
-    expect(await resolveTranslations(authored("Revenue"), "de")).toEqual({});
-  });
-
-  it("survives the cache being down, and still asks the model", async () => {
-    cacheRead.mockRejectedValue(new Error("db down"));
-    replies(() => ({ "0": "Umsatz" }));
-    expect(await resolveTranslations(authored("Revenue"), "de")).toEqual({ Revenue: "Umsatz" });
-  });
-
-  it("ignores ids it never asked about, and empty translations", async () => {
-    model.mockResolvedValue({ ok: true, value: { "0": "   ", "99": "injected" } });
-    expect(await resolveTranslations(authored("Revenue"), "de")).toEqual({});
-  });
-
-  it("skips strings with no letters rather than paying to translate them", async () => {
-    expect(await resolveTranslations(authored("42", "—", "%"), "de")).toEqual({});
-    expect(model).not.toHaveBeenCalled();
-  });
-});
-
-describe("single-flight", () => {
-  it("shares one model call between concurrent viewers of a cold page", async () => {
-    // Hold the call open so the second caller arrives while the first is in flight
-    // — the only window in which sharing can be observed.
-    let release: (v: unknown) => void = () => {};
-    const held = new Promise((r) => {
-      release = r;
+  it("omits what it does not have, so the projection leaves English in place", () => {
+    catalog.mockReturnValue({ Revenue: "Umsatz" });
+    expect(resolveTranslations(authored("Revenue", "Orders"), "de")).toEqual({
+      Revenue: "Umsatz",
     });
-    model.mockReturnValue(held);
+  });
 
-    const a = resolveTranslations(authored("Revenue"), "de");
-    const b = resolveTranslations(authored("Revenue"), "de");
-    // Let both get past the catalogue and cache reads and reach the model.
-    await new Promise((r) => setImmediate(r));
-    release({ ok: true, value: { "0": "Umsatz" } });
+  it("treats a blank entry as untranslated", () => {
+    // Translation tools routinely emit "" for a string nobody has got to yet.
+    catalog.mockReturnValue({ Revenue: "" });
+    expect(resolveTranslations(authored("Revenue"), "de")).toEqual({});
+  });
 
-    expect(await a).toEqual({ Revenue: "Umsatz" });
-    expect(await b).toEqual({ Revenue: "Umsatz" });
-    expect(model).toHaveBeenCalledTimes(1);
+  it("does nothing at all for the source locale", () => {
+    catalog.mockReturnValue({ Revenue: "Umsatz" });
+    expect(resolveTranslations(authored("Revenue"), "en")).toEqual({});
+    expect(catalog).not.toHaveBeenCalled();
+  });
+
+  it("reads the catalogue once for a whole batch", () => {
+    catalog.mockReturnValue({ Revenue: "Umsatz" });
+    resolveTranslations(authored("Revenue", "Orders", "Customers"), "de");
+    expect(catalog).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -187,27 +82,27 @@ describe("the projections", () => {
     ],
   };
 
-  it("returns the very same object for the source locale", async () => {
+  it("returns the very same object for the source locale", () => {
     // Identity, not just equality: English must cost nothing on the hot path.
-    expect(await localizeLayout(layout, "en")).toBe(layout);
+    expect(localizeLayout(layout, "en")).toBe(layout);
   });
 
-  it("returns the same object when nothing could be translated", async () => {
-    expect(await localizeLayout(layout, "de")).toBe(layout);
+  it("returns the same object when the catalogue has nothing for it", () => {
+    expect(localizeLayout(layout, "de")).toBe(layout);
   });
 
-  it("projects a layout without mutating it", async () => {
+  it("projects a layout without mutating it", () => {
     catalog.mockReturnValue({ "Sales overview": "Verkaufsübersicht", Revenue: "Umsatz" });
-    const out = await localizeLayout(layout, "de");
+    const out = localizeLayout(layout, "de");
     expect(out.title).toBe("Verkaufsübersicht");
     expect(out.components[0].title).toBe("Umsatz");
     expect(layout.title).toBe("Sales overview");
   });
 
-  it("resolves a hydration batch in one pass across every widget", async () => {
+  it("resolves a hydration batch in one pass across every widget", () => {
     catalog.mockReturnValue({ Revenue: "Umsatz" });
     const data: CanonicalDataShape = { type: "metric", value: 1, label: "Revenue" };
-    const out = await localizeHydration(
+    const out = localizeHydration(
       {
         batchId: "b",
         results: [
@@ -221,13 +116,12 @@ describe("the projections", () => {
     expect((out.results[0].data as { label: string }).label).toBe("Umsatz");
     expect((out.results[1].data as { label: string }).label).toBe("Umsatz");
     expect(out.results[2].data).toBeUndefined();
-    // One catalogue read for the batch, not one per widget.
     expect(catalog).toHaveBeenCalledTimes(1);
   });
 
-  it("leaves the user's own messages exactly as they typed them", async () => {
+  it("leaves the user's own messages exactly as they typed them", () => {
     catalog.mockReturnValue({ "Added a chart": "Diagramm hinzugefügt", Revenue: "Umsatz" });
-    const out = await localizeChat(
+    const out = localizeChat(
       [
         { id: "1", author: "user", text: "Revenue" },
         { id: "2", author: "agent", text: "Added a chart" },
@@ -239,18 +133,62 @@ describe("the projections", () => {
   });
 });
 
-describe("English variants", () => {
-  it("still applies a catalogue, so the pseudo-locale reaches generated content", async () => {
-    // en-XA is the generated pseudo-locale: it must pseudo-localize a dashboard's
-    // own words too, or a QA pass would see half a translated page.
-    catalog.mockReturnValue({ Revenue: "[Řéṽéñúé··]" });
-    expect(await resolveTranslations(authored("Revenue"), "en-XA")).toEqual({
-      Revenue: "[Řéṽéñúé··]",
+describe("localizeGenerated — the write paths return the artifact they just made", () => {
+  const layout: PublicLayoutSchema = {
+    blueprintId: "bp",
+    title: "Sales overview",
+    components: [
+      {
+        id: "c1",
+        type: "data_table",
+        title: "Top products",
+        position: { x: 0, y: 0, w: 6, h: 4 },
+        priority: "P0",
+        opaqueHandle: "OPQ_1",
+      },
+    ],
+  };
+
+  it("covers a layout, its data and the agent's summary in one lookup", () => {
+    catalog.mockReturnValue({
+      "Sales overview": "Verkaufsübersicht",
+      "Top products": "Top-Produkte",
+      Product: "Produkt",
+      "Built the dashboard.": "Dashboard erstellt.",
     });
+    const out = localizeGenerated(
+      {
+        layout,
+        agentSummary: "Built the dashboard.",
+        data: {
+          OPQ_1: { type: "table", columns: ["Product"], rows: [["Acme", 1]] },
+        } as Record<string, CanonicalDataShape>,
+      },
+      "de"
+    );
+    expect(out.layout.title).toBe("Verkaufsübersicht");
+    expect(out.layout.components[0].title).toBe("Top-Produkte");
+    expect(out.agentSummary).toBe("Dashboard erstellt.");
+    expect((out.data.OPQ_1 as { columns: string[] }).columns).toEqual(["Produkt"]);
+    // The rows are data and stay verbatim, in every language.
+    expect((out.data.OPQ_1 as { rows: unknown[][] }).rows).toEqual([["Acme", 1]]);
+    // One catalogue read for the whole body, not one per field.
+    expect(catalog).toHaveBeenCalledTimes(1);
   });
 
-  it("never spends a model call translating English into English", async () => {
-    await resolveTranslations(authored("Revenue"), "en-GB");
-    expect(model).not.toHaveBeenCalled();
+  it("covers the checkpoint list the history drawer renders", () => {
+    catalog.mockReturnValue({ "Sales overview": "Verkaufsübersicht" });
+    const out = localizeGenerated({ checkpoints: [{ id: "ck1", layout }] }, "de");
+    expect(out.checkpoints[0].layout.title).toBe("Verkaufsübersicht");
+  });
+
+  it("passes a body with no generated content straight through", () => {
+    const body = { published: true, publicToken: "tok" };
+    expect(localizeGenerated(body, "de")).toBe(body);
+  });
+
+  it("is a no-op for the source locale", () => {
+    const body = { layout };
+    expect(localizeGenerated(body, "en")).toBe(body);
   });
 });

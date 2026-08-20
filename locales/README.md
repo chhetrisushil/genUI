@@ -79,13 +79,16 @@ GENUI_LOCALES=de,fr pnpm dev
 
 | Command | What it does |
 | --- | --- |
-| `pnpm i18n:extract` | Rebuild `en.json` from the source; print added/removed keys |
-| `pnpm i18n:check` | CI gate — fail if `en.json` is out of date or a message is malformed |
+| `pnpm i18n:extract` | Refresh `en.json` from the source AND the stored dashboards |
+| `pnpm i18n:extract-content` | The dashboard half alone (needs a database) |
+| `pnpm i18n:check` | CI gate — fail if a source string is missing, or a message is malformed |
 | `pnpm i18n:status` | Per-locale coverage, and translations for text no longer in the product |
 | `pnpm i18n:pseudo` | Write `en-XA.json`, a readable but obviously-not-English pseudo-locale |
 
-`en.json` is generated. Never edit it by hand — change the `t("…")` call in the
-source and re-extract.
+`en.json` is generated and is the UNION of the two passes. Never edit it by hand —
+change the `t("…")` call in the source, or the dashboard, and re-extract. Neither
+pass deletes the other's keys, which is also why `i18n:check` only asserts that
+source strings are PRESENT: CI has no dashboards and must not judge their keys.
 
 ## Placeholders
 
@@ -126,80 +129,40 @@ The pseudo-locale accents every letter and pads each string ~35% longer, so it
 surfaces both **untranslated strings** (they stay plain English) and **layouts that
 only fit English**. It is generated, not committed.
 
-## Two kinds of text
+## Two kinds of text, one file
 
-Everything above is **chrome** — the words in our source, known at build time,
-extracted into `en.json` for you to translate.
+**Chrome** is the copy in our source — extracted from `t("…")` calls.
 
-A generated dashboard also contains **content**: titles, notes and measure names an
-LLM writes at runtime, per dashboard. Those can never be handed over in advance,
-so they are translated on demand and cached. The lookup is:
+**Content** is a dashboard's own words: its title, its widget titles, its notes and
+the measure names on its charts and tables. An LLM writes those at runtime, per
+dashboard, so they cannot be found by reading the source. They are read out of the
+stored dashboards instead.
 
+Both land in the same `en.json`, and both are keyed by the English text — so a
+phrase the two share ("Revenue", "Region") is one entry, translated once, applying
+to both.
+
+```bash
+pnpm i18n:extract          # both passes: source, then stored dashboards
 ```
-1. locales/<tag>.json     your word, and it wins
-2. the translation cache  machine-translated, cached forever, shared system-wide
-3. the English source     whenever neither has it
-```
 
-**Your file governs both.** Because the key is the English text, a term you rule on
-in `de.json` is found by the same lookup whether it came from our source or from a
-model. That is how a glossary works here: put "Revenue": "Erlöse" in `de.json` and
-every generated dashboard that ever says "Revenue" says "Erlöse", with no
-coordination and no extraction step.
+### No model is involved
 
-Nothing about a dashboard is rewritten in storage — each language is a view of the
-same English artifact, which is also why a dashboard saved a year ago renders in a
-language added today.
+Rendering is a lookup: the locale file, or the English source. Nothing is machine
+translated, so a dashboard's words are English until you have returned a file for
+them, and then they are exactly what you wrote — no per-view cost, no drift, and
+nothing that changes behind your back.
 
 ### What is never translated
 
 Data is not text. Table cells, a bar chart's categories, product and customer names,
-and the options in a dropdown all pass through byte-for-byte, in every language —
-translating them would corrupt the data or submit the wrong value back to a backend.
+and the options in a dropdown pass through byte-for-byte in every language —
+translating them would corrupt the data or submit the wrong value to a backend.
 Column headers and series names DO translate: they are names, not data.
 
-### When it happens
-
-Lazily, on first view — the first viewer of a page in a new language waits on one
-model call, everyone after them hits the cache, and a locale nobody opens costs
-nothing.
-
-**Publishing warms it ahead of time.** Publishing a dashboard (or promoting a
-blueprint to production) translates that page into the supported locales in the
-background, so by the time a link is shared the wait is already paid. It never slows
-a publish down and never fails one — a warm that did not happen just means the first
-viewer pays what they would have paid anyway.
-
-`GENUI_PREWARM_LOCALES` narrows it (`de,fr`) or turns it off (`off`).
-
-### Content that already existed
-
-Nothing needs migrating: the projection happens on read, so a dashboard or blueprint
-saved before any of this shipped already renders in a new language, and its stored
-bytes are untouched.
-
-What older content lacks is a WARM cache — publishing only warms pages published
-from then on. `pnpm i18n:backfill` walks everything already published and warms it
-in one pass:
-
-```
-pnpm i18n:backfill -- --dry-run     # what it would cost, before spending it
-pnpm i18n:backfill                  # do it
-```
-
-It deduplicates across the whole estate before translating anything, which is what
-makes it cheap — on a real corpus, 1,566 strings across 79 dashboards collapsed to
-39 distinct phrases, or one model call per language. It is idempotent, so it is safe
-to re-run and an interrupted run resumes where it stopped.
-
-`--locales de,fr` narrows it, `--include-drafts` covers unpublished work too, and
-`--limit N` caps how much it takes on in one go.
-
-### Correcting the machine
-
-A machine translation is a placeholder with a long life. To fix one, put the right
-word in `locales/<tag>.json`: it outranks the cache from the next request, and the
-cache will never overwrite it.
+Nothing about a dashboard is rewritten in storage. Each language is a view of the
+same English artifact, which is why a dashboard saved a year ago renders in a
+language added today.
 
 ## Picking a locale at runtime
 
@@ -212,9 +175,9 @@ cache will never overwrite it.
 | Slack bot | `GENUI_SLACK_LOCALE` (workspace-level) |
 | TUI / terminal renderer | `GENUI_LOCALE` → `LC_ALL` / `LC_MESSAGES` / `LANG` |
 
-A locale is offerable as soon as it has a file here. To support one BEFORE you have
-translated it — content gets machine-translated, chrome stays English string by
-string — list it in `GENUI_LOCALES` (comma-separated). Dropping the file in later
-takes effect without a restart.
+A locale is offerable as soon as it has a file here. To offer one BEFORE you have
+translated it — everything renders English until the file lands — list it in
+`GENUI_LOCALES` (comma-separated). Dropping the file in later takes effect without
+a restart.
 
 Set `GENUI_LOCALES_DIR` to serve catalogues from somewhere other than this directory.

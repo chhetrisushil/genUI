@@ -28,6 +28,12 @@
       "import": "./dist/node.js",
       "require": "./dist/node.js",
       "default": "./dist/node.js"
+    },
+    "./extract": {
+      "types": "./dist/extract.d.ts",
+      "import": "./dist/extract.js",
+      "require": "./dist/extract.js",
+      "default": "./dist/extract.js"
     }
   },
   "//typesVersions": "apps/server compiles with moduleResolution:Node, which predates the exports field and so cannot find the subpath types on its own. Node itself resolves them fine at runtime; this is purely to keep tsc honest there.",
@@ -35,7 +41,8 @@
     "*": {
       "browser": ["./dist/browser.d.ts"],
       "lit": ["./dist/lit.d.ts"],
-      "node": ["./dist/node.d.ts"]
+      "node": ["./dist/node.d.ts"],
+      "extract": ["./dist/extract.d.ts"]
     }
   },
   "scripts": {
