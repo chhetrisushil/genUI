@@ -30,9 +30,14 @@ export function defaultLocalesDir(): string {
 }
 
 export interface ServerI18n {
-  /** Locale tags with a catalogue file present, source locale first. */
-  available(): string[];
-  manifest(): LocaleManifest;
+  /**
+   * Locale tags with a catalogue file present, source locale first.
+   *
+   * `fresh` bypasses the rescan window for a caller that must not miss a newly
+   * shipped locale — serving the manifest, in practice.
+   */
+  available(fresh?: boolean): string[];
+  manifest(fresh?: boolean): LocaleManifest;
   /** Raw catalogue for a locale, for serving over HTTP. `{}` when absent. */
   catalog(locale: string): Catalog;
   /** Best available match for a preference list (e.g. a parsed Accept-Language). */
@@ -120,9 +125,9 @@ export function createServerI18n(options: Options = {}): ServerI18n {
   let locales: string[] | undefined;
   let scannedAt = 0;
 
-  function scan(): string[] {
+  function scan(fresh = false): string[] {
     const now = Date.now();
-    if (locales !== undefined && now - scannedAt < rescanMs) return locales;
+    if (!fresh && locales !== undefined && now - scannedAt < rescanMs) return locales;
     let found: string[] = [];
     try {
       found = fs
@@ -192,8 +197,12 @@ export function createServerI18n(options: Options = {}): ServerI18n {
   }
 
   return {
-    available: scan,
-    manifest: () => ({ locales: scan() }),
+    available: (fresh) => scan(fresh),
+    // The manifest is what a client reads to build its language picker, and it is
+    // requested about once per page load — so it re-reads the directory rather than
+    // serving a listing taken up to `rescanMs` ago. A locale file dropped in appears
+    // on the next page load, which is what "no redeploy" has to mean to be useful.
+    manifest: (fresh = true) => ({ locales: scan(fresh) }),
     catalog: readCatalog,
     resolve: (preferred) => negotiateLocale(preferred, scan()),
     forLocale(locale) {
