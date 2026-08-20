@@ -1,7 +1,7 @@
 import { localeLabel } from "@genui/i18n";
 import { i18n, loadManifest, setLocale, t } from "@genui/i18n/browser";
 import { localized } from "@genui/i18n/lit";
-import { LitElement, css, html, nothing } from "lit";
+import { LitElement, css, html } from "lit";
 import { customElement, state } from "lit/decorators.js";
 
 /**
@@ -9,9 +9,12 @@ import { customElement, state } from "lit/decorators.js";
  * same list from the same place.
  *
  * The options come from the server's `/locales` listing rather than a constant here:
- * the translation team adds a language by shipping a file, and it appears. Renders
- * nothing at all while only English exists, so the header stays clean until there is
- * genuinely a choice to make.
+ * the translation team adds a language by shipping a file, and it appears.
+ *
+ * Always rendered, including when only one language exists. Hiding it then looked
+ * tidier but read as a missing feature — there was nothing on screen to say the app
+ * HAS languages, or which one you are in. A disabled control showing "English"
+ * answers both, and the header no longer changes shape when a locale file lands.
  */
 @customElement("gx-locale-picker")
 export class GxLocalePicker extends LitElement {
@@ -28,6 +31,11 @@ export class GxLocalePicker extends LitElement {
       font-size: 12px;
       cursor: pointer;
     }
+    select:disabled {
+      /* Legible, not invisible: it is still telling you which language you are in. */
+      opacity: 0.65;
+      cursor: default;
+    }
   `;
 
   constructor() {
@@ -43,14 +51,20 @@ export class GxLocalePicker extends LitElement {
   }
 
   render() {
-    if (this.locales.length < 2) return nothing;
     const active = i18n.locale;
+    // Before the manifest arrives — and if the active locale is one the server did
+    // not list, e.g. a stale `?locale=` — the active tag is still offered, so the
+    // control always has a selected option and never renders blank.
+    const locales = this.locales.includes(active) ? this.locales : [active, ...this.locales];
+    const soleOption = locales.length < 2;
     return html`
       <select
         aria-label=${t("Language")}
+        ?disabled=${soleOption}
+        title=${soleOption ? t("No other languages are available yet") : t("Language")}
         @change=${(e: Event) => void setLocale((e.target as HTMLSelectElement).value)}
       >
-        ${this.locales.map(
+        ${locales.map(
           (tag) =>
             // Each option is labelled in its own language — someone who needs the
             // German option cannot necessarily read the word "German".
