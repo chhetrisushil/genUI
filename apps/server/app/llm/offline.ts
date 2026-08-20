@@ -204,35 +204,9 @@ export class OfflineLlmProvider implements LlmProvider {
       .map((m) => m.content)
       .join("\n");
 
-    // Localization agent → a DETERMINISTIC, obviously-synthetic translation.
-    //
-    // Not an attempt at real German: it tags each string with the target locale and
-    // hands the source back. That is enough to exercise the whole content-
-    // localization path offline — the effect, the id contract, the cache write, the
-    // projection — while being impossible to mistake for a real translation in a
-    // screenshot. Checked first: this prompt is short and shares no vocabulary with
-    // the branches below, but the ordering is what makes that guarantee explicit.
-    if (/localization agent/.test(system)) {
-      const locale = /Target locale:\s*(\S+)/.exec(user)?.[1] ?? "??";
-      const out: Record<string, string> = {};
-      // Every {"id": "text"} object in the prompt — the authored group, and the
-      // tool-derived group inside its <untrusted-input> fence.
-      for (const match of user.matchAll(/\{(?:"\d+":.*?)\}/gs)) {
-        try {
-          for (const [id, text] of Object.entries(JSON.parse(match[0]) as Record<string, string>)) {
-            if (typeof text === "string") out[id] = `[${locale}] ${text}`;
-          }
-        } catch {
-          /* not the group object — ignore */
-        }
-      }
-      return reply(out);
-    }
-
     // Wizard planner → a generic multi-step wizard plan (offline stand-in for
-    // the LLM's authored wizard). Checked FIRST among the planning branches:
-    // WIZARD_SYSTEM also contains "Turn the user's request", which the
-    // dashboard-plan branch below matches.
+    // the LLM's authored wizard). Checked FIRST: WIZARD_SYSTEM also contains
+    // "Turn the user's request", which the dashboard-plan branch below matches.
     if (/wizard planner/.test(system)) {
       return reply({
         title: "Report wizard",

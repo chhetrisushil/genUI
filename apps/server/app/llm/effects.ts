@@ -29,7 +29,6 @@ import {
   REFINE_SYSTEM,
   REPAIR_SYSTEM,
   RESHAPE_SYSTEM,
-  TRANSLATE_SYSTEM,
 } from "./prompts";
 
 // The four recorded LLM effects. Each returns LlmParsed<T> instead of throwing
@@ -44,7 +43,6 @@ export const LLM_COMPOSE = "llm.compose";
 export const LLM_REFINE = "llm.refine";
 export const LLM_REPAIR = "llm.repair";
 export const LLM_RESHAPE = "llm.reshape";
-export const LLM_TRANSLATE = "llm.translate";
 
 interface Retryable {
   previousError?: { error: string; raw: string };
@@ -85,21 +83,6 @@ export interface RefineBpLlmInput extends Retryable {
   /** A compact textual view of the current layout tree (describeLayout). */
   layoutDesc: string;
 }
-/**
- * One batched translation. Strings are split by PROVENANCE, not for tidiness: the
- * `data` half is text a third-party MCP tool chose, so it goes to the model as
- * tainted content and arrives fenced (ADR 0085) — exactly as a reshape sample does.
- * Ids are shared across both halves so the model still replies with one object.
- */
-export interface TranslateInput {
-  /** BCP-47 target. */
-  locale: string;
-  /** id → English text written by the composer. */
-  authored: Record<string, string>;
-  /** id → English text derived from tool output. */
-  data: Record<string, string>;
-}
-
 export interface IntentInput extends Retryable {
   prompt: string;
   nowIso: string;
@@ -371,51 +354,6 @@ export function registerLlmEffects(fx: EffectRuntime, provider: LlmProvider): vo
         temperature: 0.2,
       }),
       parseResponse: (res) => parseWith(RepairOutputSchema, res.content),
-    })
-  );
-
-  // Translation of GENERATED dashboard text. Registered as an effect rather than
-  // called on the provider directly so it inherits what every other model call
-  // here gets: K2 authorization, metering, retry — and guardRequest's fence around
-  // the tool-derived half. Invoked transiently (no durable execution): a page read
-  // must not start a workflow, and the result is cached in app.translations.
-  fx.register(
-    LLM_TRANSLATE,
-    createLlmEffect<TranslateInput, LlmParsed<Record<string, string>>>({
-      provider,
-      ...STREAMING,
-      buildRequest: (input) => ({
-        system: TRANSLATE_SYSTEM,
-        messages: [
-          {
-            role: "user",
-            content: [
-              `Target locale: ${input.locale}`,
-              `STRINGS:\n${JSON.stringify(input.authored, null, 0)}`,
-            ].join("\n\n"),
-          },
-          // Measure names and headlines a reshape script produced from a tool's
-          // output. Same threat as a reshape sample — bytes a backend chose,
-          // reaching a model — so the same fence, in a message of its own.
-          ...(Object.keys(input.data).length > 0
-            ? [
-                {
-                  role: "user" as const,
-                  content: tainted(JSON.stringify(input.data, null, 0), "mcp:hydration"),
-                },
-              ]
-            : []),
-          {
-            role: "user",
-            content:
-              "Reply with ONLY a JSON object mapping EVERY id above (from both groups, if there are two) to its translation.",
-          },
-        ],
-        temperature: 0,
-      }),
-      // A record of strings: anything else (a nested object, a number) is dropped
-      // by the schema rather than reaching a widget title.
-      parseResponse: (res) => parseWith(z.record(z.string()), res.content),
     })
   );
 }

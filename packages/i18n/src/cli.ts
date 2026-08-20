@@ -9,6 +9,7 @@ import {
   toSourceCatalog,
   writeCatalog,
 } from "./extract.js";
+import type { Catalog } from "./i18n.js";
 import { SOURCE_LOCALE } from "./negotiate.js";
 
 // genui-i18n — the workspace's localization tooling.
@@ -52,17 +53,19 @@ function reportDiff(diff: CatalogDiff): void {
     return;
   }
   console.log(
-    `${diff.unchanged} unchanged, ${GREEN}+${diff.added.length}${RESET} new, ${YELLOW}-${diff.removed.length}${RESET} gone`
+    `${diff.unchanged} unchanged, ${GREEN}+${diff.added.length}${RESET} new, ${YELLOW}${diff.removed.length}${RESET} no longer in the source`
   );
   for (const key of diff.added) console.log(`  ${GREEN}+${RESET} ${JSON.stringify(key)}`);
-  for (const key of diff.removed) console.log(`  ${YELLOW}-${RESET} ${JSON.stringify(key)}`);
+  // NOT deleted: en.json is a union, and a key absent from the source may still be
+  // in use by a generated dashboard. They are listed so a rename is visible.
+  for (const key of diff.removed) console.log(`  ${YELLOW}?${RESET} ${JSON.stringify(key)}`);
   if (diff.added.length > 0 && diff.removed.length > 0) {
     // The whole hazard of English-as-key in one line, at the moment it can be acted on.
     console.log(
       [
         `\n${YELLOW}note${RESET} the key IS the English text, so edited copy shows up as one`,
-        "     removed key plus one added key — and every existing translation of the",
-        "     old wording is now obsolete. Check the pairs above before handing off.",
+        "     ? line plus one + line — and every existing translation of the old",
+        "     wording is now orphaned. Check the pairs above before handing off.",
       ].join("\n")
     );
   }
@@ -75,7 +78,8 @@ function cmdExtract(root: string, check: boolean): number {
   );
   const next = toSourceCatalog(result.messages);
   const file = path.join(root, "locales", `${SOURCE_LOCALE}.json`);
-  const diff = diffCatalogs(readCatalog(file), next);
+  const existing = readCatalog(file);
+  const diff = diffCatalogs(existing, next);
 
   console.log(
     `${BOLD}Extracted ${result.messages.size} messages${RESET} from ${ROOTS.length} roots`
@@ -98,23 +102,38 @@ function cmdExtract(root: string, check: boolean): number {
     console.log(`  ${DIM}write t("Hi {name}", { name }) rather than t(\`Hi \${name}\`)${RESET}`);
   }
 
-  const dirty = diff.added.length > 0 || diff.removed.length > 0;
   if (check) {
-    // CI gate: a string added to the source but never extracted would ship
-    // untranslatable, and nobody would find out until the locale file came back short.
-    if (dirty) {
+    // CI gate: a source string that was never extracted would ship untranslatable,
+    // and nobody would find out until the locale file came back short.
+    //
+    // Asserts only that source strings are PRESENT — not that the file equals them.
+    // en.json is the union of this pass and `i18n:extract-content`, which walks the
+    // stored dashboards; CI has no dashboards, so treating their keys as stale here
+    // would delete every one of them on the next run.
+    if (diff.added.length > 0) {
       console.error(
-        `\n${RED}locales/en.json is out of date${RESET} — run \`pnpm i18n:extract\` and commit the result.`
+        `\n${RED}${diff.added.length} source string(s) missing from locales/en.json${RESET} — run \`pnpm i18n:extract\` and commit the result.`
       );
       return 1;
     }
     if (result.malformed.length > 0) return 1;
-    console.log(`\n${GREEN}locales/en.json is up to date${RESET}`);
+    console.log(`\n${GREEN}every source string is in locales/en.json${RESET}`);
     return 0;
   }
 
-  writeCatalog(file, next);
-  console.log(`\nwrote ${path.relative(root, file)}`);
+  // Merge rather than replace, for the same reason: the dashboards' strings live in
+  // this file too and are not visible from the source.
+  const merged: Catalog = { ...existing };
+  for (const key of Object.keys(next)) merged[key] = next[key];
+  writeCatalog(
+    file,
+    Object.fromEntries(
+      Object.keys(merged)
+        .sort()
+        .map((k) => [k, merged[k]])
+    )
+  );
+  console.log(`\nwrote ${path.relative(root, file)} (${Object.keys(merged).length} keys)`);
   return result.malformed.length > 0 ? 1 : 0;
 }
 

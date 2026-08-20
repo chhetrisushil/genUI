@@ -110,8 +110,8 @@ async function studioPayload(
   // Localize the LAYOUT and the hydrated data before projecting them into widgets:
   // the projection reads titles and measure names out of both, so translating
   // afterwards would mean walking the derived shape instead of the source.
-  const layout = await localizeLayout(checkpoint.layout, locale);
-  const widgets = widgetsFromPublicLayout(layout, await localizeData(data, locale));
+  const layout = localizeLayout(checkpoint.layout, locale);
+  const widgets = widgetsFromPublicLayout(layout, localizeData(data, locale));
   return {
     kind: "genui.dashboard",
     token,

@@ -56,9 +56,9 @@ export async function publicPayload(token: string, locale = "en"): Promise<Publi
   // The stored version is untouched: this projects it on the way out, so
   // `versionHash` still addresses the same bytes whatever language it is read in.
   return {
-    title: await localizeText(lineage.title, locale),
+    title: localizeText(lineage.title, locale),
     versionHash: production.versionHash,
-    layout: await localizeBlueprintLayout(version.layout, locale),
-    data: await localizeData(hydrated.data, locale),
+    layout: localizeBlueprintLayout(version.layout, locale),
+    data: localizeData(hydrated.data, locale),
   };
 }

@@ -34,7 +34,6 @@ import * as experiments from "../services/experiments";
 import * as governance from "../services/governance";
 import * as authhydrate from "../services/hydrate";
 import * as ingest from "../services/ingest";
-import { prewarmProductionBlueprint, prewarmPublishedDashboard } from "../services/prewarm";
 import * as publish from "../services/publish";
 import {
   localizeChat,
@@ -62,7 +61,6 @@ import {
 import * as comments from "../store/comments";
 import * as store from "../store/dashboards";
 import { newId } from "../store/db";
-import { getProduction } from "../store/governance";
 import { addNotification, listNotifications, markNotificationsRead } from "../store/notifications";
 import { getPublishedLink, getPublishedLinkByDashboard } from "../store/published-links";
 import { getShare, listShares, revokeShare } from "../store/shares";
@@ -277,10 +275,7 @@ export function createApiRouter(
         json(res, 200, {
           dashboardId: link.dashboardId,
           title: checkpoint.layout.title,
-          layout: await localizeLayout(
-            injectUserRender(checkpoint.layout, link.publisherId),
-            locale
-          ),
+          layout: localizeLayout(injectUserRender(checkpoint.layout, link.publisherId), locale),
           ...(style && { style }),
           ...(viewerAuth?.required && { requiresViewerToken: true }),
         } satisfies PublicPageResponse);
@@ -330,7 +325,7 @@ export function createApiRouter(
           json(
             res,
             200,
-            await localizeHydration(
+            localizeHydration(
               await svc.hydrate(
                 {
                   batchId: newId("pubhyd"),
@@ -652,7 +647,6 @@ export function createApiRouter(
           json(res, 200, {
             production: await governance.promote({ blueprintId: id, versionHash, actor: userId }),
           });
-          prewarmProductionBlueprint({ blueprintId: id, versionHash, publisherId: userId });
         });
       }
       if (method === "POST" && sub === "/rollback") {
@@ -660,11 +654,6 @@ export function createApiRouter(
           await requireOwnedBlueprint(id);
           const body = (await parseBody(req)) as { versionHash?: string };
           if (!body.versionHash) return json(res, 400, { error: msg("versionHash is required") });
-          prewarmProductionBlueprint({
-            blueprintId: id,
-            versionHash: body.versionHash,
-            publisherId: userId,
-          });
           json(res, 200, {
             production: await governance.rollback({
               blueprintId: id,
@@ -678,17 +667,6 @@ export function createApiRouter(
         return handle(async () => {
           await requireOwnedBlueprint(id);
           json(res, 200, await publish.publishBlueprint({ blueprintId: id, publisherId: userId }));
-          // Minting the public link is the point at which a blueprint acquires
-          // outside readers, so warm whatever production currently points at —
-          // promotion may have happened long before anyone shared the link.
-          const production = await getProduction(id);
-          if (production !== undefined) {
-            prewarmProductionBlueprint({
-              blueprintId: id,
-              versionHash: production.versionHash,
-              publisherId: userId,
-            });
-          }
         });
       }
       // ── Live-data hydration ─────────────────────────────────────────────────
@@ -983,18 +961,14 @@ export function createApiRouter(
         );
         // The client renders from THIS response rather than re-reading, so the
         // localization has to happen here too — not only on the read path.
-        json(res, 200, await localizeGenerated(result, locale));
+        json(res, 200, localizeGenerated(result, locale));
       });
     }
 
     // Form-as-output: create a report-builder form dashboard, and submit it.
     if (method === "POST" && path === "/api/forms/new") {
       return handle(async () => {
-        json(
-          res,
-          200,
-          await localizeGenerated(await svc.createReportFormDashboard(userId), locale)
-        );
+        json(res, 200, localizeGenerated(await svc.createReportFormDashboard(userId), locale));
       });
     }
     if (method === "POST" && path === "/api/forms/submit") {
@@ -1009,7 +983,7 @@ export function createApiRouter(
         json(
           res,
           200,
-          await localizeGenerated(
+          localizeGenerated(
             await svc.submitForm(
               userId,
               body.promptTemplate,
@@ -1031,7 +1005,7 @@ export function createApiRouter(
           typeof body.prompt === "string" && body.prompt.trim().length > 0
             ? body.prompt
             : undefined;
-        json(res, 200, await localizeGenerated(await svc.startWizard(userId, prompt), locale));
+        json(res, 200, localizeGenerated(await svc.startWizard(userId, prompt), locale));
       });
     }
     if (method === "POST" && path === "/api/wizards/respond") {
@@ -1070,7 +1044,7 @@ export function createApiRouter(
           body.shareToken ?? shareToken
         );
         access.requireAccess(access.canView(level), "dashboard not found");
-        json(res, 200, await localizeHydration(await svc.hydrate(body, userId), locale));
+        json(res, 200, localizeHydration(await svc.hydrate(body, userId), locale));
       });
     }
 
@@ -1095,7 +1069,7 @@ export function createApiRouter(
         json(
           res,
           200,
-          await localizeGenerated(await experiments.serveVariant(expServeMatch[1], key), locale)
+          localizeGenerated(await experiments.serveVariant(expServeMatch[1], key), locale)
         );
       });
     }
@@ -1173,10 +1147,7 @@ export function createApiRouter(
           dashboardId: share.dashboardId,
           // The sharer owns any user components in this layout — inject their
           // render defs so the recipient can draw them.
-          layout: await localizeLayout(
-            injectUserRender(checkpoint.layout, share.createdBy),
-            locale
-          ),
+          layout: localizeLayout(injectUserRender(checkpoint.layout, share.createdBy), locale),
           mode: share.mode,
           access: share.mode === "snapshot" ? "review" : share.access,
           title: checkpoint.layout.title,
@@ -1200,7 +1171,7 @@ export function createApiRouter(
                 });
               }
             }
-            response.data = await localizeData(snap.data, locale);
+            response.data = localizeData(snap.data, locale);
             response.sharedAt = snap.createdAt;
           }
         }
@@ -1257,7 +1228,7 @@ export function createApiRouter(
           const meta = await store.getDashboard(dashboardId);
           const head = await store.getHead(dashboardId);
           if (!meta || !head) return json(res, 404, { error: msg("dashboard not found") });
-          const layout = await localizeLayout(injectUserRender(head.layout, meta.ownerId), locale);
+          const layout = localizeLayout(injectUserRender(head.layout, meta.ownerId), locale);
           json(res, 200, { layout, meta, access: level });
         });
       }
@@ -1301,7 +1272,7 @@ export function createApiRouter(
           json(
             res,
             200,
-            await localizeGenerated(
+            localizeGenerated(
               await svc.refineDashboard(
                 dashboardId,
                 userId,
@@ -1321,7 +1292,7 @@ export function createApiRouter(
           json(
             res,
             200,
-            await localizeGenerated(
+            localizeGenerated(
               await svc.applyLayoutOps(
                 dashboardId,
                 userId,
@@ -1354,7 +1325,7 @@ export function createApiRouter(
           json(
             res,
             200,
-            await localizeGenerated(
+            localizeGenerated(
               await svc.applyDeterministicEdit(
                 dashboardId,
                 userId,
@@ -1409,17 +1380,14 @@ export function createApiRouter(
           json(
             res,
             200,
-            await localizeGenerated(
-              { checkpoints: await store.listCheckpoints(dashboardId) },
-              locale
-            )
+            localizeGenerated({ checkpoints: await store.listCheckpoints(dashboardId) }, locale)
           );
         });
       }
       if (method === "GET" && rest === "/chat") {
         return handle(async () => {
           access.requireAccess(access.canView(level));
-          json(res, 200, { messages: await localizeChat(await getChat(dashboardId), locale) });
+          json(res, 200, { messages: localizeChat(await getChat(dashboardId), locale) });
         });
       }
       if (method === "GET" && rest === "/agent-surface") {
@@ -1435,7 +1403,7 @@ export function createApiRouter(
           json(
             res,
             200,
-            await localizeGenerated(
+            localizeGenerated(
               await svc.restoreCheckpoint(dashboardId, restoreMatch[1], userId),
               locale
             )
@@ -1501,19 +1469,7 @@ export function createApiRouter(
       if (method === "POST" && rest === "/publish") {
         return handle(async () => {
           access.requireAccess(access.canManage(level));
-          const published = await svc.publishDashboard(dashboardId, userId);
-          json(res, 200, published);
-          // Translate what viewers are about to read, in the background. Publishing
-          // is the moment the author says "this is what people will see", so it is
-          // the moment to pay the first viewer's model call for them. Never awaited:
-          // a warm must not slow a publish, and must not be able to fail one.
-          if (published.publishedCheckpointId !== undefined) {
-            prewarmPublishedDashboard({
-              dashboardId,
-              checkpointId: published.publishedCheckpointId,
-              publisherId: userId,
-            });
-          }
+          json(res, 200, await svc.publishDashboard(dashboardId, userId));
         });
       }
       if (method === "POST" && rest === "/unpublish") {
@@ -1539,7 +1495,7 @@ export function createApiRouter(
           json(
             res,
             200,
-            await localizeGenerated(
+            localizeGenerated(
               await svc.remapComponent(
                 dashboardId,
                 userId,

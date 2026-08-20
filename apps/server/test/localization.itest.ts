@@ -1,6 +1,39 @@
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 import type { GenerateResponse, PublicLayoutSchema, RefineResponse } from "@genui/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type ApiClient, apiClient, login, startTestServer } from "./server";
+
+/**
+ * The German a translator would hand back for the OFFLINE composer's deterministic
+ * dashboard. Prefixed so an assertion failure names the tier that produced the text.
+ */
+const DE = {
+  "Sales & Inventory Overview": "[de] Verkaufs- und Bestandsübersicht",
+  "Revenue & Orders — daily": "[de] Umsatz & Bestellungen",
+  "Revenue (30d)": "[de] Umsatz (30T)",
+  "Top-seller stock health": "[de] Lagerbestand der Topseller",
+  "Stockout risk": "[de] Fehlbestandsrisiko",
+  "Revenue by region (30d)": "[de] Umsatz nach Region",
+  "Top products (30d)": "[de] Top-Produkte",
+  Revenue: "[de] Umsatz",
+  Orders: "[de] Bestellungen",
+  "Gross revenue": "[de] Bruttoumsatz",
+  SKU: "[de] SKU",
+  Product: "[de] Produkt",
+  Warehouse: "[de] Lager",
+  Region: "[de] Region",
+  Qty: "[de] Menge",
+  "Reorder at": "[de] Nachbestellen bei",
+  Category: "[de] Kategorie",
+  Units: "[de] Einheiten",
+  // The agent's own prose. Deterministic offline, so it is a stable key.
+  "Standard sales & inventory dashboard. (Offline fallback — Gemini was unavailable, so I built a standard sales & inventory overview. Refine it or retry when the model is back.)":
+    "[de] Standard-Dashboard.",
+  "Filtered widgets to EMEA. (Offline fallback — Gemini was unavailable, so I built a standard sales & inventory overview. Refine it or retry when the model is back.)":
+    "[de] Auf EMEA gefiltert.",
+};
 
 // Localization over the REAL HTTP surface.
 //
@@ -11,8 +44,9 @@ import { type ApiClient, apiClient, login, startTestServer } from "./server";
 // request's locale — so a NEW endpoint that returns a layout and forgets is caught
 // here rather than by someone looking at an English dashboard.
 //
-// `de` has no catalogue file (see server.ts), so this goes through the machine tier;
-// under GENUI_LLM_OFFLINE the provider tags each string `[de] …`.
+// The server runs against a FIXTURE catalogue in a temp directory, which is the
+// whole point of the design: a locale file is the only input, so a test can supply
+// one and no model is involved anywhere.
 
 let baseUrl: string;
 let close: () => Promise<void>;
@@ -43,7 +77,9 @@ let de: ApiClient;
 let token: string;
 
 beforeAll(async () => {
-  const server = await startTestServer();
+  const localesDir = fs.mkdtempSync(path.join(os.tmpdir(), "genui-i18n-"));
+  fs.writeFileSync(path.join(localesDir, "de.json"), JSON.stringify(DE), "utf8");
+  const server = await startTestServer({ localesDir });
   baseUrl = server.baseUrl;
   close = server.close;
   token = await login(baseUrl, "alice");
