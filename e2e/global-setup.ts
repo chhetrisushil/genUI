@@ -7,8 +7,8 @@ import * as path from "node:path";
 export default function globalSetup(): void {
   const root = path.resolve(__dirname, "..");
   execSync("pnpm --filter @genui/web build", { cwd: root, stdio: "inherit" });
-  // The pseudo-locale the i18n journey asserts against. Generated rather than
-  // committed: it is derived from locales/en.json, so committing it would mean a
-  // second file to regenerate on every copy change.
-  execSync("pnpm i18n:pseudo", { cwd: root, stdio: "inherit" });
+  // NOTE: the generated locale catalogues are written by e2e/boot-server.ts, not
+  // here. globalSetup is not guaranteed to complete before the webServer boots, and
+  // the server caches its locale listing — so a file written here could land after
+  // the server had already decided which locales exist.
 }
