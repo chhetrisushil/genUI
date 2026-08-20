@@ -197,8 +197,8 @@ async function main(): Promise<void> {
   } else {
     console.log(
       "[genui] locales: en only — the language picker stays hidden until there is a second one.\n" +
-        "        Add locales/<tag>.json, or set GENUI_LOCALES=de,fr to offer a language before\n" +
-        "        its catalogue exists (generated dashboard content is translated at runtime)."
+        "        Add a locales/<tag>.json to offer one. To see the whole path working now,\n" +
+        "        `pnpm i18n:pseudo` writes a generated en-XA catalogue you can select."
     );
   }
 

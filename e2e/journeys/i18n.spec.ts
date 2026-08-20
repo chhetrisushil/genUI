@@ -37,9 +37,10 @@ test("the language picker switches locale and persists the choice", async ({ pag
   await page.getByRole("button", { name: /Alice/ }).click();
   await expect(page.getByText("Your workspaces")).toBeVisible();
 
-  // The picker lists what the server has files for, so it only appears once there
-  // is genuinely a choice — en plus the generated pseudo-locale.
+  // The picker is always rendered; here it is enabled, because there is a genuine
+  // choice — en plus the generated pseudo-locale.
   const picker = page.locator("gx-locale-picker select");
+  await expect(picker).toBeEnabled();
   await expect(picker).toBeVisible();
   await picker.selectOption("en-XA");
 
