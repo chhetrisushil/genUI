@@ -60,6 +60,21 @@ rebuild, no redeploy:
 File names are BCP-47 tags: `de`, `pt-BR`, `zh-Hant`. Matching falls back by
 truncating subtags, so a `de` file also serves a browser asking for `de-AT`.
 
+**The language picker only appears once there are two languages** — a dropdown with
+one option is worse than none — so on a default install it is deliberately hidden.
+The server says which languages it is offering at boot:
+
+```
+[genui] locales: en, de, fr
+```
+
+To offer a language before its catalogue exists, list it in `GENUI_LOCALES`
+(generated dashboard content is translated at runtime, so it needs no file):
+
+```bash
+GENUI_LOCALES=de,fr pnpm dev
+```
+
 ## Commands
 
 | Command | What it does |
