@@ -4,8 +4,33 @@
 // webServer config. Playwright waits on /api/health and tears this down after.
 
 import { execSync } from "node:child_process";
+import * as fs from "node:fs";
 import * as path from "node:path";
 import { migrateLoomDb, seedDomainDb } from "../apps/server/test/db";
+
+/**
+ * A stand-in catalogue for the DYNAMIC-content journey.
+ *
+ * `zz` is not an assigned language code, so it can never collide with a real
+ * catalogue someone ships. The keys are the titles and measure names the OFFLINE
+ * composer deterministically produces — which is what lets the journey assert that
+ * GENERATED text (not chrome) came back translated, without a live model.
+ *
+ * Values are prefixed `[human]` so the journey can tell the TIERS apart: the
+ * offline model stands in for a machine translation and prefixes `[zz]`, so a
+ * string carrying `[human]` can only have come from this file — which is what makes
+ * the catalogue-beats-cache precedence assertable end to end.
+ *
+ * Deliberately partial. The titles left out are the ones that prove the machine
+ * tier fills the gaps rather than the page falling back to English.
+ */
+const CONTENT_LOCALE = {
+  "Sales & Inventory Overview": "[human] Verkaufs- und Bestandsübersicht",
+  "Revenue (30d)": "[human] Umsatz (30T)",
+  "Revenue by region (30d)": "[human] Umsatz nach Region (30T)",
+  Revenue: "[human] Umsatz",
+  Product: "[human] Produkt",
+};
 
 /**
  * Write the generated locale catalogues BEFORE the server can read the directory.
@@ -18,7 +43,13 @@ import { migrateLoomDb, seedDomainDb } from "../apps/server/test/db";
  * prerequisite, next to the DB migrate and seed, removes the race entirely.
  */
 function writeGeneratedLocales(): void {
-  execSync("pnpm i18n:pseudo", { cwd: path.resolve(__dirname, ".."), stdio: "inherit" });
+  const root = path.resolve(__dirname, "..");
+  execSync("pnpm i18n:pseudo", { cwd: root, stdio: "inherit" });
+  fs.writeFileSync(
+    path.join(root, "locales", "zz.json"),
+    `${JSON.stringify(CONTENT_LOCALE, null, 2)}\n`,
+    "utf8"
+  );
 }
 
 async function main(): Promise<void> {
