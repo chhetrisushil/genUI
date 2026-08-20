@@ -1,5 +1,6 @@
 import type { CanonicalDataShape, UIComponent } from "@genui/shared";
 import type { HydrationState } from "@genui/ui-sdk";
+import { t } from "./i18n.js";
 
 // Pure text rendering of a single widget: (component, hydration state) → a block
 // of terminal lines. No ANSI, no I/O — trivially testable and reusable by any
@@ -12,9 +13,9 @@ export function renderShape(component: UIComponent, state: HydrationState): stri
   const title = component.title ?? component.id;
   switch (state.status) {
     case "idle":
-      return `  ·  ${title}  (idle)`;
+      return `  ·  ${title}  ${t("(idle)")}`;
     case "loading":
-      return `  ⋯  ${title}  (loading…)`;
+      return `  ⋯  ${title}  ${t("(loading…)")}`;
     case "error":
       return `  ✗  ${title}  — ${state.error}`;
     case "ready":
@@ -23,7 +24,7 @@ export function renderShape(component: UIComponent, state: HydrationState): stri
 }
 
 function renderData(title: string, data: CanonicalDataShape, repaired: boolean): string {
-  const head = `  ▸ ${title}${repaired ? "  ~repaired" : ""}`;
+  const head = `  ▸ ${title}${repaired ? `  ${t("~repaired")}` : ""}`;
   switch (data.type) {
     case "metric": {
       const unit = data.unit ? ` ${data.unit}` : "";

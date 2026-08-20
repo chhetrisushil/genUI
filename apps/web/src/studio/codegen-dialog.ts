@@ -1,3 +1,5 @@
+import { t } from "@genui/i18n/browser";
+import { localized } from "@genui/i18n/lit";
 import type { CodegenResult, CodegenTarget } from "@genui/shared";
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
@@ -14,6 +16,11 @@ export class CodegenDialog extends LitElement {
   @state() private result: CodegenResult | null = null;
   @state() private activeFile = 0;
   @state() private working = false;
+
+  constructor() {
+    super();
+    localized(this);
+  }
 
   static styles = css`
     .backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; z-index: 60; }
@@ -44,13 +51,13 @@ export class CodegenDialog extends LitElement {
       }}>
         <div class="dialog">
           <header>
-            <h2>Generate frontend code</h2>
+            <h2>${t("Generate frontend code")}</h2>
             <div class="seg">
-              <button class=${this.target === "html" ? "on" : ""} @click=${() => this.setTarget("html")}>Standalone HTML</button>
-              <button class=${this.target === "react" ? "on" : ""} @click=${() => this.setTarget("react")}>React + TS</button>
+              <button class=${this.target === "html" ? "on" : ""} @click=${() => this.setTarget("html")}>${t("Standalone HTML")}</button>
+              <button class=${this.target === "react" ? "on" : ""} @click=${() => this.setTarget("react")}>${t("React + TS")}</button>
             </div>
             <span class="spacer"></span>
-            <button class="btn primary" ?disabled=${this.working} @click=${() => this.generate()}>${this.working ? "Compiling…" : "Compile"}</button>
+            <button class="btn primary" ?disabled=${this.working} @click=${() => this.generate()}>${this.working ? t("Compiling…") : t("Compile")}</button>
           </header>
           <div class="body">
             ${
@@ -64,7 +71,10 @@ export class CodegenDialog extends LitElement {
                   </div>
                   <pre>${f?.contents}</pre>
                 `
-                : html`<div class="empty">Compile the blueprint into code that runs without the GenUI runtime.<br />For legacy apps that can't host the dynamic runtime.</div>`
+                : html`<div class="empty">
+                  ${t("Compile the blueprint into code that runs without the GenUI runtime.")}<br />
+                  ${t("For legacy apps that can't host the dynamic runtime.")}
+                </div>`
             }
           </div>
           ${this.result ? html`<div class="summary">📦 ${this.result.summary}</div>` : nothing}
@@ -72,12 +82,12 @@ export class CodegenDialog extends LitElement {
             ${
               this.result
                 ? html`
-                  <button class="btn" @click=${() => this.download()}>Download ${f?.path.split("/").pop()}</button>
-                  <button class="btn primary" @click=${() => this.submitCl()}>Submit as changelist →</button>
+                  <button class="btn" @click=${() => this.download()}>${t("Download {file}", { file: f?.path.split("/").pop() ?? "" })}</button>
+                  <button class="btn primary" @click=${() => this.submitCl()}>${t("Submit as changelist →")}</button>
                 `
                 : nothing
             }
-            <button class="btn" @click=${() => this.close()}>Close</button>
+            <button class="btn" @click=${() => this.close()}>${t("Close")}</button>
           </footer>
         </div>
       </div>
@@ -116,7 +126,7 @@ export class CodegenDialog extends LitElement {
   private async submitCl(): Promise<void> {
     try {
       const cl = await client.createChangelist(this.dashboardId, this.target, "web-platform");
-      showToast(`Changelist ${cl.id} routed to ${cl.team}`);
+      showToast(t("Changelist {id} routed to {team}", { id: cl.id, team: cl.team }));
       this.close();
       location.hash = "/changelists";
     } catch (err) {

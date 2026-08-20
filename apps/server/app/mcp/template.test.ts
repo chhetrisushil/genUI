@@ -22,6 +22,14 @@ const PAYLOAD: DashboardPayload = {
   title: "Q3 sales",
   version: "ckpt_1",
   fetchedAt: "2026-08-08T09:00:00.000Z",
+  locale: "en",
+  strings: {
+    refresh: "Refresh",
+    untitled: "genUI dashboard",
+    empty: "This dashboard has no widgets.",
+    refreshFailed: "Could not refresh — the dashboard's data source did not respond.",
+    meta: "3 widgets · live data 09:30",
+  },
   widgets: [
     {
       id: "m",

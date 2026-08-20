@@ -1,3 +1,4 @@
+import { formatListWith } from "@genui/i18n";
 import type { CanonicalDataShape, DashboardSummary } from "@genui/shared";
 import { Box, Text, useInput } from "ink";
 import SelectInput from "ink-select-input";
@@ -5,6 +6,7 @@ import Spinner from "ink-spinner";
 import TextInput from "ink-text-input";
 import { useEffect, useMemo, useState } from "react";
 import { useServices } from "../context.js";
+import { locale, t } from "../i18n.js";
 import { theme } from "../theme.js";
 
 type Focus = "prompt" | "list";
@@ -43,7 +45,7 @@ export function HomeScreen(): React.ReactElement {
     const p = prompt.trim();
     if (p.length === 0 || generating) return;
     setGenerating(true);
-    setStage("Understanding intent");
+    setStage(t("Understanding intent"));
     setError(null);
     try {
       const res = await client.generate(p, `req_${Date.now()}`);
@@ -82,9 +84,11 @@ export function HomeScreen(): React.ReactElement {
     return (
       <Box flexDirection="column" padding={1}>
         <Text color={theme.accent}>
-          <Spinner type="dots" /> Generating dashboard…
+          <Spinner type="dots" /> {t("Generating dashboard…")}
         </Text>
-        <Text color={theme.dim}>{stage}</Text>
+        {/* The live stage arrives from the server as English text; it is
+            msg()-marked there, so translating it here always finds a key. */}
+        <Text color={theme.dim}>{t(stage)}</Text>
       </Box>
     );
   }
@@ -95,13 +99,17 @@ export function HomeScreen(): React.ReactElement {
         GenUI
         <Text color={theme.dim}>
           {" "}
-          — signed in as {user?.name ?? "?"} · {(user?.allowedRegions ?? []).join(", ") || "all"}
+          {t("— signed in as {who} · {regions}", {
+            who: user?.name ?? "?",
+            regions: formatListWith(user?.allowedRegions ?? [], locale) || t("all"),
+          })}
         </Text>
       </Text>
 
       <Box marginTop={1} flexDirection="column">
         <Text color={focus === "prompt" ? theme.accent : theme.dim}>
-          {focus === "prompt" ? "▶ " : "  "}Generate a new dashboard:
+          {focus === "prompt" ? "▶ " : "  "}
+          {t("Generate a new dashboard:")}
         </Text>
         <Box marginLeft={2}>
           <Text color={theme.accent}>» </Text>
@@ -110,25 +118,26 @@ export function HomeScreen(): React.ReactElement {
               value={prompt}
               onChange={setPrompt}
               onSubmit={() => void generate()}
-              placeholder="e.g. Sales trends vs inventory over the last week"
+              placeholder={t("e.g. Sales trends vs inventory over the last week")}
             />
           ) : (
-            <Text color={theme.dim}>{prompt || "(Tab to focus)"}</Text>
+            <Text color={theme.dim}>{prompt || t("(Tab to focus)")}</Text>
           )}
         </Box>
       </Box>
 
       <Box marginTop={1} flexDirection="column">
         <Text color={focus === "list" ? theme.accent : theme.dim}>
-          {focus === "list" ? "▶ " : "  "}Open an existing dashboard:
+          {focus === "list" ? "▶ " : "  "}
+          {t("Open an existing dashboard:")}
         </Text>
         {error ? <Text color={theme.critical}>⚠ {error}</Text> : null}
         {dashboards === null ? (
           <Text color={theme.dim}>
-            <Spinner type="dots" /> loading…
+            <Spinner type="dots" /> {t("loading…")}
           </Text>
         ) : items.length === 0 ? (
-          <Text color={theme.dim}> (none yet — generate one above)</Text>
+          <Text color={theme.dim}> {t("(none yet — generate one above)")}</Text>
         ) : (
           <Box marginLeft={2}>
             <SelectInput
@@ -141,7 +150,7 @@ export function HomeScreen(): React.ReactElement {
       </Box>
 
       <Box marginTop={1}>
-        <Text color={theme.dim}>Tab switch · ⏎ open/generate · u switch user · q quit</Text>
+        <Text color={theme.dim}>{t("Tab switch · ⏎ open/generate · u switch user · q quit")}</Text>
       </Box>
     </Box>
   );

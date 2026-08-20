@@ -1,3 +1,5 @@
+import { t } from "@genui/i18n/browser";
+import { localized } from "@genui/i18n/lit";
 import type { FilterValue, SharedViewResponse } from "@genui/shared";
 import { HydrationController } from "@genui/ui-sdk";
 import { LitElement, css, html, nothing } from "lit";
@@ -17,6 +19,11 @@ export class SharedPage extends LitElement {
   @state() private missing = false;
 
   private hydration: HydrationController | null = null;
+
+  constructor() {
+    super();
+    localized(this);
+  }
 
   static styles = css`
     :host {
@@ -102,29 +109,33 @@ export class SharedPage extends LitElement {
 
   render() {
     if (this.missing)
-      return html`<div class="missing">This share link doesn't exist (or you need to log in).</div>`;
+      return html`<div class="missing">
+        ${t("This share link doesn't exist (or you need to log in).")}
+      </div>`;
     const v = this.view;
     if (!v) return nothing;
     return html`
       <div class="banner">
         <strong>${v.layout.title}</strong>
-        <span class="dim">shared by ${v.sharedBy}</span>
+        <span class="dim">${t("shared by {who}", { who: v.sharedBy })}</span>
         <span class="mode ${v.mode}">
           ${
             v.mode === "live"
               ? v.access === "edit"
-                ? "LIVE · CO-AUTHOR — edit with your permissions"
-                : "LIVE · REVIEW — executed with your permissions"
-              : `SNAPSHOT — frozen ${new Date(v.sharedAt).toLocaleString()}`
+                ? t("LIVE · CO-AUTHOR — edit with your permissions")
+                : t("LIVE · REVIEW — executed with your permissions")
+              : t("SNAPSHOT — frozen {when, date, medium} {when, time, short}", {
+                  when: new Date(v.sharedAt),
+                })
           }
         </span>
         <span class="spacer"></span>
         ${
           v.access === "edit"
-            ? html`<button class="fork" @click=${() => go(`/d/${v.dashboardId}?share=${this.token}`)}>✎ Open co-author editor</button>`
+            ? html`<button class="fork" @click=${() => go(`/d/${v.dashboardId}?share=${this.token}`)}>✎ ${t("Open co-author editor")}</button>`
             : nothing
         }
-        <button class="fork alt" @click=${() => this.fork()}>⑂ Fork & Remix</button>
+        <button class="fork alt" @click=${() => this.fork()}>⑂ ${t("Fork & Remix")}</button>
       </div>
       <canvas-grid
         .layout=${v.layout}
@@ -140,7 +151,7 @@ export class SharedPage extends LitElement {
   private async fork(): Promise<void> {
     try {
       const res = await client.forkShared(this.token);
-      showToast("Forked into your workspace — try “filter for EMEA only”");
+      showToast(t("Forked into your workspace — try “filter for EMEA only”"));
       go(`/d/${res.dashboardId}?refine`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), true);

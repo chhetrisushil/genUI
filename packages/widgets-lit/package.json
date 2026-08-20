@@ -20,6 +20,7 @@
     "test": "echo 'no tests'"
   },
   "dependencies": {
+    "@genui/i18n": "workspace:*",
     "@genui/shared": "workspace:*",
     "lit": "^3.2.1"
   },

@@ -1,3 +1,5 @@
+import { t } from "@genui/i18n/browser";
+import { localized } from "@genui/i18n/lit";
 import { type A2UIRender, type A2UIView, planView } from "@genui/shared";
 import { LitElement, type TemplateResult, css, html, nothing } from "lit";
 import { customElement, property } from "lit/decorators.js";
@@ -25,6 +27,11 @@ export class GxA2UIView extends LitElement {
   /** The data model bindings resolve against. */
   @property({ attribute: false }) data: unknown = {};
 
+  constructor() {
+    super();
+    localized(this);
+  }
+
   static styles = css`
     :host { display: block; height: 100%; box-sizing: border-box; }
     .col { display: flex; flex-direction: column; gap: 8px; }
@@ -49,7 +56,7 @@ export class GxA2UIView extends LitElement {
   `;
 
   render() {
-    if (!this.view) return html`<div class="unknown">empty view</div>`;
+    if (!this.view) return html`<div class="unknown">${t("empty view")}</div>`;
     return this.paint(planView(this.view, this.data));
   }
 
@@ -71,7 +78,7 @@ export class GxA2UIView extends LitElement {
           @click=${() => this.emitAction(node.action, node.context)}
         >${node.label}</button>`;
       case "unknown":
-        return html`<span class="unknown">unknown component: ${node.component}</span>`;
+        return html`<span class="unknown">${t("unknown component: {name}", { name: node.component })}</span>`;
       default:
         return nothing;
     }

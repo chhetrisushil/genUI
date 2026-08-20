@@ -1,6 +1,8 @@
+import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as http from "node:http";
 import * as path from "node:path";
+import { serverI18n } from "../i18n";
 import { HTTP_PORT } from "../wiring";
 import { type RouteContext, createApiRouter } from "./routes";
 
@@ -17,6 +19,67 @@ const CONTENT_TYPES: Record<string, string> = {
   ".svg": "image/svg+xml",
   ".woff2": "font/woff2",
 };
+
+/**
+ * `/locales/*` — the catalogue files every client fetches at runtime.
+ *
+ * Served from repo-root `locales/` rather than from the built web app, because the
+ * translation team ships these independently of our release: dropping `de.json` in
+ * that directory is the entire deployment step for a new language. `index.json` is
+ * the directory listing, so nothing has to hard-code which locales exist.
+ *
+ * Handled ahead of the SPA fallback deliberately — falling through would answer a
+ * missing locale with index.html, and the client would try to JSON.parse it.
+ * Returns true when it took the request.
+ */
+function serveLocales(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  urlPath: string
+): boolean {
+  if (!urlPath.startsWith("/locales/")) return false;
+  if (req.method !== "GET" && req.method !== "HEAD") {
+    res.writeHead(405, { allow: "GET, HEAD" }).end();
+    return true;
+  }
+  const name = urlPath.slice("/locales/".length);
+  // The three error strings in this file stay English deliberately: they are
+  // infrastructure responses (a malformed asset path, an unbuilt web app, a fatal
+  // 500 raised outside the router) with no request locale in scope and no end user
+  // reading them. Product copy is localized in routes.ts, where a locale exists.
+  if (!name.endsWith(".json")) {
+    res.writeHead(404, { "content-type": "application/json" });
+    res.end(JSON.stringify({ error: "not found" }));
+    return true;
+  }
+  const locale = name.slice(0, -".json".length);
+  // An unknown locale gets an empty catalogue, not a 404: t() already falls back to
+  // the English key, so a stale `?locale=` link renders in English instead of
+  // logging a failed request on every page load.
+  const body =
+    locale === "index"
+      ? JSON.stringify(serverI18n.manifest())
+      : JSON.stringify(serverI18n.catalog(locale));
+
+  const etag = `"${crypto.createHash("sha1").update(body).digest("base64url")}"`;
+  if (req.headers["if-none-match"] === etag) {
+    res.writeHead(304, { etag }).end();
+    return true;
+  }
+  res.writeHead(200, {
+    "content-type": "application/json; charset=utf-8",
+    // Short max-age with revalidation: a catalogue update must reach users the same
+    // day it ships, but a locale file is otherwise the most cacheable thing we serve.
+    "cache-control": "public, max-age=300, must-revalidate",
+    etag,
+    "content-length": Buffer.byteLength(body),
+    // The distributable <genui-page> embed runs on a customer's origin and fetches
+    // its catalogue from us, exactly as it already does for /api/public.
+    "access-control-allow-origin": "*",
+  });
+  res.end(req.method === "HEAD" ? undefined : body);
+  return true;
+}
 
 function serveStatic(res: http.ServerResponse, urlPath: string): void {
   // Public embed: /p/:token serves the chrome-less embed doc with a framing header
@@ -76,7 +139,9 @@ export function startHttpServer(ctx: RouteContext): http.Server {
     void (async () => {
       try {
         const handled = await route(req, res);
-        if (!handled) serveStatic(res, (req.url ?? "/").split("?")[0]);
+        if (handled) return;
+        const urlPath = (req.url ?? "/").split("?")[0];
+        if (!serveLocales(req, res, urlPath)) serveStatic(res, urlPath);
       } catch (err) {
         console.error("[http] fatal:", err);
         if (!res.headersSent) {

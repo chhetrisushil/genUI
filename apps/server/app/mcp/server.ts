@@ -74,6 +74,8 @@ const PAYLOAD_SCHEMA = {
     title: { type: "string" },
     version: { type: "string" },
     fetchedAt: { type: "string" },
+    locale: { type: "string" },
+    strings: { type: "object" },
     widgets: {
       type: "array",
       items: {
@@ -91,7 +93,17 @@ const PAYLOAD_SCHEMA = {
       },
     },
   },
-  required: ["kind", "token", "source", "title", "version", "widgets", "fetchedAt"],
+  required: [
+    "kind",
+    "token",
+    "source",
+    "title",
+    "version",
+    "widgets",
+    "fetchedAt",
+    "locale",
+    "strings",
+  ],
 } as const;
 
 function argOf(args: unknown, key: string): string | undefined {

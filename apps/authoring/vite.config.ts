@@ -26,6 +26,9 @@ export default defineConfig({
     port: 5174,
     proxy: {
       "/api": { target: "http://localhost:8787", changeOrigin: false },
+      // Locale catalogues are served from repo-root locales/ by the API server;
+      // Vite's SPA fallback would otherwise answer them with index.html.
+      "/locales": { target: "http://localhost:8787", changeOrigin: false },
     },
   },
   build: {

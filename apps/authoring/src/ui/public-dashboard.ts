@@ -1,3 +1,5 @@
+import { t } from "@genui/i18n/browser";
+import { localized } from "@genui/i18n/lit";
 import type { Blueprint, CanonicalDataShape } from "@genui/shared";
 import { LitElement, css, html } from "lit";
 import { customElement, state } from "lit/decorators.js";
@@ -37,6 +39,10 @@ export class PublicDashboard extends LitElement {
   @state() private payload?: PublicPayload;
   @state() private error = "";
   @state() private loading = true;
+  constructor() {
+    super();
+    localized(this);
+  }
 
   connectedCallback(): void {
     super.connectedCallback();
@@ -70,7 +76,7 @@ export class PublicDashboard extends LitElement {
   render() {
     if (this.loading) return html`<div class="msg">Loading…</div>`;
     if (this.error || !this.payload)
-      return html`<div class="msg">${this.error || "This page is not available."}</div>`;
+      return html`<div class="msg">${this.error || t("This page is not available.")}</div>`;
     return html`
       <header>
         <span class="badge">● Live</span>

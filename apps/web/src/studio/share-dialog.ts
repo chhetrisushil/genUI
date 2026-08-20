@@ -1,3 +1,5 @@
+import { t } from "@genui/i18n/browser";
+import { localized } from "@genui/i18n/lit";
 import type { ShareAccess, ShareMode } from "@genui/shared";
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
@@ -13,6 +15,11 @@ export class ShareDialog extends LitElement {
   @state() private accessLevel: ShareAccess = "review";
   @state() private url: string | null = null;
   @state() private working = false;
+
+  constructor() {
+    super();
+    localized(this);
+  }
 
   static styles = css`
     .backdrop {
@@ -111,17 +118,21 @@ export class ShareDialog extends LitElement {
         if (e.target === e.currentTarget) this.close();
       }}>
         <div class="dialog">
-          <h2>Share dashboard</h2>
+          <h2>${t("Share dashboard")}</h2>
           ${([
             {
               mode: "live" as const,
-              name: "Live blueprint",
-              desc: "Viewers re-execute the blueprint with THEIR permissions — same dashboard, their data. Bob will only see EMEA.",
+              name: t("Live blueprint"),
+              desc: t(
+                "Viewers re-execute the blueprint with THEIR permissions — same dashboard, their data. Bob will only see EMEA."
+              ),
             },
             {
               mode: "snapshot" as const,
-              name: "Frozen snapshot",
-              desc: "Freeze the data you see right now into the link — ideal for pointing at a specific anomaly. Identical for every viewer.",
+              name: t("Frozen snapshot"),
+              desc: t(
+                "Freeze the data you see right now into the link — ideal for pointing at a specific anomaly. Identical for every viewer."
+              ),
             },
           ]).map(
             (o) => html`
@@ -137,15 +148,15 @@ export class ShareDialog extends LitElement {
           ${
             this.mode === "live"
               ? html`<div style="margin-top:6px">
-                <div style="font-size:11px;color:var(--gx-text-dim);margin-bottom:6px">Recipient can</div>
+                <div style="font-size:11px;color:var(--gx-text-dim);margin-bottom:6px">${t("Recipient can")}</div>
                 <div style="display:flex;gap:8px">
                   <label class="option ${this.accessLevel === "review" ? "active" : ""}" style="flex:1;margin:0" @click=${() => (this.accessLevel = "review")}>
                     <input type="radio" name="acc" .checked=${this.accessLevel === "review"} />
-                    <span><div class="name">Review</div><div class="desc">Live preview + drop pin-comments.</div></span>
+                    <span><div class="name">${t("Review")}</div><div class="desc">${t("Live preview + drop pin-comments.")}</div></span>
                   </label>
                   <label class="option ${this.accessLevel === "edit" ? "active" : ""}" style="flex:1;margin:0" @click=${() => (this.accessLevel = "edit")}>
                     <input type="radio" name="acc" .checked=${this.accessLevel === "edit"} />
-                    <span><div class="name">Co-edit</div><div class="desc">Edit layout, refine, remap data.</div></span>
+                    <span><div class="name">${t("Co-edit")}</div><div class="desc">${t("Edit layout, refine, remap data.")}</div></span>
                   </label>
                 </div>
               </div>`
@@ -155,14 +166,14 @@ export class ShareDialog extends LitElement {
             this.url
               ? html`<div class="link">
                 <input readonly .value=${`${location.origin}/#${this.url}`} />
-                <button class="primary" @click=${() => this.copy()}>Copy</button>
+                <button class="primary" @click=${() => this.copy()}>${t("Copy")}</button>
               </div>`
               : nothing
           }
           <div class="actions">
-            <button @click=${() => this.close()}>Close</button>
+            <button @click=${() => this.close()}>${t("Close")}</button>
             <button class="primary" ?disabled=${this.working} @click=${() => this.create()}>
-              ${this.working ? "Creating…" : this.url ? "New link" : "Create link"}
+              ${this.working ? t("Creating…") : this.url ? t("New link") : t("Create link")}
             </button>
           </div>
         </div>
@@ -189,7 +200,7 @@ export class ShareDialog extends LitElement {
   private copy(): void {
     if (this.url !== null) {
       void navigator.clipboard.writeText(`${location.origin}/#${this.url}`);
-      showToast("Link copied");
+      showToast(t("Link copied"));
     }
   }
 

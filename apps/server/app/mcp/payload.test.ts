@@ -169,6 +169,14 @@ describe("describePayload", () => {
       title: "Sales",
       version: "ckpt_1",
       fetchedAt: "2026-08-08T00:00:00.000Z",
+      locale: "en",
+      strings: {
+        refresh: "Refresh",
+        untitled: "genUI dashboard",
+        empty: "This dashboard has no widgets.",
+        refreshFailed: "Could not refresh — the dashboard's data source did not respond.",
+        meta: "2 widgets",
+      },
       widgets: widgetsFromPublicLayout(studioLayout(), { OPQ_1: METRIC, OPQ_2: BARS }),
     });
     expect(text).toContain('"Sales"');

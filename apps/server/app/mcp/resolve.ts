@@ -1,4 +1,5 @@
 import { UserFacingError } from "../errors";
+import { serverI18n } from "../i18n";
 import * as dashboardService from "../services/dashboards";
 import * as publishService from "../services/publish";
 import { getLinkByBlueprint, getLinkByToken } from "../store/authoringPublic";
@@ -8,6 +9,7 @@ import { getProduction } from "../store/governance";
 import { getPublishedLink, getPublishedLinkByDashboard } from "../store/published-links";
 import {
   type DashboardPayload,
+  type DashboardStrings,
   widgetsFromBlueprintLayout,
   widgetsFromPublicLayout,
 } from "./payload";
@@ -31,6 +33,39 @@ export interface DashboardListing {
   title: string;
   source: "studio" | "authoring";
   updatedAt?: string;
+}
+
+/**
+ * The template's chrome text, translated here rather than substituted into the
+ * template's markup — the `ui://` body is content-pinned, so one reviewed template
+ * has to serve every language. See DashboardStrings.
+ */
+function chromeStrings(locale: string, widgetCount: number, fetchedAt: string): DashboardStrings {
+  const t = serverI18n.forLocale(locale);
+  const when = new Date(fetchedAt);
+  const count = t("{count, plural, one {# widget} other {# widgets}}", { count: widgetCount });
+  return {
+    refresh: t("Refresh"),
+    untitled: t("genUI dashboard"),
+    empty: t("This dashboard has no widgets."),
+    refreshFailed: t("Could not refresh — the dashboard's data source did not respond."),
+    meta:
+      widgetCount === 0
+        ? ""
+        : Number.isNaN(when.getTime())
+          ? count
+          : t("{count} · live data {when, time, short}", { count, when }),
+  };
+}
+
+/**
+ * The locale MCP-embedded dashboards render in.
+ *
+ * An MCP tool call carries no Accept-Language and no viewer identity we could read
+ * one from, so this is a deployment setting rather than a per-caller negotiation.
+ */
+function mcpLocale(): string {
+  return serverI18n.resolve(process.env.GENUI_MCP_LOCALE ? [process.env.GENUI_MCP_LOCALE] : []);
 }
 
 /** Resolve a public token to the render payload, or 404 if it grants nothing. */
@@ -59,14 +94,19 @@ async function studioPayload(
 
   // Hydrate the PUBLISHED checkpoint under the publisher — the public-page rule.
   const data = await dashboardService.hydrateAll(checkpoint, publisherId);
+  const widgets = widgetsFromPublicLayout(checkpoint.layout, data);
+  const fetchedAt = new Date().toISOString();
+  const locale = mcpLocale();
   return {
     kind: "genui.dashboard",
     token,
     source: "studio",
     title: checkpoint.layout.title,
     version: checkpoint.id,
-    widgets: widgetsFromPublicLayout(checkpoint.layout, data),
-    fetchedAt: new Date().toISOString(),
+    widgets,
+    fetchedAt,
+    locale,
+    strings: chromeStrings(locale, widgets.length, fetchedAt),
   };
 }
 
@@ -74,14 +114,19 @@ async function authoringPayload(token: string): Promise<DashboardPayload> {
   // publicPayload owns the authoring rules (production pointer, publisher-scoped
   // hydration, no provider leak); reuse it rather than re-deriving them here.
   const page = await publishService.publicPayload(token);
+  const widgets = widgetsFromBlueprintLayout(page.layout, page.data);
+  const fetchedAt = new Date().toISOString();
+  const locale = mcpLocale();
   return {
     kind: "genui.dashboard",
     token,
     source: "authoring",
     title: page.title,
     version: page.versionHash,
-    widgets: widgetsFromBlueprintLayout(page.layout, page.data),
-    fetchedAt: new Date().toISOString(),
+    widgets,
+    fetchedAt,
+    locale,
+    strings: chromeStrings(locale, widgets.length, fetchedAt),
   };
 }
 

@@ -1,3 +1,5 @@
+import { t } from "@genui/i18n/browser";
+import { localized } from "@genui/i18n/lit";
 import type { CheckpointDetail, ExperimentResults, ExperimentSummary } from "@genui/shared";
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
@@ -13,11 +15,18 @@ export class ExperimentDialog extends LitElement {
   @state() private experiments: ExperimentSummary[] = [];
   @state() private results = new Map<string, ExperimentResults>();
   @state() private creating = false;
-  @state() private name = "Layout experiment";
-  @state() private goal = "Primary action clicked";
+  // Empty means "use the localized default", resolved on open rather than at class
+  // definition time — a default here would be captured before the locale is active.
+  @state() private name = "";
+  @state() private goal = "";
   @state() private split = 50;
   @state() private variantA = "";
   @state() private variantB = "";
+
+  constructor() {
+    super();
+    localized(this);
+  }
 
   static styles = css`
     .backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; z-index: 60; }
@@ -75,27 +84,27 @@ export class ExperimentDialog extends LitElement {
         if (e.target === e.currentTarget) this.close();
       }}>
         <div class="dialog">
-          <h2>A/B experiments</h2>
-          <div class="sub">Serve two blueprint versions to live traffic and compare a conversion goal.</div>
+          <h2>${t("A/B experiments")}</h2>
+          <div class="sub">${t("Serve two blueprint versions to live traffic and compare a conversion goal.")}</div>
 
           <div class="two">
-            <div><label>Variant A (checkpoint)</label>${this.ckptSelect(this.variantA, (v) => (this.variantA = v))}</div>
-            <div><label>Variant B (checkpoint)</label>${this.ckptSelect(this.variantB, (v) => (this.variantB = v))}</div>
+            <div><label>${t("Variant A (checkpoint)")}</label>${this.ckptSelect(this.variantA, (v) => (this.variantA = v))}</div>
+            <div><label>${t("Variant B (checkpoint)")}</label>${this.ckptSelect(this.variantB, (v) => (this.variantB = v))}</div>
           </div>
           <div class="two">
-            <div><label>Name</label><input .value=${this.name} @input=${(e: Event) => (this.name = (e.target as HTMLInputElement).value)} /></div>
-            <div><label>Traffic to B (%)</label><input type="number" min="0" max="100" .value=${String(this.split)} @input=${(e: Event) => (this.split = Number((e.target as HTMLInputElement).value))} /></div>
+            <div><label>${t("Name")}</label><input .value=${this.name || t("Layout experiment")} @input=${(e: Event) => (this.name = (e.target as HTMLInputElement).value)} /></div>
+            <div><label>${t("Traffic to B (%)")}</label><input type="number" min="0" max="100" .value=${String(this.split)} @input=${(e: Event) => (this.split = Number((e.target as HTMLInputElement).value))} /></div>
           </div>
-          <label>Conversion goal (label for the demo button)</label>
-          <input .value=${this.goal} @input=${(e: Event) => (this.goal = (e.target as HTMLInputElement).value)} />
+          <label>${t("Conversion goal (label for the demo button)")}</label>
+          <input .value=${this.goal || t("Primary action clicked")} @input=${(e: Event) => (this.goal = (e.target as HTMLInputElement).value)} />
           <div class="actions">
-            <button class="primary" ?disabled=${this.creating || this.variantA === this.variantB} @click=${() => this.create()}>Launch experiment</button>
+            <button class="primary" ?disabled=${this.creating || this.variantA === this.variantB} @click=${() => this.create()}>${t("Launch experiment")}</button>
           </div>
 
           ${this.experiments.length > 0 ? html`<hr class="divider" />` : nothing}
           ${this.experiments.map((e) => this.renderExperiment(e))}
 
-          <div class="actions"><button @click=${() => this.close()}>Close</button></div>
+          <div class="actions"><button @click=${() => this.close()}>${t("Close")}</button></div>
         </div>
       </div>
     `;
@@ -103,7 +112,7 @@ export class ExperimentDialog extends LitElement {
 
   private ckptSelect(value: string, onChange: (v: string) => void) {
     return html`<select .value=${value} @change=${(e: Event) => onChange((e.target as HTMLSelectElement).value)}>
-      ${this.checkpoints.map((c) => html`<option value=${c.id} ?selected=${c.id === value}>v${c.seq} · ${c.kind} · ${c.label.slice(0, 30)}</option>`)}
+      ${this.checkpoints.map((c) => html`<option value=${c.id} ?selected=${c.id === value}>${t("v{seq} · {kind} · {label}", { seq: c.seq, kind: t(c.kind), label: c.label.slice(0, 30) })}</option>`)}
     </select>`;
   }
 
@@ -116,20 +125,32 @@ export class ExperimentDialog extends LitElement {
           ${e.name}
           <span class="serve" @click=${() => {
             location.hash = `/x/${e.id}`;
-          }}>open live view ↗</span>
+          }}>${t("open live view ↗")}</span>
         </h3>
         ${
           r
             ? html`<div class="bars">
                 ${r.variants.map(
                   (v) => html`<div class="variant">
-                    <div class="vlabel"><span>Variant ${v.variant}${r.leader === v.variant ? html` <span class="win">▲ leader</span>` : ""}</span><span>${v.conversions}/${v.exposures} · ${(v.rate * 100).toFixed(1)}%</span></div>
+                    <div class="vlabel">
+                      <span>${t("Variant {name}", { name: v.variant })}${r.leader === v.variant ? html` <span class="win">${t("▲ leader")}</span>` : ""}</span>
+                      <span>${t("{conversions, number} of {exposures, number} · {rate, number, percent}", { conversions: v.conversions, exposures: v.exposures, rate: v.rate })}</span>
+                    </div>
                     <div class="track"><div class="fill ${v.variant.toLowerCase()}" style="width:${(v.rate / max) * 100}%"></div></div>
                   </div>`
                 )}
               </div>
-              <div class="lift">${r.liftPct == null ? "Awaiting data…" : html`B vs A lift: <b class=${r.liftPct >= 0 ? "win" : ""}>${r.liftPct >= 0 ? "+" : ""}${r.liftPct}%</b>`}</div>`
-            : html`<div class="sub">no data yet</div>`
+              <div class="lift">
+                ${
+                  r.liftPct == null
+                    ? t("Awaiting data…")
+                    : html`${t("B vs A lift:")}
+                      <b class=${r.liftPct >= 0 ? "win" : ""}
+                        >${t("{lift, number, percent}", { lift: r.liftPct / 100 })}</b
+                      >`
+                }
+              </div>`
+            : html`<div class="sub">${t("no data yet")}</div>`
         }
       </div>
     `;
@@ -139,13 +160,15 @@ export class ExperimentDialog extends LitElement {
     this.creating = true;
     try {
       await client.createExperiment(this.dashboardId, {
-        name: this.name,
-        goal: this.goal,
+        // Mirror the placeholders the inputs display, so an untouched form submits
+        // what the user actually saw rather than an empty string.
+        name: this.name || t("Layout experiment"),
+        goal: this.goal || t("Primary action clicked"),
         split: this.split,
         variantACheckpointId: this.variantA,
         variantBCheckpointId: this.variantB,
       });
-      showToast("Experiment launched");
+      showToast(t("Experiment launched"));
       await this.refresh();
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), true);

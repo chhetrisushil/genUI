@@ -2,6 +2,7 @@ import { type PublicLayoutSchema, type UIComponent, groupByView } from "@genui/s
 import type { HydrationController } from "@genui/ui-sdk";
 import { Box, Text } from "ink";
 import { useEffect } from "react";
+import { t } from "../i18n.js";
 import { theme } from "../theme.js";
 import { WidgetFrame } from "./WidgetFrame.js";
 import {
@@ -48,7 +49,9 @@ export function CanvasGrid({
   if (layout.components.length === 0) {
     return (
       <Box paddingX={1} paddingY={1}>
-        <Text color={theme.dim}>No widgets — open chat (c) and ask the agent to add some.</Text>
+        <Text color={theme.dim}>
+          {t("No widgets — open chat (c) and ask the agent to add some.")}
+        </Text>
       </Box>
     );
   }

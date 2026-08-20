@@ -1,3 +1,5 @@
+import { t } from "@genui/i18n/browser";
+import { localized } from "@genui/i18n/lit";
 import { LitElement, css, html } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import type { OperationRecord } from "../api.js";
@@ -27,6 +29,10 @@ export class RefinePanel extends LitElement {
   @property({ attribute: false }) operations: OperationRecord[] = [];
   @property({ type: Boolean }) busy = false;
   @state() private text = "";
+  constructor() {
+    super();
+    localized(this);
+  }
 
   private get prompts(): OperationRecord[] {
     return this.operations.filter((o) => o.op.type === "prompt");
@@ -53,10 +59,13 @@ export class RefinePanel extends LitElement {
           </div>`
       }
       <form @submit=${(e: Event) => this.submit(e)}>
-        <input placeholder=${this.busy ? "refining…" : 'e.g. "add a bar chart of revenue by region"'} ?disabled=${this.busy} .value=${this.text} @input=${(e: Event) => (this.text = (e.target as HTMLInputElement).value)} />
+        <input placeholder=${this.busy ? t("refining…") : t('e.g. "add a bar chart of revenue by region"')} ?disabled=${this.busy} .value=${this.text} @input=${(e: Event) => (this.text = (e.target as HTMLInputElement).value)} />
         <button class="primary" type="submit" ?disabled=${this.busy || this.text.trim() === ""}>${this.busy ? "…" : "Send"}</button>
       </form>
-      <div class="hint">Each instruction lands as one <span class="mono">prompt</span> operation — a new version you can scrub, fork, or rebase.</div>
+      <div class="hint">
+        ${t("Each instruction lands as one")} <span class="mono">${t("prompt")}</span>
+        ${t("operation — a new version you can scrub, fork, or rebase.")}
+      </div>
     `;
   }
 }

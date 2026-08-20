@@ -1,3 +1,5 @@
+import { t } from "@genui/i18n/browser";
+import { localized } from "@genui/i18n/lit";
 import type { ServeVariantResponse } from "@genui/shared";
 import { HydrationController } from "@genui/ui-sdk";
 import { LitElement, css, html, nothing } from "lit";
@@ -16,6 +18,10 @@ export class ExperimentPage extends LitElement {
   @state() private served: ServeVariantResponse | null = null;
   @state() private visitor = `visitor-${Math.floor(Date.now() % 100000)}`;
   @state() private converted = false;
+  constructor() {
+    super();
+    localized(this);
+  }
 
   private hydration: HydrationController | null = null;
 
@@ -64,17 +70,17 @@ export class ExperimentPage extends LitElement {
       <div class="banner">
         <span class="back" @click=${() => go("/")}>←</span>
         <strong>${s.layout.title}</strong>
-        <span class="pill ${s.variant.toLowerCase()}">Variant ${s.variant}</span>
-        <span class="dim">visitor</span>
+        <span class="pill ${s.variant.toLowerCase()}">${t("Variant {name}", { name: s.variant })}</span>
+        <span class="dim">${t("visitor")}</span>
         <input .value=${this.visitor} @change=${(e: Event) => {
           this.visitor = (e.target as HTMLInputElement).value;
           void this.load();
         }} />
-        <button @click=${() => this.reroll()}>New visitor</button>
+        <button @click=${() => this.reroll()}>${t("New visitor")}</button>
         <span class="spacer"></span>
-        <span class="dim">goal:</span>
+        <span class="dim">${t("goal:")}</span>
         <button class="goal ${this.converted ? "done" : ""}" ?disabled=${this.converted} @click=${() => this.convert()}>
-          ${this.converted ? "✓ Converted" : s.goal}
+          ${this.converted ? t("✓ Converted") : s.goal}
         </button>
       </div>
       <canvas-grid .layout=${s.layout} .hydration=${this.hydration} .frozenData=${null} .editMode=${false}></canvas-grid>
@@ -90,7 +96,7 @@ export class ExperimentPage extends LitElement {
     try {
       await client.convertExperiment(this.experimentId, this.visitor);
       this.converted = true;
-      showToast(`Conversion recorded for variant ${this.served?.variant}`);
+      showToast(t("Conversion recorded for variant {name}", { name: this.served?.variant ?? "" }));
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), true);
     }

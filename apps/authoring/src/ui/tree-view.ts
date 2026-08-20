@@ -1,3 +1,5 @@
+import { t } from "@genui/i18n/browser";
+import { localized } from "@genui/i18n/lit";
 import type { LayoutNode } from "@genui/shared";
 import { LitElement, css, html } from "lit";
 import { customElement, property } from "lit/decorators.js";
@@ -32,6 +34,10 @@ export class TreeView extends LitElement {
 
   @property({ attribute: false }) root?: LayoutNode;
   @property() selected = "";
+  constructor() {
+    super();
+    localized(this);
+  }
 
   private select(id: string) {
     this.dispatchEvent(
@@ -44,7 +50,7 @@ export class TreeView extends LitElement {
       n.kind === "container"
         ? html`<span class="kind">${n.direction}</span>`
         : html`<span>${(n.props.title as string) || n.component.name}</span>
-            ${n.binding ? html`<span class="tag bound">${n.binding.opaqueHandle}</span>` : html`<span class="tag muted">unbound</span>`}`;
+            ${n.binding ? html`<span class="tag bound">${n.binding.opaqueHandle}</span>` : html`<span class="tag muted">${t("unbound")}</span>`}`;
     return html`
       <li>
         <span class="node ${this.selected === n.id ? "selected" : ""}" @click=${() => this.select(n.id)}>

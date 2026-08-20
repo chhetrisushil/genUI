@@ -94,6 +94,14 @@ jobs:
         working-directory: genUI
         run: pnpm lint
 
+      # The English catalogue is GENERATED from the t() calls in the source, and it
+      # is what the translation team works from. A string added without re-running
+      # the extractor would ship untranslatable, and nobody would notice until the
+      # returned locale file came back short — so drift fails the build here.
+      - name: i18n catalogue up to date
+        working-directory: genUI
+        run: pnpm i18n:check
+
       # GENUI_VERIFY_STRICT: loom's pre-flight rules fail the build here rather
       # than only logging, which is what makes a new finding a blocked deploy
       # instead of a line in a log nobody reads. A running server stays advisory.

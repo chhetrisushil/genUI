@@ -1,4 +1,5 @@
 import type { CanonicalDataShape } from "./data.js";
+import { type Translate, englishSource } from "./i18n.js";
 
 // ── Canonical shapes as SVG ──────────────────────────────────────────────────
 //
@@ -103,15 +104,31 @@ export function formatCompact(value: number): string {
   return trim(value);
 }
 
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+// Listed as literals rather than derived from Intl so the extractor can see them,
+// and so the abbreviations stay short enough for the fixed axis width this renderer
+// measures against. UTC throughout: one image is read by a whole channel.
+const months = (t: Translate): string[] => [
+  t("Jan"),
+  t("Feb"),
+  t("Mar"),
+  t("Apr"),
+  t("May"),
+  t("Jun"),
+  t("Jul"),
+  t("Aug"),
+  t("Sep"),
+  t("Oct"),
+  t("Nov"),
+  t("Dec"),
+];
 
-export function formatTime(iso: string, spanMs: number): string {
+export function formatTime(iso: string, spanMs: number, t: Translate = englishSource): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
   if (spanMs <= 3 * 86_400_000) {
     return `${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}`;
   }
-  return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}`;
+  return t("{month} {day}", { month: months(t)[d.getUTCMonth()], day: d.getUTCDate() });
 }
 
 interface TextOptions {
@@ -148,6 +165,17 @@ export interface RenderOptions {
   width: number;
   height: number;
   theme: ChartTheme;
+  /**
+   * Translator for the few words this renderer draws. Injected rather than imported
+   * because the SAME function serves the browser (one ambient locale) and the
+   * server's Slack image path (a locale per deployment) — only the caller knows
+   * which. Defaults to English.
+   *
+   * Note `formatCompact`'s k/M/B suffixes are deliberately NOT routed through this:
+   * the layout measures text against a fixed-width estimate, and a locale-specific
+   * compact form would change those widths. They stay English for now.
+   */
+  translate?: Translate;
 }
 
 // ── Per-shape renderers ──────────────────────────────────────────────────────
@@ -199,7 +227,8 @@ function renderBars(data: Extract<CanonicalDataShape, { type: "bars" }>, o: Rend
     .filter((b) => Number.isFinite(b.value))
     .sort((a, b) => Math.abs(b.value) - Math.abs(a.value))
     .slice(0, 10);
-  if (bars.length === 0) return text(0, 16, "no data", { size: 12, fill: t.dim });
+  if (bars.length === 0)
+    return text(0, 16, (o.translate ?? englishSource)("no data"), { size: 12, fill: t.dim });
 
   const max = Math.max(...bars.map((b) => Math.abs(b.value))) || 1;
   const rowH = Math.min(28, Math.max(16, o.height / bars.length));
@@ -232,7 +261,8 @@ function renderTimeseries(
 ): string {
   const t = o.theme;
   const series = data.series.filter((s) => s.points.length > 0);
-  if (series.length === 0) return text(0, 16, "no data", { size: 12, fill: t.dim });
+  if (series.length === 0)
+    return text(0, 16, (o.translate ?? englishSource)("no data"), { size: 12, fill: t.dim });
 
   // Series may declare a secondary axis; one scale would flatten the smaller of
   // two magnitudes into the baseline (the reason CanonicalDataShape has `axis`).
@@ -318,11 +348,16 @@ function renderTimeseries(
 
   for (const [i, time] of [tMin, tMin + span / 2, tMax].entries()) {
     parts.push(
-      text(x(time), padT + plotH + 14, formatTime(new Date(time).toISOString(), span), {
-        size: 9,
-        fill: t.dim,
-        anchor: i === 0 ? "start" : i === 2 ? "end" : "middle",
-      })
+      text(
+        x(time),
+        padT + plotH + 14,
+        formatTime(new Date(time).toISOString(), span, o.translate ?? englishSource),
+        {
+          size: 9,
+          fill: t.dim,
+          anchor: i === 0 ? "start" : i === 2 ? "end" : "middle",
+        }
+      )
     );
   }
 
@@ -449,6 +484,8 @@ export interface SheetOptions {
   widgets: readonly SheetWidget[];
   width?: number;
   theme?: ChartTheme;
+  /** See RenderOptions.translate. Defaults to English. */
+  translate?: Translate;
 }
 
 /** Height a widget's body needs, before its card chrome. */
@@ -484,6 +521,7 @@ export function dashboardSvg(options: SheetOptions): {
 } {
   const width = options.width ?? 1200;
   const theme = options.theme ?? LIGHT_THEME;
+  const translate = options.translate ?? englishSource;
   const pad = 20;
   const gap = 14;
   const cardPad = 14;
@@ -528,7 +566,7 @@ export function dashboardSvg(options: SheetOptions): {
         ? renderShapeSvg(widget.data, { width: innerW, height: bodyH, theme })
         : widget.text !== undefined
           ? wrapText(widget.text, innerW, theme)
-          : text(0, 14, widget.unavailable ?? "no data", { size: 12, fill: theme.dim });
+          : text(0, 14, widget.unavailable ?? translate("no data"), { size: 12, fill: theme.dim });
     parts.push(`<g transform="translate(${round(rowX + cardPad)}, ${round(bodyY)})">${inner}</g>`);
 
     rowX += cardW + gap;

@@ -21,6 +21,7 @@
     "test": "vitest run --passWithNoTests"
   },
   "dependencies": {
+    "@genui/i18n": "workspace:*",
     "zod": "^3.23.8"
   },
   "devDependencies": {

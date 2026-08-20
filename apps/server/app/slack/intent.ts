@@ -9,6 +9,8 @@
 //
 // Pure: text in, command out.
 
+import { t } from "./i18n";
+
 export type SlackCommand =
   /** Build a new dashboard from this description. */
   | { kind: "generate"; prompt: string }
@@ -130,11 +132,17 @@ export function findDashboard<T extends { token: string; title: string }>(
   return best?.d;
 }
 
-export const HELP_TEXT = [
-  "*I turn a sentence into a live dashboard.*",
-  "",
-  "• Describe what you want to see — _revenue by region for the last 90 days_ — and I'll build it.",
-  "• `list` — the dashboards already published.",
-  "• `open <name>` — render one of them here.",
-  "• Reply in a thread to change that dashboard — _add a table of top products_.",
-].join("\n");
+// A function, not a constant: t() has to run after the catalogue is readable. The
+// command words (`list`, `open`) stay literal inside the copy because they are what
+// the user types, not something to translate.
+export const helpText = (): string =>
+  [
+    t("*I turn a sentence into a live dashboard.*"),
+    "",
+    t(
+      "• Describe what you want to see — _revenue by region for the last 90 days_ — and I'll build it."
+    ),
+    t("• `list` — the dashboards already published."),
+    t("• `open <name>` — render one of them here."),
+    t("• Reply in a thread to change that dashboard — _add a table of top products_."),
+  ].join("\n");

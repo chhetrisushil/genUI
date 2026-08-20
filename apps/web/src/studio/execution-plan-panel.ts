@@ -1,3 +1,5 @@
+import { t } from "@genui/i18n/browser";
+import { localized } from "@genui/i18n/lit";
 import type { AuthoringBinding, AuthoringView } from "@genui/shared";
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
@@ -38,6 +40,10 @@ function computeWaves(nodes: AuthoringBinding[]): AuthoringBinding[][] {
 export class ExecutionPlanPanel extends LitElement {
   @property({ attribute: false }) view: AuthoringView | null = null;
   @state() private expanded: string | null = null;
+  constructor() {
+    super();
+    localized(this);
+  }
 
   static styles = css`
     .backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: flex; align-items: center; justify-content: center; z-index: 60; }
@@ -84,27 +90,30 @@ export class ExecutionPlanPanel extends LitElement {
       }}>
         <div class="dialog">
           <header>
-            <h2>Execution plan</h2>
-            <span class="sub">the deterministic graph that hydrates this dashboard — no LLM</span>
+            <h2>${t("Execution plan")}</h2>
+            <span class="sub">${t("the deterministic graph that hydrates this dashboard — no LLM")}</span>
             <span class="spacer"></span>
             <button class="x" @click=${() => this.close()}>✕</button>
           </header>
           <div class="legend">
-            <span><span class="chip builtin">built-in</span> runtime reshaper (no code)</span>
-            <span><span class="chip script">script</span> LLM-authored, sandboxed</span>
-            <span><span class="chip p0">P0</span>/<span class="chip p1">P1</span>/<span class="chip p2">P2</span> hydration priority</span>
-            <span><b>Wave N</b> = runs in parallel after prior waves</span>
+            <span><span class="chip builtin">${t("built-in")}</span> ${t("runtime reshaper (no code)")}</span>
+            <span><span class="chip script">${t("script")}</span> ${t("LLM-authored, sandboxed")}</span>
+            <span><span class="chip p0">P0</span>/<span class="chip p1">P1</span>/<span class="chip p2">P2</span> ${t("hydration priority")}</span>
+            <span><b>${t("Wave N")}</b> ${t("= runs in parallel after prior waves")}</span>
           </div>
           <div class="flow">
             ${
               nodes.length === 0
-                ? html`<div class="empty">No execution plan (empty dashboard).</div>`
+                ? html`<div class="empty">${t("No execution plan (empty dashboard).")}</div>`
                 : html`<div class="waves">
                   ${waves.map(
                     (wave, i) => html`
                       ${i > 0 ? html`<div class="arrow">→</div>` : nothing}
                       <div class="wave">
-                        <div class="wave-head"><span class="n">Wave ${i + 1}</span> ${wave.length} node${wave.length > 1 ? "s" : ""}</div>
+                        <div class="wave-head">
+                          <span class="n">${t("Wave {n}", { n: i + 1 })}</span>
+                          ${t("{count, plural, one {# node} other {# nodes}}", { count: wave.length })}
+                        </div>
                         ${wave.map((n) => this.renderNode(n))}
                       </div>
                     `

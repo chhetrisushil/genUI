@@ -1,0 +1,55 @@
+{
+  "name": "@genui/i18n",
+  "private": true,
+  "version": "0.0.1",
+  "type": "module",
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./browser": {
+      "types": "./dist/browser.d.ts",
+      "import": "./dist/browser.js",
+      "default": "./dist/browser.js"
+    },
+    "./lit": {
+      "types": "./dist/lit.d.ts",
+      "import": "./dist/lit.js",
+      "default": "./dist/lit.js"
+    },
+    "./node": {
+      "types": "./dist/node.d.ts",
+      "import": "./dist/node.js",
+      "require": "./dist/node.js",
+      "default": "./dist/node.js"
+    }
+  },
+  "//typesVersions": "apps/server compiles with moduleResolution:Node, which predates the exports field and so cannot find the subpath types on its own. Node itself resolves them fine at runtime; this is purely to keep tsc honest there.",
+  "typesVersions": {
+    "*": {
+      "browser": ["./dist/browser.d.ts"],
+      "lit": ["./dist/lit.d.ts"],
+      "node": ["./dist/node.d.ts"]
+    }
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "dev": "tsc -b --watch",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "extract": "node dist/cli.js extract",
+    "status": "node dist/cli.js status",
+    "pseudo": "node dist/cli.js pseudo"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.6.3",
+    "vitest": "^2.1.8"
+  }
+}

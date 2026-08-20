@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type * as http from "node:http";
+import { type TranslateFn, msg } from "@genui/i18n";
 import type {
   CreateExperimentRequest,
   ForkResponse,
@@ -22,6 +23,7 @@ import { STYLE_TOKEN_VARS } from "@genui/shared";
 import { getChat } from "../chat/surface";
 import { injectUserRender } from "../compose/publicLayout";
 import type { DomainMcpServer } from "../domain/mcpServer";
+import { serverI18n } from "../i18n";
 import { profileReport, resetProfile } from "../profile";
 import * as access from "../services/access";
 import * as authoring from "../services/blueprints";
@@ -74,9 +76,24 @@ export interface RouteContext {
 
 type Handler = (req: http.IncomingMessage, res: http.ServerResponse) => Promise<void>;
 
-function json(res: http.ServerResponse, status: number, body: unknown): void {
+function writeJson(res: http.ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, { "content-type": "application/json" });
   res.end(JSON.stringify(body));
+}
+
+/**
+ * Translate the `error` field of a response body, leaving everything else alone.
+ *
+ * Error text is written inline at ~50 route sites as English catalogue keys. Doing
+ * this in the response writer rather than at each site is what makes it impossible
+ * to add a 51st that quietly ships untranslated — and it costs one string lookup on
+ * the paths that have an error, none on the paths that do not.
+ */
+function localizeError(body: unknown, t: TranslateFn): unknown {
+  if (body === null || typeof body !== "object" || Array.isArray(body)) return body;
+  const error = (body as { error?: unknown }).error;
+  if (typeof error !== "string") return body;
+  return { ...(body as Record<string, unknown>), error: t(error) };
 }
 
 // Cross-origin + framing headers for the public page-serving routes so an external
@@ -139,12 +156,28 @@ export function createApiRouter(
     const method = req.method ?? "GET";
     if (!path.startsWith("/api/")) return false;
 
+    // The request's locale, resolved once per request. `?locale=` outranks the
+    // header so a link can pin a language (published pages are opened by people
+    // whose browser settings we do not control).
+    const { t } = serverI18n.forRequest(req.headers, url.searchParams.get("locale") ?? undefined);
+
+    // Deliberately shadows the module-level writer for the whole router body: every
+    // `json(res, 4xx, { error: … })` below goes through the request's locale without
+    // each site having to remember. Non-error bodies pass through untouched.
+    const json = (res: http.ServerResponse, status: number, body: unknown): void =>
+      writeJson(res, status, localizeError(body, t));
+
     const handle = async (fn: Handler) => {
       try {
         await fn(req, res);
       } catch (err) {
         if (err instanceof UserFacingError) {
-          json(res, err.status, { error: err.message });
+          // UserFacingError messages are written as English catalogue keys and
+          // thrown from deep in the service and store layers, where no request —
+          // and so no locale — is in scope. Translating at this one boundary is
+          // what makes them localizable without threading a locale through all
+          // ~90 throw sites. An untranslated key still renders as its English self.
+          json(res, err.status, { error: t(err.message) });
         } else {
           // Never leak internal error text (DB/constraint/LLM detail) to clients.
           //
@@ -155,7 +188,7 @@ export function createApiRouter(
           // it makes the response traceable without making it informative.
           const errorId = randomUUID();
           console.error(`[api] ${method} ${path} failed (errorId: ${errorId}):`, err);
-          if (!res.headersSent) json(res, 500, { error: "internal error", errorId });
+          if (!res.headersSent) json(res, 500, { error: msg("internal error"), errorId });
         }
       }
       return true;
@@ -176,7 +209,7 @@ export function createApiRouter(
           String(body.userId ?? ""),
           typeof body.password === "string" ? body.password : undefined
         );
-        if (!result) return json(res, 401, { error: "invalid credentials" });
+        if (!result) return json(res, 401, { error: msg("invalid credentials") });
         json(res, 200, result);
       });
     }
@@ -195,7 +228,7 @@ export function createApiRouter(
     if (method === "GET" && path === "/api/users") {
       return handle(async () => {
         if (AUTH_MODE === "password" && userIdFor(req) === undefined) {
-          return json(res, 401, { error: "not authenticated" });
+          return json(res, 401, { error: msg("not authenticated") });
         }
         json(res, 200, { users: await listUsers() });
       });
@@ -220,7 +253,7 @@ export function createApiRouter(
         const dash = link && (await store.getDashboard(link.dashboardId));
         const checkpoint =
           dash?.publishedCheckpointId && (await store.getCheckpoint(dash.publishedCheckpointId));
-        if (!link || !checkpoint) return json(res, 404, { error: "page not found" });
+        if (!link || !checkpoint) return json(res, 404, { error: msg("page not found") });
         // The page's application brand tokens, so the embed renders on-brand.
         const style = dash.applicationId
           ? await getApplicationStyleForPage(dash.applicationId)
@@ -244,7 +277,7 @@ export function createApiRouter(
         const link = await getPublishedLink(publicHydrateMatch[1]);
         const dash = link && (await store.getDashboard(link.dashboardId));
         if (!link || !dash?.publishedCheckpointId)
-          return json(res, 404, { error: "page not found" });
+          return json(res, 404, { error: msg("page not found") });
         const body = (await parseBody(req)) as {
           requests?: HydrateRequest["requests"];
           timeRange?: HydrateRequest["timeRange"];
@@ -264,10 +297,10 @@ export function createApiRouter(
           const raw = req.headers["x-viewer-token"];
           const viewerToken = typeof raw === "string" ? raw : undefined;
           if (viewerToken === undefined || viewerAuth.secret === undefined) {
-            return json(res, 401, { error: "viewer token required" });
+            return json(res, 401, { error: msg("viewer token required") });
           }
           const claims = verifyViewerToken(viewerToken, viewerAuth.secret, applicationId);
-          if (claims === undefined) return json(res, 401, { error: "invalid viewer token" });
+          if (claims === undefined) return json(res, 401, { error: msg("invalid viewer token") });
           // Opaque, unique-per-request id → __user for the hydrate; its regions come
           // from the verified token, registered for the resolver, cleared after.
           externalViewer = `${EXTERNAL_VIEWER_PREFIX}${applicationId}:${newId("v")}`;
@@ -303,7 +336,7 @@ export function createApiRouter(
     if (method === "GET" && publicNavMatch) {
       return handle(async () => {
         const application = await getApplicationBySlug(publicNavMatch[1]);
-        if (!application) return json(res, 404, { error: "application not found" });
+        if (!application) return json(res, 404, { error: msg("application not found") });
         const nav: PublicNavItem[] = [];
         for (const item of application.nav) {
           const pubLink = await getPublishedLinkByDashboard(item.dashboardId);
@@ -328,7 +361,7 @@ export function createApiRouter(
     // ── Everything below requires a user ────────────────────────────────────
     const userId = userIdFor(req);
     if (userId === undefined) {
-      json(res, 401, { error: "not authenticated" });
+      json(res, 401, { error: msg("not authenticated") });
       return true;
     }
     const shareToken = shareTokenOf(req, url);
@@ -389,7 +422,7 @@ export function createApiRouter(
           body.kind !== "prompt" &&
           body.kind !== "screenshot"
         ) {
-          return json(res, 400, { error: "kind must be one of figma|prd|prompt|screenshot" });
+          return json(res, 400, { error: msg("kind must be one of figma|prd|prompt|screenshot") });
         }
         json(
           res,
@@ -414,11 +447,11 @@ export function createApiRouter(
           title?: string;
         };
         if (!body.ourVersion || !body.theirVersion)
-          return json(res, 400, { error: "ourVersion and theirVersion are required" });
+          return json(res, 400, { error: msg("ourVersion and theirVersion are required") });
         // Both operands must sit in a lineage the caller owns.
         for (const v of [body.ourVersion, body.theirVersion]) {
           const ver = await getBlueprintVersion(v);
-          if (!ver) return json(res, 404, { error: "version not found" });
+          if (!ver) return json(res, 404, { error: msg("version not found") });
           await requireOwnedBlueprint(ver.blueprintId);
         }
         json(
@@ -438,7 +471,7 @@ export function createApiRouter(
     if (versionMatch && method === "GET") {
       return handle(async () => {
         const ver = await getBlueprintVersion(versionMatch[1]);
-        if (!ver) return json(res, 404, { error: "version not found" });
+        if (!ver) return json(res, 404, { error: msg("version not found") });
         await requireOwnedBlueprint(ver.blueprintId);
         json(res, 200, ver);
       });
@@ -451,7 +484,7 @@ export function createApiRouter(
       return handle(async () => {
         const body = (await parseBody(req)) as { decision?: string; comment?: string };
         if (body.decision !== "approve" && body.decision !== "reject") {
-          return json(res, 400, { error: "decision must be 'approve' or 'reject'" });
+          return json(res, 400, { error: msg("decision must be 'approve' or 'reject'") });
         }
         json(
           res,
@@ -482,7 +515,7 @@ export function createApiRouter(
         return handle(async () => {
           await requireOwnedBlueprint(id);
           const body = (await parseBody(req)) as { op?: unknown; expectedHead?: string };
-          if (body.op === undefined) return json(res, 400, { error: "op is required" });
+          if (body.op === undefined) return json(res, 400, { error: msg("op is required") });
           const result = await authoring.applyOp({
             blueprintId: id,
             op: body.op as Parameters<typeof authoring.applyOp>[0]["op"],
@@ -497,7 +530,7 @@ export function createApiRouter(
           await requireOwnedBlueprint(id);
           const body = (await parseBody(req)) as { instruction?: string };
           if (!body.instruction?.trim())
-            return json(res, 400, { error: "instruction is required" });
+            return json(res, 400, { error: msg("instruction is required") });
           const result = await authoring.refineBlueprint({
             blueprintId: id,
             instruction: body.instruction.trim(),
@@ -540,7 +573,7 @@ export function createApiRouter(
         return handle(async () => {
           await requireOwnedBlueprint(id);
           const body = (await parseBody(req)) as { ontoVersion?: string; title?: string };
-          if (!body.ontoVersion) return json(res, 400, { error: "ontoVersion is required" });
+          if (!body.ontoVersion) return json(res, 400, { error: msg("ontoVersion is required") });
           const result = await authoring.rebaseBlueprint({
             blueprintId: id,
             ontoVersion: body.ontoVersion,
@@ -603,7 +636,7 @@ export function createApiRouter(
         return handle(async () => {
           await requireOwnedBlueprint(id);
           const body = (await parseBody(req)) as { versionHash?: string };
-          if (!body.versionHash) return json(res, 400, { error: "versionHash is required" });
+          if (!body.versionHash) return json(res, 400, { error: msg("versionHash is required") });
           json(res, 200, {
             production: await governance.rollback({
               blueprintId: id,
@@ -625,7 +658,7 @@ export function createApiRouter(
           await requireOwnedBlueprint(id);
           const body = (await parseBody(req)) as { nodeId?: string; toolName?: string };
           if (!body.nodeId || !body.toolName) {
-            return json(res, 400, { error: "nodeId and toolName are required" });
+            return json(res, 400, { error: msg("nodeId and toolName are required") });
           }
           const result = await authhydrate.bindToolProvider({
             blueprintId: id,
@@ -666,12 +699,12 @@ export function createApiRouter(
           .trim()
           .toLowerCase();
         if (name.length === 0 || !/^[a-z0-9][a-z0-9-]*$/.test(slug)) {
-          return json(res, 400, { error: "a name and a url-safe slug are required" });
+          return json(res, 400, { error: msg("a name and a url-safe slug are required") });
         }
         try {
           json(res, 200, { id: await createApplication({ ownerId: userId, name, slug }) });
         } catch {
-          json(res, 409, { error: "that slug is already taken" });
+          json(res, 409, { error: msg("that slug is already taken") });
         }
       });
     }
@@ -746,13 +779,13 @@ export function createApiRouter(
     // state and fan out fleet-wide notifications).
     if (method === "POST" && path === "/api/admin/tools/add-forecast") {
       return handle(async () => {
-        if (!isAdmin(userId)) return json(res, 403, { error: "admin only" });
+        if (!isAdmin(userId)) return json(res, 403, { error: msg("admin only") });
         json(res, 200, { added: ctx.mcp.addForecastTool(), tool: "sales.forecast" });
       });
     }
     if (method === "POST" && path === "/api/admin/tools/drift-summary") {
       return handle(async () => {
-        if (!isAdmin(userId)) return json(res, 403, { error: "admin only" });
+        if (!isAdmin(userId)) return json(res, 403, { error: msg("admin only") });
         json(res, 200, { drifted: ctx.mcp.driftSummaryTool(), tool: "sales.summary" });
       });
     }
@@ -761,7 +794,7 @@ export function createApiRouter(
     // breakdown names internal tools and step ids.
     if (method === "GET" && path === "/api/admin/profile") {
       return handle(async () => {
-        if (!isAdmin(userId)) return json(res, 403, { error: "admin only" });
+        if (!isAdmin(userId)) return json(res, 403, { error: msg("admin only") });
         json(res, 200, profileReport());
       });
     }
@@ -769,7 +802,7 @@ export function createApiRouter(
     // instead of averaging over everything since boot.
     if (method === "POST" && path === "/api/admin/profile/reset") {
       return handle(async () => {
-        if (!isAdmin(userId)) return json(res, 403, { error: "admin only" });
+        if (!isAdmin(userId)) return json(res, 403, { error: msg("admin only") });
         resetProfile();
         json(res, 200, { ok: true });
       });
@@ -778,13 +811,13 @@ export function createApiRouter(
     const setPwMatch = /^\/api\/admin\/users\/([^/]+)\/password$/.exec(path);
     if (method === "POST" && setPwMatch) {
       return handle(async () => {
-        if (!isAdmin(userId)) return json(res, 403, { error: "admin only" });
+        if (!isAdmin(userId)) return json(res, 403, { error: msg("admin only") });
         const body = (await parseBody(req)) as { password?: string };
         const pw = String(body.password ?? "");
         if (pw.length < 8)
-          return json(res, 400, { error: "password must be at least 8 characters" });
+          return json(res, 400, { error: msg("password must be at least 8 characters") });
         const ok = await setPasswordHash(setPwMatch[1], hashPassword(pw));
-        if (!ok) return json(res, 404, { error: "user not found" });
+        if (!ok) return json(res, 404, { error: msg("user not found") });
         json(res, 200, { ok: true });
       });
     }
@@ -859,7 +892,7 @@ export function createApiRouter(
         access.requireAccess(access.canView(level), "dashboard not found");
         const meta = await store.getDashboard(dashboardId);
         const head = await store.getHead(dashboardId);
-        if (!meta || !head) return json(res, 404, { error: "dashboard not found" });
+        if (!meta || !head) return json(res, 404, { error: msg("dashboard not found") });
         const data = await svc.hydrateAll(head, userId);
         const message = a2ui.dashboardCreateSurface(head.layout, data, {
           surfaceId: a2ui.dashboardSurfaceId(dashboardId),
@@ -876,7 +909,8 @@ export function createApiRouter(
         access.requireAccess(access.canView(level), "dashboard not found");
         const body = (await parseBody(req)) as import("@loom/plugin-a2ui").A2UIClientMessage;
         const action = a2ui.ingestDashboardAction(a2ui.dashboardSurfaceId(dashboardId), body);
-        if (action === null) return json(res, 400, { error: "not an action for this surface" });
+        if (action === null)
+          return json(res, 400, { error: msg("not an action for this surface") });
         json(res, 200, { ok: true, action });
       });
     }
@@ -887,18 +921,18 @@ export function createApiRouter(
         const prompt = String(body.prompt ?? "").trim();
         const document = typeof body.document === "string" ? body.document : undefined;
         if (prompt.length === 0 && (document === undefined || document.trim().length === 0)) {
-          return json(res, 400, { error: "missing prompt or document" });
+          return json(res, 400, { error: msg("missing prompt or document") });
         }
-        if (prompt.length > 8_000) return json(res, 400, { error: "prompt too long" });
+        if (prompt.length > 8_000) return json(res, 400, { error: msg("prompt too long") });
         if (document !== undefined && document.length > 100_000) {
-          return json(res, 400, { error: "document too long" });
+          return json(res, 400, { error: msg("document too long") });
         }
         const applicationId =
           typeof body.applicationId === "string" ? body.applicationId : undefined;
         if (applicationId !== undefined) {
           const application = await getApplication(applicationId);
           if (!application || application.ownerId !== userId) {
-            return json(res, 404, { error: "application not found" });
+            return json(res, 404, { error: msg("application not found") });
           }
         }
         const result = await svc.generateDashboard(
@@ -926,7 +960,7 @@ export function createApiRouter(
           requestId?: string;
         };
         if (typeof body.promptTemplate !== "string")
-          return json(res, 400, { error: "missing promptTemplate" });
+          return json(res, 400, { error: msg("missing promptTemplate") });
         json(
           res,
           200,
@@ -960,14 +994,18 @@ export function createApiRouter(
           values?: Record<string, unknown>;
         };
         if (typeof body.executionId !== "string")
-          return json(res, 400, { error: "missing executionId" });
+          return json(res, 400, { error: msg("missing executionId") });
         json(
           res,
           200,
-          await svc.respondWizard(userId, body.executionId, {
-            cancel: body.cancel,
-            values: body.values,
-          })
+          await svc.respondWizard(
+            userId,
+            body.executionId,
+            { cancel: body.cancel, values: body.values },
+            // Field errors are re-presented in the form the user is looking at,
+            // so they have to be in the language that form is rendered in.
+            t
+          )
         );
       });
     }
@@ -1075,9 +1113,9 @@ export function createApiRouter(
     if (method === "GET" && sharedMatch) {
       return handle(async () => {
         const share = await getShare(sharedMatch[1]);
-        if (!share) return json(res, 404, { error: "share link not found" });
+        if (!share) return json(res, 404, { error: msg("share link not found") });
         const checkpoint = await store.getCheckpoint(share.checkpointId);
-        if (!checkpoint) return json(res, 404, { error: "shared content missing" });
+        if (!checkpoint) return json(res, 404, { error: msg("shared content missing") });
         const sharer = await getUser(share.createdBy);
         const response: SharedViewResponse = {
           dashboardId: share.dashboardId,
@@ -1118,9 +1156,9 @@ export function createApiRouter(
     if (method === "POST" && sharedForkMatch) {
       return handle(async () => {
         const share = await getShare(sharedForkMatch[1]);
-        if (!share) return json(res, 404, { error: "share link not found" });
+        if (!share) return json(res, 404, { error: msg("share link not found") });
         const checkpoint = await store.getCheckpoint(share.checkpointId);
-        if (!checkpoint) return json(res, 404, { error: "shared content missing" });
+        if (!checkpoint) return json(res, 404, { error: msg("shared content missing") });
         const dashboardId = await svc.forkDashboard({
           sourceCheckpoint: checkpoint,
           newOwner: userId,
@@ -1163,7 +1201,7 @@ export function createApiRouter(
           access.requireAccess(access.canView(level), "dashboard not found");
           const meta = await store.getDashboard(dashboardId);
           const head = await store.getHead(dashboardId);
-          if (!meta || !head) return json(res, 404, { error: "dashboard not found" });
+          if (!meta || !head) return json(res, 404, { error: msg("dashboard not found") });
           const layout = injectUserRender(head.layout, meta.ownerId);
           json(res, 200, { layout, meta, access: level });
         });
@@ -1204,7 +1242,7 @@ export function createApiRouter(
           access.requireAccess(access.canEdit(level));
           const body = (await parseBody(req)) as RefineRequest & { requestId?: string };
           const instruction = String(body.prompt ?? "").trim();
-          if (instruction.length === 0) return json(res, 400, { error: "missing prompt" });
+          if (instruction.length === 0) return json(res, 400, { error: msg("missing prompt") });
           json(
             res,
             200,
@@ -1250,7 +1288,7 @@ export function createApiRouter(
             body.op === undefined ||
             typeof body.summary !== "string"
           ) {
-            return json(res, 400, { error: "missing instruction, op, or summary" });
+            return json(res, 400, { error: msg("missing instruction, op, or summary") });
           }
           json(
             res,
@@ -1271,7 +1309,7 @@ export function createApiRouter(
           access.requireAccess(access.canView(level), "dashboard not found");
           const body = (await parseBody(req)) as { question?: string };
           const question = String(body.question ?? "").trim();
-          if (question.length === 0) return json(res, 400, { error: "missing question" });
+          if (question.length === 0) return json(res, 400, { error: msg("missing question") });
           json(res, 200, await svc.askDashboard(dashboardId, userId, question));
         });
       }
@@ -1285,14 +1323,19 @@ export function createApiRouter(
             values?: Record<string, unknown>;
           };
           if (typeof body.executionId !== "string")
-            return json(res, 400, { error: "missing executionId" });
+            return json(res, 400, { error: msg("missing executionId") });
           json(
             res,
             200,
-            await svc.respondAsk(dashboardId, body.executionId, {
-              ...(body.cancel !== undefined && { cancel: body.cancel }),
-              ...(body.values !== undefined && { values: body.values }),
-            })
+            await svc.respondAsk(
+              dashboardId,
+              body.executionId,
+              {
+                ...(body.cancel !== undefined && { cancel: body.cancel }),
+                ...(body.values !== undefined && { values: body.values }),
+              },
+              t
+            )
           );
         });
       }
@@ -1327,7 +1370,7 @@ export function createApiRouter(
           access.requireAccess(access.canView(level));
           const source = await store.getCheckpoint(forkMatch[1]);
           if (!source || source.dashboardId !== dashboardId) {
-            return json(res, 404, { error: "checkpoint not found" });
+            return json(res, 404, { error: msg("checkpoint not found") });
           }
           const id = await svc.forkDashboard({ sourceCheckpoint: source, newOwner: userId });
           json(res, 200, { dashboardId: id } satisfies ForkResponse);
@@ -1371,7 +1414,7 @@ export function createApiRouter(
         return handle(async () => {
           access.requireAccess(access.canManage(level));
           const ok = await revokeShare(dashboardId, shareRevokeMatch[1]);
-          if (!ok) return json(res, 404, { error: "share link not found" });
+          if (!ok) return json(res, 404, { error: msg("share link not found") });
           json(res, 200, { ok: true });
         });
       }
@@ -1402,7 +1445,7 @@ export function createApiRouter(
         return handle(async () => {
           access.requireAccess(access.canEdit(level));
           const body = (await parseBody(req)) as RemapRequest;
-          if (!body.tool) return json(res, 400, { error: "missing tool" });
+          if (!body.tool) return json(res, 400, { error: msg("missing tool") });
           json(
             res,
             200,
@@ -1429,7 +1472,7 @@ export function createApiRouter(
           access.requireAccess(access.canComment(level));
           const body = (await parseBody(req)) as { componentId?: string | null; body?: string };
           const text = String(body.body ?? "").trim();
-          if (text.length === 0) return json(res, 400, { error: "empty comment" });
+          if (text.length === 0) return json(res, 400, { error: msg("empty comment") });
           json(res, 200, await notifyComment(body.componentId ?? null, text));
         });
       }
@@ -1497,7 +1540,7 @@ export function createApiRouter(
       }
     }
 
-    json(res, 404, { error: "not found" });
+    json(res, 404, { error: msg("not found") });
     return true;
   };
 }

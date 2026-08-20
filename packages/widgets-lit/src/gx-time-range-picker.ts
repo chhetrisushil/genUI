@@ -1,3 +1,5 @@
+import { t } from "@genui/i18n/browser";
+import { localized } from "@genui/i18n/lit";
 import type { TimeRange, TimeRangePreset } from "@genui/shared";
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
@@ -6,18 +8,24 @@ import { customElement, property, state } from "lit/decorators.js";
 // Custom option reveals two date inputs. Emits `time-range-change` with a
 // TimeRange; the studio re-hydrates every time-bound widget for the new window.
 
-const PRESETS: { key: TimeRangePreset; label: string }[] = [
-  { key: "24h", label: "24h" },
-  { key: "7d", label: "7d" },
-  { key: "30d", label: "30d" },
-  { key: "90d", label: "90d" },
-  { key: "12m", label: "12m" },
+// Labels are resolved per render, not once at module load: t() must run after the
+// locale is active, and again after the user switches it.
+const presets = (): { key: TimeRangePreset; label: string }[] => [
+  { key: "24h", label: t("24h") },
+  { key: "7d", label: t("7d") },
+  { key: "30d", label: t("30d") },
+  { key: "90d", label: t("90d") },
+  { key: "12m", label: t("12m") },
 ];
 
 @customElement("gx-time-range-picker")
 export class GxTimeRangePicker extends LitElement {
   @property({ attribute: false }) value?: TimeRange;
   @state() private customOpen = false;
+  constructor() {
+    super();
+    localized(this);
+  }
 
   static styles = css`
     :host {
@@ -87,9 +95,9 @@ export class GxTimeRangePicker extends LitElement {
   render() {
     const active = this.activePreset;
     return html`
-      <span class="icon" title="Time range">🕒</span>
+      <span class="icon" title=${t("Time range")}>🕒</span>
       <div class="seg">
-        ${PRESETS.map(
+        ${presets().map(
           (p) => html`<button
             class=${active === p.key ? "active" : ""}
             @click=${() => this.pickPreset(p.key)}
@@ -98,15 +106,15 @@ export class GxTimeRangePicker extends LitElement {
           </button>`
         )}
         <button class=${this.isCustom ? "active" : ""} @click=${() => (this.customOpen = !this.customOpen)}>
-          Custom
+          ${t("Custom")}
         </button>
       </div>
       ${
         this.customOpen
           ? html`<span class="custom">
-            <input type="date" .value=${this.dateStr(this.value?.from)} @change=${this.onFrom} aria-label="From" />
+            <input type="date" .value=${this.dateStr(this.value?.from)} @change=${this.onFrom} aria-label=${t("From")} />
             <span>→</span>
-            <input type="date" .value=${this.dateStr(this.value?.to)} @change=${this.onToDate} aria-label="To" />
+            <input type="date" .value=${this.dateStr(this.value?.to)} @change=${this.onToDate} aria-label=${t("To")} />
           </span>`
           : nothing
       }

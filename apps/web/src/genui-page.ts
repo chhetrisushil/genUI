@@ -1,3 +1,5 @@
+import { initLocale, setLocaleBaseUrl, t } from "@genui/i18n/browser";
+import { localized } from "@genui/i18n/lit";
 import type {
   FilterValue,
   HydrateRequest,
@@ -37,8 +39,17 @@ export class GenuiPage extends LitElement {
   @state() private hydration: HydrationController | null = null;
   @state() private error: string | null = null;
 
+  constructor() {
+    super();
+    localized(this);
+  }
+
   updated(changed: Map<string, unknown>): void {
     if (changed.has("token") || changed.has("baseUrl") || changed.has("viewerToken")) {
+      // This element is distributed to third-party origins, so its catalogue has to
+      // come from the genUI host rather than from whatever page is embedding it.
+      setLocaleBaseUrl(this.baseUrl);
+      void initLocale();
       void this.load();
     }
   }
@@ -53,7 +64,7 @@ export class GenuiPage extends LitElement {
     try {
       const viewerToken = this.viewerToken;
       const res = await fetch(`${base}/api/public/pages/${token}`);
-      if (!res.ok) throw new Error("page not found");
+      if (!res.ok) throw new Error(t("page not found"));
       const page = (await res.json()) as {
         layout: PublicLayoutSchema;
         style?: StyleTokens;
@@ -62,7 +73,7 @@ export class GenuiPage extends LitElement {
       // The page needs a per-viewer token but none was supplied — fail clearly
       // rather than firing hydrate requests that will all 401.
       if (page.requiresViewerToken && viewerToken === "") {
-        throw new Error("this page requires a viewer token (set the viewer-token attribute)");
+        throw new Error(t("this page requires a viewer token (set the viewer-token attribute)"));
       }
       // Apply the application's brand tokens as inline --gx-* custom properties on the
       // host (overrides the defaults; setProperty is injection-safe).
@@ -121,7 +132,7 @@ export class GenuiPage extends LitElement {
   render() {
     if (this.error !== null) return html`<div class="msg">${this.error}</div>`;
     if (this.layout === null || this.hydration === null)
-      return html`<div class="msg">Loading…</div>`;
+      return html`<div class="msg">${t("Loading…")}</div>`;
     return html`<canvas-grid
       .layout=${this.layout}
       .hydration=${this.hydration}

@@ -16,8 +16,9 @@ import {
 import type { SlackBlock } from "./blocks";
 import { SlackApiError } from "./client";
 import type { SlackClient } from "./client";
+import { t } from "./i18n";
 import { renderDashboardImage } from "./image";
-import { HELP_TEXT, findDashboard, parseCommand } from "./intent";
+import { findDashboard, helpText, parseCommand } from "./intent";
 import type { SlackEvent } from "./socket";
 
 /** What `resolveDashboardPayload` returns — the render payload for one token. */
@@ -69,7 +70,7 @@ function publicUrl(origin: string | undefined, token: string): string | undefine
 
 function humanError(err: unknown): string {
   if (err instanceof UserFacingError) return err.message;
-  return "Something went wrong building that. The server log has the details.";
+  return t("Something went wrong building that. The server log has the details.");
 }
 
 export function createBot(deps: BotDeps) {
@@ -218,8 +219,8 @@ export function createBot(deps: BotDeps) {
       await client.post({
         channel,
         threadTs,
-        text: "How I can help",
-        blocks: [{ type: "section", text: { type: "mrkdwn", text: HELP_TEXT } }],
+        text: t("How I can help"),
+        blocks: [{ type: "section", text: { type: "mrkdwn", text: helpText() } }],
       });
       return;
     }
@@ -233,14 +234,14 @@ export function createBot(deps: BotDeps) {
     // Everything below does real work, so it says so first and edits that
     // message into the answer — a 20-second silence in chat reads as broken.
     const waiting: Record<string, string> = {
-      generate: "Building your dashboard… (this takes 20–60s)",
-      refine: "Updating the dashboard…",
-      open: "Fetching that dashboard…",
+      generate: t("Building your dashboard… (this takes 20–60s)"),
+      refine: t("Updating the dashboard…"),
+      open: t("Fetching that dashboard…"),
     };
     const placeholder = await client.post({
       channel,
       threadTs,
-      text: waiting[command.kind] ?? "Working…",
+      text: waiting[command.kind] ?? t("Working…"),
     });
 
     try {
@@ -283,7 +284,10 @@ export function createBot(deps: BotDeps) {
           placeholderTs: placeholder.ts,
           token: publicToken,
           dashboardId: boundDashboard,
-          subtitle: `Updated in ${Math.round((Date.now() - started) / 1000)}s — “${command.instruction}”`,
+          subtitle: t("Updated in {seconds}s — “{instruction}”", {
+            seconds: Math.round((Date.now() - started) / 1000),
+            instruction: command.instruction,
+          }),
         });
         return;
       }
@@ -300,7 +304,9 @@ export function createBot(deps: BotDeps) {
         placeholderTs: placeholder.ts,
         token: publicToken,
         dashboardId: generated.dashboardId,
-        subtitle: `Built in ${Math.round((Date.now() - started) / 1000)}s — reply in this thread to change it`,
+        subtitle: t("Built in {seconds}s — reply in this thread to change it", {
+          seconds: Math.round((Date.now() - started) / 1000),
+        }),
       });
     } catch (err) {
       log(`command ${command.kind} failed: ${String(err)}`);

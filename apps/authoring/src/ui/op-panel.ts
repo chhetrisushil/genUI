@@ -1,3 +1,5 @@
+import { t } from "@genui/i18n/browser";
+import { localized } from "@genui/i18n/lit";
 import {
   type Blueprint,
   type ContainerNode,
@@ -42,6 +44,11 @@ export class OpPanel extends LitElement {
   @state() private handle = "";
   /** Live tools bindable to the selected widget (built-in = instant, else reshape). */
   @state() private tools: { name: string; description: string; builtin: boolean }[] = [];
+  constructor() {
+    super();
+    localized(this);
+  }
+
   private toolsFor = "";
 
   updated() {
@@ -116,31 +123,31 @@ export class OpPanel extends LitElement {
 
   render() {
     const sel = this.selected;
-    if (!this.head) return html`<p class="muted">Load a blueprint to edit.</p>`;
-    if (!sel) return html`<p class="muted">Select a node in the tree to act on it.</p>`;
+    if (!this.head) return html`<p class="muted">${t("Load a blueprint to edit.")}</p>`;
+    if (!sel) return html`<p class="muted">${t("Select a node in the tree to act on it.")}</p>`;
     const isContainer = sel.kind === "container";
     const isRoot = sel.id === this.head.layout.id;
     return html`
       <div class="grp">
-        <label>Selected: <span class="mono">${sel.id}</span> (${sel.kind})</label>
+        <label>${t("Selected:")} <span class="mono">${sel.id}</span> (${sel.kind})</label>
       </div>
 
       ${
         isContainer
           ? html`
             <div class="grp">
-              <h3>Insert under this container</h3>
+              <h3>${t("Insert under this container")}</h3>
               <div class="row">
-                <input class="full" placeholder="widget title (optional)" .value=${this.widgetTitle} @input=${(e: Event) => (this.widgetTitle = (e.target as HTMLInputElement).value)} />
+                <input class="full" placeholder=${t("widget title (optional)")} .value=${this.widgetTitle} @input=${(e: Event) => (this.widgetTitle = (e.target as HTMLInputElement).value)} />
               </div>
               <div class="row">
                 ${COMPONENTS.map((c) => html`<button @click=${() => this.addWidget(c)}>+ ${c}</button>`)}
               </div>
               <div class="row">
-                <label>container:</label>
-                <button @click=${() => this.addContainer("row")}>+ row</button>
-                <button @click=${() => this.addContainer("column")}>+ column</button>
-                <button @click=${() => this.addContainer("grid")}>+ grid</button>
+                <label>${t("container:")}</label>
+                <button @click=${() => this.addContainer("row")}>${t("+ row")}</button>
+                <button @click=${() => this.addContainer("column")}>${t("+ column")}</button>
+                <button @click=${() => this.addContainer("grid")}>${t("+ grid")}</button>
               </div>
             </div>
           `
@@ -151,12 +158,12 @@ export class OpPanel extends LitElement {
         sel.kind === "widget"
           ? html`
             <div class="grp">
-              <h3>Widget props & binding</h3>
+              <h3>${t("Widget props & binding")}</h3>
               <div class="row">
-                <input class="full" placeholder="set title" .value=${(sel.props.title as string) ?? ""} @change=${(e: Event) => this.emit({ type: "setProps", nodeId: sel.id, patch: { title: (e.target as HTMLInputElement).value } })} />
+                <input class="full" placeholder=${t("set title")} .value=${(sel.props.title as string) ?? ""} @change=${(e: Event) => this.emit({ type: "setProps", nodeId: sel.id, patch: { title: (e.target as HTMLInputElement).value } })} />
               </div>
               <div class="row">
-                <label>live data:</label>
+                <label>${t("live data:")}</label>
                 <select ?disabled=${this.tools.length === 0} @change=${(e: Event) => {
                   const toolName = (e.target as HTMLSelectElement).value;
                   if (toolName)
@@ -169,12 +176,12 @@ export class OpPanel extends LitElement {
                     );
                   (e.target as HTMLSelectElement).selectedIndex = 0;
                 }}>
-                  <option value="">${this.tools.length === 0 ? "no tools available" : "bind to a live tool…"}</option>
-                  ${this.tools.map((t) => html`<option value=${t.name} title=${t.description}>${t.name}${t.builtin ? "" : " · reshape"}</option>`)}
+                  <option value="">${this.tools.length === 0 ? t("no tools available") : t("bind to a live tool…")}</option>
+                  ${this.tools.map((tool) => html`<option value=${tool.name} title=${tool.description}>${tool.name}${tool.builtin ? "" : t(" · reshape")}</option>`)}
                 </select>
               </div>
               <div class="row">
-                <input placeholder="or opaque handle e.g. OPQ_1" .value=${this.handle} @input=${(e: Event) => (this.handle = (e.target as HTMLInputElement).value)} />
+                <input placeholder=${t("or opaque handle e.g. OPQ_1")} .value=${this.handle} @input=${(e: Event) => (this.handle = (e.target as HTMLInputElement).value)} />
                 <button ?disabled=${this.handle.trim() === ""} @click=${() => {
                   this.emit({
                     type: "bindProvider",
@@ -183,7 +190,7 @@ export class OpPanel extends LitElement {
                     priority: "P1",
                   });
                   this.handle = "";
-                }}>bind provider</button>
+                }}>${t("bind provider")}</button>
               </div>
             </div>
           `
@@ -194,9 +201,9 @@ export class OpPanel extends LitElement {
         !isRoot
           ? html`
             <div class="grp">
-              <h3>Structure</h3>
+              <h3>${t("Structure")}</h3>
               <div class="row">
-                <label>move to:</label>
+                <label>${t("move to:")}</label>
                 <select @change=${(e: Event) => {
                   const pid = (e.target as HTMLSelectElement).value;
                   const target = this.containers.find((c) => c.id === pid);
@@ -209,10 +216,10 @@ export class OpPanel extends LitElement {
                   });
                   (e.target as HTMLSelectElement).selectedIndex = 0;
                 }}>
-                  <option value="">choose parent…</option>
+                  <option value="">${t("choose parent…")}</option>
                   ${this.containers.filter((c) => c.id !== sel.id).map((c) => html`<option value=${c.id}>${c.id} (${c.direction})</option>`)}
                 </select>
-                <button style="border-color:var(--gx-red);color:var(--gx-red)" @click=${() => this.emit({ type: "removeNode", nodeId: sel.id })}>remove node</button>
+                <button style="border-color:var(--gx-red);color:var(--gx-red)" @click=${() => this.emit({ type: "removeNode", nodeId: sel.id })}>${t("remove node")}</button>
               </div>
             </div>
           `

@@ -1,3 +1,5 @@
+import { formatList, t } from "@genui/i18n/browser";
+import { localized } from "@genui/i18n/lit";
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, state } from "lit/decorators.js";
 import { keyed } from "lit/directives/keyed.js";
@@ -151,6 +153,7 @@ export class GenuiApp extends LitElement {
   constructor() {
     super();
     watch(this, route, session, toast);
+    localized(this);
   }
 
   connectedCallback(): void {
@@ -166,7 +169,7 @@ export class GenuiApp extends LitElement {
   private async bootstrap(): Promise<void> {
     const [usersRes] = await Promise.allSettled([this.loadUsers(), restoreSession()]);
     if (usersRes.status === "rejected" && session.get() === null) {
-      showToast("Server unreachable — is `pnpm dev:server` running?", true);
+      showToast(t("Server unreachable — is `pnpm dev:server` running?"), true);
     }
     this.ready = true;
   }
@@ -195,19 +198,22 @@ export class GenuiApp extends LitElement {
         <span class="brand" @click=${() => (location.hash = "")}>
           <span class="spark">✦</span> GenUI
         </span>
-        <span class="navlink" @click=${() => (location.hash = "/console")}>Console</span>
-        <span class="navlink" @click=${() => (location.hash = "/changelists")}>Changelists</span>
+        <span class="navlink" @click=${() => (location.hash = "/console")}>${t("Console")}</span>
+        <span class="navlink" @click=${() => (location.hash = "/changelists")}
+          >${t("Changelists")}</span
+        >
         <span class="spacer"></span>
+        <gx-locale-picker></gx-locale-picker>
         ${keyed(user.id, html`<notifications-bell></notifications-bell>`)}
         <span class="rbac">
-          viewing as
+          ${t("viewing as")}
           <select
             .value=${user.id}
             @change=${(e: Event) => this.switchUser((e.target as HTMLSelectElement).value)}
           >
             ${this.users.map((u) => html`<option value=${u.id} ?selected=${u.id === user.id}>${u.name}</option>`)}
           </select>
-          ${user.allowedRegions.length === 4 ? "all regions" : user.allowedRegions.join(", ")}
+          ${user.allowedRegions.length === 4 ? t("all regions") : formatList(user.allowedRegions)}
         </span>
       </header>
       <main>
@@ -250,15 +256,20 @@ export class GenuiApp extends LitElement {
         <div class="login-card">
           <h1><span style="color:var(--gx-accent)">✦</span> GenUI</h1>
           <p>
-            Describe the dashboard you need and the agent builds it live — wired to real data,
-            saved as a deterministic blueprint. Pick a demo identity:
+            ${t(
+              "Describe the dashboard you need and the agent builds it live — wired to real data, saved as a deterministic blueprint. Pick a demo identity:"
+            )}
           </p>
           ${this.users.map(
             (u) => html`
               <button @click=${() => this.switchUser(u.id)}>
                 <div class="who">${u.name}</div>
                 <div class="scope">
-                  ${u.allowedRegions.length === 4 ? "Access: all regions" : `Access: ${u.allowedRegions.join(", ")} only`}
+                  ${
+                    u.allowedRegions.length === 4
+                      ? t("Access: all regions")
+                      : t("Access: {regions} only", { regions: formatList(u.allowedRegions) })
+                  }
                 </div>
               </button>
             `
@@ -270,7 +281,7 @@ export class GenuiApp extends LitElement {
 
   private switchUser(userId: string): void {
     void loginAs(userId)
-      .then(() => showToast(`Now viewing as ${userId}`))
-      .catch(() => showToast("login failed", true));
+      .then(() => showToast(t("Now viewing as {user}", { user: userId })))
+      .catch(() => showToast(t("login failed"), true));
   }
 }

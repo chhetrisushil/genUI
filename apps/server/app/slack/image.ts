@@ -2,6 +2,7 @@ import { DARK_THEME, LIGHT_THEME, dashboardSvg } from "@genui/shared";
 import type { SheetWidget } from "@genui/shared";
 import { Resvg } from "@resvg/resvg-js";
 import type { DashboardPayload } from "../mcp/payload";
+import { t } from "./i18n";
 
 // ── The dashboard as a picture ───────────────────────────────────────────────
 //
@@ -65,6 +66,9 @@ export function renderDashboardImage(
     widgets,
     width: Math.min(MAX_WIDTH, options.width ?? 1200),
     theme: options.theme === "dark" ? DARK_THEME : LIGHT_THEME,
+    // The chart's own words (axis months, "no data") in the bot's language, so an
+    // image posted to Slack does not read half-translated next to its caption.
+    translate: t,
   });
 
   try {
