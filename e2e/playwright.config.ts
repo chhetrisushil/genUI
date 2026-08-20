@@ -43,6 +43,11 @@ export default defineConfig({
     stderr: "pipe",
     env: {
       GENUI_LLM_OFFLINE: "1",
+      // `de` has no catalogue file, so it exercises the MACHINE tier: the offline
+      // provider stands in for the model, and its output lands in app.translations
+      // exactly as a real translation would. (`zz` does have a file — the
+      // human-catalogue tier — see e2e/global-setup.ts.)
+      GENUI_LOCALES: "de",
       GENUI_HTTP_PORT: String(PORT),
       GENUI_MCP_PORT: String(Number(process.env.E2E_MCP_PORT ?? 18788)),
       GENUI_AUTH_SECRET: "e2e-secret",

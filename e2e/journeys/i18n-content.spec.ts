@@ -7,10 +7,13 @@ import { expect, test } from "@playwright/test";
 // them at READ time instead. These assert that projection over a real generated
 // dashboard, and — just as important — that it stops where the DATA starts.
 //
-// The locale is `zz`, an unassigned code the global setup writes a stand-in
-// catalogue for (see e2e/global-setup.ts). Using the human-catalogue tier keeps the
-// journey deterministic and model-free while exercising the same read path a
-// machine translation would come back through.
+// Two locales, one per tier, so precedence is observable:
+//   `zz`  has a PARTIAL stand-in catalogue (e2e/global-setup.ts) whose values are
+//         prefixed `[human]`.
+//   `de`  has no catalogue at all, so it goes through the model tier — which under
+//         GENUI_LLM_OFFLINE is the deterministic provider, prefixing `[zz]`/`[de]`.
+// A string prefixed `[human]` can only have come from the file; one prefixed with
+// the locale can only have come from the model and its cache.
 
 /** Log in and generate the deterministic offline dashboard; returns its id. */
 async function generate(request: import("@playwright/test").APIRequestContext): Promise<{
@@ -54,12 +57,16 @@ test("a generated dashboard's own words are translated on read", async ({ reques
   expect(english.title).toBe("Sales & Inventory Overview");
 
   const translated = await layoutOf(request, token, dashboardId, "zz");
-  expect(translated.title).toBe("[zz] Verkaufs- und Bestandsübersicht");
-  // Widget titles the composer invented, not chrome.
-  expect(translated.components.map((c) => c.title)).toContain("[zz] Umsatz (30T)");
+  const titles = translated.components.map((c) => c.title);
 
-  // Untranslated generated text falls back to its English self rather than blanking.
-  expect(translated.components.map((c) => c.title)).toContain("Top-seller stock health");
+  // In the catalogue → the team's word wins, even though the model tier could
+  // also have answered. This is the precedence the whole design turns on.
+  expect(translated.title).toBe("[human] Verkaufs- und Bestandsübersicht");
+  expect(titles).toContain("[human] Umsatz (30T)");
+
+  // Absent from the catalogue → the machine tier fills it in, rather than the page
+  // showing half a translation.
+  expect(titles).toContain("[zz] Top-seller stock health");
 });
 
 test("the stored dashboard is untouched — every locale is a view of one artifact", async ({
@@ -93,7 +100,7 @@ test("hydrated measure names translate, and the data underneath does not", async
   const series = shapes.find((d) => d.type === "timeseries") as
     | { series: { label: string }[] }
     | undefined;
-  expect(series?.series.map((s) => s.label)).toContain("[zz] Umsatz");
+  expect(series?.series.map((s) => s.label)).toContain("[human] Umsatz");
 
   // A bar chart's categories are the GROUP-BY VALUES — region names out of the
   // database. Rewriting them would corrupt the data the chart is about.
@@ -101,10 +108,13 @@ test("hydrated measure names translate, and the data underneath does not", async
   expect(bars?.bars.map((b) => b.label)).toContain("Europe, Middle East & Africa");
 
   // A table's headers are names and translate; its rows are data and do not.
-  const table = shapes.find((d) => d.type === "table" && (d.columns as string[]).includes("SKU")) as
-    | { columns: string[]; rows: (string | number | null)[][] }
-    | undefined;
-  expect(table?.columns).toContain("[zz] Produkt");
+  // Located by a ROW value, precisely because rows are the part that never changes.
+  const table = shapes.find(
+    (d) =>
+      d.type === "table" &&
+      (d.rows as (string | number | null)[][]).some((r) => r.includes("SKU-ALPHA"))
+  ) as { columns: string[]; rows: (string | number | null)[][] } | undefined;
+  expect(table?.columns).toContain("[human] Produkt");
   expect(table?.rows[0]).toContain("SKU-ALPHA");
 });
 
@@ -136,5 +146,65 @@ test("a published page renders translated for a login-free visitor", async ({ re
     headers: { "accept-language": "zz" },
   });
   const { layout } = (await page.json()) as { layout: Layout };
-  expect(layout.title).toBe("[zz] Verkaufs- und Bestandsübersicht");
+  expect(layout.title).toBe("[human] Verkaufs- und Bestandsübersicht");
+});
+
+// ── The machine tier ─────────────────────────────────────────────────────────
+// `de` has no catalogue file here, so these go all the way through: resolver →
+// llm.translate → cache → projection. Under GENUI_LLM_OFFLINE the provider stands
+// in for the model and tags each string `[de] …`, which is deliberately not German
+// — it proves the path ran without pretending to be a translation.
+
+test("generated text goes through the model tier and is then served from cache", async ({
+  request,
+}) => {
+  const { token, dashboardId } = await generate(request);
+
+  const first = await layoutOf(request, token, dashboardId, "de");
+  expect(first.title).toBe("[de] Sales & Inventory Overview");
+
+  // Second read is a cache hit — same answer, and the assertion that matters is
+  // that it is STABLE: a per-view model call could return something different.
+  const second = await layoutOf(request, token, dashboardId, "de");
+  expect(second.title).toBe(first.title);
+  expect(second.components.map((c) => c.title)).toEqual(first.components.map((c) => c.title));
+});
+
+test("publishing warms the locales, so the first viewer does not pay for it", async ({
+  request,
+}) => {
+  const { token, dashboardId } = await generate(request);
+  const auth = { authorization: `Bearer ${token}` };
+  const app = (await (
+    await request.post("/api/applications", {
+      headers: auth,
+      data: { name: "prewarm", slug: `prewarm-${Date.now()}` },
+    })
+  ).json()) as { id: string };
+  await request.patch(`/api/dashboards/${dashboardId}/application`, {
+    headers: auth,
+    data: { applicationId: app.id },
+  });
+
+  // Publishing returns immediately; the warm runs behind it.
+  const started = Date.now();
+  const published = await request.post(`/api/dashboards/${dashboardId}/publish`, { headers: auth });
+  expect(published.ok()).toBe(true);
+  expect(Date.now() - started).toBeLessThan(5_000);
+
+  const { publicToken } = (await published.json()) as { publicToken: string };
+  // The external viewer's first read is already translated. It would be anyway via
+  // the lazy path, so what this pins is that warming a page cannot BREAK it —
+  // the failure mode worth guarding against is a warm that corrupts the cache.
+  await expect
+    .poll(
+      async () => {
+        const res = await request.get(`/api/public/pages/${publicToken}`, {
+          headers: { "accept-language": "de" },
+        });
+        return ((await res.json()) as { layout: Layout }).layout.title;
+      },
+      { timeout: 15_000 }
+    )
+    .toBe("[de] Sales & Inventory Overview");
 });
