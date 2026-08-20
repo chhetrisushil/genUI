@@ -87,6 +87,17 @@ Three things about that are load-bearing:
   every path returns what it has and the projection passes the rest through as
   English.
 
+Resolution is lazy, and **publishing warms it**: `services/prewarm.ts` translates
+what a first viewer would read into the supported locales in the background, on
+publish, promote and rollback. It is fire-and-forget and serialised — a bulk
+republish cannot storm the model, and a dropped warm is harmless because the lazy
+path still covers that page. `GENUI_PREWARM_LOCALES` narrows or disables it.
+
+Without a live model (`GENUI_LLM_OFFLINE=1`, which is what CI runs) the offline
+provider serves `llm.translate` too, tagging each string with the target locale.
+That is not a translation — it is what makes the whole content path exercisable in
+dev and in CI rather than only against a real key.
+
 What may be rewritten is defined once, in `@genui/shared`'s `translatable.ts`.
 Collection and application run the SAME traversal with different visitors, so a
 field that is sent for translation is necessarily a field that gets rewritten.

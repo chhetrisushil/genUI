@@ -143,6 +143,20 @@ and the options in a dropdown all pass through byte-for-byte, in every language 
 translating them would corrupt the data or submit the wrong value back to a backend.
 Column headers and series names DO translate: they are names, not data.
 
+### When it happens
+
+Lazily, on first view — the first viewer of a page in a new language waits on one
+model call, everyone after them hits the cache, and a locale nobody opens costs
+nothing.
+
+**Publishing warms it ahead of time.** Publishing a dashboard (or promoting a
+blueprint to production) translates that page into the supported locales in the
+background, so by the time a link is shared the wait is already paid. It never slows
+a publish down and never fails one — a warm that did not happen just means the first
+viewer pays what they would have paid anyway.
+
+`GENUI_PREWARM_LOCALES` narrows it (`de,fr`) or turns it off (`off`).
+
 ### Correcting the machine
 
 A machine translation is a placeholder with a long life. To fix one, put the right

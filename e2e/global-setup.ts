@@ -10,20 +10,20 @@ import * as path from "node:path";
  * composer deterministically produces — which is what lets the journey assert that
  * GENERATED text (not chrome) came back translated, without a live model.
  *
- * The values are marked so a failure reads unambiguously: chrome stays English in
- * this locale (there is no chrome in the file), and anything prefixed [zz] can only
- * have come through the content-projection path.
+ * Values are prefixed `[human]` so the journey can tell the TIERS apart: the
+ * offline model stands in for a machine translation and prefixes `[zz]`, so a
+ * string carrying `[human]` can only have come from this file — which is what makes
+ * the catalogue-beats-cache precedence assertable end to end.
+ *
+ * Deliberately partial. The titles left out are the ones that prove the machine
+ * tier fills the gaps rather than the page falling back to English.
  */
 const CONTENT_LOCALE = {
-  "Sales & Inventory Overview": "[zz] Verkaufs- und Bestandsübersicht",
-  "Revenue (30d)": "[zz] Umsatz (30T)",
-  "Revenue by region (30d)": "[zz] Umsatz nach Region (30T)",
-  "Top products (30d)": "[zz] Top-Produkte (30T)",
-  "Stockout risk": "[zz] Lagerbestandsrisiko",
-  Revenue: "[zz] Umsatz",
-  Orders: "[zz] Bestellungen",
-  "Gross revenue": "[zz] Bruttoumsatz",
-  Product: "[zz] Produkt",
+  "Sales & Inventory Overview": "[human] Verkaufs- und Bestandsübersicht",
+  "Revenue (30d)": "[human] Umsatz (30T)",
+  "Revenue by region (30d)": "[human] Umsatz nach Region (30T)",
+  Revenue: "[human] Umsatz",
+  Product: "[human] Produkt",
 };
 
 // Build the web app once before the suite — the server serves apps/web/dist as the

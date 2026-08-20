@@ -34,6 +34,7 @@ import * as experiments from "../services/experiments";
 import * as governance from "../services/governance";
 import * as authhydrate from "../services/hydrate";
 import * as ingest from "../services/ingest";
+import { prewarmProductionBlueprint, prewarmPublishedDashboard } from "../services/prewarm";
 import * as publish from "../services/publish";
 import {
   localizeChat,
@@ -60,6 +61,7 @@ import {
 import * as comments from "../store/comments";
 import * as store from "../store/dashboards";
 import { newId } from "../store/db";
+import { getProduction } from "../store/governance";
 import { addNotification, listNotifications, markNotificationsRead } from "../store/notifications";
 import { getPublishedLink, getPublishedLinkByDashboard } from "../store/published-links";
 import { getShare, listShares, revokeShare } from "../store/shares";
@@ -649,6 +651,7 @@ export function createApiRouter(
           json(res, 200, {
             production: await governance.promote({ blueprintId: id, versionHash, actor: userId }),
           });
+          prewarmProductionBlueprint({ blueprintId: id, versionHash, publisherId: userId });
         });
       }
       if (method === "POST" && sub === "/rollback") {
@@ -656,6 +659,11 @@ export function createApiRouter(
           await requireOwnedBlueprint(id);
           const body = (await parseBody(req)) as { versionHash?: string };
           if (!body.versionHash) return json(res, 400, { error: msg("versionHash is required") });
+          prewarmProductionBlueprint({
+            blueprintId: id,
+            versionHash: body.versionHash,
+            publisherId: userId,
+          });
           json(res, 200, {
             production: await governance.rollback({
               blueprintId: id,
@@ -669,6 +677,17 @@ export function createApiRouter(
         return handle(async () => {
           await requireOwnedBlueprint(id);
           json(res, 200, await publish.publishBlueprint({ blueprintId: id, publisherId: userId }));
+          // Minting the public link is the point at which a blueprint acquires
+          // outside readers, so warm whatever production currently points at —
+          // promotion may have happened long before anyone shared the link.
+          const production = await getProduction(id);
+          if (production !== undefined) {
+            prewarmProductionBlueprint({
+              blueprintId: id,
+              versionHash: production.versionHash,
+              publisherId: userId,
+            });
+          }
         });
       }
       // ── Live-data hydration ─────────────────────────────────────────────────
@@ -1445,7 +1464,19 @@ export function createApiRouter(
       if (method === "POST" && rest === "/publish") {
         return handle(async () => {
           access.requireAccess(access.canManage(level));
-          json(res, 200, await svc.publishDashboard(dashboardId, userId));
+          const published = await svc.publishDashboard(dashboardId, userId);
+          json(res, 200, published);
+          // Translate what viewers are about to read, in the background. Publishing
+          // is the moment the author says "this is what people will see", so it is
+          // the moment to pay the first viewer's model call for them. Never awaited:
+          // a warm must not slow a publish, and must not be able to fail one.
+          if (published.publishedCheckpointId !== undefined) {
+            prewarmPublishedDashboard({
+              dashboardId,
+              checkpointId: published.publishedCheckpointId,
+              publisherId: userId,
+            });
+          }
         });
       }
       if (method === "POST" && rest === "/unpublish") {
