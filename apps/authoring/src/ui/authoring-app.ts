@@ -1,4 +1,4 @@
-import { t } from "@genui/i18n/browser";
+import { onLocaleChange, t } from "@genui/i18n/browser";
 import { localized } from "@genui/i18n/lit";
 import type { Blueprint, Operation } from "@genui/shared";
 import { LitElement, css, html } from "lit";
@@ -87,6 +87,12 @@ export class AuthoringApp extends LitElement {
   connectedCallback(): void {
     super.connectedCallback();
     void this.boot();
+    // A blueprint's own words are translated on the server, so switching language
+    // has to re-read the graph — repainting from the catalogue only moves the chrome.
+    onLocaleChange(() => {
+      void this.refreshList();
+      void this.reloadGraph();
+    });
   }
 
   private async boot() {

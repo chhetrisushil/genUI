@@ -1,0 +1,140 @@
+import { expect, test } from "@playwright/test";
+
+// Localization of GENERATED dashboard content — the half with no catalogue.
+//
+// A dashboard's titles, notes and measure names are written by a model at runtime,
+// so they can never be handed to a translation team in advance. The server projects
+// them at READ time instead. These assert that projection over a real generated
+// dashboard, and — just as important — that it stops where the DATA starts.
+//
+// The locale is `zz`, an unassigned code the global setup writes a stand-in
+// catalogue for (see e2e/global-setup.ts). Using the human-catalogue tier keeps the
+// journey deterministic and model-free while exercising the same read path a
+// machine translation would come back through.
+
+/** Log in and generate the deterministic offline dashboard; returns its id. */
+async function generate(request: import("@playwright/test").APIRequestContext): Promise<{
+  token: string;
+  dashboardId: string;
+}> {
+  const login = await request.post("/api/auth/login", { data: { userId: "alice" } });
+  const { token } = (await login.json()) as { token: string };
+  const gen = await request.post("/api/generate", {
+    headers: { authorization: `Bearer ${token}` },
+    data: { prompt: "sales and inventory overview", requestId: `req_${Date.now()}` },
+  });
+  const { dashboardId } = (await gen.json()) as { dashboardId: string };
+  return { token, dashboardId };
+}
+
+type Layout = {
+  title: string;
+  components: { id: string; title?: string; opaqueHandle?: string }[];
+};
+
+const layoutOf = async (
+  request: import("@playwright/test").APIRequestContext,
+  token: string,
+  id: string,
+  locale?: string
+): Promise<Layout> => {
+  const res = await request.get(`/api/dashboards/${id}`, {
+    headers: {
+      authorization: `Bearer ${token}`,
+      ...(locale !== undefined && { "accept-language": locale }),
+    },
+  });
+  return ((await res.json()) as { layout: Layout }).layout;
+};
+
+test("a generated dashboard's own words are translated on read", async ({ request }) => {
+  const { token, dashboardId } = await generate(request);
+
+  const english = await layoutOf(request, token, dashboardId);
+  expect(english.title).toBe("Sales & Inventory Overview");
+
+  const translated = await layoutOf(request, token, dashboardId, "zz");
+  expect(translated.title).toBe("[zz] Verkaufs- und Bestandsübersicht");
+  // Widget titles the composer invented, not chrome.
+  expect(translated.components.map((c) => c.title)).toContain("[zz] Umsatz (30T)");
+
+  // Untranslated generated text falls back to its English self rather than blanking.
+  expect(translated.components.map((c) => c.title)).toContain("Top-seller stock health");
+});
+
+test("the stored dashboard is untouched — every locale is a view of one artifact", async ({
+  request,
+}) => {
+  const { token, dashboardId } = await generate(request);
+
+  await layoutOf(request, token, dashboardId, "zz");
+  // Reading in another language must not have rewritten anything: this is what
+  // makes the projection safe for content-addressed, saved blueprints.
+  const after = await layoutOf(request, token, dashboardId);
+  expect(after.title).toBe("Sales & Inventory Overview");
+});
+
+test("hydrated measure names translate, and the data underneath does not", async ({ request }) => {
+  const { token, dashboardId } = await generate(request);
+  const layout = await layoutOf(request, token, dashboardId);
+  const requests = layout.components
+    .filter((c) => c.opaqueHandle !== undefined)
+    .map((c) => ({ componentId: c.id, opaqueHandle: c.opaqueHandle!, priority: "P0" as const }));
+
+  const res = await request.post("/api/hydrate", {
+    headers: { authorization: `Bearer ${token}`, "accept-language": "zz" },
+    data: { dashboardId, blueprintId: dashboardId, batchId: "e2e", requests },
+  });
+  const { results } = (await res.json()) as {
+    results: { data?: Record<string, unknown> }[];
+  };
+  const shapes = results.map((r) => r.data).filter((d): d is Record<string, unknown> => !!d);
+
+  const series = shapes.find((d) => d.type === "timeseries") as
+    | { series: { label: string }[] }
+    | undefined;
+  expect(series?.series.map((s) => s.label)).toContain("[zz] Umsatz");
+
+  // A bar chart's categories are the GROUP-BY VALUES — region names out of the
+  // database. Rewriting them would corrupt the data the chart is about.
+  const bars = shapes.find((d) => d.type === "bars") as { bars: { label: string }[] } | undefined;
+  expect(bars?.bars.map((b) => b.label)).toContain("Europe, Middle East & Africa");
+
+  // A table's headers are names and translate; its rows are data and do not.
+  const table = shapes.find((d) => d.type === "table" && (d.columns as string[]).includes("SKU")) as
+    | { columns: string[]; rows: (string | number | null)[][] }
+    | undefined;
+  expect(table?.columns).toContain("[zz] Produkt");
+  expect(table?.rows[0]).toContain("SKU-ALPHA");
+});
+
+test("a published page renders translated for a login-free visitor", async ({ request }) => {
+  const { token, dashboardId } = await generate(request);
+  const auth = { authorization: `Bearer ${token}` };
+
+  // A public token is minted only for a page inside an application, so attach it
+  // first — the same sequence the console walks a user through.
+  const app = (await (
+    await request.post("/api/applications", {
+      headers: auth,
+      data: { name: "i18n content", slug: `i18n-content-${Date.now()}` },
+    })
+  ).json()) as { id: string };
+  await request.patch(`/api/dashboards/${dashboardId}/application`, {
+    headers: auth,
+    data: { applicationId: app.id },
+  });
+  const published = await request.post(`/api/dashboards/${dashboardId}/publish`, {
+    headers: auth,
+  });
+  const { publicToken } = (await published.json()) as { publicToken: string };
+  expect(publicToken).toBeTruthy();
+
+  // No auth header at all — this is the path an external viewer takes, and the
+  // locale comes from their own browser.
+  const page = await request.get(`/api/public/pages/${publicToken}`, {
+    headers: { "accept-language": "zz" },
+  });
+  const { layout } = (await page.json()) as { layout: Layout };
+  expect(layout.title).toBe("[zz] Verkaufs- und Bestandsübersicht");
+});

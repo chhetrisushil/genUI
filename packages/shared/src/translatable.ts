@@ -1,0 +1,324 @@
+import type { LayoutNode } from "./blueprint.js";
+import type { CanonicalDataShape } from "./data.js";
+import type { FilterSpec } from "./filters.js";
+import type { PublicLayoutSchema, UIComponent, View } from "./layout.js";
+
+/**
+ * Which text in a dashboard is prose to be translated, and which is a VALUE that
+ * must survive byte-for-byte.
+ *
+ * A generated dashboard's words are written by an LLM at runtime, so they can never
+ * appear in a hand-authored catalogue — but they are still the first thing a viewer
+ * reads. This module is the single definition of what may be rewritten. Pure and
+ * isomorphic: the server projects with it, and it is testable without a database.
+ *
+ * ── The rule ────────────────────────────────────────────────────────────────
+ * Translate what the COMPOSER wrote (titles, prose, labels it invented) and the
+ * MEASURE NAMES a reshape script chose (a series' "Revenue", a table's column
+ * headers). Never translate what the DATABASE returned: table cells, the category
+ * labels on a bar chart, or anything a caller submits back to us.
+ *
+ * The asymmetry between `series[].label` and `bars[].label` is deliberate and is
+ * the crux of it. A timeseries' series label names the MEASURE — "Revenue",
+ * "Orders" — and is authored. A bar chart's bar labels are the category axis: they
+ * are the DATA, one per row of a group-by — region codes, product names. Same for
+ * a table: the column headers are names, the rows are data.
+ *
+ * ── What is deliberately excluded ───────────────────────────────────────────
+ * `options` on a form field, a control-panel field or a filter are the values a
+ * viewer picks and we then send BACK — to a tool call, or into a prompt template.
+ * Translating them would submit a German string where the backend expects an enum
+ * member, so they stay verbatim however tempting they look. Same reasoning keeps
+ * `FilterSpec.name` (a tool parameter name) out.
+ */
+
+/** Where a string came from, which decides how it may be handled downstream. */
+export type TextOrigin =
+  /** Written by the composer/agent. Ours, and safe to put in a prompt directly. */
+  | "authored"
+  /** Derived from tool output — third-party bytes. Must be fenced (ADR 0085). */
+  | "data";
+
+export interface TranslatableText {
+  text: string;
+  origin: TextOrigin;
+}
+
+/** English source text → translated text. Absent keys pass through unchanged. */
+export type TranslationMap = Record<string, string>;
+
+/**
+ * The visitor a traversal calls for every translatable slot.
+ *
+ * Collection and application run the SAME traversal with different visitors, which
+ * is what stops the two drifting: a field that is collected is necessarily a field
+ * that gets rewritten, and a field nobody rewrites is never sent for translation.
+ */
+type Visit = (text: string, origin: TextOrigin) => string;
+
+/** Rewrite `value` when it is a non-blank string; otherwise leave it alone. */
+function visitOptional(value: unknown, origin: TextOrigin, visit: Visit): unknown {
+  return typeof value === "string" && value.trim() !== "" ? visit(value, origin) : value;
+}
+
+// ── Layout traversal ─────────────────────────────────────────────────────────
+
+function walkFormFields(fields: unknown, visit: Visit): unknown {
+  if (!Array.isArray(fields)) return fields;
+  return fields.map((f) => {
+    if (f === null || typeof f !== "object") return f;
+    const field = f as Record<string, unknown>;
+    return {
+      ...field,
+      label: visitOptional(field.label, "authored", visit),
+      ...(field.placeholder !== undefined && {
+        placeholder: visitOptional(field.placeholder, "authored", visit),
+      }),
+      // `options` and `default` are VALUES the viewer submits back — not prose.
+    };
+  });
+}
+
+function walkConfig(config: Record<string, unknown> | undefined, visit: Visit): typeof config {
+  if (config === undefined) return config;
+  const next: Record<string, unknown> = { ...config };
+
+  // A note/text_block's inline prose — the composer's own writing.
+  if (typeof next.text === "string") next.text = visitOptional(next.text, "authored", visit);
+
+  if (next.form !== null && typeof next.form === "object") {
+    const form = next.form as Record<string, unknown>;
+    next.form = {
+      ...form,
+      fields: walkFormFields(form.fields, visit),
+      ...(form.submitLabel !== undefined && {
+        submitLabel: visitOptional(form.submitLabel, "authored", visit),
+      }),
+    };
+  }
+  if (next.submit !== null && typeof next.submit === "object") {
+    const submit = next.submit as Record<string, unknown>;
+    // `promptTemplate` is an instruction sent to the composer, not display text.
+    next.submit = {
+      ...submit,
+      ...(submit.label !== undefined && {
+        label: visitOptional(submit.label, "authored", visit),
+      }),
+    };
+  }
+  if (next.controls !== null && typeof next.controls === "object") {
+    const controls = next.controls as Record<string, unknown>;
+    next.controls = {
+      ...controls,
+      fields: walkFormFields(controls.fields, visit),
+      ...(controls.submitLabel !== undefined && {
+        submitLabel: visitOptional(controls.submitLabel, "authored", visit),
+      }),
+    };
+  }
+  if (next.submitLabel !== undefined) {
+    next.submitLabel = visitOptional(next.submitLabel, "authored", visit);
+  }
+
+  // hiddenColumns / hiddenSeries hold DATA labels and are matched against the
+  // hydrated payload by value at render time. They are rewritten with the same map
+  // as the data itself so a "hide the Revenue column" projection keeps matching
+  // once that column header is translated — miss this and the projection silently
+  // stops applying in every locale but English.
+  for (const key of ["hiddenColumns", "hiddenSeries"]) {
+    const list = next[key];
+    if (Array.isArray(list)) {
+      next[key] = list.map((v) => (typeof v === "string" ? visit(v, "data") : v));
+    }
+  }
+  return next;
+}
+
+function walkFilterSpec(spec: FilterSpec, visit: Visit): FilterSpec {
+  return {
+    ...spec,
+    label: visit(spec.label, "authored"),
+    ...(spec.description !== undefined && {
+      description: visit(spec.description, "authored"),
+    }),
+    // `name` is a tool parameter and `options` are its accepted values: both go
+    // back on the wire, so neither is translatable.
+  };
+}
+
+function walkComponent(component: UIComponent, visit: Visit): UIComponent {
+  return {
+    ...component,
+    ...(component.title !== undefined && { title: visit(component.title, "authored") }),
+    ...(component.config !== undefined && {
+      config: walkConfig(component.config, visit) as Record<string, unknown>,
+    }),
+  };
+}
+
+function walkView(view: View, visit: Visit): View {
+  return view.title === undefined ? view : { ...view, title: visit(view.title, "authored") };
+}
+
+/** Rewrite every translatable slot in a layout. Returns a new object; never mutates. */
+export function walkLayout(layout: PublicLayoutSchema, visit: Visit): PublicLayoutSchema {
+  return {
+    ...layout,
+    title: visit(layout.title, "authored"),
+    components: layout.components.map((c) => walkComponent(c, visit)),
+    ...(layout.views !== undefined && { views: layout.views.map((v) => walkView(v, visit)) }),
+    ...(layout.filters !== undefined && {
+      filters: {
+        dashboard: layout.filters.dashboard.map((f) => walkFilterSpec(f, visit)),
+        byComponent: Object.fromEntries(
+          Object.entries(layout.filters.byComponent).map(([id, specs]) => [
+            id,
+            specs.map((f) => walkFilterSpec(f, visit)),
+          ])
+        ),
+      },
+    }),
+  };
+}
+
+// ── Blueprint traversal (the authoring representation) ───────────────────────
+
+/**
+ * The same projection over an authoring blueprint's node tree.
+ *
+ * A blueprint is a container/slot tree with text living in each widget's `props`,
+ * not the flat `PublicLayoutSchema` the studio serves — so it needs its own walk.
+ * It is the SAVED artifact, which makes this the path that matters most: a
+ * blueprint written months ago in English renders in a new language because the
+ * translation happens here, on the way out, and never touches the stored tree. Its
+ * content-addressed versionHash is the same byte-for-byte in every locale.
+ */
+export function walkBlueprintLayout<T extends LayoutNode>(node: T, visit: Visit): T {
+  if (node.kind === "container") {
+    return { ...node, children: node.children.map((c) => walkBlueprintLayout(c, visit)) };
+  }
+  // `props.title` is the widget's title here, where the studio representation
+  // keeps it as a sibling of `config`; the rest of the prop bag shares the same
+  // vocabulary (text, form, controls) and so the same walk.
+  const props = walkConfig(node.props, visit) as Record<string, unknown>;
+  return {
+    ...node,
+    props: {
+      ...props,
+      ...(typeof props.title === "string" && {
+        title: visitOptional(props.title, "authored", visit),
+      }),
+    },
+  };
+}
+
+export function collectBlueprintText(root: LayoutNode): TranslatableText[] {
+  const { visit, result } = collector();
+  walkBlueprintLayout(root, visit);
+  return result();
+}
+
+export function applyBlueprintText<T extends LayoutNode>(root: T, map: TranslationMap): T {
+  return walkBlueprintLayout(root, applier(map));
+}
+
+// ── Hydrated-data traversal ──────────────────────────────────────────────────
+
+/** Rewrite the measure names in one canonical shape. Values stay verbatim. */
+export function walkData(shape: CanonicalDataShape, visit: Visit): CanonicalDataShape {
+  switch (shape.type) {
+    case "timeseries":
+      return {
+        ...shape,
+        series: shape.series.map((s) => ({
+          ...s,
+          label: visit(s.label, "data"),
+          ...(s.unit !== undefined && { unit: visit(s.unit, "data") }),
+        })),
+      };
+    case "table":
+      // Headers name the columns; `rows` is the data and is never touched.
+      return { ...shape, columns: shape.columns.map((c) => visit(c, "data")) };
+    case "metric":
+      return {
+        ...shape,
+        ...(shape.label !== undefined && { label: visit(shape.label, "data") }),
+        ...(shape.unit !== undefined && { unit: visit(shape.unit, "data") }),
+      };
+    case "bars":
+      // `bars[].label` is the category axis — the group-by values themselves.
+      return { ...shape, ...(shape.unit !== undefined && { unit: visit(shape.unit, "data") }) };
+    case "status":
+      return {
+        ...shape,
+        headline: visit(shape.headline, "data"),
+        ...(shape.detail !== undefined && { detail: visit(shape.detail, "data") }),
+      };
+  }
+}
+
+// ── Collect / apply, both built on the traversals above ──────────────────────
+
+/** A visitor that records what it sees and changes nothing. */
+function collector(): { visit: Visit; result: () => TranslatableText[] } {
+  // First-encounter order, so a batch sent for translation reads top-to-bottom the
+  // way the page does — which is also the order a reviewer would expect.
+  const seen = new Map<string, TextOrigin>();
+  const visit: Visit = (text, origin) => {
+    const previous = seen.get(text);
+    // A string seen from BOTH sources is treated as data: origin decides whether it
+    // must be fenced before reaching a model, and that has to fail safe.
+    if (previous === undefined || (previous === "authored" && origin === "data")) {
+      seen.set(text, origin);
+    }
+    return text;
+  };
+  return {
+    visit,
+    result: () => [...seen].map(([text, origin]) => ({ text, origin })),
+  };
+}
+
+/** A visitor that substitutes from a map, passing untranslated text through. */
+function applier(map: TranslationMap): Visit {
+  return (text) => {
+    const hit = map[text];
+    return typeof hit === "string" && hit !== "" ? hit : text;
+  };
+}
+
+/** Every translatable string in a layout, deduped, in reading order. */
+export function collectLayoutText(layout: PublicLayoutSchema): TranslatableText[] {
+  const { visit, result } = collector();
+  walkLayout(layout, visit);
+  return result();
+}
+
+/** Every translatable string across a hydration payload, deduped. */
+export function collectDataText(
+  data: Record<string, CanonicalDataShape | undefined>
+): TranslatableText[] {
+  const { visit, result } = collector();
+  for (const shape of Object.values(data)) if (shape !== undefined) walkData(shape, visit);
+  return result();
+}
+
+export function applyLayoutText(
+  layout: PublicLayoutSchema,
+  map: TranslationMap
+): PublicLayoutSchema {
+  return walkLayout(layout, applier(map));
+}
+
+export function applyDataText<T extends Record<string, CanonicalDataShape | undefined>>(
+  data: T,
+  map: TranslationMap
+): T {
+  const visit = applier(map);
+  return Object.fromEntries(
+    Object.entries(data).map(([handle, shape]) => [
+      handle,
+      shape === undefined ? shape : walkData(shape, visit),
+    ])
+  ) as T;
+}

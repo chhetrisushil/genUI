@@ -87,7 +87,8 @@ test("locale files are served as JSON, and an unknown one is an empty catalogue"
 
   // Not a 404 falling through to the SPA's index.html — the client would try to
   // JSON.parse that. An unknown locale is simply an empty catalogue: English.
-  const unknown = await request.get("/locales/zz.json");
+  // (`zz` is taken — the content journey uses it, see e2e/global-setup.ts.)
+  const unknown = await request.get("/locales/qq.json");
   expect(unknown.headers()["content-type"]).toContain("application/json");
   expect(await unknown.json()).toEqual({});
 });

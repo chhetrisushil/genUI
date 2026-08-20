@@ -2,6 +2,7 @@
 import { GenUIClient } from "@genui/ui-sdk";
 import { render } from "ink";
 import { App } from "./app.js";
+import { locale } from "./i18n.js";
 import { MOUSE_DISABLE, MOUSE_ENABLE } from "./mouse.js";
 
 // A fully interactive terminal UI for GenUI, over the SAME headless SDK the web
@@ -47,6 +48,9 @@ const CURSOR_SHOW = "\x1b[?25h";
 async function main(): Promise<void> {
   const { dashboardId, userId, baseUrl } = parseArgs(process.argv.slice(2));
   const client = new GenUIClient(baseUrl);
+  // Dashboard CONTENT is translated server-side, so the terminal has to ask for the
+  // same locale its chrome is rendering in (GENUI_LOCALE, else the shell's LC_*).
+  client.locale = locale;
 
   // Fast path: a valid --user logs in straight away; anything else (no flag, or a
   // bad/unknown id) falls through to the interactive user picker instead of

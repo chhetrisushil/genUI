@@ -35,6 +35,12 @@ import * as governance from "../services/governance";
 import * as authhydrate from "../services/hydrate";
 import * as ingest from "../services/ingest";
 import * as publish from "../services/publish";
+import {
+  localizeChat,
+  localizeData,
+  localizeHydration,
+  localizeLayout,
+} from "../services/translate";
 import * as userComponents from "../services/userComponents";
 import {
   createApplication,
@@ -159,7 +165,10 @@ export function createApiRouter(
     // The request's locale, resolved once per request. `?locale=` outranks the
     // header so a link can pin a language (published pages are opened by people
     // whose browser settings we do not control).
-    const { t } = serverI18n.forRequest(req.headers, url.searchParams.get("locale") ?? undefined);
+    const { locale, t } = serverI18n.forRequest(
+      req.headers,
+      url.searchParams.get("locale") ?? undefined
+    );
 
     // Deliberately shadows the module-level writer for the whole router body: every
     // `json(res, 4xx, { error: … })` below goes through the request's locale without
@@ -265,7 +274,10 @@ export function createApiRouter(
         json(res, 200, {
           dashboardId: link.dashboardId,
           title: checkpoint.layout.title,
-          layout: injectUserRender(checkpoint.layout, link.publisherId),
+          layout: await localizeLayout(
+            injectUserRender(checkpoint.layout, link.publisherId),
+            locale
+          ),
           ...(style && { style }),
           ...(viewerAuth?.required && { requiresViewerToken: true }),
         } satisfies PublicPageResponse);
@@ -315,16 +327,19 @@ export function createApiRouter(
           json(
             res,
             200,
-            await svc.hydrate(
-              {
-                batchId: newId("pubhyd"),
-                dashboardId: link.dashboardId,
-                checkpointId: dash.publishedCheckpointId,
-                ...(body.timeRange !== undefined && { timeRange: body.timeRange }),
-                ...(body.params !== undefined && { params: body.params }),
-                requests: body.requests ?? [],
-              },
-              viewerId
+            await localizeHydration(
+              await svc.hydrate(
+                {
+                  batchId: newId("pubhyd"),
+                  dashboardId: link.dashboardId,
+                  checkpointId: dash.publishedCheckpointId,
+                  ...(body.timeRange !== undefined && { timeRange: body.timeRange }),
+                  ...(body.params !== undefined && { params: body.params }),
+                  requests: body.requests ?? [],
+                },
+                viewerId
+              ),
+              locale
             )
           );
         } finally {
@@ -355,7 +370,11 @@ export function createApiRouter(
     const authPublicMatch = /^\/api\/authoring\/public\/([^/]+)$/.exec(path);
     if (authPublicMatch && method === "GET") {
       publicCors(res);
-      return handle(async () => json(res, 200, await publish.publicPayload(authPublicMatch[1])));
+      // A published blueprint is opened by people outside the organisation, so the
+      // visitor's own Accept-Language (or a ?locale= on the link) decides.
+      return handle(async () =>
+        json(res, 200, await publish.publicPayload(authPublicMatch[1], locale))
+      );
     }
 
     // ── Everything below requires a user ────────────────────────────────────
@@ -1022,7 +1041,7 @@ export function createApiRouter(
           body.shareToken ?? shareToken
         );
         access.requireAccess(access.canView(level), "dashboard not found");
-        json(res, 200, await svc.hydrate(body, userId));
+        json(res, 200, await localizeHydration(await svc.hydrate(body, userId), locale));
       });
     }
 
@@ -1121,7 +1140,10 @@ export function createApiRouter(
           dashboardId: share.dashboardId,
           // The sharer owns any user components in this layout — inject their
           // render defs so the recipient can draw them.
-          layout: injectUserRender(checkpoint.layout, share.createdBy),
+          layout: await localizeLayout(
+            injectUserRender(checkpoint.layout, share.createdBy),
+            locale
+          ),
           mode: share.mode,
           access: share.mode === "snapshot" ? "review" : share.access,
           title: checkpoint.layout.title,
@@ -1141,11 +1163,11 @@ export function createApiRouter(
               const covered = snap.scopeRegions.every((r) => mine.has(r));
               if (!covered) {
                 return json(res, 403, {
-                  error: "this snapshot contains regions outside your access",
+                  error: msg("this snapshot contains regions outside your access"),
                 });
               }
             }
-            response.data = snap.data;
+            response.data = await localizeData(snap.data, locale);
             response.sharedAt = snap.createdAt;
           }
         }
@@ -1202,7 +1224,7 @@ export function createApiRouter(
           const meta = await store.getDashboard(dashboardId);
           const head = await store.getHead(dashboardId);
           if (!meta || !head) return json(res, 404, { error: msg("dashboard not found") });
-          const layout = injectUserRender(head.layout, meta.ownerId);
+          const layout = await localizeLayout(injectUserRender(head.layout, meta.ownerId), locale);
           json(res, 200, { layout, meta, access: level });
         });
       }
@@ -1348,7 +1370,7 @@ export function createApiRouter(
       if (method === "GET" && rest === "/chat") {
         return handle(async () => {
           access.requireAccess(access.canView(level));
-          json(res, 200, { messages: await getChat(dashboardId) });
+          json(res, 200, { messages: await localizeChat(await getChat(dashboardId), locale) });
         });
       }
       if (method === "GET" && rest === "/agent-surface") {

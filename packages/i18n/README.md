@@ -61,6 +61,40 @@ return msg("Composing layout");
 The same applies to durable data — a checkpoint label is stored in English and
 translated on display, because it is read back by collaborators in other languages.
 
+## Generated dashboard content
+
+Everything above concerns CHROME — strings in our source, extracted into a
+catalogue. A generated dashboard's own words (titles, notes, measure names) are
+written by a model at runtime and have no catalogue, so they take a different path:
+`apps/server/app/services/translate.ts` projects them at READ time.
+
+```ts
+const layout = await localizeLayout(head.layout, locale);
+const results = await localizeHydration(await svc.hydrate(body, userId), locale);
+```
+
+Three things about that are load-bearing:
+
+- **It is a projection, never a write.** The stored dashboard and the
+  content-addressed blueprint are untouched, so `versionHash` is identical in every
+  language and a blueprint saved before the feature existed renders translated with
+  no migration. Every locale is a view of one English artifact.
+- **The human catalogue outranks the machine.** The lookup is
+  `locales/<tag>.json` → the `app.translations` cache → English. Because both are
+  keyed by the English text, a term the translation team rules on governs generated
+  content for free.
+- **It never fails a read.** No model, a refusal, malformed output, a database blip —
+  every path returns what it has and the projection passes the rest through as
+  English.
+
+What may be rewritten is defined once, in `@genui/shared`'s `translatable.ts`.
+Collection and application run the SAME traversal with different visitors, so a
+field that is sent for translation is necessarily a field that gets rewritten.
+
+Data is not text: table cells, a bar chart's categories and any `options` a viewer
+submits back all pass through verbatim. Column headers and series labels are names,
+and do translate. Adding a field means adding it to that traversal — nowhere else.
+
 ## Entry points
 
 | Import | Use it in |

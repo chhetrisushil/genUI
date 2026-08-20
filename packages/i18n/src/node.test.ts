@@ -128,3 +128,60 @@ describe("createServerI18n", () => {
     expect(createServerI18n({ dir }).manifest()).toEqual({ locales: ["en", "de"] });
   });
 });
+
+describe("locales supported without a catalogue file", () => {
+  it("offers a configured locale that has no file yet", () => {
+    // Generated dashboard content is translated at runtime and needs no catalogue,
+    // so a locale must be negotiable before the translation team ships one.
+    const i18n = createServerI18n({ dir, additional: ["de"] });
+    expect(i18n.available()).toEqual(["en", "de"]);
+    expect(i18n.forRequest({ "accept-language": "de" }).locale).toBe("de");
+  });
+
+  it("renders English for its chrome until the file lands", () => {
+    const i18n = createServerI18n({ dir, additional: ["de"] });
+    expect(i18n.forLocale("de")("Generate")).toBe("Generate");
+  });
+
+  it("does not duplicate a locale that has both a file and a config entry", () => {
+    writeLocale("de", { Generate: "Erzeugen" });
+    const i18n = createServerI18n({ dir, additional: ["de"] });
+    expect(i18n.available()).toEqual(["en", "de"]);
+    expect(i18n.forLocale("de")("Generate")).toBe("Erzeugen");
+  });
+});
+
+describe("picking up a file that lands later", () => {
+  it("serves a locale added after it was already read as empty", async () => {
+    // The workflow this exists for: a locale is supported, viewers see English
+    // chrome, and then the translation team ships the file. Without re-reading,
+    // the empty first read would stick until a restart.
+    const i18n = createServerI18n({ dir, additional: ["de"], rescanMs: 0 });
+    expect(i18n.forLocale("de")("Generate")).toBe("Generate");
+
+    writeLocale("de", { Generate: "Erzeugen" });
+    expect(i18n.catalog("de")).toEqual({ Generate: "Erzeugen" });
+    // The bound translator must follow the file too, not keep the old catalogue.
+    expect(i18n.forLocale("de")("Generate")).toBe("Erzeugen");
+  });
+
+  it("picks up an EDITED file, not just a new one", async () => {
+    writeLocale("de", { Generate: "Erzeugen" });
+    const i18n = createServerI18n({ dir, rescanMs: 0 });
+    expect(i18n.forLocale("de")("Generate")).toBe("Erzeugen");
+
+    // A distinct mtime — some filesystems have coarse timestamps.
+    await new Promise((r) => setTimeout(r, 12));
+    writeLocale("de", { Generate: "Neu erzeugen" });
+    expect(i18n.forLocale("de")("Generate")).toBe("Neu erzeugen");
+  });
+
+  it("does not re-read within the rescan window", async () => {
+    writeLocale("de", { Generate: "Erzeugen" });
+    const i18n = createServerI18n({ dir, rescanMs: 60_000 });
+    expect(i18n.forLocale("de")("Generate")).toBe("Erzeugen");
+    await new Promise((r) => setTimeout(r, 12));
+    writeLocale("de", { Generate: "Neu erzeugen" });
+    expect(i18n.forLocale("de")("Generate")).toBe("Erzeugen");
+  });
+});

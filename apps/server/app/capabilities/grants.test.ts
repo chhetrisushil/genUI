@@ -171,10 +171,28 @@ describe("FLOW_GRANTS", () => {
     expect(Object.keys(FLOW_GRANTS).filter((k) => !known.has(k))).toEqual([]);
   });
 
-  it("grants the transient read path its two effects", () => {
-    // Not a flow, so no closure covers it — hydration invokes these through
-    // invokeTransient, which the authorizer gates identically.
-    expect(FLOW_GRANTS[TRANSIENT_PRINCIPAL]).toEqual([MCP_INVOKE_TOOL_ID, SANDBOX_TOOL_ID]);
+  it("grants the transient read path exactly its three effects", () => {
+    // Not a flow, so no closure covers it — the read path invokes these through
+    // invokeTransient, which the authorizer gates identically. Two are hydration;
+    // llm.translate localizes GENERATED dashboard text, which likewise happens on a
+    // read rather than in a durable execution.
+    //
+    // Asserted as an exact list on purpose: this row is the one place authority can
+    // be widened without a flow to justify it, so growth has to be deliberate.
+    expect(FLOW_GRANTS[TRANSIENT_PRINCIPAL]).toEqual([
+      MCP_INVOKE_TOOL_ID,
+      SANDBOX_TOOL_ID,
+      LLM.LLM_TRANSLATE,
+    ]);
+  });
+
+  it("keeps the read path's model access to translation alone", () => {
+    // A read may put a title in the viewer's language; it may not compose,
+    // refine or author a reshape script. Those are flows, with logs behind them.
+    const transient = FLOW_GRANTS[TRANSIENT_PRINCIPAL];
+    for (const id of [LLM.LLM_GENERATE, LLM.LLM_REFINE, LLM.LLM_RESHAPE, LLM.LLM_REPAIR]) {
+      expect(transient).not.toContain(id);
+    }
   });
 
   it("keeps the spine narrower than the children it spawns", () => {

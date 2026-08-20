@@ -16,7 +16,7 @@ import {
 import type { SlackBlock } from "./blocks";
 import { SlackApiError } from "./client";
 import type { SlackClient } from "./client";
-import { t } from "./i18n";
+import { slackLocale, t } from "./i18n";
 import { renderDashboardImage } from "./image";
 import { findDashboard, helpText, parseCommand } from "./intent";
 import type { SlackEvent } from "./socket";
@@ -87,7 +87,8 @@ export function createBot(deps: BotDeps) {
     dashboardId?: string;
     subtitle: string;
   }): Promise<void> {
-    const payload = await resolveDashboardPayload(input.token);
+    // The bot speaks its workspace's language, not the MCP surface's default.
+    const payload = await resolveDashboardPayload(input.token, slackLocale());
     const url = publicUrl(deps.publicOrigin, input.token);
     const options = {
       subtitle: input.subtitle,

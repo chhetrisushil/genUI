@@ -4,6 +4,7 @@ import { createOrGetLink, getLinkByToken } from "../store/authoringPublic";
 import { getLineage, getVersion } from "../store/blueprints";
 import { getProduction } from "../store/governance";
 import { hydrateBlueprint } from "./hydrate";
+import { localizeBlueprintLayout, localizeData, localizeText } from "./translate";
 
 // ── Publish: a login-free public link to a blueprint's PRODUCTION version ─────
 // The token resolves to whatever the production pointer currently points at, and
@@ -36,7 +37,7 @@ export interface PublicPayload {
 
 /** The public render payload for a token: the current production version's layout
  * plus live data. Login-free — the unguessable token is the access grant. */
-export async function publicPayload(token: string): Promise<PublicPayload> {
+export async function publicPayload(token: string, locale = "en"): Promise<PublicPayload> {
   const link = await getLinkByToken(token);
   if (!link) throw new UserFacingError("page not found", 404);
   const production = await getProduction(link.blueprintId);
@@ -52,10 +53,12 @@ export async function publicPayload(token: string): Promise<PublicPayload> {
     versionHash: production.versionHash,
     principal: link.publisherId,
   });
+  // The stored version is untouched: this projects it on the way out, so
+  // `versionHash` still addresses the same bytes whatever language it is read in.
   return {
-    title: lineage.title,
+    title: await localizeText(lineage.title, locale),
     versionHash: production.versionHash,
-    layout: version.layout,
-    data: hydrated.data,
+    layout: await localizeBlueprintLayout(version.layout, locale),
+    data: await localizeData(hydrated.data, locale),
   };
 }

@@ -1,4 +1,10 @@
-import { initLocale, setLocaleBaseUrl, t } from "@genui/i18n/browser";
+import {
+  currentLocale,
+  initLocale,
+  onLocaleChange,
+  setLocaleBaseUrl,
+  t,
+} from "@genui/i18n/browser";
 import { localized } from "@genui/i18n/lit";
 import type {
   FilterValue,
@@ -42,6 +48,12 @@ export class GenuiPage extends LitElement {
   constructor() {
     super();
     localized(this);
+    // Chrome re-renders from the catalogue in the browser, but the dashboard's own
+    // words are translated server-side — so a locale change has to re-fetch the
+    // page, not just repaint it.
+    onLocaleChange(() => {
+      void this.load();
+    });
   }
 
   updated(changed: Map<string, unknown>): void {
@@ -49,8 +61,9 @@ export class GenuiPage extends LitElement {
       // This element is distributed to third-party origins, so its catalogue has to
       // come from the genUI host rather than from whatever page is embedding it.
       setLocaleBaseUrl(this.baseUrl);
-      void initLocale();
-      void this.load();
+      // Resolve the locale BEFORE loading: the page request carries it, so awaiting
+      // here is what stops the first paint being English and then swapping.
+      void initLocale().then(() => this.load());
     }
   }
 
@@ -63,7 +76,9 @@ export class GenuiPage extends LitElement {
     this.hydration = null;
     try {
       const viewerToken = this.viewerToken;
-      const res = await fetch(`${base}/api/public/pages/${token}`);
+      const res = await fetch(`${base}/api/public/pages/${token}`, {
+        headers: { "accept-language": currentLocale() },
+      });
       if (!res.ok) throw new Error(t("page not found"));
       const page = (await res.json()) as {
         layout: PublicLayoutSchema;
@@ -91,6 +106,8 @@ export class GenuiPage extends LitElement {
           method: "POST",
           headers: {
             "content-type": "application/json",
+            // Measure names in the hydrated payload are translated server-side too.
+            "accept-language": currentLocale(),
             ...(viewerToken !== "" && { "x-viewer-token": viewerToken }),
           },
           body: JSON.stringify({

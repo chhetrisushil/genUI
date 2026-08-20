@@ -9,6 +9,7 @@ import {
   LLM_REFINE_BP,
   LLM_REPAIR,
   LLM_RESHAPE,
+  LLM_TRANSLATE,
 } from "../llm/effects";
 
 // ── K2 — the grant table, derived rather than guessed ────────────────────────
@@ -107,7 +108,12 @@ export const FLOW_GRANTS: Record<string, readonly string[]> = {
   "approval-gate": [],
   presubmit: [],
 
-  [TRANSIENT_PRINCIPAL]: [MCP_INVOKE_TOOL_ID, SANDBOX_TOOL_ID],
+  // `llm.translate` joins the read path's two hydration effects because localizing
+  // GENERATED dashboard text happens on a READ, not in a flow: a page render must
+  // not start a durable execution to put a title in the viewer's language. It is a
+  // read-only call whose result is cached in app.translations, and a denial here
+  // degrades to English rather than failing the request.
+  [TRANSIENT_PRINCIPAL]: [MCP_INVOKE_TOOL_ID, SANDBOX_TOOL_ID, LLM_TRANSLATE],
 };
 
 /**
