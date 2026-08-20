@@ -24,13 +24,12 @@
     "lint": "biome check .",
     "lint:fix": "biome check --write .",
     "gen": "pnpm --filter @genui/server gen",
-    "//i18n": "The English catalogue is generated FROM the source, never hand-edited: `t(\"\u2026\")` calls are the source of truth. `i18n:extract` rewrites locales/en.json and reports which keys appeared and disappeared; `i18n:check` is the CI gate that fails when a new string was never extracted. The translation team consumes locales/en.json and returns locales/<tag>.json.",
-    "i18n:extract": "pnpm --filter @genui/i18n build && pnpm --filter @genui/i18n extract",
+    "//i18n": "locales/en.json is the UNION of two passes and is never hand-edited: `i18n:extract` scans the source for t(\"\u2026\") calls, and `i18n:extract-content` walks the stored dashboards for the strings a model wrote at runtime. Both merge; neither deletes the other's keys. `i18n:check` is the CI gate \u2014 it fails when a SOURCE string is missing (CI has no dashboards, so it cannot judge content keys).",
+    "i18n:extract": "pnpm --filter @genui/i18n build && pnpm --filter @genui/i18n extract && pnpm i18n:extract-content",
     "i18n:check": "pnpm --filter @genui/i18n build && pnpm --filter @genui/i18n exec node dist/cli.js extract --check",
     "i18n:status": "pnpm --filter @genui/i18n build && pnpm --filter @genui/i18n status",
     "i18n:pseudo": "pnpm --filter @genui/i18n build && pnpm --filter @genui/i18n pseudo",
-    "//i18n:backfill": "Localization needs no DATA migration \u2014 the projection happens on read, so existing dashboards and blueprints already render in any locale and their stored bytes are untouched. What they lack is a warm cache: publishing warms a page from now on, so this warms everything published before that. Idempotent and safe to re-run; --dry-run reports the cost first.",
-    "i18n:backfill": "pnpm --filter @genui/server i18n:backfill"
+    "i18n:extract-content": "pnpm --filter @genui/server i18n:extract-content"
   },
   "devDependencies": {
     "@biomejs/biome": "1.9.4",

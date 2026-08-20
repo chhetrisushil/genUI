@@ -63,14 +63,16 @@ translated on display, because it is read back by collaborators in other languag
 
 ## Generated dashboard content
 
-Everything above concerns CHROME — strings in our source, extracted into a
-catalogue. A generated dashboard's own words (titles, notes, measure names) are
-written by a model at runtime and have no catalogue, so they take a different path:
-`apps/server/app/services/translate.ts` projects them at READ time.
+Everything above concerns CHROME — strings in our source, found by reading `t("…")`
+calls. A generated dashboard's own words (titles, notes, measure names) are written
+by a model at runtime and cannot be found that way, so `pnpm i18n:extract-content`
+reads them out of the stored dashboards and merges them into the same `en.json`.
+
+Rendering them is then the same lookup as chrome, applied server-side:
 
 ```ts
-const layout = await localizeLayout(head.layout, locale);
-const results = await localizeHydration(await svc.hydrate(body, userId), locale);
+const layout = localizeLayout(head.layout, locale);
+const results = localizeHydration(await svc.hydrate(body, userId), locale);
 ```
 
 Three things about that are load-bearing:
@@ -79,24 +81,15 @@ Three things about that are load-bearing:
   content-addressed blueprint are untouched, so `versionHash` is identical in every
   language and a blueprint saved before the feature existed renders translated with
   no migration. Every locale is a view of one English artifact.
-- **The human catalogue outranks the machine.** The lookup is
-  `locales/<tag>.json` → the `app.translations` cache → English. Because both are
-  keyed by the English text, a term the translation team rules on governs generated
-  content for free.
-- **It never fails a read.** No model, a refusal, malformed output, a database blip —
-  every path returns what it has and the projection passes the rest through as
-  English.
-
-Resolution is lazy, and **publishing warms it**: `services/prewarm.ts` translates
-what a first viewer would read into the supported locales in the background, on
-publish, promote and rollback. It is fire-and-forget and serialised — a bulk
-republish cannot storm the model, and a dropped warm is harmless because the lazy
-path still covers that page. `GENUI_PREWARM_LOCALES` narrows or disables it.
-
-Without a live model (`GENUI_LLM_OFFLINE=1`, which is what CI runs) the offline
-provider serves `llm.translate` too, tagging each string with the target locale.
-That is not a translation — it is what makes the whole content path exercisable in
-dev and in CI rather than only against a real key.
+- **Nothing is machine translated.** The lookup is the locale file or the English
+  source, and it does no I/O — which is why these functions are synchronous. A
+  dashboard reads English until a file exists for it, and then reads exactly what
+  the translators wrote.
+- **The write paths need it too.** A generate, a refine, a remap and a layout patch
+  RETURN the artifact they just produced and the client renders from that response,
+  so `localizeGenerated` covers a whole response body in one lookup. There is an
+  integration guard for this (`test/localization.itest.ts`) because it is precisely
+  the thing a new route forgets.
 
 What may be rewritten is defined once, in `@genui/shared`'s `translatable.ts`.
 Collection and application run the SAME traversal with different visitors, so a
