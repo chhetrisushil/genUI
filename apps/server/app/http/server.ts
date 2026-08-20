@@ -68,9 +68,12 @@ function serveLocales(
   }
   res.writeHead(200, {
     "content-type": "application/json; charset=utf-8",
-    // Short max-age with revalidation: a catalogue update must reach users the same
-    // day it ships, but a locale file is otherwise the most cacheable thing we serve.
-    "cache-control": "public, max-age=300, must-revalidate",
+    // The LISTING must never be served stale: it is how a client learns a language
+    // exists, so caching it hid a newly shipped locale from the picker for five
+    // minutes, across reloads. It revalidates every time — cheap, because the ETag
+    // turns the common case into a 304. A catalogue FILE is different: its contents
+    // change rarely, and it is the most cacheable thing here.
+    "cache-control": locale === "index" ? "no-cache" : "public, max-age=300, must-revalidate",
     etag,
     "content-length": Buffer.byteLength(body),
     // The distributable <genui-page> embed runs on a customer's origin and fetches

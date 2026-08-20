@@ -86,9 +86,13 @@ test("locale files are served as JSON, and an unknown one is an empty catalogue"
   const manifest = await request.get("/locales/index.json");
   expect(await manifest.json()).toEqual({ locales: expect.arrayContaining(["en", "en-XA"]) });
 
+  // The listing must never be cached: it is how a client learns a language exists,
+  // so a stale one hides a newly shipped locale from the picker.
+  expect(manifest.headers()["cache-control"]).toContain("no-cache");
+
   // Not a 404 falling through to the SPA's index.html — the client would try to
   // JSON.parse that. An unknown locale is simply an empty catalogue: English.
-  // (`zz` is taken — the content journey uses it, see e2e/global-setup.ts.)
+  // (`zz` is taken — the content journey uses it, see e2e/boot-server.ts.)
   const unknown = await request.get("/locales/qq.json");
   expect(unknown.headers()["content-type"]).toContain("application/json");
   expect(await unknown.json()).toEqual({});

@@ -185,3 +185,25 @@ describe("picking up a file that lands later", () => {
     expect(i18n.forLocale("de")("Generate")).toBe("Erzeugen");
   });
 });
+
+describe("the manifest never goes stale", () => {
+  it("sees a locale shipped after the last scan, without waiting for the window", async () => {
+    // The listing is how a client learns a language exists. Serving one taken up to
+    // rescanMs ago hid a newly dropped locale from the picker — the "no redeploy"
+    // promise is only true if this reads the directory when it is asked.
+    const i18n = createServerI18n({ dir, rescanMs: 60_000 });
+    expect(i18n.manifest()).toEqual({ locales: ["en"] });
+
+    writeLocale("de", { Generate: "Erzeugen" });
+    expect(i18n.manifest()).toEqual({ locales: ["en", "de"] });
+  });
+
+  it("still lets available() use the cached listing on the hot path", () => {
+    // Every request resolves a locale through available(); that one may be cached.
+    const i18n = createServerI18n({ dir, rescanMs: 60_000 });
+    expect(i18n.available()).toEqual(["en"]);
+    writeLocale("de", {});
+    expect(i18n.available()).toEqual(["en"]);
+    expect(i18n.available(true)).toEqual(["en", "de"]);
+  });
+});
