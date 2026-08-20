@@ -79,8 +79,8 @@ GENUI_LOCALES=de,fr pnpm dev
 
 | Command | What it does |
 | --- | --- |
-| `pnpm i18n:extract` | Refresh `en.json` from the source AND the stored dashboards |
-| `pnpm i18n:extract-content` | The dashboard half alone (needs a database) |
+| `pnpm i18n:extract` | Refresh `en.json` from the SOURCE — safe to run anywhere |
+| `pnpm i18n:extract-content` | Refresh it from the STORED dashboards — needs the real database |
 | `pnpm i18n:check` | CI gate — fail if a source string is missing, or a message is malformed |
 | `pnpm i18n:status` | Per-locale coverage, and translations for text no longer in the product |
 | `pnpm i18n:pseudo` | Write `en-XA.json`, a readable but obviously-not-English pseudo-locale |
@@ -142,9 +142,16 @@ Both land in the same `en.json`, and both are keyed by the English text — so a
 phrase the two share ("Revenue", "Region") is one entry, translated once, applying
 to both.
 
+The two passes are deliberately separate commands, and both merge:
+
 ```bash
-pnpm i18n:extract          # both passes: source, then stored dashboards
+pnpm i18n:extract          # the source; run it anywhere
+pnpm i18n:extract-content  # the stored dashboards; run it against real data
 ```
+
+Run the second one against the real database only. On a developer's machine it
+would sweep up whatever test dashboards happen to be sitting in the local one, and
+those strings would reach you as product copy to translate.
 
 ### No model is involved
 
