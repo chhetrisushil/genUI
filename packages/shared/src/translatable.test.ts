@@ -6,6 +6,7 @@ import {
   applyLayoutText,
   collectDataText,
   collectLayoutText,
+  mergeTranslatable,
 } from "./translatable.js";
 
 const layout: PublicLayoutSchema = {
@@ -208,5 +209,41 @@ describe("canonical data", () => {
   it("keeps a bar chart's categories verbatim", () => {
     const out = applyDataText(data, { EMEA: "NEVER" });
     expect((out.OPQ_3 as { bars: { label: string }[] }).bars[0].label).toBe("EMEA");
+  });
+});
+
+describe("mergeTranslatable", () => {
+  it("deduplicates across collections, keeping first-encounter order", () => {
+    expect(
+      mergeTranslatable(
+        [{ text: "Revenue", origin: "authored" }],
+        [
+          { text: "Orders", origin: "authored" },
+          { text: "Revenue", origin: "authored" },
+        ]
+      )
+    ).toEqual([
+      { text: "Revenue", origin: "authored" },
+      { text: "Orders", origin: "authored" },
+    ]);
+  });
+
+  it("keeps a string as data when either side says it is", () => {
+    // Origin decides whether text is fenced before a model sees it, so a string
+    // that is tool-derived anywhere has to stay tool-derived here.
+    const authoredFirst = mergeTranslatable(
+      [{ text: "Revenue", origin: "authored" }],
+      [{ text: "Revenue", origin: "data" }]
+    );
+    const dataFirst = mergeTranslatable(
+      [{ text: "Revenue", origin: "data" }],
+      [{ text: "Revenue", origin: "authored" }]
+    );
+    expect(authoredFirst).toEqual([{ text: "Revenue", origin: "data" }]);
+    expect(dataFirst).toEqual([{ text: "Revenue", origin: "data" }]);
+  });
+
+  it("handles no input at all", () => {
+    expect(mergeTranslatable()).toEqual([]);
   });
 });

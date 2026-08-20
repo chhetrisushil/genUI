@@ -157,6 +157,29 @@ viewer pays what they would have paid anyway.
 
 `GENUI_PREWARM_LOCALES` narrows it (`de,fr`) or turns it off (`off`).
 
+### Content that already existed
+
+Nothing needs migrating: the projection happens on read, so a dashboard or blueprint
+saved before any of this shipped already renders in a new language, and its stored
+bytes are untouched.
+
+What older content lacks is a WARM cache — publishing only warms pages published
+from then on. `pnpm i18n:backfill` walks everything already published and warms it
+in one pass:
+
+```
+pnpm i18n:backfill -- --dry-run     # what it would cost, before spending it
+pnpm i18n:backfill                  # do it
+```
+
+It deduplicates across the whole estate before translating anything, which is what
+makes it cheap — on a real corpus, 1,566 strings across 79 dashboards collapsed to
+39 distinct phrases, or one model call per language. It is idempotent, so it is safe
+to re-run and an interrupted run resumes where it stopped.
+
+`--locales de,fr` narrows it, `--include-drafts` covers unpublished work too, and
+`--limit N` caps how much it takes on in one go.
+
 ### Correcting the machine
 
 A machine translation is a placeholder with a long life. To fix one, put the right

@@ -287,6 +287,31 @@ function applier(map: TranslationMap): Visit {
   };
 }
 
+/**
+ * Merge several collections into one deduplicated list, in first-encounter order.
+ *
+ * A string seen from BOTH provenances is kept as `data`, for the same reason the
+ * collector does it: origin decides whether text must be fenced before reaching a
+ * model, and that has to fail safe.
+ *
+ * Used wherever more than one collection is translated as a unit — a page's layout
+ * plus its hydrated data, or an entire estate's worth of artifacts in one batch.
+ */
+export function mergeTranslatable(
+  ...lists: readonly (readonly TranslatableText[])[]
+): TranslatableText[] {
+  const seen = new Map<string, TranslatableText>();
+  for (const list of lists) {
+    for (const item of list) {
+      const previous = seen.get(item.text);
+      if (previous === undefined || (previous.origin === "authored" && item.origin === "data")) {
+        seen.set(item.text, item);
+      }
+    }
+  }
+  return [...seen.values()];
+}
+
 /** Every translatable string in a layout, deduped, in reading order. */
 export function collectLayoutText(layout: PublicLayoutSchema): TranslatableText[] {
   const { visit, result } = collector();
