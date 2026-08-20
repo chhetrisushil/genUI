@@ -39,6 +39,7 @@ import * as publish from "../services/publish";
 import {
   localizeChat,
   localizeData,
+  localizeGenerated,
   localizeHydration,
   localizeLayout,
 } from "../services/translate";
@@ -980,14 +981,20 @@ export function createApiRouter(
           document,
           applicationId
         );
-        json(res, 200, result);
+        // The client renders from THIS response rather than re-reading, so the
+        // localization has to happen here too — not only on the read path.
+        json(res, 200, await localizeGenerated(result, locale));
       });
     }
 
     // Form-as-output: create a report-builder form dashboard, and submit it.
     if (method === "POST" && path === "/api/forms/new") {
       return handle(async () => {
-        json(res, 200, await svc.createReportFormDashboard(userId));
+        json(
+          res,
+          200,
+          await localizeGenerated(await svc.createReportFormDashboard(userId), locale)
+        );
       });
     }
     if (method === "POST" && path === "/api/forms/submit") {
@@ -1002,11 +1009,14 @@ export function createApiRouter(
         json(
           res,
           200,
-          await svc.submitForm(
-            userId,
-            body.promptTemplate,
-            body.values ?? {},
-            body.requestId ?? newId("req")
+          await localizeGenerated(
+            await svc.submitForm(
+              userId,
+              body.promptTemplate,
+              body.values ?? {},
+              body.requestId ?? newId("req")
+            ),
+            locale
           )
         );
       });
@@ -1021,7 +1031,7 @@ export function createApiRouter(
           typeof body.prompt === "string" && body.prompt.trim().length > 0
             ? body.prompt
             : undefined;
-        json(res, 200, await svc.startWizard(userId, prompt));
+        json(res, 200, await localizeGenerated(await svc.startWizard(userId, prompt), locale));
       });
     }
     if (method === "POST" && path === "/api/wizards/respond") {
@@ -1082,7 +1092,11 @@ export function createApiRouter(
         // and conversions can't be forged.
         const explicit = url.searchParams.get("user");
         const key = explicit && access.canEdit(level) ? explicit : userId;
-        json(res, 200, await experiments.serveVariant(expServeMatch[1], key));
+        json(
+          res,
+          200,
+          await localizeGenerated(await experiments.serveVariant(expServeMatch[1], key), locale)
+        );
       });
     }
     const expConvertMatch = /^\/api\/experiments\/([^/]+)\/convert$/.exec(path);
@@ -1287,12 +1301,15 @@ export function createApiRouter(
           json(
             res,
             200,
-            await svc.refineDashboard(
-              dashboardId,
-              userId,
-              instruction,
-              body.requestId ?? newId("req"),
-              body.componentId
+            await localizeGenerated(
+              await svc.refineDashboard(
+                dashboardId,
+                userId,
+                instruction,
+                body.requestId ?? newId("req"),
+                body.componentId
+              ),
+              locale
             )
           );
         });
@@ -1304,11 +1321,14 @@ export function createApiRouter(
           json(
             res,
             200,
-            await svc.applyLayoutOps(
-              dashboardId,
-              userId,
-              body.ops ?? [],
-              body.label ?? "Layout edited"
+            await localizeGenerated(
+              await svc.applyLayoutOps(
+                dashboardId,
+                userId,
+                body.ops ?? [],
+                body.label ?? "Layout edited"
+              ),
+              locale
             )
           );
         });
@@ -1334,12 +1354,15 @@ export function createApiRouter(
           json(
             res,
             200,
-            await svc.applyDeterministicEdit(
-              dashboardId,
-              userId,
-              body.instruction,
-              body.op,
-              body.summary
+            await localizeGenerated(
+              await svc.applyDeterministicEdit(
+                dashboardId,
+                userId,
+                body.instruction,
+                body.op,
+                body.summary
+              ),
+              locale
             )
           );
         });
@@ -1383,7 +1406,14 @@ export function createApiRouter(
       if (method === "GET" && rest === "/checkpoints") {
         return handle(async () => {
           access.requireAccess(access.canView(level));
-          json(res, 200, { checkpoints: await store.listCheckpoints(dashboardId) });
+          json(
+            res,
+            200,
+            await localizeGenerated(
+              { checkpoints: await store.listCheckpoints(dashboardId) },
+              locale
+            )
+          );
         });
       }
       if (method === "GET" && rest === "/chat") {
@@ -1402,7 +1432,14 @@ export function createApiRouter(
       if (method === "POST" && restoreMatch) {
         return handle(async () => {
           access.requireAccess(access.canEdit(level));
-          json(res, 200, await svc.restoreCheckpoint(dashboardId, restoreMatch[1], userId));
+          json(
+            res,
+            200,
+            await localizeGenerated(
+              await svc.restoreCheckpoint(dashboardId, restoreMatch[1], userId),
+              locale
+            )
+          );
         });
       }
       const forkMatch = /^\/checkpoints\/([^/]+)\/fork$/.exec(rest);
@@ -1502,12 +1539,15 @@ export function createApiRouter(
           json(
             res,
             200,
-            await svc.remapComponent(
-              dashboardId,
-              userId,
-              remapMatch[1],
-              body.tool,
-              body.params ?? {}
+            await localizeGenerated(
+              await svc.remapComponent(
+                dashboardId,
+                userId,
+                remapMatch[1],
+                body.tool,
+                body.params ?? {}
+              ),
+              locale
             )
           );
         });
