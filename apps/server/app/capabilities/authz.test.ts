@@ -4,7 +4,7 @@ import { signDelegation } from "@loom/effect-runtime";
 import { MCP_INVOKE_TOOL_ID } from "@loom/plugin-mcp";
 import { SANDBOX_TOOL_ID } from "@loom/plugin-sandbox";
 import { describe, expect, it } from "vitest";
-import { LLM_GENERATE, LLM_REPAIR } from "../llm/effects";
+import { LLM_GENERATE, LLM_REPAIR, LLM_TRANSLATE } from "../llm/effects";
 import { DELEGATION_SECRET, capabilityAuthorizer } from "./authz";
 import { TRANSIENT_PRINCIPAL } from "./grants";
 
@@ -21,7 +21,7 @@ function ring() {
   // middleware list) and silently installs no ring at all — which is exactly how
   // the first draft of this file passed while asserting nothing.
   const fx = new EffectRuntime([], { authorizer: capabilityAuthorizer() });
-  for (const id of [MCP_INVOKE_TOOL_ID, SANDBOX_TOOL_ID, LLM_GENERATE, LLM_REPAIR]) {
+  for (const id of [MCP_INVOKE_TOOL_ID, SANDBOX_TOOL_ID, LLM_GENERATE, LLM_REPAIR, LLM_TRANSLATE]) {
     fx.register(id, new ToolEffect(async () => "ok"));
   }
   return fx;
@@ -58,12 +58,14 @@ describe("the capability ring", () => {
     await expect(invoke(ring(), LLM_GENERATE, ctx("not-a-flow"))).rejects.toThrow(/no grants/);
   });
 
-  it("admits the transient read path its two effects", async () => {
-    // Hydration runs outside a durable execution; loom stamps workflowId
-    // "transient" and the authorizer gates that seam identically.
+  it("admits the transient read path its own effects, and nothing else", async () => {
+    // Hydration and content localization both run outside a durable execution;
+    // loom stamps workflowId "transient" and the authorizer gates that seam
+    // identically. Translation is admitted; composing a dashboard is not.
     const fx = ring();
     await expect(invoke(fx, MCP_INVOKE_TOOL_ID, ctx(TRANSIENT_PRINCIPAL))).resolves.toBe("ok");
     await expect(invoke(fx, SANDBOX_TOOL_ID, ctx(TRANSIENT_PRINCIPAL))).resolves.toBe("ok");
+    await expect(invoke(fx, LLM_TRANSLATE, ctx(TRANSIENT_PRINCIPAL))).resolves.toBe("ok");
     await expect(invoke(fx, LLM_GENERATE, ctx(TRANSIENT_PRINCIPAL))).rejects.toThrow(
       /Capability denied/
     );

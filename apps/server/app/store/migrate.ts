@@ -343,5 +343,26 @@ export async function migrateAppTables(pool: Pool): Promise<void> {
       created_at   timestamptz NOT NULL DEFAULT now(),
       revoked_at   timestamptz
     );
+
+    -- Translations of GENERATED dashboard text — the words an LLM wrote at runtime,
+    -- which by definition cannot appear in a hand-authored catalogue.
+    --
+    -- Keyed by the HASH OF THE SOURCE TEXT, not by dashboard: "Revenue" is
+    -- translated once for the whole system and every dashboard that ever uses that
+    -- title reads the same row. That is what keeps this from costing a model call
+    -- per page — the long tail of dashboards shares a short head of vocabulary.
+    --
+    -- source_text is kept alongside the hash so the set is reviewable and
+    -- exportable: provenance marks a row machine-written, and a human-reviewed
+    -- word promoted into locales/<tag>.json outranks it at read time.
+    CREATE TABLE IF NOT EXISTS app.translations (
+      source_hash text NOT NULL,
+      locale      text NOT NULL,
+      source_text text NOT NULL,
+      translated  text NOT NULL,
+      provenance  text NOT NULL DEFAULT 'machine',  -- 'machine' | 'human'
+      created_at  timestamptz NOT NULL DEFAULT now(),
+      PRIMARY KEY (source_hash, locale)
+    );
   `);
 }

@@ -58,6 +58,17 @@ interface Options {
    * so we cannot cache the listing forever either.
    */
   rescanMs?: number;
+  /**
+   * Locales the product supports that have no catalogue file (yet).
+   *
+   * "Which files exist" is the right answer for CHROME — a locale with no file
+   * renders English anyway — but it is the wrong one for GENERATED content, which
+   * is translated at runtime and needs no catalogue at all. Listing a tag here
+   * makes it negotiable and offerable before the translation team has shipped a
+   * word: dashboard content arrives translated, and chrome falls back to English
+   * string by string until the file lands.
+   */
+  additional?: readonly string[];
 }
 
 /**
@@ -95,7 +106,16 @@ export function createServerI18n(options: Options = {}): ServerI18n {
   const dir = options.dir ?? defaultLocalesDir();
   const rescanMs = options.rescanMs ?? 30_000;
 
-  const catalogs = new Map<string, Catalog>();
+  // Catalogues are re-read when the FILE changes, not cached for the life of the
+  // process: shipping a language is meant to be dropping in a file, and a locale
+  // read once before its file existed would otherwise stay empty until a restart.
+  // The mtime check is one stat, and only within the rescan window.
+  interface CachedCatalog {
+    catalog: Catalog;
+    mtimeMs: number;
+    checkedAt: number;
+  }
+  const catalogs = new Map<string, CachedCatalog>();
   const translators = new Map<string, TranslateFn>();
   let locales: string[] | undefined;
   let scannedAt = 0;
@@ -116,22 +136,41 @@ export function createServerI18n(options: Options = {}): ServerI18n {
       found = [];
     }
     // The source locale is always offered whether or not en.json exists: t() falls
-    // back to the key, so English is servable from an empty catalogue.
-    const tags = found.includes(SOURCE_LOCALE) ? found : [SOURCE_LOCALE, ...found];
-    locales = [SOURCE_LOCALE, ...tags.filter((l) => l !== SOURCE_LOCALE)];
+    // back to the key, so English is servable from an empty catalogue. The same
+    // reasoning extends to `additional` — a supported locale needs no file.
+    const tags = [...found, ...(options.additional ?? [])];
+    locales = [SOURCE_LOCALE, ...[...new Set(tags)].filter((l) => l !== SOURCE_LOCALE)];
     scannedAt = now;
     return locales;
   }
 
   function readCatalog(locale: string): Catalog {
-    const cached = catalogs.get(locale);
-    if (cached !== undefined) return cached;
-    let parsed: Catalog = {};
     // Reject anything that is not a bare locale tag before touching the filesystem:
     // this value reaches us from a URL, so `../../etc/passwd` must never form a path.
-    if (/^[A-Za-z]{2,8}(-[A-Za-z0-9]{2,8})*$/.test(locale)) {
+    if (!/^[A-Za-z]{2,8}(-[A-Za-z0-9]{2,8})*$/.test(locale)) return {};
+
+    const now = Date.now();
+    const cached = catalogs.get(locale);
+    if (cached !== undefined && now - cached.checkedAt < rescanMs) return cached.catalog;
+
+    const file = path.join(dir, `${locale}.json`);
+    // 0 stands for "no file": a locale can be supported before its catalogue ships,
+    // and the file appearing later is exactly the change this needs to notice.
+    let mtimeMs = 0;
+    try {
+      mtimeMs = fs.statSync(file).mtimeMs;
+    } catch {
+      /* absent — mtime stays 0 */
+    }
+    if (cached !== undefined && cached.mtimeMs === mtimeMs) {
+      cached.checkedAt = now;
+      return cached.catalog;
+    }
+
+    let parsed: Catalog = {};
+    if (mtimeMs !== 0) {
       try {
-        const raw = JSON.parse(fs.readFileSync(path.join(dir, `${locale}.json`), "utf8"));
+        const raw = JSON.parse(fs.readFileSync(file, "utf8"));
         if (raw !== null && typeof raw === "object" && !Array.isArray(raw)) {
           // Keep only string values; a locale file is flat by contract, and a nested
           // object here would otherwise reach t() and render as "[object Object]".
@@ -142,10 +181,13 @@ export function createServerI18n(options: Options = {}): ServerI18n {
           );
         }
       } catch {
-        parsed = {}; // missing or malformed → English
+        parsed = {}; // malformed → English
       }
     }
-    catalogs.set(locale, parsed);
+    catalogs.set(locale, { catalog: parsed, mtimeMs, checkedAt: now });
+    // A bound translator closes over the catalogue it was built with, so it has to
+    // be dropped alongside it or it would keep serving the previous file's words.
+    translators.delete(locale);
     return parsed;
   }
 
@@ -155,9 +197,12 @@ export function createServerI18n(options: Options = {}): ServerI18n {
     catalog: readCatalog,
     resolve: (preferred) => negotiateLocale(preferred, scan()),
     forLocale(locale) {
+      // readCatalog first: it invalidates the bound translator when the file has
+      // changed, so this cannot hand back one built from a stale catalogue.
+      const catalog = readCatalog(locale);
       let t = translators.get(locale);
       if (t === undefined) {
-        t = new I18n({ locale, catalog: readCatalog(locale) }).t;
+        t = new I18n({ locale, catalog }).t;
         translators.set(locale, t);
       }
       return t;

@@ -111,6 +111,44 @@ The pseudo-locale accents every letter and pads each string ~35% longer, so it
 surfaces both **untranslated strings** (they stay plain English) and **layouts that
 only fit English**. It is generated, not committed.
 
+## Two kinds of text
+
+Everything above is **chrome** — the words in our source, known at build time,
+extracted into `en.json` for you to translate.
+
+A generated dashboard also contains **content**: titles, notes and measure names an
+LLM writes at runtime, per dashboard. Those can never be handed over in advance,
+so they are translated on demand and cached. The lookup is:
+
+```
+1. locales/<tag>.json     your word, and it wins
+2. the translation cache  machine-translated, cached forever, shared system-wide
+3. the English source     whenever neither has it
+```
+
+**Your file governs both.** Because the key is the English text, a term you rule on
+in `de.json` is found by the same lookup whether it came from our source or from a
+model. That is how a glossary works here: put "Revenue": "Erlöse" in `de.json` and
+every generated dashboard that ever says "Revenue" says "Erlöse", with no
+coordination and no extraction step.
+
+Nothing about a dashboard is rewritten in storage — each language is a view of the
+same English artifact, which is also why a dashboard saved a year ago renders in a
+language added today.
+
+### What is never translated
+
+Data is not text. Table cells, a bar chart's categories, product and customer names,
+and the options in a dropdown all pass through byte-for-byte, in every language —
+translating them would corrupt the data or submit the wrong value back to a backend.
+Column headers and series names DO translate: they are names, not data.
+
+### Correcting the machine
+
+A machine translation is a placeholder with a long life. To fix one, put the right
+word in `locales/<tag>.json`: it outranks the cache from the next request, and the
+cache will never overwrite it.
+
 ## Picking a locale at runtime
 
 | Surface | How the locale is chosen |
@@ -121,5 +159,10 @@ only fit English**. It is generated, not committed.
 | MCP-embedded dashboards | `GENUI_MCP_LOCALE` (no per-caller signal exists) |
 | Slack bot | `GENUI_SLACK_LOCALE` (workspace-level) |
 | TUI / terminal renderer | `GENUI_LOCALE` → `LC_ALL` / `LC_MESSAGES` / `LANG` |
+
+A locale is offerable as soon as it has a file here. To support one BEFORE you have
+translated it — content gets machine-translated, chrome stays English string by
+string — list it in `GENUI_LOCALES` (comma-separated). Dropping the file in later
+takes effect without a restart.
 
 Set `GENUI_LOCALES_DIR` to serve catalogues from somewhere other than this directory.

@@ -5,7 +5,15 @@ import { customElement, state } from "lit/decorators.js";
 import { keyed } from "lit/directives/keyed.js";
 import { watch } from "./lib/signal-controller.js";
 import { route } from "./router.js";
-import { client, loginAs, restoreSession, session, showToast, toast } from "./state.js";
+import {
+  client,
+  localeVersion,
+  loginAs,
+  restoreSession,
+  session,
+  showToast,
+  toast,
+} from "./state.js";
 import "./pages/home-page.js";
 import "./pages/studio-page.js";
 import "./pages/wizard-page.js";
@@ -152,7 +160,7 @@ export class GenuiApp extends LitElement {
 
   constructor() {
     super();
-    watch(this, route, session, toast);
+    watch(this, route, session, toast, localeVersion);
     localized(this);
   }
 
@@ -220,7 +228,13 @@ export class GenuiApp extends LitElement {
         ${keyed(
           // Include the active user so switching identity remounts the page and
           // reloads its data as that user (RBAC-aware).
-          `${user.id}|${r.page === "studio" ? `${r.dashboardId}:${r.shareToken ?? ""}` : r.page === "shared" ? r.token : r.page === "experiment" ? r.experimentId : r.page === "console-app" ? `console:${r.applicationId}` : r.page === "wizard" ? `wizard:${r.prompt ?? ""}` : r.page === "home" ? `home:${r.applicationId ?? ""}` : r.page}`,
+          //
+          // `localeVersion` is in the key for the same reason: dashboard CONTENT is
+          // translated server-side, so unlike the chrome it cannot re-render from a
+          // catalogue already in the browser — the page has to ask again. Remounting
+          // on a locale change makes every page refetch without each one needing to
+          // know it should.
+          `${user.id}|${localeVersion.get()}|${r.page === "studio" ? `${r.dashboardId}:${r.shareToken ?? ""}` : r.page === "shared" ? r.token : r.page === "experiment" ? r.experimentId : r.page === "console-app" ? `console:${r.applicationId}` : r.page === "wizard" ? `wizard:${r.prompt ?? ""}` : r.page === "home" ? `home:${r.applicationId ?? ""}` : r.page}`,
           r.page === "home"
             ? html`<home-page .applicationId=${r.applicationId ?? ""}></home-page>`
             : r.page === "wizard"

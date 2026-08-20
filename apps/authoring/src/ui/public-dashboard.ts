@@ -1,4 +1,4 @@
-import { t } from "@genui/i18n/browser";
+import { currentLocale, onLocaleChange, t } from "@genui/i18n/browser";
 import { localized } from "@genui/i18n/lit";
 import type { Blueprint, CanonicalDataShape } from "@genui/shared";
 import { LitElement, css, html } from "lit";
@@ -47,6 +47,11 @@ export class PublicDashboard extends LitElement {
   connectedCallback(): void {
     super.connectedCallback();
     void this.load();
+    // The page's generated text comes back translated from the server, so a
+    // language change is a re-fetch rather than a repaint.
+    onLocaleChange(() => {
+      void this.load();
+    });
   }
 
   private get token(): string {
@@ -62,7 +67,9 @@ export class PublicDashboard extends LitElement {
       return;
     }
     try {
-      const res = await fetch(`/api/authoring/public/${token}`);
+      const res = await fetch(`/api/authoring/public/${token}`, {
+        headers: { "accept-language": currentLocale() },
+      });
       const data = await res.json();
       if (!res.ok) throw new Error((data as { error?: string }).error ?? "failed to load");
       this.payload = data as PublicPayload;

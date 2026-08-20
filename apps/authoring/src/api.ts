@@ -1,3 +1,4 @@
+import { currentLocale } from "@genui/i18n/browser";
 import type {
   Blueprint,
   CanonicalDataShape,
@@ -183,6 +184,9 @@ export class AuthoringClient {
       method,
       headers: {
         "content-type": "application/json",
+        // A blueprint's generated text is translated server-side, so the request
+        // has to say which language the preview should come back in.
+        "accept-language": currentLocale(),
         ...(this.token !== undefined && { authorization: `Bearer ${this.token}` }),
       },
       ...(body !== undefined && { body: JSON.stringify(body) }),

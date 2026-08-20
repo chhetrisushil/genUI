@@ -60,6 +60,16 @@ export class GenUIClient {
   /** When set, all dashboard requests carry this guest-access share token. */
   shareToken?: string;
 
+  /**
+   * The locale to render GENERATED content in — dashboard titles, notes, measure
+   * names — sent as Accept-Language so the server projects its response into it.
+   *
+   * Set from the app's locale picker rather than left to the browser's own header:
+   * a viewer who picks German in the UI expects the dashboard's words to follow,
+   * whatever their browser was configured with years ago.
+   */
+  locale?: string;
+
   constructor(private readonly baseUrl: string = "") {}
 
   get authToken(): string | undefined {
@@ -73,6 +83,7 @@ export class GenUIClient {
         ...(body !== undefined && { "content-type": "application/json" }),
         ...(this.token !== undefined && { authorization: `Bearer ${this.token}` }),
         ...(this.shareToken !== undefined && { "x-share-token": this.shareToken }),
+        ...(this.locale !== undefined && { "accept-language": this.locale }),
       },
       ...(body !== undefined && { body: JSON.stringify(body) }),
     });

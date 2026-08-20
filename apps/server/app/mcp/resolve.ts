@@ -2,6 +2,7 @@ import { UserFacingError } from "../errors";
 import { serverI18n } from "../i18n";
 import * as dashboardService from "../services/dashboards";
 import * as publishService from "../services/publish";
+import { localizeData, localizeLayout } from "../services/translate";
 import { getLinkByBlueprint, getLinkByToken } from "../store/authoringPublic";
 import { listLineages } from "../store/blueprints";
 import * as store from "../store/dashboards";
@@ -68,13 +69,23 @@ function mcpLocale(): string {
   return serverI18n.resolve(process.env.GENUI_MCP_LOCALE ? [process.env.GENUI_MCP_LOCALE] : []);
 }
 
-/** Resolve a public token to the render payload, or 404 if it grants nothing. */
-export async function resolveDashboardPayload(token: string): Promise<DashboardPayload> {
+/**
+ * Resolve a public token to the render payload, or 404 if it grants nothing.
+ *
+ * `locale` lets a caller that knows its own audience override the MCP default —
+ * the Slack bot speaks its workspace's language, not the MCP surface's.
+ */
+export async function resolveDashboardPayload(
+  token: string,
+  locale?: string
+): Promise<DashboardPayload> {
+  const target = locale ?? mcpLocale();
   const studio = await getPublishedLink(token);
-  if (studio !== undefined) return studioPayload(token, studio.dashboardId, studio.publisherId);
+  if (studio !== undefined)
+    return studioPayload(token, studio.dashboardId, studio.publisherId, target);
 
   const authoring = await getLinkByToken(token);
-  if (authoring !== undefined) return authoringPayload(token);
+  if (authoring !== undefined) return authoringPayload(token, target);
 
   throw new UserFacingError("no published dashboard for that token", 404);
 }
@@ -82,7 +93,8 @@ export async function resolveDashboardPayload(token: string): Promise<DashboardP
 async function studioPayload(
   token: string,
   dashboardId: string,
-  publisherId: string
+  publisherId: string,
+  locale: string
 ): Promise<DashboardPayload> {
   const dashboard = await store.getDashboard(dashboardId);
   const checkpoint =
@@ -94,14 +106,17 @@ async function studioPayload(
 
   // Hydrate the PUBLISHED checkpoint under the publisher — the public-page rule.
   const data = await dashboardService.hydrateAll(checkpoint, publisherId);
-  const widgets = widgetsFromPublicLayout(checkpoint.layout, data);
   const fetchedAt = new Date().toISOString();
-  const locale = mcpLocale();
+  // Localize the LAYOUT and the hydrated data before projecting them into widgets:
+  // the projection reads titles and measure names out of both, so translating
+  // afterwards would mean walking the derived shape instead of the source.
+  const layout = await localizeLayout(checkpoint.layout, locale);
+  const widgets = widgetsFromPublicLayout(layout, await localizeData(data, locale));
   return {
     kind: "genui.dashboard",
     token,
     source: "studio",
-    title: checkpoint.layout.title,
+    title: layout.title,
     version: checkpoint.id,
     widgets,
     fetchedAt,
@@ -110,13 +125,13 @@ async function studioPayload(
   };
 }
 
-async function authoringPayload(token: string): Promise<DashboardPayload> {
+async function authoringPayload(token: string, locale: string): Promise<DashboardPayload> {
   // publicPayload owns the authoring rules (production pointer, publisher-scoped
   // hydration, no provider leak); reuse it rather than re-deriving them here.
-  const page = await publishService.publicPayload(token);
-  const widgets = widgetsFromBlueprintLayout(page.layout, page.data);
+  // publicPayload already projects into the locale, so nothing here re-translates.
+  const page = await publishService.publicPayload(token, locale);
   const fetchedAt = new Date().toISOString();
-  const locale = mcpLocale();
+  const widgets = widgetsFromBlueprintLayout(page.layout, page.data);
   return {
     kind: "genui.dashboard",
     token,
