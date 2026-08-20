@@ -22,10 +22,11 @@ import { serverI18n } from "../i18n";
 //
 // A dashboard's own words — its titles, notes and measure names — are written by a
 // model at runtime, so unlike the chrome they cannot be extracted from source at
-// build time. They are still translated the SAME way: `pnpm i18n:extract` walks the
-// stored dashboards as well as the source and writes every string into
-// locales/en.json, the translation team returns locales/<tag>.json, and rendering
-// looks the text up there.
+// build time. They are still translated the SAME way: `pnpm i18n:extract-content`
+// walks the stored dashboards and merges their strings into locales/en.json, the
+// translation team returns locales/<tag>.json, and rendering looks the text up
+// there. (Separate from `i18n:extract`, which scans the source — running the two
+// together would merge a developer's local test dashboards into the catalogue.)
 //
 // So the lookup is simply:
 //
