@@ -68,6 +68,12 @@ export async function startTestServer(opts: { offline?: boolean } = {}): Promise
       GENUI_MCP_APPS_TOKEN: MCP_APPS_TOKEN,
       GENUI_AUTH_SECRET: "test-secret",
       GENUI_ADMIN_USERS: "alice",
+      // A locale with no catalogue file, so the content-localization tests exercise
+      // the machine tier end to end (the offline provider stands in for the model).
+      GENUI_LOCALES: "de",
+      // Warming is a background side effect; these tests assert what a REQUEST
+      // returns, and a warm racing them would only add noise.
+      GENUI_PREWARM_LOCALES: "off",
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
