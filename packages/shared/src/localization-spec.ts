@@ -8,10 +8,12 @@ import {
   scopeFor,
 } from "@genui/i18n";
 import type { LayoutNode } from "./blueprint.js";
+import type { CanonicalDataShape } from "./data.js";
 import type { PublicLayoutSchema } from "./layout.js";
 import {
   type TranslatableText,
   collectBlueprintText,
+  collectDataText,
   collectLayoutText,
   mergeTranslatable,
 } from "./translatable.js";
@@ -123,17 +125,27 @@ export function specFromBlueprint(
  */
 export function specFromMany(
   namespace: string,
-  artifacts: { layout?: PublicLayoutSchema; blueprint?: LayoutNode }[],
+  artifacts: {
+    layout?: PublicLayoutSchema;
+    blueprint?: LayoutNode;
+    /**
+     * Hydrated data, when the caller has it.
+     *
+     * A table's COLUMN HEADERS and a chart's series labels live only here — the
+     * layout names the widget, and the measure names come back from the tool at
+     * render time. Without this they never reach the contract, and a translator
+     * is never shown the words a reader actually reads across the top of a table.
+     */
+    data?: Record<string, CanonicalDataShape>;
+  }[],
   options: SpecOptions = {}
 ): LocalizationSpec {
   const registry = options.registry ?? new KeyRegistry(options.knownKeys);
-  const lists = artifacts.map((a) =>
-    a.layout !== undefined
-      ? collectLayoutText(a.layout)
-      : a.blueprint !== undefined
-        ? collectBlueprintText(a.blueprint)
-        : []
-  );
+  const lists = artifacts.flatMap((a) => [
+    ...(a.layout !== undefined ? [collectLayoutText(a.layout)] : []),
+    ...(a.blueprint !== undefined ? [collectBlueprintText(a.blueprint)] : []),
+    ...(a.data !== undefined ? [collectDataText(a.data)] : []),
+  ]);
   return localizationSpec(
     namespace,
     entriesFrom(mergeTranslatable(...lists), registry),

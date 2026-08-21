@@ -279,3 +279,43 @@ describe("the layout that came before", () => {
     expect(createServerI18n({ dir }).catalog("de")).toEqual({ Generate: "new" });
   });
 });
+
+describe("a resource that carries source hashes", () => {
+  // What `i18n:package --import` writes. Reading only plain strings dropped
+  // every stamped entry SILENTLY — the file was present, well-formed and fully
+  // translated, the catalogue came back EMPTY, and the page rendered English
+  // with nothing anywhere reporting a problem.
+  it("reads the entry form, not just plain strings", () => {
+    writeLocale("fr-FR", {
+      namespace: "genui",
+      locale: "fr-FR",
+      version: "1",
+      messages: {
+        "data.sku": { message: "Réf.", sourceHash: "abc123" },
+        "data.product": "Produit",
+      },
+    });
+    expect(createServerI18n({ dir }).catalog("fr-FR")).toEqual({
+      "data.sku": "Réf.",
+      "data.product": "Produit",
+    });
+  });
+
+  it("still skips a value that is neither, rather than rendering an object", () => {
+    writeLocale("fr-FR", { messages: { a: { note: "no message field" }, b: "Bien" } });
+    expect(createServerI18n({ dir }).catalog("fr-FR")).toEqual({ b: "Bien" });
+  });
+});
+
+describe("files in locales/ that are not catalogues", () => {
+  it("does not offer spec.json or keys.json as languages", () => {
+    // Both are well-formed locale TAGS as far as a regex is concerned, so they
+    // were being listed in the language picker.
+    fs.writeFileSync(path.join(dir, "spec.json"), "{}", "utf8");
+    fs.writeFileSync(path.join(dir, "keys.json"), "[]", "utf8");
+    fs.writeFileSync(path.join(dir, "glossary.json"), "{}", "utf8");
+    fs.writeFileSync(path.join(dir, "policy.json"), "{}", "utf8");
+    writeLocale("de", { Generate: "Erzeugen" });
+    expect(createServerI18n({ dir }).available()).toEqual(["en", "de"]);
+  });
+});

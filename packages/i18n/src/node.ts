@@ -29,6 +29,9 @@ import { SOURCE_LOCALE, negotiateLocale, parseAcceptLanguage } from "./negotiate
  */
 export const DEFAULT_NAMESPACE = "genui";
 
+/** Files that live in locales/ and are not catalogues. */
+const NOT_A_LOCALE = new Set(["index", "spec", "keys", "glossary", "policy"]);
+
 /** A bare BCP-47-ish tag. Also the guard that keeps a URL out of the filesystem. */
 function isLocaleTag(value: string): boolean {
   return /^[A-Za-z]{2,8}(-[A-Za-z0-9]{2,8})*$/.test(value);
@@ -177,9 +180,12 @@ export function createServerI18n(options: Options = {}): ServerI18n {
       // the symptom would be an entire locale quietly rendering English, which is
       // exactly the failure this system is built to make impossible.
       const legacy = entries
-        .filter((e) => e.isFile() && e.name.endsWith(".json") && e.name !== "index.json")
+        .filter((e) => e.isFile() && e.name.endsWith(".json"))
         .map((e) => e.name.slice(0, -".json".length))
-        .filter(isLocaleTag);
+        // `spec`, `keys`, `glossary` and `policy` are all well-formed locale
+        // TAGS as far as a regex is concerned, so without this the language
+        // picker offered "spec" and "keys" as languages.
+        .filter((name) => !NOT_A_LOCALE.has(name) && isLocaleTag(name));
       if (legacy.length > 0) {
         warnLegacyOnce(legacy);
         found = [...new Set([...found, ...legacy])].sort();
@@ -244,13 +250,24 @@ export function createServerI18n(options: Options = {}): ServerI18n {
             "messages" in raw && raw.messages !== null && typeof raw.messages === "object"
               ? (raw.messages as Record<string, unknown>)
               : (raw as Record<string, unknown>);
-          // Keep only string values; a catalogue is flat by contract, and a nested
-          // object here would otherwise reach t() and render as "[object Object]".
-          parsed = Object.fromEntries(
-            Object.entries(source).filter(
-              (entry): entry is [string, string] => typeof entry[1] === "string"
-            )
-          );
+          // A value is either the translation itself, or the §48.3 entry that
+          // carries it alongside the source hash it was translated against —
+          // which is exactly what `i18n:package --import` writes.
+          //
+          // Reading only strings dropped every stamped entry SILENTLY: the file
+          // was present, well-formed and fully translated, the catalogue came
+          // back empty, and the page rendered English with nothing reporting a
+          // problem. Anything that is neither is skipped, because a nested
+          // object reaching t() renders as "[object Object]".
+          parsed = {};
+          for (const [key, value] of Object.entries(source)) {
+            if (typeof value === "string") {
+              parsed[key] = value;
+            } else if (value !== null && typeof value === "object") {
+              const message = (value as { message?: unknown }).message;
+              if (typeof message === "string") parsed[key] = message;
+            }
+          }
         }
       } catch {
         parsed = {}; // malformed → English

@@ -2,7 +2,12 @@ import * as path from "node:path";
 import { SOURCE_LOCALE } from "@genui/i18n";
 import { DEFAULT_NAMESPACE } from "@genui/i18n/node";
 import type { TranslatableText } from "@genui/shared";
-import { collectBlueprintText, collectLayoutText, mergeTranslatable } from "@genui/shared";
+import {
+  collectBlueprintText,
+  collectDataText,
+  collectLayoutText,
+  mergeTranslatable,
+} from "@genui/shared";
 import { migratePostgresStores } from "@loom/plugin-postgres";
 import { Pool } from "pg";
 
@@ -24,6 +29,7 @@ import { Pool } from "pg";
 interface Options {
   includeDrafts: boolean;
   dryRun: boolean;
+  hydrate: boolean;
   json: string;
 }
 
@@ -32,6 +38,7 @@ function parseArgs(argv: string[]): Options {
   return {
     includeDrafts: bare.has("include-drafts"),
     dryRun: bare.has("dry-run"),
+    hydrate: bare.has("hydrate"),
     json: path.join(repoRoot(), "locales", SOURCE_LOCALE, `${DEFAULT_NAMESPACE}.json`),
   };
 }
@@ -41,13 +48,18 @@ function repoRoot(): string {
   return path.resolve(__dirname, "../../..");
 }
 
-async function collect(includeDrafts: boolean): Promise<{
+async function collect(
+  includeDrafts: boolean,
+  hydrate: boolean
+): Promise<{
   items: TranslatableText[];
   dashboards: number;
   blueprints: number;
+  hydrated: number;
 }> {
   const { appDb } = await import("../app/store/db");
   const dashboardStore = await import("../app/store/dashboards");
+  const dashboardStore2 = await import("../app/services/dashboards");
   const blueprintStore = await import("../app/store/blueprints");
   const { getProduction } = await import("../app/store/governance");
 
@@ -66,12 +78,35 @@ async function collect(includeDrafts: boolean): Promise<{
 
   const lists: TranslatableText[][] = [];
   let dashboards = 0;
+  let hydrated = 0;
+  let emptyHydrations = 0;
   for (const row of dashRows) {
     if (!row.checkpoint_id) continue;
     const checkpoint = await dashboardStore.getCheckpoint(row.checkpoint_id);
     if (checkpoint === undefined) continue;
     lists.push(collectLayoutText(checkpoint.layout));
     dashboards++;
+
+    // A table's COLUMN HEADERS and a chart's series labels exist only in
+    // hydrated data. The layout names the widget; the measure names come back
+    // from the tool at render time and are never stored — so without this they
+    // could not be extracted at all, and a translator would never be shown the
+    // words a reader actually reads across the top of a table.
+    //
+    // Opt-in because it calls the live tools: slower, and it needs the domain
+    // backend up. The strings it finds are the ones nothing else can reach.
+    if (hydrate) {
+      try {
+        const data = await dashboardStore2.hydrateAll(checkpoint, "extract");
+        if (Object.keys(data).length === 0) emptyHydrations++;
+        lists.push(collectDataText(data));
+        hydrated++;
+      } catch (err) {
+        console.warn(
+          `  ! could not hydrate ${row.id}: ${err instanceof Error ? err.message : String(err)}`
+        );
+      }
+    }
   }
 
   const { rows: lineages } = await appDb.query<{ id: string; head_version: string }>(
@@ -89,7 +124,7 @@ async function collect(includeDrafts: boolean): Promise<{
     blueprints++;
   }
 
-  return { items: mergeTranslatable(...lists), dashboards, blueprints };
+  return { items: mergeTranslatable(...lists), dashboards, blueprints, hydrated };
 }
 
 async function main(): Promise<void> {
@@ -103,9 +138,28 @@ async function main(): Promise<void> {
   await migrateAppTables(migrationPool);
   await migrationPool.end();
 
-  const { items, dashboards, blueprints } = await collect(opts.includeDrafts);
+  const { items, dashboards, blueprints, hydrated } = await collect(
+    opts.includeDrafts,
+    opts.hydrate
+  );
   const scope = opts.includeDrafts ? "including drafts" : "published/production only";
   console.log(`Scanned ${dashboards} dashboard(s), ${blueprints} blueprint(s) (${scope})`);
+  if (opts.hydrate) {
+    console.log(`Hydrated ${hydrated} of them for column headers and series labels`);
+    if (hydrated > 0 && emptyHydrations === hydrated) {
+      console.warn(
+        "  ! every hydration returned NO data — the domain backend is probably not running, " +
+          "so no column headers or series labels were collected."
+      );
+    }
+  } else if (dashboards > 0) {
+    console.log("Pass --hydrate to also collect table column headers and series labels.");
+  }
+  // A silent zero is the trap: every dashboard here is a draft, and without the
+  // flag this reports success having read none of them.
+  if (dashboards === 0 && !opts.includeDrafts) {
+    console.log("No PUBLISHED dashboards. Pass --include-drafts to include unpublished ones.");
+  }
 
   const existing = readCatalog(opts.json);
   const added = items.filter((i) => !(i.text in existing)).map((i) => i.text);
