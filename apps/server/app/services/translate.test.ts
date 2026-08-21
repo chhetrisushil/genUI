@@ -248,3 +248,47 @@ describe("localizeGenerated — the write paths return the artifact they just ma
     expect(localizeGenerated(body, "en")).toBe(body);
   });
 });
+
+describe("the round trip: a catalogue keyed as the Specification asked", () => {
+  // The defect this exists for. `specFromLayout` mints `widget.gross_revenue`
+  // and the handoff package tells the translation team to key by it. Before
+  // this, the renderer looked up "Gross revenue" — so a file keyed exactly as
+  // instructed resolved NOTHING, the page rendered English, and every check
+  // upstream reported full coverage.
+  const layout: PublicLayoutSchema = {
+    blueprintId: "bp",
+    title: "Sales overview",
+    components: [
+      {
+        id: "c1",
+        type: "metric_card",
+        title: "Gross revenue",
+        position: { x: 0, y: 0, w: 4, h: 2 },
+        priority: "P0",
+      },
+    ],
+  };
+
+  it("resolves a bare-string layout against minted keys", () => {
+    catalog.mockReturnValue({
+      "dashboard.sales_overview": "Verkaufsübersicht",
+      "widget.gross_revenue": "Bruttoumsatz",
+    });
+    const out = localizeLayout(layout, "de");
+    expect(out.title).toBe("Verkaufsübersicht");
+    expect(out.components[0].title).toBe("Bruttoumsatz");
+  });
+
+  it("still resolves an English-keyed catalogue, which is what already ships", () => {
+    catalog.mockReturnValue({ "Sales overview": "Verkaufsübersicht" });
+    expect(localizeLayout(layout, "de").title).toBe("Verkaufsübersicht");
+  });
+
+  it("prefers the minted key when a catalogue somehow has both", () => {
+    catalog.mockReturnValue({
+      "dashboard.sales_overview": "aus dem Schlüssel",
+      "Sales overview": "aus dem Text",
+    });
+    expect(localizeLayout(layout, "de").title).toBe("aus dem Schlüssel");
+  });
+});
