@@ -1,6 +1,7 @@
 import { type CanonicalDataShape, type TimeseriesSeries, effectiveFormat } from "@genui/shared";
 import { LitElement, css, html, nothing, svg } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
+import { describeShape } from "./a11y.js";
 import {
   SERIES_COLORS,
   extent,
@@ -23,6 +24,8 @@ const M = { top: 12, right: 46, bottom: 22, left: 46 };
 @customElement("gx-timeseries")
 export class GxTimeseries extends LitElement {
   @property({ attribute: false }) data?: CanonicalDataShape;
+  /** The widget's title, for the accessible description (PRD §41). */
+  @property() label = "";
   @state() private width = 480;
   @state() private height = 240;
   @state() private hoverIndex: number | null = null;
@@ -149,6 +152,8 @@ export class GxTimeseries extends LitElement {
         }
         <div class="chart">
           <svg
+            role="img"
+            aria-label=${describeShape(this.data, this.label)}
             width=${w}
             height=${h}
             @pointermove=${(e: PointerEvent) => this.onMove(e, sx, n, series, colorFor, timestamps)}

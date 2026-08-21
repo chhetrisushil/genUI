@@ -29,3 +29,11 @@ export {
   rendererTag,
   knownRendererTypes,
 } from "./renderer-registry.js";
+
+export {
+  describeShape,
+  emptyStateText,
+  errorStateText,
+  loadingStateText,
+} from "./a11y.js";
+export { type RtlBehavior, RTL_BEHAVIOR, dirFor, isRtl, rtlBehaviorOf } from "./rtl.js";

@@ -1,6 +1,7 @@
 import { type CanonicalDataShape, effectiveFormat } from "@genui/shared";
 import { LitElement, css, html, nothing, svg } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
+import { describeShape } from "./a11y.js";
 import { SERIES_COLORS, linearScale, niceTicks } from "./charts/svg.js";
 import { tick as formatTick, measure } from "./format.js";
 import { dirFor } from "./rtl.js";
@@ -10,6 +11,8 @@ const M = { top: 10, right: 12, bottom: 24, left: 46 };
 @customElement("gx-bar-chart")
 export class GxBarChart extends LitElement {
   @property({ attribute: false }) data?: CanonicalDataShape;
+  /** The widget's title, for the accessible description (PRD §41). */
+  @property() label = "";
   @state() private width = 320;
   @state() private height = 200;
   @state() private hover: number | null = null;
@@ -75,7 +78,13 @@ export class GxBarChart extends LitElement {
     const barW = Math.min(band * 0.62, 64);
 
     return html`
-      <svg width=${w} height=${h} @pointerleave=${() => (this.hover = null)}>
+      <svg
+        role="img"
+        aria-label=${describeShape(this.data, this.label)}
+        width=${w}
+        height=${h}
+        @pointerleave=${() => (this.hover = null)}
+      >
         <g class="grid">
           ${ticks.map((t) => svg`<line x1=${M.left} x2=${M.left + innerW} y1=${sy(t)} y2=${sy(t)} />`)}
         </g>

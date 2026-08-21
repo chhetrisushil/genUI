@@ -1,11 +1,14 @@
 import { type CanonicalDataShape, effectiveFormat } from "@genui/shared";
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property } from "lit/decorators.js";
+import { describeShape } from "./a11y.js";
 import { measure } from "./format.js";
 
 @customElement("gx-metric-card")
 export class GxMetricCard extends LitElement {
   @property({ attribute: false }) data?: CanonicalDataShape;
+  /** The widget's title, for the accessible description (PRD §41). */
+  @property() label = "";
 
   static styles = css`
     :host {
@@ -59,8 +62,8 @@ export class GxMetricCard extends LitElement {
     // legacy `unit` suffix would double it up ("$1,234.50 $").
     const suffix = fmt === undefined ? d.unit : undefined;
     return html`
-      <div>
-        <div>
+      <div role="group" aria-label=${describeShape(d, this.label)}>
+        <div aria-hidden="true">
           <span class="value">${measure(d.value, fmt)}</span>
           ${suffix ? html`<span class="unit">${suffix}</span>` : nothing}
           ${
