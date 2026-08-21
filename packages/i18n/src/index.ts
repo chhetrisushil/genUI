@@ -60,3 +60,23 @@ export {
   resolveLocalized,
   withMessage,
 } from "./localized.js";
+export {
+  type EntryInput,
+  type LocaleResource,
+  type LocaleResourceEntry,
+  type LocalizationConstraints,
+  type LocalizationEntry,
+  type LocalizationEntryType,
+  type LocalizationSpec,
+  type MessageChange,
+  type ResourceStatus,
+  type SpecDiff,
+  classifyChange,
+  diffSpecs,
+  entryTypeOf,
+  localizationEntry,
+  localizationSpec,
+  resourceStatus,
+  sourceHash,
+} from "./spec.js";
+export { type MessageParameter, messageParameters } from "./format.js";

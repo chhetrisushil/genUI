@@ -29,7 +29,8 @@
     "i18n:check": "pnpm --filter @genui/i18n build && pnpm --filter @genui/i18n exec node dist/cli.js extract --check",
     "i18n:status": "pnpm --filter @genui/i18n build && pnpm --filter @genui/i18n status",
     "i18n:pseudo": "pnpm --filter @genui/i18n build && pnpm --filter @genui/i18n pseudo",
-    "i18n:extract-content": "pnpm --filter @genui/server i18n:extract-content"
+    "i18n:extract-content": "pnpm --filter @genui/server i18n:extract-content",
+    "i18n:spec": "pnpm --filter @genui/server i18n:spec"
   },
   "devDependencies": {
     "@biomejs/biome": "1.9.4",

@@ -205,6 +205,63 @@ class Parser {
 // through here, so this cache is what keeps t() effectively free after first paint.
 const astCache = new Map<string, Node[]>();
 
+/** A placeholder a message expects, and what kind of value it takes. */
+export interface MessageParameter {
+  name: string;
+  type: "string" | "number" | "date" | "time" | "plural" | "selectordinal" | "select";
+}
+
+/**
+ * The placeholders a message uses, in first-appearance order.
+ *
+ * This is what a translator needs in order to translate safely — a parameter
+ * dropped from a translation renders a sentence with a hole in it, and one
+ * INVENTED renders the placeholder literally. Derived from the message rather
+ * than declared alongside it, so the two cannot disagree.
+ *
+ * Returns [] for a message that is not valid ICU; the syntax itself is reported
+ * separately (presubmit), and this must not be the thing that throws.
+ */
+export function messageParameters(message: string): MessageParameter[] {
+  let ast: Node[];
+  try {
+    ast = parseMessage(message);
+  } catch {
+    return [];
+  }
+  const found: MessageParameter[] = [];
+  const add = (name: string, type: MessageParameter["type"]): void => {
+    if (!found.some((p) => p.name === name)) found.push({ name, type });
+  };
+  const walk = (nodes: Node[]): void => {
+    for (const node of nodes) {
+      switch (node.kind) {
+        case "text":
+          break;
+        case "arg":
+          add(node.name, "string");
+          break;
+        case "number":
+          add(node.name, "number");
+          break;
+        case "datetime":
+          add(node.name, node.type);
+          break;
+        case "select":
+          add(node.name, "select");
+          for (const arm of node.arms) walk(arm.body);
+          break;
+        case "plural":
+          add(node.name, node.ordinal ? "selectordinal" : "plural");
+          for (const arm of node.arms) walk(arm.body);
+          break;
+      }
+    }
+  };
+  walk(ast);
+  return found;
+}
+
 export function parseMessage(message: string): Node[] {
   const hit = astCache.get(message);
   if (hit !== undefined) return hit;
