@@ -240,6 +240,15 @@ export function diffSpecs(before: LocalizationSpec, after: LocalizationSpec): Sp
 export interface LocaleResourceEntry {
   message: string;
   sourceHash?: string;
+  /**
+   * A machine suggestion nobody has reviewed yet.
+   *
+   * Treated as UNTRANSLATED everywhere it matters — coverage, staleness, and
+   * the importer. A draft is a starting point for a translator, and the shape
+   * of the data is what stops one reaching a reader: a file handed back
+   * untouched installs nothing rather than installing machine output.
+   */
+  draft?: boolean;
 }
 
 export interface LocaleResource {
@@ -286,7 +295,7 @@ export function resourceStatus(spec: LocalizationSpec, resource: LocaleResource)
       continue;
     }
     const text = typeof translation === "string" ? translation : translation.message;
-    if (text === "") {
+    if (text === "" || (typeof translation !== "string" && translation.draft === true)) {
       status.missing.push(entry.key);
       continue;
     }

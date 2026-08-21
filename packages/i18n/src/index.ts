@@ -95,3 +95,10 @@ export {
   stampSourceHashes,
   validateLocaleResource,
 } from "./validate-resource.js";
+export {
+  type Glossary,
+  type GlossaryTerm,
+  type TerminologyFinding,
+  checkTerminology,
+  parseGlossary,
+} from "./terminology.js";
