@@ -1,4 +1,4 @@
-import type { CanonicalDataShape } from "./data.js";
+import { type CanonicalDataShape, columnLabel } from "./data.js";
 
 // ── Deterministic sub-widget refinement (no LLM) ─────────────────────────────
 //
@@ -82,7 +82,7 @@ export function trySubWidgetProjection(
   if (data.type === "table") {
     const r = tryHideShow(
       instruction,
-      data.columns,
+      data.columns.map(columnLabel),
       stringArray(config?.hiddenColumns),
       COLUMN_NOUN
     );
@@ -118,7 +118,9 @@ export function projectCanonicalData(
   if (data.type === "table") {
     const hidden = new Set(stringArray(config?.hiddenColumns));
     if (hidden.size === 0) return data;
-    const keep = data.columns.map((c, i) => [c, i] as const).filter(([c]) => !hidden.has(c));
+    const keep = data.columns
+      .map((c, i) => [c, i] as const)
+      .filter(([c]) => !hidden.has(columnLabel(c)));
     if (keep.length === data.columns.length) return data;
     return {
       type: "table",

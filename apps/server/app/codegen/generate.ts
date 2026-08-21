@@ -32,7 +32,7 @@ if(shape.type==='timeseries')return lineChart(shape.series);
 if(shape.type==='bars')return bars(shape);
 if(shape.type==='metric'){var box=el('div',{class:'metric'},[]);box.appendChild(el('div',{class:'big'},[fmt(shape.value)+(shape.unit?' '+shape.unit:'')]));if(shape.label)box.appendChild(el('div',{class:'muted'},[shape.label]));if(shape.deltaPct!=null)box.appendChild(el('div',{class:shape.deltaPct>=0?'up':'down'},[(shape.deltaPct>=0?'▲ ':'▼ ')+Math.abs(shape.deltaPct).toFixed(1)+'%']));return box;}
 if(shape.type==='status'){var s=el('div',{class:'status '+shape.level},[]);s.appendChild(el('div',{class:'big2'},[shape.headline]));if(shape.detail)s.appendChild(el('div',{class:'muted'},[shape.detail]));return s;}
-if(shape.type==='table'){var t=el('table',{},[]);var thead=el('tr',{},shape.columns.map(function(c){return el('th',{},[c]);}));t.appendChild(thead);shape.rows.forEach(function(row){t.appendChild(el('tr',{},row.map(function(c){return el('td',{},[c==null?'—':typeof c==='number'?fmt(c):String(c)]);})));});return t;}
+if(shape.type==='table'){var t=el('table',{},[]);var thead=el('tr',{},shape.columns.map(function(c){return el('th',{},[typeof c==='string'?c:(c&&c.label)||'']);}));t.appendChild(thead);shape.rows.forEach(function(row){t.appendChild(el('tr',{},row.map(function(c){return el('td',{},[c==null?'—':typeof c==='number'?fmt(c):String(c)]);})));});return t;}
 return el('div',{},['?']);}
 `.trim();
 
@@ -182,7 +182,7 @@ export function Widget({ shape }: { shape?: CanonicalDataShape }) {
     case "table":
       return (
         <table>
-          <thead><tr>{shape.columns.map((c) => <th key={c}>{c}</th>)}</tr></thead>
+          <thead><tr>{shape.columns.map((c) => typeof c === "string" ? c : c.label).map((c) => <th key={c}>{c}</th>)}</tr></thead>
           <tbody>
             {shape.rows.map((row, i) => (
               <tr key={i}>{row.map((cell, j) => <td key={j}>{cell == null ? "—" : typeof cell === "number" ? fmt(cell) : String(cell)}</td>)}</tr>

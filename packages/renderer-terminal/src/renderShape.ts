@@ -1,4 +1,4 @@
-import type { CanonicalDataShape, UIComponent } from "@genui/shared";
+import { type CanonicalDataShape, type UIComponent, columnLabel } from "@genui/shared";
 import type { HydrationState } from "@genui/ui-sdk";
 import { t } from "./i18n.js";
 
@@ -60,7 +60,7 @@ function renderData(title: string, data: CanonicalDataShape, repaired: boolean):
       return [head, ...lines].join("\n");
     }
     case "table": {
-      const header = `      ${data.columns.join(" | ")}`;
+      const header = `      ${data.columns.map(columnLabel).join(" | ")}`;
       const rows = data.rows
         .slice(0, 5)
         .map((r) => `      ${r.map((c) => (c === null ? "—" : String(c))).join(" | ")}`);

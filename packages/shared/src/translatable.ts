@@ -1,5 +1,5 @@
 import type { LayoutNode } from "./blueprint.js";
-import type { CanonicalDataShape } from "./data.js";
+import { type CanonicalDataShape, formatFromUnit } from "./data.js";
 import type { FilterSpec } from "./filters.js";
 import type { PublicLayoutSchema, UIComponent, View } from "./layout.js";
 
@@ -233,21 +233,28 @@ export function walkData(shape: CanonicalDataShape, visit: Visit): CanonicalData
         series: shape.series.map((s) => ({
           ...s,
           label: visit(s.label, "data"),
-          ...(s.unit !== undefined && { unit: visit(s.unit, "data") }),
+          ...visitUnit(s.unit, visit),
         })),
       };
     case "table":
-      // Headers name the columns; `rows` is the data and is never touched.
-      return { ...shape, columns: shape.columns.map((c) => visit(c, "data")) };
+      // Headers name the columns; `rows` is the data and is never touched. A
+      // column's `format` says what its cells MEAN and is not language, so it
+      // rides along untranslated.
+      return {
+        ...shape,
+        columns: shape.columns.map((c) =>
+          typeof c === "string" ? visit(c, "data") : { ...c, label: visit(c.label, "data") }
+        ),
+      };
     case "metric":
       return {
         ...shape,
         ...(shape.label !== undefined && { label: visit(shape.label, "data") }),
-        ...(shape.unit !== undefined && { unit: visit(shape.unit, "data") }),
+        ...visitUnit(shape.unit, visit),
       };
     case "bars":
       // `bars[].label` is the category axis — the group-by values themselves.
-      return { ...shape, ...(shape.unit !== undefined && { unit: visit(shape.unit, "data") }) };
+      return { ...shape, ...visitUnit(shape.unit, visit) };
     case "status":
       return {
         ...shape,
@@ -255,6 +262,21 @@ export function walkData(shape: CanonicalDataShape, visit: Visit): CanonicalData
         ...(shape.detail !== undefined && { detail: visit(shape.detail, "data") }),
       };
   }
+}
+
+/**
+ * A legacy `unit` suffix, translated only when it is actually a word.
+ *
+ * "$" and "%" are notation, not language: a translator handed "$" has nothing to
+ * do with it, and the right German rendering of a dollar amount comes from
+ * `Intl.NumberFormat`, not from a substituted glyph. Those two now resolve to a
+ * SemanticFormat instead (see `formatFromUnit`). Anything else — "req/s", "seats"
+ * — is a word someone wrote, so it still goes to the catalogue.
+ */
+function visitUnit(unit: string | undefined, visit: Visit): { unit?: string } {
+  if (unit === undefined) return {};
+  if (formatFromUnit(unit) !== undefined) return { unit };
+  return { unit: visit(unit, "data") };
 }
 
 // ── Collect / apply, both built on the traversals above ──────────────────────

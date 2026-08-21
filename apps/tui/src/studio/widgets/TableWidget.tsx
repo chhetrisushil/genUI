@@ -1,4 +1,4 @@
-import type { CanonicalDataShape } from "@genui/shared";
+import { type CanonicalDataShape, columnLabel } from "@genui/shared";
 import { Box, Text, useInput } from "ink";
 import { useEffect, useState } from "react";
 import { theme } from "../../theme.js";
@@ -40,7 +40,8 @@ export function TableWidget({
     { isActive: focused && total > visible }
   );
 
-  const widths = fitColumns(data.columns, data.rows, width);
+  const headings = data.columns.map(columnLabel);
+  const widths = fitColumns(headings, data.rows, width);
   const rowText = (cells: (string | number | null)[]): string =>
     cells.map((c, i) => pad(cellText(c), widths[i] ?? 0)).join(" │ ");
   const rows = data.rows.slice(offset, offset + visible);
@@ -48,7 +49,7 @@ export function TableWidget({
   return (
     <Box flexDirection="column">
       <Text color={theme.dim} bold>
-        {data.columns.map((c, i) => pad(c, widths[i] ?? 0)).join(" │ ")}
+        {headings.map((c, i) => pad(c, widths[i] ?? 0)).join(" │ ")}
       </Text>
       {rows.map((r, i) => (
         <Text key={offset + i} color={theme.text} wrap="truncate-end">

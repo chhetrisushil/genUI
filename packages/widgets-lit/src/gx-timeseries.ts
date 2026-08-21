@@ -1,17 +1,16 @@
-import type { CanonicalDataShape, TimeseriesSeries } from "@genui/shared";
+import { type CanonicalDataShape, type TimeseriesSeries, effectiveFormat } from "@genui/shared";
 import { LitElement, css, html, nothing, svg } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import {
   SERIES_COLORS,
   extent,
-  formatTime,
-  formatValue,
   linePath,
   linearScale,
   niceTicks,
   padDomain,
   timeTickIndices,
 } from "./charts/svg.js";
+import { tick as formatTick, measure, timeTick } from "./format.js";
 import { hideTooltip, showTooltip } from "./tooltip.js";
 
 // Multi-series line chart with optional dual axis (series marked axis:"right"
@@ -119,6 +118,14 @@ export class GxTimeseries extends LitElement {
 
     const colorFor = (_s: TimeseriesSeries, i: number) => SERIES_COLORS[i % SERIES_COLORS.length];
     const hover = this.hoverIndex;
+    // An axis inherits the semantics of the first series drawn against it:
+    // ticks on a revenue axis should read as money, not bare numbers.
+    const axisFormat = (side: "left" | "right") => {
+      const s = series.find((x) => (x.axis ?? "left") === side);
+      return s === undefined ? undefined : effectiveFormat(s.format, s.unit);
+    };
+    const fmtL = axisFormat("left");
+    const fmtR = axisFormat("right");
 
     return html`
       <div class="wrap">
@@ -150,15 +157,15 @@ export class GxTimeseries extends LitElement {
             <g class="axis">
               ${yTicks.map(
                 (t) =>
-                  svg`<text x=${M.left - 6} y=${syL(t) + 3} text-anchor="end">${formatValue(t)}</text>`
+                  svg`<text x=${M.left - 6} y=${syL(t) + 3} text-anchor="end">${formatTick(t, fmtL)}</text>`
               )}
               ${yTicksR.map(
                 (t) =>
-                  svg`<text x=${M.left + innerW + 6} y=${syR(t) + 3} text-anchor="start">${formatValue(t)}</text>`
+                  svg`<text x=${M.left + innerW + 6} y=${syR(t) + 3} text-anchor="start">${formatTick(t, fmtR)}</text>`
               )}
               ${xTicks.map(
                 (i) =>
-                  svg`<text x=${sx(i)} y=${M.top + innerH + 14} text-anchor="middle">${formatTime(timestamps[i], spanMs)}</text>`
+                  svg`<text x=${sx(i)} y=${M.top + innerH + 14} text-anchor="middle">${timeTick(timestamps[i], spanMs)}</text>`
               )}
             </g>
             ${series.map((s, i) => {
@@ -204,11 +211,11 @@ export class GxTimeseries extends LitElement {
     const rows = series
       .map(
         (s, i) =>
-          `<div style="color:${colorFor(s, i)}">${escapeHtml(s.label)}: ${formatValue(s.points[hover]?.value ?? 0)}${s.unit ? ` ${escapeHtml(s.unit)}` : ""}</div>`
+          `<div style="color:${colorFor(s, i)}">${escapeHtml(s.label)}: ${escapeHtml(measure(s.points[hover]?.value ?? 0, effectiveFormat(s.format, s.unit)))}${effectiveFormat(s.format, s.unit) === undefined && s.unit ? ` ${escapeHtml(s.unit)}` : ""}</div>`
       )
       .join("");
     showTooltip(
-      `<div style="margin-bottom:2px;color:var(--gx-text-dim,#8b949e)">${escapeHtml(formatTime(timestamps[hover], 1e12))}</div>${rows}`,
+      `<div style="margin-bottom:2px;color:var(--gx-text-dim,#8b949e)">${escapeHtml(timeTick(timestamps[hover], 1e12))}</div>${rows}`,
       rect.left + sx(hover),
       rect.top + M.top,
       { html: true }

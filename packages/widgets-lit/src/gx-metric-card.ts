@@ -1,7 +1,7 @@
-import type { CanonicalDataShape } from "@genui/shared";
+import { type CanonicalDataShape, effectiveFormat } from "@genui/shared";
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property } from "lit/decorators.js";
-import { formatValue } from "./charts/svg.js";
+import { measure } from "./format.js";
 
 @customElement("gx-metric-card")
 export class GxMetricCard extends LitElement {
@@ -54,15 +54,22 @@ export class GxMetricCard extends LitElement {
     if (this.data?.type !== "metric") return nothing;
     const d = this.data;
     const delta = d.deltaPct ?? null;
+    const fmt = effectiveFormat(d.format, d.unit);
+    // A currency/percent/unit format already renders its own symbol, so the
+    // legacy `unit` suffix would double it up ("$1,234.50 $").
+    const suffix = fmt === undefined ? d.unit : undefined;
     return html`
       <div>
         <div>
-          <span class="value">${formatValue(d.value)}</span>
-          ${d.unit ? html`<span class="unit">${d.unit}</span>` : nothing}
+          <span class="value">${measure(d.value, fmt)}</span>
+          ${suffix ? html`<span class="unit">${suffix}</span>` : nothing}
           ${
             delta !== null
               ? html`<span class="delta ${delta >= 0 ? "up" : "down"}"
-                >${delta >= 0 ? "▲" : "▼"} ${Math.abs(delta).toFixed(1)}%</span
+                >${delta >= 0 ? "▲" : "▼"} ${measure(Math.abs(delta), {
+                  semanticType: "percentage",
+                  maximumFractionDigits: 1,
+                })}</span
               >`
               : nothing
           }

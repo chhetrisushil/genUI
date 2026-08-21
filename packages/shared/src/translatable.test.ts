@@ -210,6 +210,42 @@ describe("canonical data", () => {
     const out = applyDataText(data, { EMEA: "NEVER" });
     expect((out.OPQ_3 as { bars: { label: string }[] }).bars[0].label).toBe("EMEA");
   });
+
+  it("translates a structured column's heading and leaves its semantics alone", () => {
+    const shape: Record<string, CanonicalDataShape> = {
+      OPQ: {
+        type: "table",
+        columns: [{ label: "Revenue", format: { semanticType: "currency", currency: "USD" } }],
+        rows: [[1]],
+      },
+    };
+    expect(collectDataText(shape).map((t) => t.text)).toEqual(["Revenue"]);
+    const out = applyDataText(shape, { Revenue: "Umsatz" });
+    expect(out.OPQ).toEqual({
+      type: "table",
+      columns: [{ label: "Umsatz", format: { semanticType: "currency", currency: "USD" } }],
+      rows: [[1]],
+    });
+  });
+
+  it("does not send notation to a translator, but does send words", () => {
+    const shape: Record<string, CanonicalDataShape> = {
+      MONEY: { type: "metric", value: 1, unit: "$" },
+      PCT: { type: "metric", value: 1, unit: "%" },
+      WORD: { type: "metric", value: 1, unit: "seats" },
+    };
+    const collected = collectDataText(shape).map((t) => t.text);
+    // "$" and "%" are notation. A translator handed "$" has nothing to do, and
+    // the German rendering of a dollar amount comes from Intl, not a substitution.
+    expect(collected).not.toContain("$");
+    expect(collected).not.toContain("%");
+    expect(collected).toContain("seats");
+    // And a catalogue that happens to contain them cannot corrupt the notation.
+    const out = applyDataText(shape, { $: "€", "%": "Prozent", seats: "Plätze" });
+    expect((out.MONEY as { unit: string }).unit).toBe("$");
+    expect((out.PCT as { unit: string }).unit).toBe("%");
+    expect((out.WORD as { unit: string }).unit).toBe("Plätze");
+  });
 });
 
 describe("mergeTranslatable", () => {

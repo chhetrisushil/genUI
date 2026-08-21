@@ -1,4 +1,4 @@
-import type { CanonicalDataShape } from "@genui/shared";
+import { type CanonicalDataShape, columnLabel } from "@genui/shared";
 import type { DashboardPayload, DashboardWidget } from "../mcp/payload";
 import { t } from "./i18n";
 import { nativeProjection } from "./native";
@@ -180,7 +180,7 @@ function renderTimeseries(data: Extract<CanonicalDataShape, { type: "timeseries"
 
 function renderTable(data: Extract<CanonicalDataShape, { type: "table" }>): string {
   if (data.rows.length === 0 || data.columns.length === 0) return "_no rows_";
-  const columns = data.columns.slice(0, MAX_TABLE_COLS);
+  const columns = data.columns.slice(0, MAX_TABLE_COLS).map(columnLabel);
   const rows = data.rows
     .slice(0, MAX_TABLE_ROWS)
     .map((r) =>
@@ -425,7 +425,7 @@ function describeWidget(widget: DashboardWidget): string {
     case "timeseries":
       return d.series.map((s) => `${s.label} ${fmtNum(s.points.at(-1)?.value ?? 0)}`).join(", ");
     case "table":
-      return `${d.rows.length} rows (${d.columns.slice(0, 4).join(", ")})`;
+      return `${d.rows.length} rows (${d.columns.slice(0, 4).map(columnLabel).join(", ")})`;
     case "status":
       return `${d.level}: ${d.headline}`;
   }

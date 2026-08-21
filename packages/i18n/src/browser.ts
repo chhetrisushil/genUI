@@ -155,14 +155,52 @@ function writeStored(locale: string): void {
  */
 export async function initLocale(): Promise<string> {
   const { locales } = await loadManifest();
-  const locale = negotiateLocale(preferredLocales(), locales);
+  const wanted = preferredLocales();
+  const locale = negotiateLocale(wanted, locales);
+  requested = firstFormattable(wanted) ?? locale;
   await applyLocale(locale, { persist: false });
   return locale;
 }
 
 /** Switch locale at runtime (the picker). Persists the choice by default. */
 export async function setLocale(locale: string): Promise<void> {
+  requested = firstFormattable([locale]) ?? locale;
   await applyLocale(locale, { persist: true });
+}
+
+// ── The reader's locale, as distinct from the catalogue's ────────────────────
+//
+// Two different questions, and conflating them costs quality for no reason:
+//
+//   which language are the WORDS in?   → a locale we actually ship a file for
+//   how should NUMBERS and DATES look? → whatever the reader asked for
+//
+// Intl carries data for essentially every locale without us shipping anything, so
+// a German reader with no de.json should get English words and GERMAN numbers —
+// not English numbers as well. Losing 1.234,56 because nobody has translated
+// "Publish" yet is a self-inflicted downgrade (PRD §5.6: a localization gap may
+// cost language quality, not everything else).
+
+let requested: string | undefined;
+
+/**
+ * The locale to FORMAT in: what the reader asked for, whether or not it has a
+ * catalogue. Falls back to the active message locale before startup has run.
+ */
+export function formattingLocale(): string {
+  return requested ?? i18n.locale;
+}
+
+/** The first tag Intl will actually accept, so a junk `?locale=` cannot reach it. */
+function firstFormattable(tags: readonly string[]): string | undefined {
+  for (const tag of tags) {
+    try {
+      if (Intl.getCanonicalLocales(tag).length > 0) return tag;
+    } catch {
+      // Malformed tag — try the next preference.
+    }
+  }
+  return undefined;
 }
 
 async function applyLocale(locale: string, opts: { persist: boolean }): Promise<void> {

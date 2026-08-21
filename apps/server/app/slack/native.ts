@@ -1,4 +1,4 @@
-import { type CanonicalDataShape, formatCompact } from "@genui/shared";
+import { type CanonicalDataShape, columnLabel, formatCompact } from "@genui/shared";
 import type { DashboardWidget } from "../mcp/payload";
 import type { SlackBlock } from "./blocks";
 
@@ -203,7 +203,7 @@ export function tableBlock(
   if (data?.type !== "table" || data.rows.length === 0 || data.columns.length === 0) {
     return undefined;
   }
-  const columns = data.columns.slice(0, MAX_TABLE_COLS);
+  const columns = data.columns.slice(0, MAX_TABLE_COLS).map(columnLabel);
   const numeric = columns.map((_, i) =>
     data.rows.every((r) => r[i] === null || typeof r[i] === "number")
   );
