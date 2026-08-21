@@ -41,6 +41,15 @@ export class BoundedMap<K, V> {
     return this.entries.delete(key);
   }
 
+  /** Iterate the values, oldest write first. */
+  values(): IterableIterator<V> {
+    return this.entries.values();
+  }
+
+  clear(): void {
+    this.entries.clear();
+  }
+
   /** Insert or update, then evict oldest-first back down to the cap. */
   set(key: K, value: V): void {
     this.entries.delete(key); // re-insert so write order IS recency order

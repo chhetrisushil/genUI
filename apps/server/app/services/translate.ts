@@ -18,6 +18,7 @@ import {
   mergeTranslatable,
 } from "@genui/shared";
 import { serverI18n } from "../i18n";
+import { recordLocalizationDemand, recordLocalizationEvent } from "../observability/localization";
 
 // ── Localizing GENERATED dashboard content ───────────────────────────────────
 //
@@ -71,6 +72,14 @@ export function resolveTranslations(
     const hit = catalogue[k];
     return typeof hit === "string" && hit !== "" ? hit : undefined;
   };
+  // A locale with no file at all is one fact about the deployment, not one fact
+  // per string — recorded once here rather than N times in the loop below.
+  const haveCatalogue = Object.keys(catalogue).length > 0;
+  if (!haveCatalogue) {
+    recordLocalizationEvent({ kind: "resource_missing", locale });
+  }
+  let misses = 0;
+
   for (const item of items) {
     if (item.text.length > MAX_TEXT_LENGTH) continue;
     // A message with a key is looked up by that key FIRST, then by its English
@@ -83,8 +92,22 @@ export function resolveTranslations(
       continue;
     }
     const byText = entry(item.text);
-    if (byText !== undefined) resolved[item.text] = byText;
+    if (byText !== undefined) {
+      resolved[item.text] = byText;
+      continue;
+    }
+    // Fell through to the English source. Invisible to the reader by design,
+    // which is exactly why it is counted (PRD §45).
+    misses++;
+    if (haveCatalogue) {
+      recordLocalizationEvent({
+        kind: "key_missing",
+        locale,
+        key: item.key ?? item.text,
+      });
+    }
   }
+  recordLocalizationDemand(locale, items.length, misses);
   return resolved;
 }
 

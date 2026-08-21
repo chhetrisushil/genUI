@@ -235,3 +235,10 @@ export function isRtl(locale: string): boolean {
     return RTL_LANGUAGES.has(locale.split("-")[0].toLowerCase());
   }
 }
+
+export {
+  type ClientLocalizationReport,
+  flush as flushLocalizationReports,
+  setLocalizationReportEndpoint,
+  startLocalizationReporting,
+} from "./report.js";
