@@ -52,14 +52,33 @@ function serveLocales(
     res.end(JSON.stringify({ error: "not found" }));
     return true;
   }
-  const locale = name.slice(0, -".json".length);
+  // Two shapes, matching the two things a caller wants:
+  //
+  //   /locales/de-DE.json            every namespace merged — what a PAGE loads,
+  //                                  in one round trip, because a reader has one
+  //                                  language and not one language per namespace
+  //   /locales/de-DE/genui.json      one namespace, mirroring the file on disk
+  //
   // An unknown locale gets an empty catalogue, not a 404: t() already falls back to
   // the English key, so a stale `?locale=` link renders in English instead of
   // logging a failed request on every page load.
+  const stem = name.slice(0, -".json".length);
+  const slash = stem.indexOf("/");
+  const locale = slash === -1 ? stem : stem.slice(0, slash);
+  const namespace = slash === -1 ? undefined : stem.slice(slash + 1);
+  if (namespace?.includes("/") === true) {
+    res.writeHead(404, { "content-type": "application/json" });
+    res.end(JSON.stringify({ error: "not found" }));
+    return true;
+  }
   const body =
-    locale === "index"
+    locale === "index" && namespace === undefined
       ? JSON.stringify(serverI18n.manifest())
-      : JSON.stringify(serverI18n.catalog(locale));
+      : JSON.stringify(
+          namespace === undefined
+            ? serverI18n.catalog(locale)
+            : serverI18n.namespaceCatalog(locale, namespace)
+        );
 
   const etag = `"${crypto.createHash("sha1").update(body).digest("base64url")}"`;
   if (req.headers["if-none-match"] === etag) {
