@@ -9,6 +9,7 @@
  * (blueprint, registry snapshot, client floor).
  */
 import { type Blueprint, type LayoutNode, type MCPToolNode, walk } from "./blueprint.js";
+import { checkLocalization } from "./governance-localization.js";
 import { stableStringify } from "./json.js";
 
 export type CheckStatus = "pass" | "warn" | "fail";
@@ -297,6 +298,7 @@ export function runChecks(
     checkVocabularyFloor(bp, floor),
     checkCostLatency(bp),
     checkSensitiveExposure(bp),
+    checkLocalization(bp),
   ];
 }
 

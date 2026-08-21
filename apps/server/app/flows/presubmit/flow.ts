@@ -6,6 +6,7 @@ import {
   type Verdict,
   checkBindingCompleteness,
   checkCostLatency,
+  checkLocalization,
   checkPinFreshness,
   checkRbacFeasibility,
   checkSchemaDag,
@@ -47,6 +48,7 @@ const runner: FlowRunner<PresubmitInput, PresubmitOutput> = async (_ctx, input) 
     Promise.resolve().then(() => checkVocabularyFloor(bp, floor)),
     Promise.resolve().then(() => checkCostLatency(bp)),
     Promise.resolve().then(() => checkSensitiveExposure(bp)),
+    Promise.resolve().then(() => checkLocalization(bp)),
   ]);
   return { checks, verdict: verdictOf(checks) };
 };
