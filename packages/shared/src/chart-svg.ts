@@ -1,4 +1,4 @@
-import type { CanonicalDataShape } from "./data.js";
+import { type CanonicalDataShape, columnLabel } from "./data.js";
 import { type Translate, englishSource } from "./i18n.js";
 
 // ── Canonical shapes as SVG ──────────────────────────────────────────────────
@@ -393,7 +393,7 @@ function renderTable(
   // Give every column its natural share of the width, capped so one long text
   // column cannot squeeze the numbers out of the frame.
   const natural = data.columns.map((c, i) =>
-    Math.max(textWidth(c, 11), ...rows.map((r) => textWidth(cell(r[i]), 11)))
+    Math.max(textWidth(columnLabel(c), 11), ...rows.map((r) => textWidth(cell(r[i]), 11)))
   );
   const total = natural.reduce((a, b) => a + b, 0) || 1;
   const gap = 12;
@@ -405,7 +405,7 @@ function renderTable(
   data.columns.forEach((c, i) => {
     const w = widths[i];
     parts.push(
-      text(numeric[i] ? x + w : x, 12, fit(c, 11, w), {
+      text(numeric[i] ? x + w : x, 12, fit(columnLabel(c), 11, w), {
         size: 11,
         fill: t.dim,
         weight: 600,

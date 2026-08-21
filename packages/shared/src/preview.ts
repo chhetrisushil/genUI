@@ -9,7 +9,7 @@
  * §5) can replace this source with hydrated data; the canvas takes whatever
  * `CanonicalDataShape` it is given, so that swap is transparent.
  */
-import type { CanonicalDataShape } from "./data.js";
+import type { CanonicalDataShape, SemanticFormat } from "./data.js";
 
 /** A tiny deterministic PRNG seeded from a string (mulberry32 over an FNV-1a hash). */
 function seededRandom(seedStr: string): () => number {
@@ -28,6 +28,11 @@ function seededRandom(seedStr: string): () => number {
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const CATEGORIES = ["NA", "EMEA", "APAC", "LATAM", "Other"];
+
+// Sample money is US dollars — a property of this fabricated DATA, not of the
+// reader. A German preview shows the same dollars with German grouping, which
+// is the behaviour we want to be previewing (localization PRD §24).
+const MONEY: SemanticFormat = { semanticType: "currency", currency: "USD" };
 
 function looksMonetary(label: string): boolean {
   return /revenue|sales|\$|cost|price|amount|value|gmv|arr|mrr/i.test(label);
@@ -50,16 +55,25 @@ export function sampleDataFor(component: string, label = ""): CanonicalDataShape
       });
       return {
         type: "timeseries",
-        series: [{ label: label || "Trend", unit: looksMonetary(label) ? "$" : undefined, points }],
+        series: [
+          { label: label || "Trend", ...(looksMonetary(label) && { format: MONEY }), points },
+        ],
       };
     }
     case "bar_chart": {
       const n = pick(4, 5);
       const bars = CATEGORIES.slice(0, n).map((c) => ({ label: c, value: pick(120, 980) }));
-      return { type: "bars", unit: looksMonetary(label) ? "$" : undefined, bars };
+      return { type: "bars", ...(looksMonetary(label) && { format: MONEY }), bars };
     }
     case "data_table": {
-      const columns = ["Item", "Region", looksMonetary(label) ? "Revenue" : "Count", "Status"];
+      const columns = [
+        "Item",
+        "Region",
+        looksMonetary(label)
+          ? { label: "Revenue", format: MONEY }
+          : { label: "Count", format: { semanticType: "integer" as const } },
+        "Status",
+      ];
       const rows = Array.from({ length: 5 }, () => [
         `SKU-${1000 + pick(0, 8999)}`,
         CATEGORIES[pick(0, 3)],
@@ -85,7 +99,7 @@ export function sampleDataFor(component: string, label = ""): CanonicalDataShape
       return {
         type: "metric",
         value,
-        unit: percent ? "%" : looksMonetary(label) ? "$" : undefined,
+        format: percent ? { semanticType: "percentage" } : looksMonetary(label) ? MONEY : undefined,
         label: label || "Metric",
         deltaPct: pick(-18, 24),
       };

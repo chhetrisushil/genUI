@@ -26,11 +26,17 @@ describe("sampleDataFor", () => {
     expect(a).not.toBe(b);
   });
 
-  it("infers monetary and percent units from the label", () => {
+  it("infers what the number MEANS from the label, not how it looked", () => {
+    // Sample data used to carry a bare "$"/"%" glyph, which forced US
+    // presentation on every reader. It now carries semantics, so a German
+    // preview renders the same dollars with German grouping.
     const money = sampleDataFor("metric_card", "Total revenue");
     const pct = sampleDataFor("metric_card", "Conversion rate");
-    expect(money.type === "metric" && money.unit).toBe("$");
-    expect(pct.type === "metric" && pct.unit).toBe("%");
+    expect(money.type === "metric" && money.format).toEqual({
+      semanticType: "currency",
+      currency: "USD",
+    });
+    expect(pct.type === "metric" && pct.format).toEqual({ semanticType: "percentage" });
   });
 
   it("produces well-formed timeseries and table payloads", () => {

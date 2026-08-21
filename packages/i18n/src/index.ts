@@ -32,3 +32,16 @@ export {
   parseAcceptLanguage,
 } from "./negotiate.js";
 export { type LocaleManifest, localeLabel } from "./manifest.js";
+export {
+  type LocaleContext,
+  type SemanticFormat,
+  type SemanticFormatIssue,
+  type SemanticType,
+  type SemanticValue,
+  SEMANTIC_TYPES,
+  formatSemantic,
+  isRtlLanguage,
+  isSemanticType,
+  localeContextFrom,
+  onSemanticFormatIssue,
+} from "./semantic.js";

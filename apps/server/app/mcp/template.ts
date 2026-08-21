@@ -327,7 +327,11 @@ export const DASHBOARD_HOST_TEMPLATE = `<!DOCTYPE html>
   }
 
   function renderTable(d) {
-    var cols = d.columns || [];
+    // A column is either a bare heading or { label, format } (localization
+    // PRD §44); normalize here so the renderer below only ever sees strings.
+    var cols = (d.columns || []).map(function (c) {
+      return typeof c === "string" ? c : (c && c.label) || "";
+    });
     var rows = d.rows || [];
     if (cols.length === 0 || rows.length === 0) return el("div", "empty", "no rows");
     var numeric = cols.map(function (_, i) {

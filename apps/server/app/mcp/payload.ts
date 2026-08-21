@@ -1,8 +1,9 @@
-import type {
-  CanonicalDataShape,
-  LayoutNode,
-  PublicLayoutSchema,
-  UIComponent,
+import {
+  type CanonicalDataShape,
+  type LayoutNode,
+  type PublicLayoutSchema,
+  type UIComponent,
+  columnLabel,
 } from "@genui/shared";
 
 // ── The MCP Apps render payload ──────────────────────────────────────────────
@@ -231,7 +232,7 @@ function describeWidget(widget: DashboardWidget): string {
         .map((b) => `${b.label} ${b.value}`)
         .join(", ")}${data.bars.length > 5 ? ", …" : ""}`;
     case "table":
-      return `${data.rows.length} rows × ${data.columns.length} columns (${data.columns.join(", ")})`;
+      return `${data.rows.length} rows × ${data.columns.length} columns (${data.columns.map(columnLabel).join(", ")})`;
     case "status":
       return `${data.level}: ${data.headline}`;
   }

@@ -1,6 +1,6 @@
-// Dependency-free SVG chart helpers: scales, nice ticks, path builders,
-// compact formatters. Pure functions — the Lit widgets are thin templates
-// over these.
+// Dependency-free SVG chart helpers: scales, nice ticks, path builders.
+// Pure functions — the Lit widgets are thin templates over these. Anything
+// locale-dependent lives in ../format.ts, which has a LocaleContext to work from.
 
 export interface Scale {
   (v: number): number;
@@ -67,30 +67,11 @@ export function areaPath(points: { x: number; y: number }[], baseline: number): 
   return `${line}L${last.x.toFixed(1)},${baseline}L${first.x.toFixed(1)},${baseline}Z`;
 }
 
-export function formatValue(v: number): string {
-  const abs = Math.abs(v);
-  if (abs >= 1e9) return `${trim(v / 1e9)}B`;
-  if (abs >= 1e6) return `${trim(v / 1e6)}M`;
-  if (abs >= 1e3) return `${trim(v / 1e3)}k`;
-  if (abs > 0 && abs < 1) return v.toFixed(2);
-  return trim(v);
-}
-
-function trim(v: number): string {
-  const rounded = Math.round(v * 10) / 10;
-  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
-}
-
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
-export function formatTime(iso: string, spanMs: number): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  if (spanMs <= 3 * 86400000) {
-    return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-  }
-  return `${MONTHS[d.getMonth()]} ${d.getDate()}`;
-}
+// `formatValue`/`formatTime` used to live here. They hardcoded English — "1.2M"
+// (German writes "1,2 Mio."), a literal month-name table, and a clock read from
+// the browser's timezone rather than the reader's. Their locale-aware
+// replacements are `measure`/`tick`/`timeTick` in ../format.ts, which need a
+// LocaleContext and so do not belong in this dependency-free module.
 
 /** Evenly-spaced index ticks for a time axis (first/last always included). */
 export function timeTickIndices(n: number, count = 5): number[] {

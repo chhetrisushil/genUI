@@ -1,7 +1,8 @@
-import type { CanonicalDataShape } from "@genui/shared";
+import { type CanonicalDataShape, effectiveFormat } from "@genui/shared";
 import { LitElement, css, html, nothing, svg } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
-import { SERIES_COLORS, formatValue, linearScale, niceTicks } from "./charts/svg.js";
+import { SERIES_COLORS, linearScale, niceTicks } from "./charts/svg.js";
+import { tick as formatTick, measure } from "./format.js";
 
 const M = { top: 10, right: 12, bottom: 24, left: 46 };
 
@@ -54,6 +55,7 @@ export class GxBarChart extends LitElement {
   render() {
     if (this.data?.type !== "bars" || this.data.bars.length === 0) return nothing;
     const bars = this.data.bars;
+    const fmt = effectiveFormat(this.data.format, this.data.unit);
     const w = this.width;
     const h = this.height;
     const innerW = w - M.left - M.right;
@@ -71,7 +73,7 @@ export class GxBarChart extends LitElement {
         </g>
         ${ticks.map(
           (t) =>
-            svg`<text x=${M.left - 6} y=${sy(t) + 3} text-anchor="end">${formatValue(t)}</text>`
+            svg`<text x=${M.left - 6} y=${sy(t) + 3} text-anchor="end">${formatTick(t, fmt)}</text>`
         )}
         ${bars.map((b, i) => {
           const x = M.left + band * i + (band - barW) / 2;
@@ -81,7 +83,7 @@ export class GxBarChart extends LitElement {
               rx="3" fill=${SERIES_COLORS[i % SERIES_COLORS.length]}
               opacity=${this.hover === null || this.hover === i ? 0.95 : 0.45}
               @pointerenter=${() => (this.hover = i)} />
-            ${this.hover === i ? svg`<text class="val" x=${x + barW / 2} y=${y - 4} text-anchor="middle">${formatValue(b.value)}${this.data?.type === "bars" && this.data.unit ? ` ${this.data.unit}` : ""}</text>` : nothing}
+            ${this.hover === i ? svg`<text class="val" x=${x + barW / 2} y=${y - 4} text-anchor="middle">${measure(b.value, fmt)}${fmt === undefined && this.data?.type === "bars" && this.data.unit ? ` ${this.data.unit}` : ""}</text>` : nothing}
             <text x=${x + barW / 2} y=${M.top + innerH + 14} text-anchor="middle">${b.label.slice(0, Math.max(4, Math.floor(band / 7)))}</text>`;
         })}
       </svg>

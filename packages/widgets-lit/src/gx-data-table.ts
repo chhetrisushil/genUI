@@ -1,9 +1,9 @@
 import { t } from "@genui/i18n/browser";
 import { localized } from "@genui/i18n/lit";
-import type { CanonicalDataShape } from "@genui/shared";
+import { type CanonicalDataShape, columnFormat, columnLabel } from "@genui/shared";
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
-import { formatValue } from "./charts/svg.js";
+import { measure } from "./format.js";
 
 /** Cap DOM rows so a tool returning tens of thousands of rows can't build
  * hundreds of thousands of cells and jank the main thread. The full set is still
@@ -110,6 +110,10 @@ export class GxDataTable extends LitElement {
     if (this.data?.type !== "table") return nothing;
     const data = this.data;
     const { columns } = data;
+    // Headings and per-column semantics travel together, so hiding or
+    // reordering a column can never point a format at the wrong cells.
+    const headings = columns.map(columnLabel);
+    const formats = columns.map(columnFormat);
     const numeric = this.numericColumns(data);
     let rows = data.rows;
     if (this.sortCol !== null) {
@@ -130,7 +134,7 @@ export class GxDataTable extends LitElement {
       <table>
         <thead>
           <tr>
-            ${columns.map(
+            ${headings.map(
               (c, i) => html`<th class=${numeric[i] ? "num" : ""} @click=${() => this.sortBy(i)}>
                 ${c}${this.sortCol === i ? (this.sortDir === 1 ? " ↑" : " ↓") : ""}
               </th>`
@@ -143,7 +147,7 @@ export class GxDataTable extends LitElement {
               ${r.map(
                 (cell, i) =>
                   html`<td class=${numeric[i] ? "num" : ""}>
-                    ${cell === null ? "—" : typeof cell === "number" ? formatValue(cell) : cell}
+                    ${cell === null ? "—" : typeof cell === "number" ? measure(cell, formats[i]) : cell}
                   </td>`
               )}
             </tr>`
