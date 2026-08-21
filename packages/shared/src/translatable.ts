@@ -43,6 +43,8 @@ export type TextOrigin =
 export interface TranslatableText {
   text: string;
   origin: TextOrigin;
+  /** Where in the UI it appears — the translator's bearings (PRD §13). */
+  where?: string;
   /**
    * The message's stable key, where it has one (localization PRD §11).
    *
@@ -62,7 +64,20 @@ export type TranslationMap = Record<string, string>;
  * is what stops the two drifting: a field that is collected is necessarily a field
  * that gets rewritten, and a field nobody rewrites is never sent for translation.
  */
-type Visit = (text: string, origin: TextOrigin, key?: string) => string;
+type Visit = (text: string, origin: TextOrigin, at?: Site) => string;
+
+/**
+ * What is being visited, for consumers that need more than the text.
+ *
+ * `where` is a human path — "Dashboard > Revenue KPI > title" — which is what a
+ * translator needs in order to judge tone and length (PRD §13 uiLocation). It is
+ * carried by the SAME traversal as collection and application, so a slot cannot
+ * be translated without also being locatable.
+ */
+export interface Site {
+  key?: string;
+  where?: string;
+}
 
 /**
  * Visit a slot that may hold either a bare string or a { key, defaultMessage }
@@ -72,47 +87,66 @@ type Visit = (text: string, origin: TextOrigin, key?: string) => string;
  * translation: the message keeps its identity, so the next extraction still
  * recognises it as the same string rather than minting a new key.
  */
-function visitMessage(value: MessageLike, origin: TextOrigin, visit: Visit): MessageLike {
-  return withMessage(value, visit(messageOf(value), origin, keyOf(value)));
+function visitMessage(
+  value: MessageLike,
+  origin: TextOrigin,
+  visit: Visit,
+  where?: string
+): MessageLike {
+  const key = keyOf(value);
+  return withMessage(
+    value,
+    visit(messageOf(value), origin, {
+      ...(key !== undefined && { key }),
+      ...(where !== undefined && { where }),
+    })
+  );
 }
 
 /** Rewrite `value` when it is a non-blank string; otherwise leave it alone. */
-function visitOptional(value: unknown, origin: TextOrigin, visit: Visit): unknown {
-  return typeof value === "string" && value.trim() !== "" ? visit(value, origin) : value;
+function visitOptional(value: unknown, origin: TextOrigin, visit: Visit, where?: string): unknown {
+  return typeof value === "string" && value.trim() !== ""
+    ? visit(value, origin, where === undefined ? undefined : { where })
+    : value;
 }
 
 // ── Layout traversal ─────────────────────────────────────────────────────────
 
-function walkFormFields(fields: unknown, visit: Visit): unknown {
+function walkFormFields(fields: unknown, visit: Visit, where = "Form"): unknown {
   if (!Array.isArray(fields)) return fields;
   return fields.map((f) => {
     if (f === null || typeof f !== "object") return f;
     const field = f as Record<string, unknown>;
     return {
       ...field,
-      label: visitOptional(field.label, "authored", visit),
+      label: visitOptional(field.label, "authored", visit, `${where} > field label`),
       ...(field.placeholder !== undefined && {
-        placeholder: visitOptional(field.placeholder, "authored", visit),
+        placeholder: visitOptional(field.placeholder, "authored", visit, `${where} > placeholder`),
       }),
       // `options` and `default` are VALUES the viewer submits back — not prose.
     };
   });
 }
 
-function walkConfig(config: Record<string, unknown> | undefined, visit: Visit): typeof config {
+function walkConfig(
+  config: Record<string, unknown> | undefined,
+  visit: Visit,
+  where = "Dashboard"
+): typeof config {
   if (config === undefined) return config;
   const next: Record<string, unknown> = { ...config };
 
   // A note/text_block's inline prose — the composer's own writing.
-  if (typeof next.text === "string") next.text = visitOptional(next.text, "authored", visit);
+  if (typeof next.text === "string")
+    next.text = visitOptional(next.text, "authored", visit, `${where} > text`);
 
   if (next.form !== null && typeof next.form === "object") {
     const form = next.form as Record<string, unknown>;
     next.form = {
       ...form,
-      fields: walkFormFields(form.fields, visit),
+      fields: walkFormFields(form.fields, visit, `${where} > form`),
       ...(form.submitLabel !== undefined && {
-        submitLabel: visitOptional(form.submitLabel, "authored", visit),
+        submitLabel: visitOptional(form.submitLabel, "authored", visit, `${where} > submit`),
       }),
     };
   }
@@ -122,7 +156,7 @@ function walkConfig(config: Record<string, unknown> | undefined, visit: Visit): 
     next.submit = {
       ...submit,
       ...(submit.label !== undefined && {
-        label: visitOptional(submit.label, "authored", visit),
+        label: visitOptional(submit.label, "authored", visit, `${where} > submit`),
       }),
     };
   }
@@ -130,14 +164,19 @@ function walkConfig(config: Record<string, unknown> | undefined, visit: Visit): 
     const controls = next.controls as Record<string, unknown>;
     next.controls = {
       ...controls,
-      fields: walkFormFields(controls.fields, visit),
+      fields: walkFormFields(controls.fields, visit, `${where} > controls`),
       ...(controls.submitLabel !== undefined && {
-        submitLabel: visitOptional(controls.submitLabel, "authored", visit),
+        submitLabel: visitOptional(
+          controls.submitLabel,
+          "authored",
+          visit,
+          `${where} > controls submit`
+        ),
       }),
     };
   }
   if (next.submitLabel !== undefined) {
-    next.submitLabel = visitOptional(next.submitLabel, "authored", visit);
+    next.submitLabel = visitOptional(next.submitLabel, "authored", visit, `${where} > submit`);
   }
 
   // hiddenColumns / hiddenSeries hold DATA labels and are matched against the
@@ -154,26 +193,28 @@ function walkConfig(config: Record<string, unknown> | undefined, visit: Visit): 
   return next;
 }
 
-function walkFilterSpec(spec: FilterSpec, visit: Visit): FilterSpec {
+function walkFilterSpec(spec: FilterSpec, visit: Visit, where = "Filters"): FilterSpec {
   return {
     ...spec,
-    label: visit(spec.label, "authored"),
+    label: visit(spec.label, "authored", { where: `${where} > ${spec.name} label` }),
     ...(spec.description !== undefined && {
-      description: visit(spec.description, "authored"),
+      description: visit(spec.description, "authored", {
+        where: `${where} > ${spec.name} description`,
+      }),
     }),
     // `name` is a tool parameter and `options` are its accepted values: both go
     // back on the wire, so neither is translatable.
   };
 }
 
-function walkComponent(component: UIComponent, visit: Visit): UIComponent {
+function walkComponent(component: UIComponent, visit: Visit, where = "Dashboard"): UIComponent {
   return {
     ...component,
     ...(component.title !== undefined && {
-      title: visitMessage(component.title, "authored", visit),
+      title: visitMessage(component.title, "authored", visit, `${where} > title`),
     }),
     ...(component.config !== undefined && {
-      config: walkConfig(component.config, visit) as Record<string, unknown>,
+      config: walkConfig(component.config, visit, where) as Record<string, unknown>,
     }),
   };
 }
@@ -181,23 +222,27 @@ function walkComponent(component: UIComponent, visit: Visit): UIComponent {
 function walkView(view: View, visit: Visit): View {
   return view.title === undefined
     ? view
-    : { ...view, title: visitMessage(view.title, "authored", visit) };
+    : { ...view, title: visitMessage(view.title, "authored", visit, `View ${view.id} > title`) };
 }
 
 /** Rewrite every translatable slot in a layout. Returns a new object; never mutates. */
 export function walkLayout(layout: PublicLayoutSchema, visit: Visit): PublicLayoutSchema {
   return {
     ...layout,
-    title: visitMessage(layout.title, "authored", visit),
-    components: layout.components.map((c) => walkComponent(c, visit)),
+    title: visitMessage(layout.title, "authored", visit, "Dashboard > title"),
+    components: layout.components.map((c) =>
+      walkComponent(c, visit, `Dashboard > ${messageOf(c.title ?? c.id)}`)
+    ),
     ...(layout.views !== undefined && { views: layout.views.map((v) => walkView(v, visit)) }),
     ...(layout.filters !== undefined && {
       filters: {
-        dashboard: layout.filters.dashboard.map((f) => walkFilterSpec(f, visit)),
+        dashboard: layout.filters.dashboard.map((f) =>
+          walkFilterSpec(f, visit, "Dashboard filters")
+        ),
         byComponent: Object.fromEntries(
           Object.entries(layout.filters.byComponent).map(([id, specs]) => [
             id,
-            specs.map((f) => walkFilterSpec(f, visit)),
+            specs.map((f) => walkFilterSpec(f, visit, `Widget ${id} filters`)),
           ])
         ),
       },
@@ -217,20 +262,34 @@ export function walkLayout(layout: PublicLayoutSchema, visit: Visit): PublicLayo
  * translation happens here, on the way out, and never touches the stored tree. Its
  * content-addressed versionHash is the same byte-for-byte in every locale.
  */
-export function walkBlueprintLayout<T extends LayoutNode>(node: T, visit: Visit): T {
+export function walkBlueprintLayout<T extends LayoutNode>(
+  node: T,
+  visit: Visit,
+  where = "Blueprint"
+): T {
   if (node.kind === "container") {
-    return { ...node, children: node.children.map((c) => walkBlueprintLayout(c, visit)) };
+    return {
+      ...node,
+      children: node.children.map((c) => walkBlueprintLayout(c, visit, where)),
+    };
   }
+  // Named by the widget's own title where it has one, so a translator reads
+  // "Blueprint > Revenue > title" rather than a node id they cannot place.
+  const label =
+    typeof node.props.title === "string" && node.props.title.trim() !== ""
+      ? node.props.title
+      : node.component.name;
+  const at = `${where} > ${label}`;
   // `props.title` is the widget's title here, where the studio representation
   // keeps it as a sibling of `config`; the rest of the prop bag shares the same
   // vocabulary (text, form, controls) and so the same walk.
-  const props = walkConfig(node.props, visit) as Record<string, unknown>;
+  const props = walkConfig(node.props, visit, at) as Record<string, unknown>;
   return {
     ...node,
     props: {
       ...props,
       ...(typeof props.title === "string" && {
-        title: visitOptional(props.title, "authored", visit),
+        title: visitOptional(props.title, "authored", visit, `${at} > title`),
       }),
     },
   };
@@ -347,18 +406,23 @@ function visitUnit(unit: string | undefined, visit: Visit): { unit?: string } {
 function collector(): { visit: Visit; result: () => TranslatableText[] } {
   // First-encounter order, so a batch sent for translation reads top-to-bottom the
   // way the page does — which is also the order a reviewer would expect.
-  const seen = new Map<string, { origin: TextOrigin; key?: string }>();
-  const visit: Visit = (text, origin, key) => {
+  const seen = new Map<string, { origin: TextOrigin; key?: string; where?: string }>();
+  const visit: Visit = (text, origin, at) => {
     const previous = seen.get(text);
     // A string seen from BOTH sources is treated as data: origin decides whether it
     // must be fenced before reaching a model, and that has to fail safe.
     if (previous === undefined || (previous.origin === "authored" && origin === "data")) {
-      seen.set(text, { origin, ...(key !== undefined && { key }) });
-    } else if (previous.key === undefined && key !== undefined) {
-      // The same words carrying a key somewhere else: keep the key, since it is
-      // strictly more information than the bare text.
-      seen.set(text, { ...previous, key });
+      seen.set(text, {
+        origin,
+        ...(at?.key !== undefined && { key: at.key }),
+        ...(at?.where !== undefined && { where: at.where }),
+      });
+      return text;
     }
+    // The same words carrying more information somewhere else: keep it. A key and
+    // a location are each strictly more than the bare text.
+    if (previous.key === undefined && at?.key !== undefined) previous.key = at.key;
+    if (previous.where === undefined && at?.where !== undefined) previous.where = at.where;
     return text;
   };
   return {
@@ -368,6 +432,7 @@ function collector(): { visit: Visit; result: () => TranslatableText[] } {
         text,
         origin: meta.origin,
         ...(meta.key !== undefined && { key: meta.key }),
+        ...(meta.where !== undefined && { where: meta.where }),
       })),
   };
 }
@@ -381,8 +446,8 @@ function collector(): { visit: Visit; result: () => TranslatableText[] } {
  * through the English-keyed entries that are already shipped.
  */
 function applier(map: TranslationMap): Visit {
-  return (text, _origin, key) => {
-    const hit = (key !== undefined ? map[key] : undefined) ?? map[text];
+  return (text, _origin, at) => {
+    const hit = (at?.key !== undefined ? map[at.key] : undefined) ?? map[text];
     return typeof hit === "string" && hit !== "" ? hit : text;
   };
 }

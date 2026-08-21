@@ -13,7 +13,8 @@
     "loom:analyze": "mkdir -p .loom && loom-compile app .loom && cp .loom/loom-manifest.json loom-manifest.json",
     "loom:doctor": "pnpm loom:analyze && loom doctor",
     "typecheck": "tsc --noEmit",
-    "i18n:extract-content": "tsx scripts/extract-content-strings.ts"
+    "i18n:extract-content": "tsx scripts/extract-content-strings.ts",
+    "i18n:spec": "tsx scripts/localization-spec.ts"
   },
   "dependencies": {
     "@genui/i18n": "workspace:*",

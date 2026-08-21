@@ -16,4 +16,5 @@ export * from "./ingest.js";
 export * from "./preview.js";
 export * from "./refine.js";
 export * from "./i18n.js";
+export * from "./localization-spec.js";
 export * from "./translatable.js";

@@ -81,6 +81,9 @@ GENUI_LOCALES=de,fr pnpm dev
 | --- | --- |
 | `pnpm i18n:extract` | Refresh `en.json` from the SOURCE — safe to run anywhere |
 | `pnpm i18n:extract-content` | Refresh it from the STORED dashboards — needs the real database |
+| `pnpm i18n:spec` | Write `locales/spec.json` — the translation CONTRACT (needs the real database) |
+| `pnpm i18n:spec --diff` | What changed since the last spec, classified semantic / non-semantic |
+| `pnpm i18n:spec --status=de` | What the `de` resource still owes: current / stale / missing / orphaned |
 | `pnpm i18n:check` | CI gate — fail if a source string is missing, or a message is malformed |
 | `pnpm i18n:status` | Per-locale coverage, and translations for text no longer in the product |
 | `pnpm i18n:pseudo` | Write `en-XA.json`, a readable but obviously-not-English pseudo-locale |
@@ -188,3 +191,42 @@ translated it — everything renders English until the file lands — list it in
 a restart.
 
 Set `GENUI_LOCALES_DIR` to serve catalogues from somewhere other than this directory.
+
+
+## The Specification
+
+`en.json` is the strings. `spec.json` is everything else you need to translate
+them well, generated from the same dashboards:
+
+```json
+{
+  "key": "Gross revenue",
+  "sourceMessage": "Gross revenue",
+  "type": "text",
+  "context": "Widget title — one line, limited width",
+  "uiLocation": "Dashboard > Gross revenue > title",
+  "constraints": { "maxLines": 1 },
+  "sourceHash": "b2bed1f4bb34e221"
+}
+```
+
+`context` says what kind of string it is, `uiLocation` says where to find it on
+screen, and `constraints` warns you how much room there is. For a message with
+placeholders you also get `parameters` — the names your translation must keep,
+because one dropped leaves a hole in the sentence and one invented renders
+literally.
+
+### sourceHash, and knowing what went stale
+
+Every entry carries a hash of the English it was written against. Record it
+beside your translation:
+
+```json
+{ "Gross revenue": { "message": "Bruttoumsatz", "sourceHash": "b2bed1f4bb34e221" } }
+```
+
+Then `pnpm i18n:spec --status=de` can tell you exactly which translations are
+still valid and which are answering an English sentence nobody writes any more —
+per string, rather than "something in this release changed". A plain string
+without a hash still works; it is reported as *unverifiable* rather than assumed
+current, because assuming is how a stale translation ships.
