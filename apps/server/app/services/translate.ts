@@ -1,4 +1,4 @@
-import { SOURCE_LOCALE } from "@genui/i18n";
+import { SOURCE_LOCALE, mintKey, scopeFor } from "@genui/i18n";
 import type {
   CanonicalDataShape,
   ChatMessage,
@@ -91,6 +91,31 @@ export function resolveTranslations(
       resolved[item.key] = byKey;
       continue;
     }
+
+    // The DERIVED key, for the case that is actually the common one: a stored
+    // layout of bare strings, and a catalogue keyed the way the Specification
+    // asked a translator to key it.
+    //
+    // Without this the two halves of the system disagree. `specFromLayout` mints
+    // `widget.gross_revenue` and the handoff package tells the translation team
+    // to use it; a returned file keyed exactly as instructed would then resolve
+    // NOTHING here, because this looked up "Gross revenue". The dashboard would
+    // render English and every check upstream would report full coverage.
+    //
+    // Deriving works because minting is a pure function of the words and the
+    // slot — the same input the spec had, so the same key comes out, with no
+    // shared state between the two.
+    //
+    // Recorded under the TEXT rather than the key: for a bare string that is
+    // what the applier will look the substitution up by.
+    if (item.key === undefined) {
+      const byDerived = entry(mintKey(item.text, scopeFor(item.where)));
+      if (byDerived !== undefined) {
+        resolved[item.text] = byDerived;
+        continue;
+      }
+    }
+
     const byText = entry(item.text);
     if (byText !== undefined) {
       resolved[item.text] = byText;
