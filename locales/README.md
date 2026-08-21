@@ -369,3 +369,42 @@ the English, one longer than its slot, a key the product has since dropped.
 On import each translation is stamped with the source it answered, so
 `pnpm i18n:spec --status=de-DE` can later say exactly which strings changed
 rather than asking anyone to re-check everything.
+
+
+## Terminology
+
+`locales/glossary.json` fixes the words that must not drift:
+
+```json
+{ "terms": [
+  { "source": "Revenue", "translations": { "de-DE": "Umsatz" } },
+  { "source": "genUI", "doNotTranslate": true, "note": "product name" }
+] }
+```
+
+Checked on import. "Umsatz" and "Erlös" are both correct German — but a product
+that says both says two things where it used to say one, and the drift is
+invisible in review because each string is right on its own.
+
+Warnings, never errors: German declines nouns, so a checker stricter than the
+language would be wrong more often than the translator.
+
+## Machine drafts
+
+```bash
+pnpm i18n:draft de-DE            # fill the package file with suggestions
+```
+
+A blank file of 700 strings is a worse starting point than a draft to react to.
+But **no machine translation ever reaches a reader**, and that is enforced by
+shape rather than by anyone remembering:
+
+- drafting writes **only** into `translation-package/`, and refuses by resolved
+  path to write anywhere under `locales/`
+- every suggestion is marked `"draft": true`, and a draft counts as
+  **untranslated** — coverage, staleness, the promotion gate, all of it
+- the importer **drops** drafts rather than installing them
+
+So a package handed back without being reviewed installs nothing at all. Editing
+a suggestion means deleting its `draft` flag, which is the act of taking
+responsibility for it.

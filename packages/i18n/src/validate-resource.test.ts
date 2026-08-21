@@ -163,3 +163,37 @@ describe("stamping on import", () => {
     expect(stamped.messages["a.retired"]).toBe("Alt");
   });
 });
+
+describe("a draft is not a translation", () => {
+  // The property that makes machine-assisted drafting safe by SHAPE rather than
+  // by policy. A package handed back without being reviewed must install
+  // NOTHING, rather than installing machine output that happens to parse.
+  const drafted = resource({
+    "a.export": { message: "Exportieren", draft: true },
+    "a.greeting": { message: "Hallo {name}", draft: true },
+  });
+
+  it("does not count toward what is translated", () => {
+    expect(validateLocaleResource(spec, drafted).translated).toBe(0);
+  });
+
+  it("is reported as still owed", () => {
+    const missing = validateLocaleResource(spec, drafted).issues.find((i) =>
+      i.detail.includes("no translation yet")
+    );
+    expect(missing?.detail).toMatch(/4 of 4/);
+  });
+
+  it("is not validated, because it is not claiming to be finished", () => {
+    // A draft with a dropped parameter is a bad suggestion, not a defect to
+    // block on — the translator is about to rewrite it either way.
+    const bad = resource({ "a.greeting": { message: "Hallo", draft: true } });
+    expect(validateLocaleResource(spec, bad).ok).toBe(true);
+  });
+
+  it("counts once the draft flag is removed", () => {
+    // Which is what a translator reviewing it does.
+    const reviewed = resource({ "a.export": { message: "Exportieren" } });
+    expect(validateLocaleResource(spec, reviewed).translated).toBe(1);
+  });
+});

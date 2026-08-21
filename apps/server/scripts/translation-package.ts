@@ -1,9 +1,12 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
+  type Glossary,
   type LocaleResource,
   type LocalizationSpec,
   SOURCE_LOCALE,
+  checkTerminology,
+  parseGlossary,
   stampSourceHashes,
   validateLocaleResource,
 } from "@genui/i18n";
@@ -151,6 +154,21 @@ re-check everything.
 `;
 }
 
+/**
+ * Find the file the caller meant.
+ *
+ * `pnpm --filter` runs this with the cwd set to apps/server, so a path someone
+ * typed relative to the repository root — which is where they are standing and
+ * what every other command in this README uses — would not resolve. Both are
+ * tried, rather than making the caller know which one this script sees.
+ */
+function resolveInput(given: string): string | undefined {
+  for (const candidate of [path.resolve(given), path.resolve(repoRoot(), given)]) {
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return undefined;
+}
+
 /** The half with teeth: validate, then install. */
 function importResource(opts: Options): void {
   if (opts.importFrom === undefined) {
@@ -158,7 +176,12 @@ function importResource(opts: Options): void {
     process.exit(1);
   }
   const spec = readSpec();
-  const raw = JSON.parse(fs.readFileSync(opts.importFrom, "utf8"));
+  const from = resolveInput(opts.importFrom);
+  if (from === undefined) {
+    console.error(`no such file: ${opts.importFrom}`);
+    process.exit(1);
+  }
+  const raw = JSON.parse(fs.readFileSync(from, "utf8"));
   const resource: LocaleResource =
     raw !== null && typeof raw === "object" && "messages" in raw
       ? (raw as LocaleResource)
@@ -173,7 +196,24 @@ function importResource(opts: Options): void {
   const errors = result.issues.filter((i) => i.severity === "error");
   const warnings = result.issues.filter((i) => i.severity === "warning");
 
+  // Terminology is a warning class of its own: a synonym is correct language and
+  // wrong product, so it is exactly the thing a person should look at and
+  // exactly the thing that must not block an import.
+  let glossary: Glossary | undefined;
+  try {
+    glossary = parseGlossary(
+      JSON.parse(fs.readFileSync(path.join(defaultLocalesDir(), "glossary.json"), "utf8"))
+    );
+  } catch {
+    glossary = undefined;
+  }
+  const terms =
+    glossary === undefined
+      ? []
+      : checkTerminology(spec, { ...resource, locale: opts.locale }, glossary);
+
   console.log(`${opts.locale}: ${result.translated} translated`);
+  for (const f of terms) console.log(`  term  ${f.key}: ${f.detail}`);
   for (const w of warnings) console.log(`  warn  ${w.key || "(file)"}: ${w.detail}`);
   for (const e of errors) console.log(`  ERROR ${e.key}: ${e.detail}`);
 
@@ -184,7 +224,31 @@ function importResource(opts: Options): void {
     process.exit(1);
   }
 
-  const stamped = stampSourceHashes(spec, { ...resource, locale: opts.locale });
+  // Drafts are DROPPED rather than installed. A draft counts as untranslated
+  // everywhere, so one would render as English anyway — but leaving machine text
+  // sitting in locales/ makes the guarantee a matter of what reads the file
+  // rather than what is in it, and the next person to write a reader would have
+  // to know. Nothing unreviewed is written at all.
+  const reviewed: LocaleResource["messages"] = {};
+  let dropped = 0;
+  for (const [key, value] of Object.entries(resource.messages)) {
+    if (typeof value !== "string" && value.draft === true) {
+      dropped++;
+      continue;
+    }
+    reviewed[key] = value;
+  }
+  if (dropped > 0) {
+    console.log(
+      `\n${dropped} unreviewed draft(s) skipped — they are suggestions, not translations.`
+    );
+  }
+
+  const stamped = stampSourceHashes(spec, {
+    ...resource,
+    locale: opts.locale,
+    messages: reviewed,
+  });
   const dest = path.join(defaultLocalesDir(), opts.locale, `${DEFAULT_NAMESPACE}.json`);
   fs.mkdirSync(path.dirname(dest), { recursive: true });
   fs.writeFileSync(dest, `${JSON.stringify(stamped, null, 2)}\n`, "utf8");

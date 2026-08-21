@@ -47,6 +47,18 @@ function textOf(value: string | { message: string }): string {
   return typeof value === "string" ? value : value.message;
 }
 
+/**
+ * A machine suggestion nobody has reviewed.
+ *
+ * Counted as untranslated rather than validated, which is what makes the draft
+ * workflow safe by SHAPE rather than by policy: a package handed back without
+ * being reviewed installs nothing, instead of installing machine output that
+ * happens to be syntactically valid.
+ */
+function isDraft(value: string | { draft?: boolean }): boolean {
+  return typeof value !== "string" && value.draft === true;
+}
+
 function hashOf(value: string | { message: string; sourceHash?: string }): string | undefined {
   return typeof value === "string" ? undefined : value.sourceHash;
 }
@@ -81,7 +93,7 @@ export function validateLocaleResource(
     }
 
     const text = textOf(value);
-    if (text.trim() === "") continue; // untranslated, and honestly so
+    if (text.trim() === "" || isDraft(value)) continue; // untranslated, and honestly so
     translated++;
 
     // 1. Syntax. A message that does not parse renders as its own source text.
@@ -168,7 +180,7 @@ export function validateLocaleResource(
   //    800 missing keys individually buries the six real errors above them.
   const missing = spec.entries.filter((e) => {
     const value = resource.messages[e.key];
-    return value === undefined || textOf(value).trim() === "";
+    return value === undefined || textOf(value).trim() === "" || isDraft(value);
   });
   if (missing.length > 0) {
     issues.push({

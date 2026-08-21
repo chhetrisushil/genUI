@@ -15,7 +15,8 @@
     "typecheck": "tsc --noEmit",
     "i18n:extract-content": "tsx scripts/extract-content-strings.ts",
     "i18n:spec": "tsx scripts/localization-spec.ts",
-    "i18n:package": "tsx scripts/translation-package.ts"
+    "i18n:package": "tsx scripts/translation-package.ts",
+    "i18n:draft": "tsx scripts/translation-draft.ts"
   },
   "dependencies": {
     "@genui/i18n": "workspace:*",

@@ -31,7 +31,8 @@
     "i18n:pseudo": "pnpm --filter @genui/i18n build && pnpm --filter @genui/i18n pseudo",
     "i18n:extract-content": "pnpm --filter @genui/server i18n:extract-content",
     "i18n:spec": "pnpm --filter @genui/server i18n:spec",
-    "i18n:package": "pnpm --filter @genui/server i18n:package"
+    "i18n:package": "pnpm --filter @genui/server i18n:package",
+    "i18n:draft": "pnpm --filter @genui/server i18n:draft"
   },
   "devDependencies": {
     "@biomejs/biome": "1.9.4",
