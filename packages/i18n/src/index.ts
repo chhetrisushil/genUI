@@ -88,3 +88,10 @@ export {
   normalizeKeySource,
   scopeFor,
 } from "./keys.js";
+export {
+  type ResourceIssue,
+  type ResourceIssueSeverity,
+  type ResourceValidation,
+  stampSourceHashes,
+  validateLocaleResource,
+} from "./validate-resource.js";
