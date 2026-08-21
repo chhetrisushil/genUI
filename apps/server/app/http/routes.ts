@@ -42,6 +42,7 @@ import * as governance from "../services/governance";
 import * as authhydrate from "../services/hydrate";
 import * as ingest from "../services/ingest";
 import * as publish from "../services/publish";
+import { releaseManifest } from "../services/release-locales";
 import { isSourceLocale } from "../services/translate";
 import {
   localizeChat,
@@ -570,7 +571,7 @@ export function createApiRouter(
       });
     }
     const bpMatch =
-      /^\/api\/authoring\/blueprints\/([^/]+)(\/op|\/refine|\/fork|\/scrub|\/rebase|\/presubmit|\/governance|\/approvals|\/promote|\/rollback|\/publish|\/bind-tool|\/hydrate)?$/.exec(
+      /^\/api\/authoring\/blueprints\/([^/]+)(\/op|\/refine|\/fork|\/scrub|\/rebase|\/presubmit|\/governance|\/approvals|\/promote|\/rollback|\/publish|\/bind-tool|\/hydrate|\/release-locales)?$/.exec(
         path
       );
     if (bpMatch) {
@@ -691,6 +692,22 @@ export function createApiRouter(
             ...(Array.isArray(body.approvers) && { approvers: body.approvers }),
           });
           json(res, result.ok ? 200 : 422, result);
+        });
+      }
+      // Locale readiness for this version, BEFORE anyone hits the block. A gate
+      // whose answer is only discoverable by tripping it is a gate people learn
+      // to route around.
+      if (method === "GET" && sub === "/release-locales") {
+        return handle(async () => {
+          await requireOwnedBlueprint(id);
+          const versionHash =
+            typeof url.searchParams.get("versionHash") === "string" &&
+            url.searchParams.get("versionHash") !== ""
+              ? (url.searchParams.get("versionHash") as string)
+              : (await authoring.graphOf(id)).head.versionHash;
+          const version = await getBlueprintVersion(versionHash);
+          if (version === undefined) return json(res, 404, { error: msg("version not found") });
+          json(res, 200, releaseManifest(version));
         });
       }
       if (method === "POST" && sub === "/promote") {

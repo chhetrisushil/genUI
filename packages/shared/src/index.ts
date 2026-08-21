@@ -19,4 +19,5 @@ export * from "./i18n.js";
 export * from "./governance-localization.js";
 export * from "./localization-spec.js";
 export * from "./localization-status.js";
+export * from "./release-policy.js";
 export * from "./translatable.js";
