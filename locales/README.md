@@ -1,5 +1,35 @@
 # Locales
 
+## Layout
+
+The **locale is the folder** and the **file name is the namespace**, constant
+across languages:
+
+```
+locales/
+  en/
+    genui.json        ← the source: English, generated
+  de-DE/
+    genui.json        ← your translation, same name, same shape
+  ja-JP/
+    genui.json
+```
+
+So translating is: copy `en/genui.json` into a folder named for your locale and
+replace the values. Diffing your file against the source is a diff of two files
+with the same name, and a growing product can split into further namespaces
+(`revenue-dashboard.json`) without renaming anything.
+
+A resource may be the flat `{ key: text }` map, or the envelope with a version:
+
+```json
+{ "namespace": "genui", "locale": "de-DE", "version": "18",
+  "messages": { "Publish": "Veröffentlichen" } }
+```
+
+Both are read. The envelope is what carries a version and a spec marker.
+
+
 Every user-facing string in genUI, and the translations of them.
 
 ```
@@ -79,16 +109,16 @@ GENUI_LOCALES=de,fr pnpm dev
 
 | Command | What it does |
 | --- | --- |
-| `pnpm i18n:extract` | Refresh `en.json` from the SOURCE — safe to run anywhere |
+| `pnpm i18n:extract` | Refresh `en/genui.json` from the SOURCE — safe to run anywhere |
 | `pnpm i18n:extract-content` | Refresh it from the STORED dashboards — needs the real database |
 | `pnpm i18n:spec` | Write `locales/spec.json` + `locales/keys.json` (needs the real database) |
 | `pnpm i18n:spec --diff` | What changed since the last spec, classified semantic / non-semantic |
 | `pnpm i18n:spec --status=de` | What the `de` resource still owes: current / stale / missing / orphaned |
 | `pnpm i18n:check` | CI gate — fail if a source string is missing, or a message is malformed |
 | `pnpm i18n:status` | Per-locale coverage, and translations for text no longer in the product |
-| `pnpm i18n:pseudo` | Write `en-XA.json`, a readable but obviously-not-English pseudo-locale |
+| `pnpm i18n:pseudo` | Write `en-XA/genui.json`, a readable but obviously-not-English pseudo-locale |
 
-`en.json` is generated and is the UNION of the two passes. Never edit it by hand —
+`en/genui.json` is generated and is the UNION of the two passes. Never edit it by hand —
 change the `t("…")` call in the source, or the dashboard, and re-extract. Neither
 pass deletes the other's keys, which is also why `i18n:check` only asserts that
 source strings are PRESENT: CI has no dashboards and must not judge their keys.
@@ -124,7 +154,7 @@ source, and `pnpm i18n:check` catches it before it ships.
 ## Testing without translations
 
 ```bash
-pnpm i18n:pseudo          # writes en-XA.json
+pnpm i18n:pseudo          # writes en-XA/genui.json
 # then open the app with ?locale=en-XA
 ```
 
@@ -141,7 +171,7 @@ the measure names on its charts and tables. An LLM writes those at runtime, per
 dashboard, so they cannot be found by reading the source. They are read out of the
 stored dashboards instead.
 
-Both land in the same `en.json`, and both are keyed by the English text — so a
+Both land in the same `en/genui.json`, and both are keyed by the English text — so a
 phrase the two share ("Revenue", "Region") is one entry, translated once, applying
 to both.
 
@@ -195,7 +225,7 @@ Set `GENUI_LOCALES_DIR` to serve catalogues from somewhere other than this direc
 
 ## The Specification
 
-`en.json` is the strings. `spec.json` is everything else you need to translate
+`en/genui.json` is the strings. `spec.json` is everything else you need to translate
 them well, generated from the same dashboards:
 
 ```json

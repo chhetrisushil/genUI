@@ -11,6 +11,7 @@ import {
 } from "./extract.js";
 import type { Catalog } from "./i18n.js";
 import { SOURCE_LOCALE } from "./negotiate.js";
+import { DEFAULT_NAMESPACE } from "./node.js";
 
 // genui-i18n — the workspace's localization tooling.
 //
@@ -71,13 +72,38 @@ function reportDiff(diff: CatalogDiff): void {
   }
 }
 
+/**
+ * Where a locale's catalogue lives: `locales/<locale>/<namespace>.json`.
+ *
+ * The locale is the FOLDER and the file name is the namespace, constant across
+ * languages (PRD §15, §17) — a translator diffs `de-DE/genui.json` against
+ * `en/genui.json`, two files with one name and one shape.
+ */
+function catalogPath(root: string, locale: string, namespace = DEFAULT_NAMESPACE): string {
+  return path.join(root, "locales", locale, `${namespace}.json`);
+}
+
+/** Locale folders present, source locale excluded. */
+function translatedLocales(root: string): string[] {
+  const dir = path.join(root, "locales");
+  try {
+    return fs
+      .readdirSync(dir, { withFileTypes: true })
+      .filter((e) => e.isDirectory() && e.name !== SOURCE_LOCALE)
+      .map((e) => e.name)
+      .sort();
+  } catch {
+    return [];
+  }
+}
+
 function cmdExtract(root: string, check: boolean): number {
   const result = extract(
     ROOTS.map((r) => path.join(root, r)),
     root
   );
   const next = toSourceCatalog(result.messages);
-  const file = path.join(root, "locales", `${SOURCE_LOCALE}.json`);
+  const file = catalogPath(root, SOURCE_LOCALE);
   const existing = readCatalog(file);
   const diff = diffCatalogs(existing, next);
 
@@ -139,19 +165,15 @@ function cmdExtract(root: string, check: boolean): number {
 
 function cmdStatus(root: string): number {
   const dir = path.join(root, "locales");
-  const source = readCatalog(path.join(dir, `${SOURCE_LOCALE}.json`));
+  const source = readCatalog(catalogPath(root, SOURCE_LOCALE));
   const total = Object.keys(source).length;
   if (total === 0) {
     console.error(
-      `${RED}no locales/${SOURCE_LOCALE}.json${RESET} — run \`pnpm i18n:extract\` first.`
+      `${RED}no locales/${SOURCE_LOCALE}/${DEFAULT_NAMESPACE}.json${RESET} — run \`pnpm i18n:extract\` first.`
     );
     return 1;
   }
-  const locales = fs
-    .readdirSync(dir)
-    .filter((f) => f.endsWith(".json") && f !== "index.json" && f !== `${SOURCE_LOCALE}.json`)
-    .map((f) => f.slice(0, -".json".length))
-    .sort();
+  const locales = translatedLocales(root);
 
   console.log(`${BOLD}${total}${RESET} source messages\n`);
   if (locales.length === 0) {
@@ -159,7 +181,7 @@ function cmdStatus(root: string): number {
     return 0;
   }
   for (const locale of locales) {
-    const report = coverage(source, locale, readCatalog(path.join(dir, `${locale}.json`)));
+    const report = coverage(source, locale, readCatalog(catalogPath(root, locale)));
     const pct = Math.round((report.translated / total) * 100);
     const colour = pct === 100 ? GREEN : pct >= 80 ? YELLOW : RED;
     const obsolete =
@@ -178,10 +200,10 @@ function cmdStatus(root: string): number {
  */
 function cmdPseudo(root: string): number {
   const dir = path.join(root, "locales");
-  const source = readCatalog(path.join(dir, `${SOURCE_LOCALE}.json`));
+  const source = readCatalog(catalogPath(root, SOURCE_LOCALE));
   if (Object.keys(source).length === 0) {
     console.error(
-      `${RED}no locales/${SOURCE_LOCALE}.json${RESET} — run \`pnpm i18n:extract\` first.`
+      `${RED}no locales/${SOURCE_LOCALE}/${DEFAULT_NAMESPACE}.json${RESET} — run \`pnpm i18n:extract\` first.`
     );
     return 1;
   }
@@ -257,7 +279,7 @@ function cmdPseudo(root: string): number {
     const padding = "·".repeat(Math.max(1, Math.round(key.length * 0.35)));
     catalog[key] = `[${out}${padding}]`;
   }
-  const file = path.join(dir, "en-XA.json");
+  const file = catalogPath(root, "en-XA");
   writeCatalog(file, catalog);
   console.log(`wrote ${path.relative(root, file)} (${Object.keys(catalog).length} messages)`);
   console.log(`${DIM}view it with ?locale=en-XA${RESET}`);

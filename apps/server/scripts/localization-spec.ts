@@ -1,6 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { type KeyRecord, type LocalizationSpec, diffSpecs, resourceStatus } from "@genui/i18n";
+import { DEFAULT_NAMESPACE } from "@genui/i18n/node";
 import type { LayoutNode, PublicLayoutSchema } from "@genui/shared";
 import { specFromMany } from "@genui/shared";
 import { migratePostgresStores } from "@loom/plugin-postgres";
@@ -147,7 +148,7 @@ async function main(): Promise<void> {
   console.log(`Scanned ${counts} → ${spec.entries.length} message(s)`);
 
   if (opts.status !== undefined) {
-    const file = path.join(repoRoot(), "locales", `${opts.status}.json`);
+    const file = path.join(repoRoot(), "locales", opts.status, `${DEFAULT_NAMESPACE}.json`);
     const messages = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, string>;
     const status = resourceStatus(spec, {
       namespace: "genui",

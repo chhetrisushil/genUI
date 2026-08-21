@@ -17,6 +17,33 @@ import { SOURCE_LOCALE, negotiateLocale, parseAcceptLanguage } from "./negotiate
  * a different directory, and this package is built as ESM but consumed from a
  * CommonJS server, so `__dirname` is not reliably available.
  */
+/**
+ * The default namespace, and the filename inside every locale folder.
+ *
+ * The layout is `locales/<locale>/<namespace>.json` (PRD §15, §17): the LOCALE is
+ * the directory and the FILE NAME is the namespace, constant across languages. It
+ * matters for the people doing the work — a translator opens `de-DE/genui.json`
+ * against `en/genui.json` and diffs two files with the same name and the same
+ * shape. The inverse layout (`de.json` beside `en.json`) makes every language a
+ * differently-named file and gives a growing product nowhere to split.
+ */
+export const DEFAULT_NAMESPACE = "genui";
+
+/** A bare BCP-47-ish tag. Also the guard that keeps a URL out of the filesystem. */
+function isLocaleTag(value: string): boolean {
+  return /^[A-Za-z]{2,8}(-[A-Za-z0-9]{2,8})*$/.test(value);
+}
+
+let warnedLegacy = false;
+
+function warnLegacyOnce(tags: readonly string[]): void {
+  if (warnedLegacy) return;
+  warnedLegacy = true;
+  console.warn(
+    `[i18n] found flat locale file(s) ${tags.join(", ")} — the layout is now locales/<locale>/${DEFAULT_NAMESPACE}.json (locale is the folder). These are still read; move them so the translation team sees one filename per namespace.`
+  );
+}
+
 export function defaultLocalesDir(): string {
   const fromEnv = process.env.GENUI_LOCALES_DIR;
   if (fromEnv !== undefined && fromEnv !== "") return path.resolve(fromEnv);
@@ -31,15 +58,24 @@ export function defaultLocalesDir(): string {
 
 export interface ServerI18n {
   /**
-   * Locale tags with a catalogue file present, source locale first.
+   * Locale tags with a catalogue present, source locale first.
    *
    * `fresh` bypasses the rescan window for a caller that must not miss a newly
    * shipped locale — serving the manifest, in practice.
    */
   available(fresh?: boolean): string[];
   manifest(fresh?: boolean): LocaleManifest;
-  /** Raw catalogue for a locale, for serving over HTTP. `{}` when absent. */
+  /**
+   * A locale's catalogue: every namespace it has, merged.
+   *
+   * Merged because a reader has one language, not one language per namespace —
+   * `t()` should not need to know which file a string came from.
+   */
   catalog(locale: string): Catalog;
+  /** One namespace of one locale, as the file on disk holds it. */
+  namespaceCatalog(locale: string, namespace: string): Catalog;
+  /** Namespaces present for a locale (the source locale's, for a new language). */
+  namespaces(locale?: string): string[];
   /** Best available match for a preference list (e.g. a parsed Accept-Language). */
   resolve(preferred: readonly string[]): string;
   /** A translator bound to one locale. Cheap — cached per locale. */
@@ -130,11 +166,24 @@ export function createServerI18n(options: Options = {}): ServerI18n {
     if (!fresh && locales !== undefined && now - scannedAt < rescanMs) return locales;
     let found: string[] = [];
     try {
-      found = fs
-        .readdirSync(dir)
-        .filter((f) => f.endsWith(".json") && f !== "index.json")
-        .map((f) => f.slice(0, -".json".length))
+      const entries = fs.readdirSync(dir, { withFileTypes: true });
+      // A locale is a DIRECTORY holding one file per namespace (PRD §15, §17).
+      found = entries
+        .filter((e) => e.isDirectory() && isLocaleTag(e.name))
+        .map((e) => e.name)
         .sort();
+      // Layout before that change: `locales/de.json`. Still read, so upgrading the
+      // server does not silently drop every language a deployment already had —
+      // the symptom would be an entire locale quietly rendering English, which is
+      // exactly the failure this system is built to make impossible.
+      const legacy = entries
+        .filter((e) => e.isFile() && e.name.endsWith(".json") && e.name !== "index.json")
+        .map((e) => e.name.slice(0, -".json".length))
+        .filter(isLocaleTag);
+      if (legacy.length > 0) {
+        warnLegacyOnce(legacy);
+        found = [...new Set([...found, ...legacy])].sort();
+      }
     } catch {
       // No locales directory at all — English still works, since every key is its
       // own English text. Deploying without translations must not break the server.
@@ -149,23 +198,34 @@ export function createServerI18n(options: Options = {}): ServerI18n {
     return locales;
   }
 
-  function readCatalog(locale: string): Catalog {
-    // Reject anything that is not a bare locale tag before touching the filesystem:
-    // this value reaches us from a URL, so `../../etc/passwd` must never form a path.
-    if (!/^[A-Za-z]{2,8}(-[A-Za-z0-9]{2,8})*$/.test(locale)) return {};
+  /** One namespace file, with its own mtime cache. */
+  function readNamespace(locale: string, namespace: string): Catalog {
+    // Reject anything that is not a bare tag / plain name before touching the
+    // filesystem: both reach us from a URL, so neither may form `../../etc/passwd`.
+    if (!isLocaleTag(locale) || !/^[A-Za-z0-9_-]{1,64}$/.test(namespace)) return {};
 
+    const id = `${locale}/${namespace}`;
     const now = Date.now();
-    const cached = catalogs.get(locale);
+    const cached = catalogs.get(id);
     if (cached !== undefined && now - cached.checkedAt < rescanMs) return cached.catalog;
 
-    const file = path.join(dir, `${locale}.json`);
+    const file = path.join(dir, locale, `${namespace}.json`);
+    const legacyFile = path.join(dir, `${locale}.json`);
     // 0 stands for "no file": a locale can be supported before its catalogue ships,
     // and the file appearing later is exactly the change this needs to notice.
     let mtimeMs = 0;
+    let chosen = file;
     try {
       mtimeMs = fs.statSync(file).mtimeMs;
     } catch {
-      /* absent — mtime stays 0 */
+      if (namespace === DEFAULT_NAMESPACE) {
+        try {
+          mtimeMs = fs.statSync(legacyFile).mtimeMs;
+          chosen = legacyFile;
+        } catch {
+          /* absent in both layouts — mtime stays 0 */
+        }
+      }
     }
     if (cached !== undefined && cached.mtimeMs === mtimeMs) {
       cached.checkedAt = now;
@@ -175,12 +235,19 @@ export function createServerI18n(options: Options = {}): ServerI18n {
     let parsed: Catalog = {};
     if (mtimeMs !== 0) {
       try {
-        const raw = JSON.parse(fs.readFileSync(file, "utf8"));
+        const raw = JSON.parse(fs.readFileSync(chosen, "utf8"));
         if (raw !== null && typeof raw === "object" && !Array.isArray(raw)) {
-          // Keep only string values; a locale file is flat by contract, and a nested
+          // A resource may be the flat `{ key: text }` map, or the §48.3 envelope
+          // with its messages under `messages`. Both are read; the envelope is
+          // what carries a version and a spec compatibility marker.
+          const source =
+            "messages" in raw && raw.messages !== null && typeof raw.messages === "object"
+              ? (raw.messages as Record<string, unknown>)
+              : (raw as Record<string, unknown>);
+          // Keep only string values; a catalogue is flat by contract, and a nested
           // object here would otherwise reach t() and render as "[object Object]".
           parsed = Object.fromEntries(
-            Object.entries(raw as Record<string, unknown>).filter(
+            Object.entries(source).filter(
               (entry): entry is [string, string] => typeof entry[1] === "string"
             )
           );
@@ -189,11 +256,40 @@ export function createServerI18n(options: Options = {}): ServerI18n {
         parsed = {}; // malformed → English
       }
     }
-    catalogs.set(locale, { catalog: parsed, mtimeMs, checkedAt: now });
-    // A bound translator closes over the catalogue it was built with, so it has to
-    // be dropped alongside it or it would keep serving the previous file's words.
+    catalogs.set(id, { catalog: parsed, mtimeMs, checkedAt: now });
     translators.delete(locale);
     return parsed;
+  }
+
+  /** Namespaces present for a locale, or the source locale's as the template. */
+  function namespacesOf(locale: string): string[] {
+    if (!isLocaleTag(locale)) return [];
+    try {
+      const names = fs
+        .readdirSync(path.join(dir, locale))
+        .filter((f) => f.endsWith(".json"))
+        .map((f) => f.slice(0, -".json".length))
+        .sort();
+      if (names.length > 0) return names;
+    } catch {
+      /* no folder for this locale */
+    }
+    return [DEFAULT_NAMESPACE];
+  }
+
+  function readCatalog(locale: string): Catalog {
+    const names = namespacesOf(locale);
+    if (names.length === 1) return readNamespace(locale, names[0]);
+    // Merged in name order so the result is deterministic. Namespaces are not
+    // expected to collide; if they do, the first name wins rather than the
+    // last-read, so adding a namespace cannot change an existing string.
+    const merged: Catalog = {};
+    for (const name of names) {
+      for (const [k, v] of Object.entries(readNamespace(locale, name))) {
+        if (!(k in merged)) merged[k] = v;
+      }
+    }
+    return merged;
   }
 
   return {
@@ -204,6 +300,8 @@ export function createServerI18n(options: Options = {}): ServerI18n {
     // on the next page load, which is what "no redeploy" has to mean to be useful.
     manifest: (fresh = true) => ({ locales: scan(fresh) }),
     catalog: readCatalog,
+    namespaceCatalog: readNamespace,
+    namespaces: (locale = SOURCE_LOCALE) => namespacesOf(locale),
     resolve: (preferred) => negotiateLocale(preferred, scan()),
     forLocale(locale) {
       // readCatalog first: it invalidates the bound translator when the file has

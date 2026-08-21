@@ -6,7 +6,14 @@ import { createServerI18n } from "./node.js";
 
 let dir: string;
 
-function writeLocale(tag: string, catalog: Record<string, unknown>): void {
+/** The layout: locale is the FOLDER, file name is the namespace (PRD §15, §17). */
+function writeLocale(tag: string, catalog: Record<string, unknown>, namespace = "genui"): void {
+  fs.mkdirSync(path.join(dir, tag), { recursive: true });
+  fs.writeFileSync(path.join(dir, tag, `${namespace}.json`), JSON.stringify(catalog), "utf8");
+}
+
+/** The layout before that — still read, so an upgrade cannot drop a language. */
+function writeFlatLocale(tag: string, catalog: Record<string, unknown>): void {
   fs.writeFileSync(path.join(dir, `${tag}.json`), JSON.stringify(catalog), "utf8");
 }
 
@@ -205,5 +212,70 @@ describe("the manifest never goes stale", () => {
     writeLocale("de", {});
     expect(i18n.available()).toEqual(["en"]);
     expect(i18n.available(true)).toEqual(["en", "de"]);
+  });
+});
+
+describe("locale is the folder, namespace is the file name", () => {
+  it("discovers a locale from its directory", () => {
+    writeLocale("de-DE", { Generate: "Erzeugen" });
+    const i18n = createServerI18n({ dir });
+    expect(i18n.available()).toContain("de-DE");
+    expect(i18n.catalog("de-DE")).toEqual({ Generate: "Erzeugen" });
+  });
+
+  it("merges every namespace a locale has, so t() need not know the file", () => {
+    writeLocale("de", { Generate: "Erzeugen" }, "genui");
+    writeLocale("de", { Revenue: "Umsatz" }, "revenue-dashboard");
+    const i18n = createServerI18n({ dir });
+    expect(i18n.catalog("de")).toEqual({ Generate: "Erzeugen", Revenue: "Umsatz" });
+    expect(i18n.namespaces("de")).toEqual(["genui", "revenue-dashboard"]);
+  });
+
+  it("serves one namespace on its own, as it is on disk", () => {
+    writeLocale("de", { Generate: "Erzeugen" }, "genui");
+    writeLocale("de", { Revenue: "Umsatz" }, "revenue-dashboard");
+    const i18n = createServerI18n({ dir });
+    expect(i18n.namespaceCatalog("de", "revenue-dashboard")).toEqual({ Revenue: "Umsatz" });
+  });
+
+  it("resolves a collision to the first namespace by name, not the last read", () => {
+    // So adding a namespace can never change what an existing string renders as.
+    writeLocale("de", { Revenue: "Umsatz (a)" }, "a-first");
+    writeLocale("de", { Revenue: "Umsatz (z)" }, "z-last");
+    expect(createServerI18n({ dir }).catalog("de").Revenue).toBe("Umsatz (a)");
+  });
+
+  it("reads the §48.3 envelope as readily as a flat map", () => {
+    writeLocale("de", {
+      namespace: "genui",
+      locale: "de",
+      version: "18",
+      messages: { Generate: "Erzeugen" },
+    });
+    expect(createServerI18n({ dir }).catalog("de")).toEqual({ Generate: "Erzeugen" });
+  });
+
+  it("refuses a namespace that would climb out of the directory", () => {
+    // Both halves reach us from a URL.
+    const i18n = createServerI18n({ dir });
+    expect(i18n.namespaceCatalog("de", "../../secrets")).toEqual({});
+    expect(i18n.namespaceCatalog("../..", "genui")).toEqual({});
+  });
+});
+
+describe("the layout that came before", () => {
+  it("still reads a flat locale file, so an upgrade drops no language", () => {
+    // The symptom otherwise is an entire locale quietly rendering English, which
+    // is the exact failure this system exists to prevent.
+    writeFlatLocale("de", { Generate: "Erzeugen" });
+    const i18n = createServerI18n({ dir });
+    expect(i18n.available()).toContain("de");
+    expect(i18n.catalog("de")).toEqual({ Generate: "Erzeugen" });
+  });
+
+  it("prefers the folder when a locale exists in both layouts", () => {
+    writeFlatLocale("de", { Generate: "old" });
+    writeLocale("de", { Generate: "new" });
+    expect(createServerI18n({ dir }).catalog("de")).toEqual({ Generate: "new" });
   });
 });

@@ -79,12 +79,15 @@ let token: string;
 
 beforeAll(async () => {
   const localesDir = fs.mkdtempSync(path.join(os.tmpdir(), "genui-i18n-"));
-  fs.writeFileSync(path.join(localesDir, "de.json"), JSON.stringify(DE), "utf8");
+  // locale = folder, namespace = file name (PRD §15, §17).
+  fs.mkdirSync(path.join(localesDir, "de"), { recursive: true });
+  fs.mkdirSync(path.join(localesDir, "en"), { recursive: true });
+  fs.writeFileSync(path.join(localesDir, "de", "genui.json"), JSON.stringify(DE), "utf8");
   // The SOURCE catalogue too: the client-report endpoint validates incoming keys
   // against it, so with no en.json it would (correctly, fail-closed) reject
   // everything — including the keys this suite expects to be accepted.
   fs.writeFileSync(
-    path.join(localesDir, "en.json"),
+    path.join(localesDir, "en", "genui.json"),
     JSON.stringify({ Publish: "Publish" }),
     "utf8"
   );

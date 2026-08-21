@@ -1,5 +1,6 @@
 import * as path from "node:path";
 import { SOURCE_LOCALE } from "@genui/i18n";
+import { DEFAULT_NAMESPACE } from "@genui/i18n/node";
 import type { TranslatableText } from "@genui/shared";
 import { collectBlueprintText, collectLayoutText, mergeTranslatable } from "@genui/shared";
 import { migratePostgresStores } from "@loom/plugin-postgres";
@@ -31,7 +32,7 @@ function parseArgs(argv: string[]): Options {
   return {
     includeDrafts: bare.has("include-drafts"),
     dryRun: bare.has("dry-run"),
-    json: path.join(repoRoot(), "locales", `${SOURCE_LOCALE}.json`),
+    json: path.join(repoRoot(), "locales", SOURCE_LOCALE, `${DEFAULT_NAMESPACE}.json`),
   };
 }
 

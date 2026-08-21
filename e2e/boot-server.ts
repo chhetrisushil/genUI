@@ -45,8 +45,9 @@ const CONTENT_LOCALE = {
 function writeGeneratedLocales(): void {
   const root = path.resolve(__dirname, "..");
   execSync("pnpm i18n:pseudo", { cwd: root, stdio: "inherit" });
+  fs.mkdirSync(path.join(root, "locales", "zz"), { recursive: true });
   fs.writeFileSync(
-    path.join(root, "locales", "zz.json"),
+    path.join(root, "locales", "zz", "genui.json"),
     `${JSON.stringify(CONTENT_LOCALE, null, 2)}\n`,
     "utf8"
   );
