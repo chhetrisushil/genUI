@@ -38,6 +38,7 @@ import {
   setApprovalStatus,
 } from "../store/governance";
 import { listToolInfo } from "../wiring";
+import { evaluateReleaseLocales, releasePolicy } from "./release-locales";
 
 // ── Governance service: presubmit → approval → promote (design §7/§8) ────────
 // The pipeline that gates production: an automated machine-checkable presubmit,
@@ -281,6 +282,20 @@ export async function promote(input: {
       `promotion blocked — tool drift since approval: ${pinCheck.detail}`,
       422
     );
+
+  // Required locales, checked HERE rather than at approval, for the same reason
+  // the two checks above are: a translation can regress between approval and
+  // promotion, and what matters is the state of the world at the moment
+  // something reaches production (PRD §31).
+  const policy = releasePolicy();
+  if (policy !== undefined) {
+    const evaluation = evaluateReleaseLocales(version, policy);
+    if (!evaluation.allowed)
+      throw new UserFacingError(
+        `promotion blocked — required translations are not ready: ${evaluation.blockers.join("; ")}`,
+        422
+      );
+  }
 
   const promotion = await appendPromotion({
     blueprintId: input.blueprintId,

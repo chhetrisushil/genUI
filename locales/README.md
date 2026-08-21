@@ -290,3 +290,46 @@ Identical English gets one key even when it means two things — "Order" the
 purchase and "Order" the sort sequence are *Bestellung* and *Reihenfolge*. No
 automatic scheme can tell those apart. The spec's `context` is where you would
 notice; tell us and we will split the key by hand, which the registry supports.
+
+
+## Required locales
+
+`locales/policy.json` says which languages are a commitment:
+
+```json
+{
+  "requiredLocales": ["en", "de-DE"],
+  "optionalLocales": ["fr-FR", "ja-JP"],
+  "minimumCoverage": 0.95
+}
+```
+
+A required locale **blocks promotion to production** until it covers that share
+of the strings in the blueprint being promoted. An optional one never blocks; it
+is reported so the gap is visible without being an obstacle.
+
+Coverage is measured against the strings in **that blueprint**, not the whole
+catalogue. A dashboard using forty of a thousand product strings is ready in
+German when those forty are, and gating it on the other 960 would block a
+release on text the page never renders.
+
+The threshold defaults to 95% rather than 100% deliberately. Demanding every
+last string means one late-added tooltip blocks a release, and the predictable
+response to that is to stop requiring locales at all — a gate people route
+around protects nothing.
+
+With no `policy.json`, nothing is gated.
+
+```
+GET /api/authoring/blueprints/:id/release-locales
+```
+
+answers the same question before anyone hits the block, per locale, naming the
+strings still owed.
+
+### What is deliberately not here
+
+There is no per-locale approval state. A translation is approved when its pull
+request is merged — reviewed by whoever reviews it, with the history git keeps
+anyway. A status field duplicating "is it merged" would be a second answer to a
+question that already has one, and the two would eventually disagree.
