@@ -20,6 +20,7 @@
  */
 import { z } from "zod";
 import { stableStringify } from "./json.js";
+import { describeLocalizationConflict, localizationMergeConflicts } from "./localization-merge.js";
 
 // ── §3.1 Layout plane ────────────────────────────────────────────────────────
 
@@ -420,7 +421,8 @@ export type MergeConflict = {
     | "edit/edit" // node content changed differently on both sides
     | "add/add" // same id added with different content on both sides
     | "orphan" // survivor's resolved parent did not survive
-    | "provider/provider"; // same handle's spec changed on both sides
+    | "provider/provider" // same handle's spec changed on both sides
+    | "message/message"; // one localization key given different text by each side
   ref: string; // nodeId or opaqueHandle
   detail: string;
 };
@@ -677,6 +679,20 @@ export function mergeThreePlane(
       });
     }
     providers[h] = merged.value === stableStringify(o) ? (o as ProviderSpec) : (t as ProviderSpec);
+  }
+
+  // A localization conflict every plane above merges cleanly: two branches give
+  // the SAME KEY different text from DIFFERENT nodes. No ids collide, no file is
+  // touched, and the result is a blueprint where one key means two things —
+  // which surfaces later as whichever string is translated first winning, and
+  // the other silently rendering someone else's words (PRD §37).
+  for (const conflict of localizationMergeConflicts(ours.layout, theirs.layout, layout)) {
+    conflicts.push({
+      plane: "layout",
+      kind: "message/message",
+      ref: conflict.key,
+      detail: describeLocalizationConflict(conflict),
+    });
   }
 
   return { conflicts, layout, providers };
