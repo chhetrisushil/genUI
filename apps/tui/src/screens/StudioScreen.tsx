@@ -1,3 +1,4 @@
+import { messageOf } from "@genui/i18n";
 import type { CanonicalDataShape, CheckpointDetail } from "@genui/shared";
 import { deepEqual } from "@genui/shared";
 import { DashboardStore, HydrationController, createSignal } from "@genui/ui-sdk";
@@ -422,7 +423,7 @@ function StudioBody(): React.ReactElement {
   }
 
   const contextTitle = refineContext
-    ? (layout.components.find((c) => c.id === refineContext)?.title ?? null)
+    ? messageOf(layout.components.find((c) => c.id === refineContext)?.title ?? "") || null
     : null;
   // Keep the whole frame within the terminal height. Ink full-clears + repaints
   // (a visible flash) on every render once the frame OVERFLOWS the viewport — a
@@ -434,7 +435,7 @@ function StudioBody(): React.ReactElement {
   return (
     <Box flexDirection="column" height={rows}>
       <TopBar
-        title={viewing ? `${store.layout.get()?.title ?? ""}` : layout.title}
+        title={messageOf(viewing ? (store.layout.get()?.title ?? "") : layout.title)}
         mode={mode}
         pane={pane}
         range={selectedRange ?? layout.timeRange}

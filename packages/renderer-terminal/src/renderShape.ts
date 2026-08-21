@@ -1,3 +1,4 @@
+import { messageOf } from "@genui/i18n";
 import { type CanonicalDataShape, type UIComponent, columnLabel } from "@genui/shared";
 import type { HydrationState } from "@genui/ui-sdk";
 import { t } from "./i18n.js";
@@ -10,7 +11,7 @@ import { t } from "./i18n.js";
 const SPARK_TICKS = "▁▂▃▄▅▆▇█";
 
 export function renderShape(component: UIComponent, state: HydrationState): string {
-  const title = component.title ?? component.id;
+  const title = messageOf(component.title ?? component.id);
   switch (state.status) {
     case "idle":
       return `  ·  ${title}  ${t("(idle)")}`;

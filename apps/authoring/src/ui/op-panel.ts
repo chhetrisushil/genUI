@@ -1,3 +1,4 @@
+import { type MessageLike, messageOf } from "@genui/i18n";
 import { t } from "@genui/i18n/browser";
 import { localized } from "@genui/i18n/lit";
 import {
@@ -160,7 +161,7 @@ export class OpPanel extends LitElement {
             <div class="grp">
               <h3>${t("Widget props & binding")}</h3>
               <div class="row">
-                <input class="full" placeholder=${t("set title")} .value=${(sel.props.title as string) ?? ""} @change=${(e: Event) => this.emit({ type: "setProps", nodeId: sel.id, patch: { title: (e.target as HTMLInputElement).value } })} />
+                <input class="full" placeholder=${t("set title")} .value=${messageOf((sel.props.title as MessageLike | undefined) ?? "")} @change=${(e: Event) => this.emit({ type: "setProps", nodeId: sel.id, patch: { title: (e.target as HTMLInputElement).value } })} />
               </div>
               <div class="row">
                 <label>${t("live data:")}</label>

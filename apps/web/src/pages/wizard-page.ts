@@ -1,3 +1,4 @@
+import { messageOf } from "@genui/i18n";
 import { t } from "@genui/i18n/browser";
 import { localized } from "@genui/i18n/lit";
 import type { WizardStepView } from "@genui/shared";
@@ -182,7 +183,7 @@ export class WizardPage extends LitElement {
     return html`
       <div class="card">
         <div class="head">
-          <h1>${v.title ?? t("Report wizard")}</h1>
+          <h1>${messageOf(v.title ?? t("Report wizard"))}</h1>
           <span class="step-count">${t("Step {step} of {total}", { step: v.step, total: v.totalSteps })}</span>
         </div>
         <div class="progress">

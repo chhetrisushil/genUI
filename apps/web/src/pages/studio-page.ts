@@ -1,3 +1,4 @@
+import { messageOf } from "@genui/i18n";
 import { msg, t } from "@genui/i18n/browser";
 import { localized } from "@genui/i18n/lit";
 import type {
@@ -603,7 +604,7 @@ export class StudioPage extends LitElement {
           .agentPanels=${this.store?.agentPanels.get() ?? []}
           .busy=${this.store?.busy.get() ?? false}
           .autofocusInput=${this.autofocusRefine}
-          .contextTitle=${this.refineContext ? (layout?.components.find((c) => c.id === this.refineContext)?.title ?? null) : null}
+          .contextTitle=${this.refineContext ? messageOf(layout?.components.find((c) => c.id === this.refineContext)?.title ?? "") || null : null}
           @refine=${(e: CustomEvent<{ prompt: string }>) => this.refine(e.detail.prompt)}
           @ask=${(e: CustomEvent<{ question: string }>) => this.ask(e.detail.question)}
           @gate-respond=${(

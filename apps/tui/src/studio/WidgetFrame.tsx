@@ -1,3 +1,4 @@
+import { messageOf } from "@genui/i18n";
 import type { CanonicalDataShape, UIComponent } from "@genui/shared";
 import type { HydrationController, HydrationState } from "@genui/ui-sdk";
 import { Box, Text } from "ink";
@@ -76,7 +77,7 @@ function WidgetFrameImpl({
           </Text>
         ) : null}
         <Text bold={focused} color={focused ? theme.accent : theme.dim} wrap="truncate-end">
-          {component.title ?? component.id}
+          {messageOf(component.title ?? component.id)}
         </Text>
         {state.status === "ready" && state.repaired ? (
           <Text color={theme.warning}> ~repaired</Text>

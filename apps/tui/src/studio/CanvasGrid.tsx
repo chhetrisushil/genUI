@@ -1,3 +1,4 @@
+import { messageOf } from "@genui/i18n";
 import { type PublicLayoutSchema, type UIComponent, groupByView } from "@genui/shared";
 import type { HydrationController } from "@genui/ui-sdk";
 import { Box, Text } from "ink";
@@ -130,7 +131,7 @@ export function CanvasGrid({
           <Box key={g.view.id} flexDirection="column" marginBottom={1}>
             {g.view.title ? (
               <Text bold color={theme.text}>
-                {g.view.title}
+                {messageOf(g.view.title)}
               </Text>
             ) : null}
             {g.view.kind === "grid" ? gridSection(g.components) : stackSection(g.components)}

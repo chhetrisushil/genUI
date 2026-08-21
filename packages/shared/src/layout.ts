@@ -1,3 +1,4 @@
+import type { MessageLike } from "@genui/i18n";
 import type { FilterCatalogue } from "./filters.js";
 
 /**
@@ -40,17 +41,23 @@ export type ComponentType = KnownComponentType | (string & {});
  * the others are non-grid layouts for generic output (forms, wizards, docs). */
 export type ViewKind = "grid" | "form" | "wizard" | "doc" | "stack";
 
+// User-visible text is `MessageLike`: either a bare string, or a
+// { key, defaultMessage } message (localization PRD §9–10). The union is what
+// makes adopting keys additive — every layout stored before keys existed is
+// still a valid layout, keeps its content-addressed versionHash, and renders
+// unchanged. Read one with `messageOf()`, which is total over both forms.
+
 /** A named section of a layout. A layout with no `views` is one implicit grid. */
 export interface View {
   id: string;
   kind: ViewKind;
-  title?: string;
+  title?: MessageLike;
 }
 
 export interface UIComponent {
   id: string;
   type: ComponentType;
-  title?: string;
+  title?: MessageLike;
   /** WHAT = primary requested metric; WHY = supporting context (vision §2.1). */
   role?: "what" | "why";
   position: GridPosition;
@@ -77,7 +84,7 @@ export interface TimeRange {
 
 export interface PublicLayoutSchema {
   blueprintId: string;
-  title: string;
+  title: MessageLike;
   /** The flat, canonical component list — every component across every view.
    * This stays the source of truth for hydration (each carries an opaqueHandle),
    * so all existing consumers keep reading it unchanged. */

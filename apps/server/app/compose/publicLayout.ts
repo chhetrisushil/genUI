@@ -1,3 +1,4 @@
+import { messageOf } from "@genui/i18n";
 import type { FilterSource, PublicLayoutSchema, UIComponent } from "@genui/shared";
 import { deriveFilterCatalogue, filterableParams } from "@genui/shared";
 import type { CheckpointRecord } from "../store/dashboards";
@@ -159,13 +160,20 @@ export function planFromCheckpoint(ckpt: CheckpointRecord): ComposePlan {
   const nodeByComponent = new Map(ckpt.manifest.nodes.map((n) => [n.componentId, n]));
   return {
     summary: ckpt.label,
-    ...(ckpt.layout.views !== undefined && { views: ckpt.layout.views }),
+    ...(ckpt.layout.views !== undefined && {
+      // Destructured, not spread-then-overridden: a spread keeps `title` in the
+      // inferred type as MessageLike, and the plan's views are plain strings.
+      views: ckpt.layout.views.map(({ title, ...rest }) => ({
+        ...rest,
+        ...(title !== undefined && { title: messageOf(title) }),
+      })),
+    }),
     components: ckpt.layout.components.map((c) => {
       const node = nodeByComponent.get(c.id);
       const base = {
         id: c.id,
         type: c.type,
-        title: c.title ?? c.id,
+        title: messageOf(c.title ?? c.id),
         role: c.role ?? "why",
         position: c.position,
         ...(c.viewId !== undefined && { viewId: c.viewId }),

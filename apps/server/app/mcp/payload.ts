@@ -1,3 +1,4 @@
+import { messageOf } from "@genui/i18n";
 import {
   type CanonicalDataShape,
   type LayoutNode,
@@ -146,7 +147,9 @@ export function widgetsFromPublicLayout(
     widgetFrom({
       id: component.id,
       type: component.type,
-      ...(textOf(component.title) !== undefined && { title: component.title }),
+      ...(textOf(messageOf(component.title ?? "")) !== undefined && {
+        title: messageOf(component.title ?? ""),
+      }),
       span: clampSpan(component.position.w),
       ...(component.opaqueHandle !== undefined && { handle: component.opaqueHandle }),
       ...(textOf(component.config?.text) !== undefined && {

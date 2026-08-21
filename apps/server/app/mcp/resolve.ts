@@ -1,3 +1,4 @@
+import { messageOf } from "@genui/i18n";
 import { UserFacingError } from "../errors";
 import { serverI18n } from "../i18n";
 import * as dashboardService from "../services/dashboards";
@@ -116,7 +117,7 @@ async function studioPayload(
     kind: "genui.dashboard",
     token,
     source: "studio",
-    title: layout.title,
+    title: messageOf(layout.title),
     version: checkpoint.id,
     widgets,
     fetchedAt,

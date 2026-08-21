@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type * as http from "node:http";
+import { messageOf } from "@genui/i18n";
 import { type TranslateFn, msg } from "@genui/i18n";
 import type {
   CreateExperimentRequest,
@@ -274,7 +275,7 @@ export function createApiRouter(
           : undefined;
         json(res, 200, {
           dashboardId: link.dashboardId,
-          title: checkpoint.layout.title,
+          title: messageOf(checkpoint.layout.title),
           layout: localizeLayout(injectUserRender(checkpoint.layout, link.publisherId), locale),
           ...(style && { style }),
           ...(viewerAuth?.required && { requiresViewerToken: true }),
@@ -357,7 +358,7 @@ export function createApiRouter(
           const cp =
             d?.publishedCheckpointId && (await store.getCheckpoint(d.publishedCheckpointId));
           if (!pubLink || !cp) continue; // skip unpublished / dangling entries
-          nav.push({ label: item.label, title: cp.layout.title, token: pubLink.token });
+          nav.push({ label: item.label, title: messageOf(cp.layout.title), token: pubLink.token });
         }
         json(res, 200, { nav });
       });
@@ -1150,7 +1151,7 @@ export function createApiRouter(
           layout: localizeLayout(injectUserRender(checkpoint.layout, share.createdBy), locale),
           mode: share.mode,
           access: share.mode === "snapshot" ? "review" : share.access,
-          title: checkpoint.layout.title,
+          title: messageOf(checkpoint.layout.title),
           sharedBy: sharer?.name ?? share.createdBy,
           sharedAt: share.createdAt,
         };

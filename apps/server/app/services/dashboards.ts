@@ -1,3 +1,4 @@
+import { messageOf, withMessage } from "@genui/i18n";
 import type {
   CanonicalDataShape,
   ChatMessage,
@@ -418,7 +419,7 @@ export async function generateDashboard(
     await store.createDashboard({
       id: dashboardId,
       ownerId: userId,
-      title: layout.title,
+      title: messageOf(layout.title),
       ...(applicationId !== undefined && { applicationId }),
     });
     const ckpt = await store.saveCheckpoint({
@@ -779,7 +780,8 @@ export async function refineDashboard(
     ? head.layout.components.find((c) => c.id === targetComponentId)
     : undefined;
 
-  const contextTitle = targetComponent?.title ?? undefined;
+  const contextTitle =
+    targetComponent?.title === undefined ? undefined : messageOf(targetComponent.title);
   // Chat is server-authoritative + broadcast to every surface (the acting tab
   // included). Post the user's message NOW — before the (possibly slow) LLM work
   // — so it echoes on all surfaces immediately; the agent's reply follows once
@@ -1151,7 +1153,13 @@ export function applyOpsToArtifacts(
       return {
         ...c,
         config: { ...c.config, ...op.config },
-        ...(op.title !== undefined && { title: op.title }),
+        // Retitling replaces the WORDS, not the message's identity: a message
+        // that had a key keeps it, so an existing translation is marked stale
+        // rather than orphaned (PRD §35 — a source-message edit is a new
+        // translation work item for the SAME key).
+        ...(op.title !== undefined && {
+          title: c.title === undefined ? op.title : withMessage(c.title, op.title),
+        }),
         ...(op.priority !== undefined && { priority: op.priority }),
       };
     });
@@ -1378,7 +1386,7 @@ export async function authoringView(
     const node = nodeByComponent.get(c.id);
     return {
       componentId: c.id,
-      title: c.title ?? c.id,
+      title: messageOf(c.title ?? c.id),
       type: c.type,
       requiredShape: shapeFor(ownerId, c.type) ?? "unknown",
       outputHandle: c.opaqueHandle ?? "",
