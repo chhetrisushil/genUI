@@ -15,6 +15,7 @@ import type {
 } from "@genui/shared";
 import { filterFields, filterParams, projectCanonicalData } from "@genui/shared";
 import type { HydrationState } from "@genui/ui-sdk";
+import { errorStateText, loadingStateText } from "@genui/widgets-lit";
 import { rendererTag } from "@genui/widgets-lit";
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
@@ -422,7 +423,7 @@ export class WidgetFrame extends LitElement {
       >
         ${c.role === "what" ? html`<span class="tag what">${t("PRIMARY")}</span>` : nothing}
         ${this.selected ? html`<span class="selected-tag">${t("IN CHAT")}</span>` : nothing}
-        <span class="title">${messageOf(c.title ?? c.id)}</span>
+        <span class="title">${messageOf(this.component.title ?? this.component.id)}</span>
         ${
           this.hydration.status === "ready" && this.hydration.repaired
             ? html`<span class="tag repaired" title=${t("The data mapping was auto-repaired after a backend change")}>${t("REPAIRED")}</span>`
@@ -552,8 +553,24 @@ export class WidgetFrame extends LitElement {
       return html`<div style="padding:8px 4px; white-space:pre-wrap; line-height:1.55; color:var(--gx-text);">${text}</div>`;
     }
     const h = this.hydration;
-    if (h.status === "error") return html`<div class="error">⚠ ${h.error}</div>`;
-    if (h.status !== "ready") return html`<div class="skeleton"></div>`;
+    const label = messageOf(this.component.title ?? this.component.id);
+    // §41: the states nobody looks at while the happy path works are exactly the
+    // ones that stay in English, and the ones a screen reader has nothing to say
+    // about. Both fixed here: localized text, announced politely.
+    if (h.status === "error") {
+      return html`<div class="error" role="alert">
+        <span aria-hidden="true">⚠</span> ${errorStateText(label)}
+        <span class="detail">${h.error}</span>
+      </div>`;
+    }
+    if (h.status !== "ready") {
+      return html`<div
+        class="skeleton"
+        role="status"
+        aria-live="polite"
+        aria-label=${loadingStateText(label)}
+      ></div>`;
+    }
     // Apply the widget's display config to the hydrated data before rendering
     // (e.g. a deterministic hiddenColumns projection) — no re-fetch, no renderer
     // change; the underlying data is untouched.
@@ -565,7 +582,10 @@ export class WidgetFrame extends LitElement {
     const tag = rendererTag(this.component.type);
     if (tag) {
       const el = unsafeStatic(tag);
-      return staticHtml`<${el} .data=${data}></${el}>`;
+      // The title goes IN as well as on the frame: a screen reader reading
+      // the chart needs to know what it is a chart of, and the visible
+      // heading is a sibling it will not necessarily reach first.
+      return staticHtml`<${el} .data=${data} .label=${messageOf(this.component.title ?? this.component.id)}></${el}>`;
     }
     const view = a2uiViewOf(cfg);
     if (view) return this.renderA2ui(view, data);

@@ -1,3 +1,4 @@
+import type { LocaleContext } from "@genui/i18n";
 import { type Blueprint, type CanonicalDataShape, type MCPToolNode, walk } from "@genui/shared";
 import type { LoomApp } from "@loom/app";
 import { TypedFailure } from "@loom/core";
@@ -13,6 +14,12 @@ import {
   type RemapInput,
   type RemapOutput,
 } from "../flows/remap-component/flow";
+import {
+  type ContextRequirements,
+  contextRequirementsOf,
+  localeContextArgs,
+  needsLocaleContext,
+} from "../mcp/context";
 import { getLineage, getVersion } from "../store/blueprints";
 import { newId } from "../store/db";
 import { ensureScript, listToolInfo } from "../wiring";
@@ -208,11 +215,21 @@ function resolveArgs(
   node: MCPToolNode,
   outputs: Map<string, unknown>,
   principal: string,
-  now: Date
+  now: Date,
+  locale?: LocaleContext,
+  requirements?: ContextRequirements
 ): Record<string, unknown> {
   const resolved: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(node.arguments)) resolved[k] = resolveValue(v, outputs, now);
   resolved.__user = principal; // injected per call, never stored
+  // Locale context rides along the same way, and on the same terms: per call,
+  // never stored, and ONLY where the tool declared it needs it (PRD §24). A tool
+  // that never mentioned locale does not suddenly receive one — an undeclared
+  // argument is an error for a strict schema, and silently widening every call
+  // is how hydration starts failing for reasons nobody traces to localization.
+  if (locale !== undefined && requirements !== undefined && needsLocaleContext(requirements)) {
+    Object.assign(resolved, localeContextArgs(requirements, locale));
+  }
   return resolved;
 }
 
@@ -231,6 +248,8 @@ export async function hydrateBlueprint(input: {
   principal: string;
   handles?: string[];
   signal?: AbortSignal;
+  /** The reader, for tools that declared they need to know (PRD §24). */
+  locale?: LocaleContext;
 }): Promise<HydrateResult> {
   const runtime = effectRuntime;
   if (!runtime) throw new UserFacingError("effect runtime not initialized", 500);
@@ -255,6 +274,15 @@ export async function hydrateBlueprint(input: {
   const data: Record<string, CanonicalDataShape> = {};
   const errors: Record<string, string> = {};
 
+  // Read every tool's declared context requirements once, rather than per node:
+  // a dashboard calls the same handful of tools repeatedly.
+  const contextByTool = new Map<string, ContextRequirements>();
+  if (input.locale !== undefined) {
+    for (const tool of await listToolInfo()) {
+      contextByTool.set(tool.name, contextRequirementsOf(tool.inputSchema));
+    }
+  }
+
   await Promise.all(
     targets.map(async (handle) => {
       const provider = version.providers[handle];
@@ -265,7 +293,14 @@ export async function hydrateBlueprint(input: {
         for (const node of order) {
           const invokeInput = {
             toolName: node.toolName,
-            args: resolveArgs(node, outputs, input.principal, now),
+            args: resolveArgs(
+              node,
+              outputs,
+              input.principal,
+              now,
+              input.locale,
+              contextByTool.get(node.toolName)
+            ),
             expectedSchemaHash: node.toolSchemaHash,
           };
           try {

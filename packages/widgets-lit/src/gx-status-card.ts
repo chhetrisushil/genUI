@@ -1,12 +1,28 @@
 import type { CanonicalDataShape } from "@genui/shared";
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property } from "lit/decorators.js";
+import { describeShape } from "./a11y.js";
 
 @customElement("gx-status-card")
 export class GxStatusCard extends LitElement {
   @property({ attribute: false }) data?: CanonicalDataShape;
+  /** The widget's title, for the accessible description (PRD §41). */
+  @property() label = "";
 
   static styles = css`
+    /* Present to a screen reader, absent to the eye — the description is already
+       visible as the headline, so showing it twice would be noise. */
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+      border: 0;
+    }
     :host {
       display: flex;
       height: 100%;
@@ -48,7 +64,13 @@ export class GxStatusCard extends LitElement {
     if (this.data?.type !== "status") return nothing;
     const d = this.data;
     return html`
-      <span class="dot ${d.level}" style="background: currentColor"></span>
+      <span
+        role="status"
+        aria-live="polite"
+        class="sr-only"
+        >${describeShape(d, this.label)}</span
+      >
+      <span class="dot ${d.level}" style="background: currentColor" aria-hidden="true"></span>
       <div>
         <div class="headline">${d.headline}</div>
         ${d.detail ? html`<div class="detail">${d.detail}</div>` : nothing}
