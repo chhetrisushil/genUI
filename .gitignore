@@ -31,6 +31,10 @@ locales/ar/
 # not chained to i18n:extract.
 locales/spec.json
 
+# Handed-out translation packages are generated from the spec (pnpm i18n:package)
+# and are a copy of what is already in the repo.
+translation-package/
+
 # The key registry records which key each string was given, so a rewording keeps
 # its key instead of orphaning every translation of it. It is COMMITTED — but,
 # like en.json, only from a run against real data. A registry built on a

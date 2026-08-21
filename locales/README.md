@@ -333,3 +333,39 @@ There is no per-locale approval state. A translation is approved when its pull
 request is merged — reviewed by whoever reviews it, with the history git keeps
 anyway. A status field duplicating "is it merged" would be a second answer to a
 question that already has one, and the two would eventually disagree.
+
+
+## Handing the work out and taking it back
+
+```bash
+pnpm i18n:package de-DE                       # write translation-package/de-DE/
+pnpm i18n:package --import=de-DE returned.json  # validate, then install
+```
+
+The exported directory has the spec (context, locations, parameters,
+constraints), the English source, a README, and a **starting file with every key
+already present and blank** — filling in blanks means you cannot mistype a key
+or omit one silently.
+
+The import is the half with teeth. Everything else in this system validates
+strings *we* wrote; a returned file is written elsewhere, in a tool we do not
+control, and would otherwise be merged on trust. Three things are rejected
+outright, because each breaks rendering for every reader of that language:
+
+```
+ERROR  malformed message: expected "}" at offset 37
+ERROR  "{name}" is missing — the translation would render with a hole in it
+ERROR  "{nombre}" is not a parameter of this message — it would render literally
+ERROR  plural/select with no "other" arm
+```
+
+That last one is why review is not enough: a reviewer reading German sees a
+correct German sentence. The missing arm is one German never uses, and the
+failure happens in Polish.
+
+Anything else is a warning for a person to weigh — a translation identical to
+the English, one longer than its slot, a key the product has since dropped.
+
+On import each translation is stamped with the source it answered, so
+`pnpm i18n:spec --status=de-DE` can later say exactly which strings changed
+rather than asking anyone to re-check everything.
