@@ -60,10 +60,36 @@ describe("a spec derived from a dashboard", () => {
     expect(byMessage("Gross revenue")?.sourceHash).toBe(sourceHash("Gross revenue"));
   });
 
-  it("keys by the English text until real keys are minted", () => {
-    // The identity the shipped catalogue already uses, so a spec generated now
-    // stays valid as keys are adopted message by message.
-    expect(byMessage("Sales overview")?.key).toBe("Sales overview");
+  it("mints a readable, scoped key rather than using the English as one", () => {
+    expect(byMessage("Sales overview")?.key).toBe("dashboard.sales_overview");
+    expect(byMessage("Gross revenue")?.key).toBe("widget.gross_revenue");
+  });
+
+  it("gives casing variants ONE key, so the work is commissioned once", () => {
+    // Five such pairs existed in the real dashboard estate.
+    const variant: PublicLayoutSchema = {
+      ...layout,
+      components: [{ ...layout.components[0], title: "Gross Revenue" }],
+    };
+    const entry = specFromLayout("genui", variant).entries.find(
+      (e) => e.sourceMessage === "Gross Revenue"
+    );
+    expect(entry?.key).toBe("widget.gross_revenue");
+  });
+
+  it("keeps keys stable when a message is reworded, given what came before", () => {
+    // Minting alone cannot do this — it is a function of the words. The registry
+    // is what turns a rewording into STALE translations rather than orphaned ones.
+    const reworded: PublicLayoutSchema = {
+      ...layout,
+      components: [{ ...layout.components[0], title: "Net revenue" }],
+    };
+    const spec = specFromLayout("genui", reworded, {
+      knownKeys: [{ key: "widget.gross_revenue", sourceMessage: "Net revenue", scope: "widget" }],
+    });
+    expect(spec.entries.find((e) => e.sourceMessage === "Net revenue")?.key).toBe(
+      "widget.gross_revenue"
+    );
   });
 
   it("is byte-identical when regenerated, so its diff shows only real change", () => {

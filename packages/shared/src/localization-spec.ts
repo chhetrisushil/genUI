@@ -1,8 +1,11 @@
 import {
+  type KeyRecord,
+  KeyRegistry,
   type LocalizationEntry,
   type LocalizationSpec,
   localizationEntry,
   localizationSpec,
+  scopeFor,
 } from "@genui/i18n";
 import type { LayoutNode } from "./blueprint.js";
 import type { PublicLayoutSchema } from "./layout.js";
@@ -21,6 +24,20 @@ import {
 // Built on the same traversal as translation itself, which is the property worth
 // protecting: a string that is translated is necessarily a string a translator is
 // told about, and a string nobody translates never appears in the contract.
+
+export interface SpecOptions {
+  version?: string;
+  /**
+   * Keys already in use — from the previous spec, or assigned by hand.
+   *
+   * Passing them is what makes a regenerated spec keep its keys through a
+   * REWORDING, which minting alone cannot: minting is a function of the words,
+   * so changing the words would change the key and orphan every translation.
+   */
+  knownKeys?: readonly KeyRecord[];
+  /** A registry shared across several specs, so their keys agree. */
+  registry?: KeyRegistry;
+}
 
 /**
  * What ROLE the string plays, phrased for someone who has never seen the code.
@@ -54,14 +71,14 @@ function constraintsFor(item: TranslatableText): { maxLines: number } | undefine
   return undefined;
 }
 
-function entriesFrom(items: TranslatableText[]): LocalizationEntry[] {
+function entriesFrom(items: TranslatableText[], registry: KeyRegistry): LocalizationEntry[] {
   return items.map((item) => {
     const constraints = constraintsFor(item);
     return localizationEntry({
-      // Until keys are minted (PRD §11, the next slice), a message's key IS its
-      // English text — the same identity the shipped catalogue already uses, so
-      // a spec generated today stays valid as keys are adopted.
-      key: item.key ?? item.text,
+      // A key the artifact already carries is authoritative. Otherwise one is
+      // MINTED — deterministically, from the normalized words — so regenerating
+      // a dashboard produces the same keys and its translations survive.
+      key: item.key ?? registry.resolve(item.text, scopeFor(item.where)),
       sourceMessage: item.text,
       context: contextFor(item),
       ...(item.where !== undefined && { uiLocation: item.where }),
@@ -74,18 +91,28 @@ function entriesFrom(items: TranslatableText[]): LocalizationEntry[] {
 export function specFromLayout(
   namespace: string,
   layout: PublicLayoutSchema,
-  version?: string
+  options: SpecOptions = {}
 ): LocalizationSpec {
-  return localizationSpec(namespace, entriesFrom(collectLayoutText(layout)), version);
+  const registry = options.registry ?? new KeyRegistry(options.knownKeys);
+  return localizationSpec(
+    namespace,
+    entriesFrom(collectLayoutText(layout), registry),
+    options.version
+  );
 }
 
 /** The translation contract for an authoring blueprint's node tree. */
 export function specFromBlueprint(
   namespace: string,
   root: LayoutNode,
-  version?: string
+  options: SpecOptions = {}
 ): LocalizationSpec {
-  return localizationSpec(namespace, entriesFrom(collectBlueprintText(root)), version);
+  const registry = options.registry ?? new KeyRegistry(options.knownKeys);
+  return localizationSpec(
+    namespace,
+    entriesFrom(collectBlueprintText(root), registry),
+    options.version
+  );
 }
 
 /**
@@ -97,8 +124,9 @@ export function specFromBlueprint(
 export function specFromMany(
   namespace: string,
   artifacts: { layout?: PublicLayoutSchema; blueprint?: LayoutNode }[],
-  version?: string
+  options: SpecOptions = {}
 ): LocalizationSpec {
+  const registry = options.registry ?? new KeyRegistry(options.knownKeys);
   const lists = artifacts.map((a) =>
     a.layout !== undefined
       ? collectLayoutText(a.layout)
@@ -106,5 +134,9 @@ export function specFromMany(
         ? collectBlueprintText(a.blueprint)
         : []
   );
-  return localizationSpec(namespace, entriesFrom(mergeTranslatable(...lists)), version);
+  return localizationSpec(
+    namespace,
+    entriesFrom(mergeTranslatable(...lists), registry),
+    options.version
+  );
 }
