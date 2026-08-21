@@ -14,6 +14,7 @@ import {
   collectBlueprintText,
   collectDataText,
   collectLayoutText,
+  flattenLayoutMessages,
   mergeTranslatable,
 } from "@genui/shared";
 import { serverI18n } from "../i18n";
@@ -65,21 +66,44 @@ export function resolveTranslations(
   if (isSourceLocale(locale) || items.length === 0) return {};
   const catalogue = serverI18n.catalog(locale);
   const resolved: Record<string, string> = {};
+  const entry = (k: string | undefined): string | undefined => {
+    if (k === undefined) return undefined;
+    const hit = catalogue[k];
+    return typeof hit === "string" && hit !== "" ? hit : undefined;
+  };
   for (const item of items) {
     if (item.text.length > MAX_TEXT_LENGTH) continue;
-    const hit = catalogue[item.text];
-    if (typeof hit === "string" && hit !== "") resolved[item.text] = hit;
+    // A message with a key is looked up by that key FIRST, then by its English
+    // text — and is recorded under whichever one hit, because that is what the
+    // applier will look it up by. Keys can then be adopted message by message
+    // instead of all at once.
+    const byKey = entry(item.key);
+    if (byKey !== undefined && item.key !== undefined) {
+      resolved[item.key] = byKey;
+      continue;
+    }
+    const byText = entry(item.text);
+    if (byText !== undefined) resolved[item.text] = byText;
   }
   return resolved;
 }
 
 // ── The projections callers use ──────────────────────────────────────────────
 
-/** A layout with its generated text rendered in `locale`. English is a no-op. */
+/**
+ * A layout with its generated text rendered in `locale`.
+ *
+ * Always flattens, in every locale INCLUDING English: a stored layout may hold
+ * { key, defaultMessage } messages, and the wire carries only text. English is
+ * still cheap — flattening is a shallow rebuild with no catalogue lookup — but
+ * it is deliberately not a no-op, because "English skips this" is precisely how
+ * a raw key would reach a reader.
+ */
 export function localizeLayout<T extends PublicLayoutSchema>(layout: T, locale: string): T {
-  if (isSourceLocale(locale)) return layout;
+  if (isSourceLocale(locale)) return flattenLayoutMessages(layout);
   const map = resolveTranslations(collectLayoutText(layout), locale);
-  return Object.keys(map).length === 0 ? layout : (applyLayoutText(layout, map) as T);
+  const translated = Object.keys(map).length === 0 ? layout : (applyLayoutText(layout, map) as T);
+  return flattenLayoutMessages(translated);
 }
 
 /** A hydration payload with its measure names rendered in `locale`. */
@@ -175,7 +199,7 @@ export function localizeChat<T extends ChatMessage>(messages: readonly T[], loca
  * response carrying a layout, its data and a summary costs one lookup, not three.
  */
 export function localizeGenerated<T>(body: T, locale: string): T {
-  if (isSourceLocale(locale) || body === null || typeof body !== "object") return body;
+  if (body === null || typeof body !== "object") return body;
   const source = body as Record<string, unknown>;
 
   const layout = isLayout(source.layout) ? source.layout : undefined;
@@ -184,30 +208,59 @@ export function localizeGenerated<T>(body: T, locale: string): T {
   // The checkpoint list carries a layout per entry — the history drawer renders
   // their titles, so they need the same treatment as the live one.
   const checkpoints = Array.isArray(source.checkpoints) ? source.checkpoints : undefined;
+  if (
+    layout === undefined &&
+    data === undefined &&
+    summary === undefined &&
+    checkpoints === undefined
+  ) {
+    return body;
+  }
 
-  const items: TranslatableText[] = [
-    ...(layout ? collectLayoutText(layout) : []),
-    ...(data ? collectDataText(data) : []),
-    ...(summary !== undefined && summary !== ""
-      ? [{ text: summary, origin: "authored" as const }]
-      : []),
-    ...(checkpoints ?? []).flatMap((c) => (hasLayout(c) ? collectLayoutText(c.layout) : [])),
-  ];
-  if (items.length === 0) return body;
+  // Deliberately NOT short-circuited on the source locale or an empty map. Any
+  // layout on its way out must still be FLATTENED — a stored layout may hold
+  // { key, defaultMessage } messages, and a client that received one would render
+  // the object. Translation is the part that is conditional; flattening is not.
+  const items: TranslatableText[] = isSourceLocale(locale)
+    ? []
+    : [
+        ...(layout ? collectLayoutText(layout) : []),
+        ...(data ? collectDataText(data) : []),
+        ...(summary !== undefined && summary !== ""
+          ? [{ text: summary, origin: "authored" as const }]
+          : []),
+        ...(checkpoints ?? []).flatMap((c) => (hasLayout(c) ? collectLayoutText(c.layout) : [])),
+      ];
+  const map = items.length === 0 ? {} : resolveTranslations(mergeTranslatable(items), locale);
+  const translate = Object.keys(map).length > 0;
 
-  const map = resolveTranslations(mergeTranslatable(items), locale);
-  if (Object.keys(map).length === 0) return body;
+  const nextLayout =
+    layout === undefined
+      ? undefined
+      : flattenLayoutMessages(translate ? applyLayoutText(layout, map) : layout);
+  const nextCheckpoints = checkpoints?.map((c) =>
+    hasLayout(c)
+      ? {
+          ...c,
+          layout: flattenLayoutMessages(translate ? applyLayoutText(c.layout, map) : c.layout),
+        }
+      : c
+  );
+
+  // Nothing to translate and nothing to flatten: hand back the very same body, so
+  // an English read stays allocation-free on the hot path.
+  const layoutUnchanged = nextLayout === layout;
+  const checkpointsUnchanged =
+    checkpoints === undefined ||
+    (nextCheckpoints?.every((c, i) => c === (checkpoints as unknown[])[i]) ?? false);
+  if (!translate && layoutUnchanged && checkpointsUnchanged) return body;
 
   return {
     ...source,
-    ...(layout && { layout: applyLayoutText(layout, map) }),
-    ...(data && { data: applyDataText(data, map) }),
-    ...(summary !== undefined && { agentSummary: map[summary] ?? summary }),
-    ...(checkpoints && {
-      checkpoints: checkpoints.map((c) =>
-        hasLayout(c) ? { ...c, layout: applyLayoutText(c.layout, map) } : c
-      ),
-    }),
+    ...(nextLayout !== undefined && { layout: nextLayout }),
+    ...(data && translate && { data: applyDataText(data, map) }),
+    ...(summary !== undefined && translate && { agentSummary: map[summary] ?? summary }),
+    ...(nextCheckpoints !== undefined && { checkpoints: nextCheckpoints }),
   } as T;
 }
 

@@ -1,3 +1,4 @@
+import { messageOf } from "@genui/i18n";
 import { t } from "@genui/i18n/browser";
 import { localized } from "@genui/i18n/lit";
 import type {
@@ -421,7 +422,7 @@ export class WidgetFrame extends LitElement {
       >
         ${c.role === "what" ? html`<span class="tag what">${t("PRIMARY")}</span>` : nothing}
         ${this.selected ? html`<span class="selected-tag">${t("IN CHAT")}</span>` : nothing}
-        <span class="title">${c.title ?? c.id}</span>
+        <span class="title">${messageOf(c.title ?? c.id)}</span>
         ${
           this.hydration.status === "ready" && this.hydration.repaired
             ? html`<span class="tag repaired" title=${t("The data mapping was auto-repaired after a backend change")}>${t("REPAIRED")}</span>`
@@ -742,7 +743,7 @@ export class WidgetFrame extends LitElement {
     return html`
         <label>${t("Title")}</label>
         <input
-          .value=${c.title ?? ""}
+          .value=${messageOf(c.title ?? "")}
           @change=${(e: Event) =>
             this.emitOp({
               op: "configure",

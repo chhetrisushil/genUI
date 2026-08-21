@@ -1,3 +1,4 @@
+import { type MessageLike, messageOf } from "@genui/i18n";
 import { t } from "@genui/i18n/browser";
 import { localized } from "@genui/i18n/lit";
 import type { LayoutNode } from "@genui/shared";
@@ -49,7 +50,7 @@ export class TreeView extends LitElement {
     const label =
       n.kind === "container"
         ? html`<span class="kind">${n.direction}</span>`
-        : html`<span>${(n.props.title as string) || n.component.name}</span>
+        : html`<span>${messageOf((n.props.title as MessageLike | undefined) ?? "") || n.component.name}</span>
             ${n.binding ? html`<span class="tag bound">${n.binding.opaqueHandle}</span>` : html`<span class="tag muted">${t("unbound")}</span>`}`;
     return html`
       <li>

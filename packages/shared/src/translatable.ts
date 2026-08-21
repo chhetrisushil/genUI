@@ -1,3 +1,4 @@
+import { type MessageLike, isLocalizedValue, keyOf, messageOf, withMessage } from "@genui/i18n";
 import type { LayoutNode } from "./blueprint.js";
 import { type CanonicalDataShape, formatFromUnit } from "./data.js";
 import type { FilterSpec } from "./filters.js";
@@ -42,6 +43,13 @@ export type TextOrigin =
 export interface TranslatableText {
   text: string;
   origin: TextOrigin;
+  /**
+   * The message's stable key, where it has one (localization PRD §11).
+   *
+   * Absent for a bare string, whose own text IS its key — which is how the
+   * existing catalogue is keyed, so both forms live in one file.
+   */
+  key?: string;
 }
 
 /** English source text → translated text. Absent keys pass through unchanged. */
@@ -54,7 +62,19 @@ export type TranslationMap = Record<string, string>;
  * is what stops the two drifting: a field that is collected is necessarily a field
  * that gets rewritten, and a field nobody rewrites is never sent for translation.
  */
-type Visit = (text: string, origin: TextOrigin) => string;
+type Visit = (text: string, origin: TextOrigin, key?: string) => string;
+
+/**
+ * Visit a slot that may hold either a bare string or a { key, defaultMessage }
+ * message, and put the result back in the SAME form.
+ *
+ * Rewriting only the defaultMessage is what keeps a key attached across
+ * translation: the message keeps its identity, so the next extraction still
+ * recognises it as the same string rather than minting a new key.
+ */
+function visitMessage(value: MessageLike, origin: TextOrigin, visit: Visit): MessageLike {
+  return withMessage(value, visit(messageOf(value), origin, keyOf(value)));
+}
 
 /** Rewrite `value` when it is a non-blank string; otherwise leave it alone. */
 function visitOptional(value: unknown, origin: TextOrigin, visit: Visit): unknown {
@@ -149,7 +169,9 @@ function walkFilterSpec(spec: FilterSpec, visit: Visit): FilterSpec {
 function walkComponent(component: UIComponent, visit: Visit): UIComponent {
   return {
     ...component,
-    ...(component.title !== undefined && { title: visit(component.title, "authored") }),
+    ...(component.title !== undefined && {
+      title: visitMessage(component.title, "authored", visit),
+    }),
     ...(component.config !== undefined && {
       config: walkConfig(component.config, visit) as Record<string, unknown>,
     }),
@@ -157,14 +179,16 @@ function walkComponent(component: UIComponent, visit: Visit): UIComponent {
 }
 
 function walkView(view: View, visit: Visit): View {
-  return view.title === undefined ? view : { ...view, title: visit(view.title, "authored") };
+  return view.title === undefined
+    ? view
+    : { ...view, title: visitMessage(view.title, "authored", visit) };
 }
 
 /** Rewrite every translatable slot in a layout. Returns a new object; never mutates. */
 export function walkLayout(layout: PublicLayoutSchema, visit: Visit): PublicLayoutSchema {
   return {
     ...layout,
-    title: visit(layout.title, "authored"),
+    title: visitMessage(layout.title, "authored", visit),
     components: layout.components.map((c) => walkComponent(c, visit)),
     ...(layout.views !== undefined && { views: layout.views.map((v) => walkView(v, visit)) }),
     ...(layout.filters !== undefined && {
@@ -220,6 +244,44 @@ export function collectBlueprintText(root: LayoutNode): TranslatableText[] {
 
 export function applyBlueprintText<T extends LayoutNode>(root: T, map: TranslationMap): T {
   return walkBlueprintLayout(root, applier(map));
+}
+
+/**
+ * Collapse every message in a layout to plain source text.
+ *
+ * Applied on the way OUT, so the wire never carries a { key, defaultMessage }
+ * object. Two reasons that matters. A key is an internal name and must never
+ * reach a reader (PRD Invariant 4), and every client that renders a title —
+ * the studio, the TUI, the Slack renderer, the MCP payload, generated code —
+ * would otherwise each need to understand the structured form, which is exactly
+ * the kind of requirement that gets missed in one place and ships
+ * "[object Object]".
+ */
+export function flattenLayoutMessages<T extends PublicLayoutSchema>(layout: T): T {
+  // Returns the SAME object when there is nothing structured to collapse, which
+  // is every layout written before keys existed. So the guarantee costs nothing
+  // on the common path, and English stays a true no-op.
+  if (!hasStructuredMessage(layout)) return layout;
+  return {
+    ...layout,
+    title: messageOf(layout.title),
+    components: layout.components.map((c) =>
+      c.title === undefined ? c : { ...c, title: messageOf(c.title) }
+    ),
+    ...(layout.views !== undefined && {
+      views: layout.views.map((v) =>
+        v.title === undefined ? v : { ...v, title: messageOf(v.title) }
+      ),
+    }),
+  };
+}
+
+function hasStructuredMessage(layout: PublicLayoutSchema): boolean {
+  return (
+    isLocalizedValue(layout.title) ||
+    layout.components.some((c) => isLocalizedValue(c.title)) ||
+    (layout.views ?? []).some((v) => isLocalizedValue(v.title))
+  );
 }
 
 // ── Hydrated-data traversal ──────────────────────────────────────────────────
@@ -285,26 +347,42 @@ function visitUnit(unit: string | undefined, visit: Visit): { unit?: string } {
 function collector(): { visit: Visit; result: () => TranslatableText[] } {
   // First-encounter order, so a batch sent for translation reads top-to-bottom the
   // way the page does — which is also the order a reviewer would expect.
-  const seen = new Map<string, TextOrigin>();
-  const visit: Visit = (text, origin) => {
+  const seen = new Map<string, { origin: TextOrigin; key?: string }>();
+  const visit: Visit = (text, origin, key) => {
     const previous = seen.get(text);
     // A string seen from BOTH sources is treated as data: origin decides whether it
     // must be fenced before reaching a model, and that has to fail safe.
-    if (previous === undefined || (previous === "authored" && origin === "data")) {
-      seen.set(text, origin);
+    if (previous === undefined || (previous.origin === "authored" && origin === "data")) {
+      seen.set(text, { origin, ...(key !== undefined && { key }) });
+    } else if (previous.key === undefined && key !== undefined) {
+      // The same words carrying a key somewhere else: keep the key, since it is
+      // strictly more information than the bare text.
+      seen.set(text, { ...previous, key });
     }
     return text;
   };
   return {
     visit,
-    result: () => [...seen].map(([text, origin]) => ({ text, origin })),
+    result: () =>
+      [...seen].map(([text, meta]) => ({
+        text,
+        origin: meta.origin,
+        ...(meta.key !== undefined && { key: meta.key }),
+      })),
   };
 }
 
-/** A visitor that substitutes from a map, passing untranslated text through. */
+/**
+ * A visitor that substitutes from a map, passing untranslated text through.
+ *
+ * A message with a key is looked up by that key FIRST, then by its English text.
+ * That ordering is what lets keys be adopted incrementally: a catalogue entry
+ * under the key wins where one exists, and everything else keeps resolving
+ * through the English-keyed entries that are already shipped.
+ */
 function applier(map: TranslationMap): Visit {
-  return (text) => {
-    const hit = map[text];
+  return (text, _origin, key) => {
+    const hit = (key !== undefined ? map[key] : undefined) ?? map[text];
     return typeof hit === "string" && hit !== "" ? hit : text;
   };
 }

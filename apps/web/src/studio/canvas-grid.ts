@@ -1,3 +1,4 @@
+import { messageOf } from "@genui/i18n";
 import { t } from "@genui/i18n/browser";
 import { localized } from "@genui/i18n/lit";
 import {
@@ -282,7 +283,7 @@ export class CanvasGrid extends LitElement {
         ${groups.map(
           (g) => html`
             <section class="view view-${g.view.kind}">
-              ${g.view.title ? html`<h3 class="view-title">${g.view.title}</h3>` : nothing}
+              ${g.view.title ? html`<h3 class="view-title">${messageOf(g.view.title)}</h3>` : nothing}
               ${
                 g.view.kind === "grid"
                   ? this.renderGrid(g.components)

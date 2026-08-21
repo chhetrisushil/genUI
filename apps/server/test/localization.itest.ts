@@ -1,6 +1,7 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { messageOf } from "@genui/i18n";
 import type { GenerateResponse, PublicLayoutSchema, RefineResponse } from "@genui/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type ApiClient, apiClient, login, startTestServer } from "./server";
@@ -93,8 +94,8 @@ afterAll(async () => {
 
 /** Every title in a layout — the text a viewer actually reads. */
 const titles = (layout: PublicLayoutSchema): string[] => [
-  layout.title,
-  ...layout.components.map((c) => c.title ?? ""),
+  messageOf(layout.title),
+  ...layout.components.map((c) => messageOf(c.title ?? "")),
 ];
 
 const allLocalized = (values: string[]): boolean =>
@@ -173,6 +174,23 @@ describe("a locale reaches every response that carries generated content", () =>
       { ops: [{ op: "move", componentId: layout.components[0].id, position: { x: 0, y: 0 } }] }
     );
     expect(allLocalized(titles(res.layout))).toBe(true);
+  });
+
+  it("never puts a raw localization key on the wire, in any locale", async () => {
+    // PRD Invariant 4. A stored layout may hold { key, defaultMessage } messages;
+    // what a client receives is always plain text. Asserted over the RESPONSE
+    // BODIES rather than per field, because a field is what gets forgotten.
+    for (const client of [alice, de]) {
+      const bodies = await Promise.all(
+        [`/api/dashboards/${dashboardId}`, `/api/dashboards/${dashboardId}/checkpoints`].map(
+          async (path) => (await client("GET", path)).text()
+        )
+      );
+      for (const body of bodies) {
+        expect(body).not.toContain('"kind":"localized"');
+        expect(body).not.toContain('"defaultMessage"');
+      }
+    }
   });
 
   it("leaves English alone when nothing asks for another language", async () => {

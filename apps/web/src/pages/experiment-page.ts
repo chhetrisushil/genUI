@@ -1,3 +1,4 @@
+import { messageOf } from "@genui/i18n";
 import { t } from "@genui/i18n/browser";
 import { localized } from "@genui/i18n/lit";
 import type { ServeVariantResponse } from "@genui/shared";
@@ -69,7 +70,7 @@ export class ExperimentPage extends LitElement {
     return html`
       <div class="banner">
         <span class="back" @click=${() => go("/")}>←</span>
-        <strong>${s.layout.title}</strong>
+        <strong>${messageOf(s.layout.title)}</strong>
         <span class="pill ${s.variant.toLowerCase()}">${t("Variant {name}", { name: s.variant })}</span>
         <span class="dim">${t("visitor")}</span>
         <input .value=${this.visitor} @change=${(e: Event) => {

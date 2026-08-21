@@ -133,6 +133,62 @@ describe("the projections", () => {
   });
 });
 
+describe("structured messages never reach the wire", () => {
+  const keyed: PublicLayoutSchema = {
+    blueprintId: "bp",
+    title: { kind: "localized", key: "dashboard.title", defaultMessage: "Sales overview" },
+    components: [
+      {
+        id: "c1",
+        type: "metric_card",
+        title: { kind: "localized", key: "kpi.revenue", defaultMessage: "Revenue" },
+        position: { x: 0, y: 0, w: 4, h: 2 },
+        priority: "P0",
+      },
+    ],
+  };
+
+  it("flattens to plain text even in English, where nothing is translated", () => {
+    // The key is an internal name. If English skipped flattening — the obvious
+    // optimization — a reader would see "kpi.revenue" on screen (Invariant 4).
+    const out = localizeLayout(keyed, "en");
+    expect(out.title).toBe("Sales overview");
+    expect(out.components[0].title).toBe("Revenue");
+  });
+
+  it("prefers the key over the English text when the catalogue has both", () => {
+    catalog.mockReturnValue({ "kpi.revenue": "Umsatz (Schlüssel)", Revenue: "Umsatz (Text)" });
+    const out = localizeLayout(keyed, "de");
+    expect(out.components[0].title).toBe("Umsatz (Schlüssel)");
+  });
+
+  it("still resolves through the English text where no key entry exists", () => {
+    // What makes adopting keys incremental: entries already shipped keep working.
+    catalog.mockReturnValue({ Revenue: "Umsatz" });
+    expect(localizeLayout(keyed, "de").components[0].title).toBe("Umsatz");
+  });
+
+  it("falls back to the defaultMessage rather than exposing the key", () => {
+    catalog.mockReturnValue({});
+    const out = localizeLayout(keyed, "de");
+    expect(out.components[0].title).toBe("Revenue");
+    expect(JSON.stringify(out)).not.toContain("kpi.revenue");
+  });
+
+  it("flattens through localizeGenerated too, in every locale", () => {
+    catalog.mockReturnValue({});
+    for (const locale of ["en", "de"]) {
+      const body = localizeGenerated(
+        { layout: keyed, checkpoints: [{ id: "ck", layout: keyed }] },
+        locale
+      );
+      const json = JSON.stringify(body);
+      expect(json).not.toContain('"kind":"localized"');
+      expect(json).not.toContain("kpi.revenue");
+    }
+  });
+});
+
 describe("localizeGenerated — the write paths return the artifact they just made", () => {
   const layout: PublicLayoutSchema = {
     blueprintId: "bp",

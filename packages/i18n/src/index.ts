@@ -45,3 +45,18 @@ export {
   localeContextFrom,
   onSemanticFormatIssue,
 } from "./semantic.js";
+export {
+  type CatalogLookup,
+  type FallbackReason,
+  type LocalizedParam,
+  type LocalizedValue,
+  type MessageLike,
+  type Resolution,
+  type ResolveOptions,
+  isLocalizedValue,
+  keyOf,
+  lookupKeyOf,
+  messageOf,
+  resolveLocalized,
+  withMessage,
+} from "./localized.js";

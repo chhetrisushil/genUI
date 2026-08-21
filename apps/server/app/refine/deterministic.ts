@@ -1,3 +1,4 @@
+import { messageOf } from "@genui/i18n";
 import type { LayoutOp, PublicLayoutSchema, UIComponent } from "@genui/shared";
 
 // ── Deterministic (no-LLM) refine ────────────────────────────────────────────
@@ -32,7 +33,7 @@ function matchComponent(components: UIComponent[], instruction: string): UICompo
   let best: UIComponent | null = null;
   let bestScore = 0;
   for (const c of components) {
-    const titleWords = (c.title ?? c.id)
+    const titleWords = messageOf(c.title ?? c.id)
       .toLowerCase()
       .replace(/[^a-z0-9 ]/g, " ")
       .split(/\s+/)

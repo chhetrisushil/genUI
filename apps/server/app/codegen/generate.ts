@@ -1,3 +1,4 @@
+import { messageOf } from "@genui/i18n";
 import type {
   CanonicalDataShape,
   CodegenFile,
@@ -44,7 +45,7 @@ function htmlTarget(
     .map(
       (c) =>
         `    <section class="cell" style="grid-column:${c.position.x + 1}/span ${Math.min(c.position.w, 12 - c.position.x)};grid-row:${c.position.y + 1}/span ${c.position.h}">
-      <h3>${escapeHtml(c.title ?? c.id)}</h3>
+      <h3>${escapeHtml(messageOf(c.title ?? c.id))}</h3>
       <div class="body" data-handle="${c.opaqueHandle ?? ""}"></div>
     </section>`
     )
@@ -54,7 +55,7 @@ function htmlTarget(
 <html lang="en">
 <head>
 <meta charset="utf-8"/>
-<title>${escapeHtml(layout.title)}</title>
+<title>${escapeHtml(messageOf(layout.title))}</title>
 <style>
   :root{--bg:#0e1116;--panel:#161b22;--border:#30363d;--text:#e6edf3;--dim:#8b949e;--accent:#6366f1}
   body{margin:0;background:var(--bg);color:var(--text);font-family:Inter,system-ui,sans-serif}
@@ -73,7 +74,7 @@ function htmlTarget(
 </style>
 </head>
 <body>
-  <header>${escapeHtml(layout.title)}</header>
+  <header>${escapeHtml(messageOf(layout.title))}</header>
   <div class="grid">
 ${cells}
   </div>
@@ -92,7 +93,7 @@ document.querySelectorAll('[data-handle]').forEach(function(node){
   return {
     target: "html",
     summary: `Self-contained HTML dashboard (${layout.components.length} widgets, data snapshot embedded). Opens with no build step or runtime.`,
-    files: [{ path: `${slug(layout.title)}.html`, language: "html", contents: html }],
+    files: [{ path: `${slug(messageOf(layout.title))}.html`, language: "html", contents: html }],
   };
 }
 
@@ -119,7 +120,7 @@ export const DASHBOARD_DATA: Record<string, CanonicalDataShape> = ${JSON.stringi
     .map((c) => {
       const gridStyle = `{{ gridColumn: "${c.position.x + 1} / span ${Math.min(c.position.w, 12 - c.position.x)}", gridRow: "${c.position.y + 1} / span ${c.position.h}" }}`;
       return `      <section className="genui-cell" style=${gridStyle}>
-        <h3>${escapeHtml(c.title ?? c.id)}</h3>
+        <h3>${escapeHtml(messageOf(c.title ?? c.id))}</h3>
         <Widget shape={DASHBOARD_DATA["${c.opaqueHandle ?? ""}"]} />
       </section>`;
     })
@@ -132,10 +133,10 @@ import { DASHBOARD_DATA } from "./data";
 import { Widget } from "./widgets";
 import "./dashboard.css";
 
-export function ${pascal(layout.title)}Dashboard() {
+export function ${pascal(messageOf(layout.title))}Dashboard() {
   return (
     <div className="genui-dashboard">
-      <header>${escapeHtml(layout.title)}</header>
+      <header>${escapeHtml(messageOf(layout.title))}</header>
       <div className="genui-grid">
 ${componentJsx}
       </div>
@@ -247,7 +248,7 @@ function BarChart({ shape }: { shape: Extract<CanonicalDataShape, { type: "bars"
 .genui-cell td{padding:4px 8px;border-bottom:1px solid rgba(139,148,158,.08)}
 `;
 
-  const base = `src/genui/${slug(layout.title)}`;
+  const base = `src/genui/${slug(messageOf(layout.title))}`;
   return {
     target: "react",
     summary: `React + TypeScript dashboard component (${layout.components.length} widgets) with an embedded data snapshot. Drop into a legacy React app; no GenUI runtime dependency.`,
