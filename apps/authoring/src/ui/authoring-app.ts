@@ -13,6 +13,7 @@ import {
 } from "../api.js";
 import { shortHash, tokens } from "./tokens.js";
 import "./tree-view.js";
+import "./localization-panel.js";
 import "./version-graph.js";
 import "./op-panel.js";
 import "./history-panel.js";
@@ -427,6 +428,10 @@ export class AuthoringApp extends LitElement {
             </div>`
             : ""
         }
+        <div class="section">
+          <h3>${t("Localization")}</h3>
+          <localization-panel .blueprint=${this.preview ?? this.graph.head}></localization-panel>
+        </div>
         <div class="section">
           <h3>${t("Version graph")}</h3>
           <version-graph .versions=${this.graph.versions} .head=${this.graph.head.versionHash} .mergePicks=${this.mergePicks} @version-action=${(e: CustomEvent<{ action: VersionAction; hash: string }>) => this.onVersionAction(e.detail.action, e.detail.hash)}></version-graph>
