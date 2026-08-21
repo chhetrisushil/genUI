@@ -12,7 +12,23 @@ export const UX_PRINCIPLES = `UX PRINCIPLES & STYLE GUIDE (always apply):
 - Prefer one dual-axis chart over two charts when comparing two trends.
 - Every widget earns its place: no decoration, each maps to a real question.
 - Dark, calm palette (indigo accent); tabular data right-aligned; time flows left→right.
-- Titles are short and noun-phrased ("Revenue by region", not "Here is the revenue by region").`;
+- Titles are short and noun-phrased ("Revenue by region", not "Here is the revenue by region").
+- Title CASING is sentence case ("Revenue by region", never "Revenue by Region"). Casing
+  variants of the same title are the same string to a reader and cost a second, separate
+  translation; keeping one form keeps them one.
+
+LOCALIZATION (localization PRD §39-40 — the plan is read by people in other languages):
+- Write every user-visible string in plain English. Do NOT translate anything, and do NOT
+  emit text in any other language; translations live outside the artifact entirely.
+- Never pre-format a number, currency, date or time into a string. Emit the VALUE and say
+  what it means; the reader's locale decides how it looks. "$1,234.56" and "03/14/2026"
+  are wrong in most of the world, and a formatted string cannot be un-formatted.
+- Do not concatenate a sentence out of fragments and values. A clause order that works in
+  English does not survive translation; use one message with a placeholder instead.
+- Where a count changes the wording, write it as one message with a plural rather than
+  branching in code: "{n, plural, =0 {No orders} one {One order} other {# orders}}".
+- Say what a string IS when it is ambiguous. "Order" as a purchase and "Order" as a sort
+  sequence are different words in most languages, and only you know which you meant.`;
 
 // GENERATE combines intent parsing (WHAT/WHY) and layout composition into ONE
 // call — halving Gemini usage per generation vs. the two-step intent→compose.

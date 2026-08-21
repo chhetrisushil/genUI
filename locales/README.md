@@ -81,7 +81,7 @@ GENUI_LOCALES=de,fr pnpm dev
 | --- | --- |
 | `pnpm i18n:extract` | Refresh `en.json` from the SOURCE — safe to run anywhere |
 | `pnpm i18n:extract-content` | Refresh it from the STORED dashboards — needs the real database |
-| `pnpm i18n:spec` | Write `locales/spec.json` — the translation CONTRACT (needs the real database) |
+| `pnpm i18n:spec` | Write `locales/spec.json` + `locales/keys.json` (needs the real database) |
 | `pnpm i18n:spec --diff` | What changed since the last spec, classified semantic / non-semantic |
 | `pnpm i18n:spec --status=de` | What the `de` resource still owes: current / stale / missing / orphaned |
 | `pnpm i18n:check` | CI gate — fail if a source string is missing, or a message is malformed |
@@ -230,3 +230,33 @@ still valid and which are answering an English sentence nobody writes any more �
 per string, rather than "something in this release changed". A plain string
 without a hash still works; it is reported as *unverifiable* rather than assumed
 current, because assuming is how a stale translation ships.
+
+
+## Keys
+
+A string's key is minted from its own words, normalized:
+
+```
+"Revenue by Region"  ─┐
+                      ├─→  widget.revenue_by_region
+"Revenue by region"  ─┘
+```
+
+Two consequences worth knowing. Regenerating a dashboard produces the **same**
+keys, so its translations survive — which is not true if a model is asked to
+invent keys and answers differently the second time. And casing variants become
+one translation task instead of two: the first spec generated from the real
+dashboard estate had five such pairs, each commissioned twice.
+
+`locales/keys.json` records which key each string was given. It is what lets a
+**rewording** keep its key — minting is a function of the words, so without the
+registry an edit would move the key and orphan every translation instead of
+marking them stale. Losing it is not fatal (keys re-mint identically from
+unchanged text); losing it *and* rewording something is.
+
+### What this cannot do
+
+Identical English gets one key even when it means two things — "Order" the
+purchase and "Order" the sort sequence are *Bestellung* and *Reihenfolge*. No
+automatic scheme can tell those apart. The spec's `context` is where you would
+notice; tell us and we will split the key by hand, which the registry supports.

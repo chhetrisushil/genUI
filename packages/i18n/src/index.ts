@@ -80,3 +80,11 @@ export {
   sourceHash,
 } from "./spec.js";
 export { type MessageParameter, messageParameters } from "./format.js";
+export {
+  type KeyRecord,
+  type KeyScope,
+  KeyRegistry,
+  mintKey,
+  normalizeKeySource,
+  scopeFor,
+} from "./keys.js";

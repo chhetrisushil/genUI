@@ -1,6 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { type LocalizationSpec, diffSpecs, resourceStatus } from "@genui/i18n";
+import { type KeyRecord, type LocalizationSpec, diffSpecs, resourceStatus } from "@genui/i18n";
 import type { LayoutNode, PublicLayoutSchema } from "@genui/shared";
 import { specFromMany } from "@genui/shared";
 import { migratePostgresStores } from "@loom/plugin-postgres";
@@ -28,6 +28,7 @@ interface Options {
   diff: boolean;
   status?: string;
   out: string;
+  keys: string;
 }
 
 function parseArgs(argv: string[]): Options {
@@ -44,6 +45,7 @@ function parseArgs(argv: string[]): Options {
     diff: flags.has("diff"),
     ...(flags.get("status") ? { status: flags.get("status") as string } : {}),
     out: path.join(repoRoot(), "locales", "spec.json"),
+    keys: path.join(repoRoot(), "locales", "keys.json"),
   };
 }
 
@@ -102,6 +104,22 @@ async function collect(includeDrafts: boolean): Promise<Collected> {
   };
 }
 
+function readKeys(file: string): KeyRecord[] {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+    return Array.isArray(parsed) ? (parsed as KeyRecord[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Established keys win; new ones are appended. A key is never repointed here. */
+function mergeKeys(existing: readonly KeyRecord[], fresh: readonly KeyRecord[]): KeyRecord[] {
+  const byKey = new Map(existing.map((r) => [r.key, r]));
+  for (const record of fresh) if (!byKey.has(record.key)) byKey.set(record.key, record);
+  return [...byKey.values()].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+}
+
 function readSpec(file: string): LocalizationSpec | undefined {
   try {
     return JSON.parse(fs.readFileSync(file, "utf8")) as LocalizationSpec;
@@ -121,7 +139,11 @@ async function main(): Promise<void> {
   await migrationPool.end();
 
   const { artifacts, counts } = await collect(opts.includeDrafts);
-  const spec = specFromMany("genui", artifacts);
+  // Keys already in use are the input that makes a REWORDING keep its key.
+  // Minting is a pure function of the words, so without this a copy edit would
+  // move the key and orphan every translation instead of marking them stale.
+  const knownKeys = readKeys(opts.keys);
+  const spec = specFromMany("genui", artifacts, { knownKeys });
   console.log(`Scanned ${counts} → ${spec.entries.length} message(s)`);
 
   if (opts.status !== undefined) {
@@ -166,6 +188,18 @@ async function main(): Promise<void> {
 
   fs.writeFileSync(opts.out, `${JSON.stringify(spec, null, 2)}\n`, "utf8");
   console.log(`\nwrote ${path.relative(repoRoot(), opts.out)}`);
+
+  // The key registry is COMMITTED, unlike the spec: it is the record of which
+  // key each string was given, and losing it is how a rewording turns into an
+  // orphaned translation. It holds keys and source text only — no dashboard
+  // content beyond the strings already in the catalogue.
+  const records: KeyRecord[] = spec.entries.map((e) => ({
+    key: e.key,
+    sourceMessage: e.sourceMessage,
+  }));
+  const merged = mergeKeys(knownKeys, records);
+  fs.writeFileSync(opts.keys, `${JSON.stringify(merged, null, 2)}\n`, "utf8");
+  console.log(`wrote ${path.relative(repoRoot(), opts.keys)} (${merged.length} keys)`);
 }
 
 void main().then(
