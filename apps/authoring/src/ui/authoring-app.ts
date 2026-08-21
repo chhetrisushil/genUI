@@ -39,7 +39,7 @@ export class AuthoringApp extends LitElement {
       header .spacer { flex: 1; }
       main { display: grid; grid-template-columns: 220px 1fr 360px; flex: 1; min-height: 0; }
       .col { overflow: auto; padding: 12px; }
-      .col + .col { border-left: 1px solid var(--gx-border); }
+      .col + .col { border-inline-start: 1px solid var(--gx-border); }
       .bp { padding: 7px 9px; border-radius: 7px; cursor: pointer; border: 1px solid transparent; }
       .bp:hover { background: var(--gx-panel-2); }
       .bp.active { background: var(--gx-accent-soft); border-color: var(--gx-accent); }

@@ -26,7 +26,7 @@ export class ChangelistsPage extends LitElement {
 
   static styles = css`
     :host { display: flex; flex: 1; min-height: 0; }
-    .list { width: 340px; border-right: 1px solid var(--gx-border); overflow-y: auto; padding: 16px; flex: none; }
+    .list { width: 340px; border-inline-end: 1px solid var(--gx-border); overflow-y: auto; padding: 16px; flex: none; }
     .list h1 { font-size: 18px; margin: 0 0 4px; }
     .sub { color: var(--gx-text-dim); font-size: 12px; margin-bottom: 16px; }
     .cl { border: 1px solid var(--gx-border); border-radius: 10px; padding: 12px; margin-bottom: 10px; cursor: pointer; }

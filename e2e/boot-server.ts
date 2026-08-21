@@ -33,6 +33,22 @@ const CONTENT_LOCALE = {
 };
 
 /**
+ * A minimal Arabic catalogue, so the RTL journey has a real right-to-left locale.
+ *
+ * It has to exist for the test to mean anything. `<html dir>` follows the
+ * language the page is actually RENDERED in, not the one the reader asked for:
+ * with no Arabic catalogue the chrome would be English, and English text inside
+ * a mirrored layout reads worse than English text laid out normally. So RTL is
+ * something a locale earns by having words, and this file is those words.
+ */
+const ARABIC = {
+  "Your workspaces": "مساحات العمل",
+  Publish: "نشر",
+  Generate: "إنشاء",
+  Language: "اللغة",
+};
+
+/**
  * Write the generated locale catalogues BEFORE the server can read the directory.
  *
  * This has to happen here rather than in globalSetup, which Playwright runs
@@ -45,12 +61,17 @@ const CONTENT_LOCALE = {
 function writeGeneratedLocales(): void {
   const root = path.resolve(__dirname, "..");
   execSync("pnpm i18n:pseudo", { cwd: root, stdio: "inherit" });
-  fs.mkdirSync(path.join(root, "locales", "zz"), { recursive: true });
-  fs.writeFileSync(
-    path.join(root, "locales", "zz", "genui.json"),
-    `${JSON.stringify(CONTENT_LOCALE, null, 2)}\n`,
-    "utf8"
-  );
+  for (const [locale, catalog] of [
+    ["zz", CONTENT_LOCALE],
+    ["ar", ARABIC],
+  ] as const) {
+    fs.mkdirSync(path.join(root, "locales", locale), { recursive: true });
+    fs.writeFileSync(
+      path.join(root, "locales", locale, "genui.json"),
+      `${JSON.stringify(catalog, null, 2)}\n`,
+      "utf8"
+    );
+  }
 }
 
 async function main(): Promise<void> {

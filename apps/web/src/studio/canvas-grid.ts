@@ -148,7 +148,7 @@ export class CanvasGrid extends LitElement {
       background: var(--gx-accent);
     }
     .wcount {
-      margin-left: 8px;
+      margin-inline-start: 8px;
       font-size: 12px;
       color: var(--gx-text-dim);
     }

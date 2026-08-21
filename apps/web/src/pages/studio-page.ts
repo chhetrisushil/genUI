@@ -201,7 +201,7 @@ export class StudioPage extends LitElement {
     .dropdown {
       position: absolute;
       top: 38px;
-      right: 0;
+      inset-inline-end: 0;
       z-index: 40;
       background: var(--gx-panel-2);
       border: 1px solid var(--gx-border);
@@ -213,7 +213,7 @@ export class StudioPage extends LitElement {
     .dropdown button {
       display: block;
       width: 100%;
-      text-align: left;
+      text-align: start;
       background: none;
       border: none;
       color: var(--gx-text);

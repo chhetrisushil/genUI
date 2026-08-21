@@ -3,6 +3,7 @@ import { LitElement, css, html, nothing, svg } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { SERIES_COLORS, linearScale, niceTicks } from "./charts/svg.js";
 import { tick as formatTick, measure } from "./format.js";
+import { dirFor } from "./rtl.js";
 
 const M = { top: 10, right: 12, bottom: 24, left: 46 };
 
@@ -37,6 +38,13 @@ export class GxBarChart extends LitElement {
 
   connectedCallback(): void {
     super.connectedCallback();
+    // Pinned to `ltr` inside a mirrored page (PRD §25, behaviour "preserve").
+    // The plot's coordinates are its own: a time axis reads left-to-right in data
+    // visualisation in every language, and mirroring it would make a rising trend
+    // descend — a false statement about the data rather than a translation of it.
+    // The frame, title and legend around it are DOM and mirror normally.
+    const dir = dirFor(this.tagName);
+    if (dir !== undefined) this.setAttribute("dir", dir);
     this.ro = new ResizeObserver((entries) => {
       const rect = entries[0]?.contentRect;
       if (rect && rect.width > 0) {

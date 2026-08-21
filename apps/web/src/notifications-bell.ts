@@ -82,7 +82,7 @@ export class NotificationsBell extends LitElement {
     .badge {
       position: absolute;
       top: -6px;
-      right: -6px;
+      inset-inline-end: -6px;
       background: #f87171;
       color: #fff;
       font-size: 10px;
@@ -99,7 +99,7 @@ export class NotificationsBell extends LitElement {
     .panel {
       position: absolute;
       top: 40px;
-      right: 0;
+      inset-inline-end: 0;
       width: 320px;
       max-height: 400px;
       overflow-y: auto;

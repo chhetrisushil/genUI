@@ -34,7 +34,7 @@ export class CodegenDialog extends LitElement {
     button.btn { background: var(--gx-panel-2); border: 1px solid var(--gx-border); color: var(--gx-text); border-radius: 8px; padding: 6px 12px; font: inherit; font-size: 12px; cursor: pointer; }
     button.primary { background: var(--gx-accent); border-color: var(--gx-accent); color: #fff; font-weight: 600; }
     .body { flex: 1; display: flex; min-height: 0; }
-    .files { width: 220px; border-right: 1px solid var(--gx-border); overflow-y: auto; padding: 8px; flex: none; }
+    .files { width: 220px; border-inline-end: 1px solid var(--gx-border); overflow-y: auto; padding: 8px; flex: none; }
     .file { padding: 6px 8px; border-radius: 6px; font-size: 12px; cursor: pointer; color: var(--gx-text-dim); font-family: ui-monospace, Menlo, monospace; word-break: break-all; }
     .file.on { background: var(--gx-accent-soft); color: var(--gx-text); }
     pre { flex: 1; margin: 0; overflow: auto; padding: 14px; font-family: ui-monospace, Menlo, monospace; font-size: 12px; line-height: 1.5; color: var(--gx-text); }
