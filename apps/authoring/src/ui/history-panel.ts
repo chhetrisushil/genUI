@@ -48,7 +48,7 @@ export class HistoryPanel extends LitElement {
       .op { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 6px; }
       .op:hover { background: var(--gx-panel-2); }
       .op.at { background: var(--gx-accent-soft); }
-      .seq { font-family: ui-monospace, Menlo, monospace; color: var(--gx-text-dim); width: 22px; text-align: right; }
+      .seq { font-family: ui-monospace, Menlo, monospace; color: var(--gx-text-dim); width: 22px; text-align: end; }
       .desc { flex: 1; min-width: 0; }
       .op button { padding: 2px 6px; font-size: 11px; }
       .banner { padding: 8px 10px; border-radius: 8px; margin-bottom: 8px; font-size: 12px; }

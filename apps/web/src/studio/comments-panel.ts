@@ -26,7 +26,7 @@ export class CommentsPanel extends LitElement {
       flex-direction: column;
       width: 300px;
       flex: none;
-      border-left: 1px solid var(--gx-border);
+      border-inline-start: 1px solid var(--gx-border);
       background: var(--gx-panel);
       min-height: 0;
     }

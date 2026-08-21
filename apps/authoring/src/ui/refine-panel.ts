@@ -17,7 +17,7 @@ export class RefinePanel extends LitElement {
       :host { display: block; }
       .thread { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; max-height: 180px; overflow: auto; }
       .turn { display: flex; gap: 8px; align-items: baseline; }
-      .seq { font-family: ui-monospace, Menlo, monospace; color: var(--gx-text-dim); font-size: 11px; width: 20px; text-align: right; flex: none; }
+      .seq { font-family: ui-monospace, Menlo, monospace; color: var(--gx-text-dim); font-size: 11px; width: 20px; text-align: end; flex: none; }
       .msg { background: var(--gx-panel-2); border: 1px solid var(--gx-border); border-radius: 8px; padding: 6px 10px; font-size: 12px; }
       .empty { color: var(--gx-text-dim); font-size: 12px; margin-bottom: 8px; }
       form { display: flex; gap: 6px; }

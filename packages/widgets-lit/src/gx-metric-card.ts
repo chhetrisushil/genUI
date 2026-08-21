@@ -25,7 +25,7 @@ export class GxMetricCard extends LitElement {
     .unit {
       font-size: 13px;
       color: var(--gx-text-dim, #8b949e);
-      margin-left: 6px;
+      margin-inline-start: 6px;
     }
     .label {
       font-size: 12px;
@@ -34,7 +34,7 @@ export class GxMetricCard extends LitElement {
     }
     .delta {
       display: inline-block;
-      margin-left: 10px;
+      margin-inline-start: 10px;
       font-size: 12px;
       font-weight: 600;
       padding: 2px 7px;

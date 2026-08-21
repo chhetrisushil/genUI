@@ -54,10 +54,10 @@ export class GxTimeRangePicker extends LitElement {
       font-size: 12px;
       padding: 4px 9px;
       cursor: pointer;
-      border-left: 1px solid var(--gx-border, #30363d);
+      border-inline-start: 1px solid var(--gx-border, #30363d);
     }
     button:first-child {
-      border-left: none;
+      border-inline-start: none;
     }
     button:hover {
       color: var(--gx-text, #e6edf3);

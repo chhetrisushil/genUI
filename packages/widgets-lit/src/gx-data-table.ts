@@ -50,7 +50,7 @@ export class GxDataTable extends LitElement {
     }
     th,
     td {
-      text-align: left;
+      text-align: start;
       padding: 6px 10px;
       white-space: nowrap;
       overflow: hidden;
@@ -76,10 +76,10 @@ export class GxDataTable extends LitElement {
     }
     td.num {
       font-variant-numeric: tabular-nums;
-      text-align: right;
+      text-align: end;
     }
     th.num {
-      text-align: right;
+      text-align: end;
     }
     tr:hover td {
       background: rgba(99, 102, 241, 0.06);

@@ -266,10 +266,10 @@ export class WidgetFrame extends LitElement {
       z-index: 5;
     }
     .handle.se {
-      right: -3px;
+      inset-inline-end: -3px;
       bottom: -3px;
       cursor: nwse-resize;
-      border-right: 2px solid var(--gx-accent);
+      border-inline-end: 2px solid var(--gx-accent);
       border-bottom: 2px solid var(--gx-accent);
       border-radius: 0 0 6px 0;
       opacity: 0;
@@ -280,7 +280,7 @@ export class WidgetFrame extends LitElement {
     .popover {
       position: absolute;
       top: 32px;
-      right: 8px;
+      inset-inline-end: 8px;
       z-index: 30;
       background: var(--gx-panel-2);
       border: 1px solid var(--gx-border);

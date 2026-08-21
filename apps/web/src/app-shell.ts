@@ -91,11 +91,13 @@ export class GenuiApp extends LitElement {
     .toast {
       position: fixed;
       bottom: 22px;
+      /* Centred, not edge-anchored: 50% + a symmetric translate is the same in
+         both directions, so this stays physical deliberately. */
       left: 50%;
       transform: translateX(-50%);
       background: var(--gx-panel-2);
       border: 1px solid var(--gx-border);
-      border-left: 3px solid var(--gx-accent);
+      border-inline-start: 3px solid var(--gx-accent);
       color: var(--gx-text);
       border-radius: 8px;
       padding: 10px 16px;
@@ -105,7 +107,7 @@ export class GenuiApp extends LitElement {
       max-width: 60vw;
     }
     .toast.error {
-      border-left-color: #f87171;
+      border-inline-start-color: #f87171;
     }
     /* Login screen */
     .login {

@@ -22,6 +22,7 @@ locales/en-XA/
 
 # Stand-in catalogue written by the e2e global setup (see e2e/global-setup.ts).
 locales/zz/
+locales/ar/
 
 # The Localization Specification is GENERATED from the stored dashboards
 # (pnpm i18n:spec), so it must be produced against real data. Committing one

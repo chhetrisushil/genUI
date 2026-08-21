@@ -14,7 +14,7 @@ export class TreeView extends LitElement {
     tokens,
     css`
       :host { display: block; }
-      ul { list-style: none; margin: 0; padding-left: 14px; }
+      ul { list-style: none; margin: 0; padding-inline-start: 14px; }
       li { margin: 2px 0; }
       .node {
         display: inline-flex; align-items: center; gap: 8px;

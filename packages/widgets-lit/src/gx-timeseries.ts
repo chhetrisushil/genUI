@@ -11,6 +11,7 @@ import {
   timeTickIndices,
 } from "./charts/svg.js";
 import { tick as formatTick, measure, timeTick } from "./format.js";
+import { dirFor } from "./rtl.js";
 import { hideTooltip, showTooltip } from "./tooltip.js";
 
 // Multi-series line chart with optional dual axis (series marked axis:"right"
@@ -58,7 +59,7 @@ export class GxTimeseries extends LitElement {
       width: 8px;
       height: 8px;
       border-radius: 2px;
-      margin-right: 4px;
+      margin-inline-end: 4px;
     }
     .wrap {
       position: relative;
@@ -74,6 +75,13 @@ export class GxTimeseries extends LitElement {
 
   connectedCallback(): void {
     super.connectedCallback();
+    // Pinned to `ltr` inside a mirrored page (PRD §25, behaviour "preserve").
+    // The plot's coordinates are its own: a time axis reads left-to-right in data
+    // visualisation in every language, and mirroring it would make a rising trend
+    // descend — a false statement about the data rather than a translation of it.
+    // The frame, title and legend around it are DOM and mirror normally.
+    const dir = dirFor(this.tagName);
+    if (dir !== undefined) this.setAttribute("dir", dir);
     this.ro = new ResizeObserver((entries) => {
       const rect = entries[0]?.contentRect;
       if (rect && rect.width > 0) {

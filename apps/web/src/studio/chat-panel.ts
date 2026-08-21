@@ -47,7 +47,7 @@ export class ChatPanel extends LitElement {
       flex-direction: column;
       width: 320px;
       flex: none;
-      border-right: 1px solid var(--gx-border);
+      border-inline-end: 1px solid var(--gx-border);
       background: var(--gx-panel);
       min-height: 0;
     }
@@ -198,8 +198,8 @@ export class ChatPanel extends LitElement {
       font-size: 10.5px;
       opacity: 0.85;
       margin-bottom: 3px;
-      border-left: 2px solid rgba(255, 255, 255, 0.5);
-      padding-left: 6px;
+      border-inline-start: 2px solid rgba(255, 255, 255, 0.5);
+      padding-inline-start: 6px;
     }
     .msg-time {
       font-size: 10.5px;

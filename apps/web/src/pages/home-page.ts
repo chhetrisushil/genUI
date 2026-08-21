@@ -240,7 +240,7 @@ export class HomePage extends LitElement {
     .card .title {
       font-weight: 600;
       margin-bottom: 6px;
-      padding-right: 40px;
+      padding-inline-end: 40px;
     }
     .card .meta {
       font-size: 11px;
@@ -250,7 +250,7 @@ export class HomePage extends LitElement {
       align-items: center;
     }
     .card .meta .tokens {
-      margin-left: auto;
+      margin-inline-start: auto;
       white-space: nowrap;
     }
     .badge {
@@ -270,7 +270,7 @@ export class HomePage extends LitElement {
     .del {
       position: absolute;
       top: 10px;
-      right: 10px;
+      inset-inline-end: 10px;
       background: none;
       border: none;
       color: var(--gx-text-dim);
