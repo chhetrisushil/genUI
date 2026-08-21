@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { type KeyRecord, type LocalizationSpec, diffSpecs, resourceStatus } from "@genui/i18n";
 import { DEFAULT_NAMESPACE } from "@genui/i18n/node";
-import type { LayoutNode, PublicLayoutSchema } from "@genui/shared";
+import type { CanonicalDataShape, LayoutNode, PublicLayoutSchema } from "@genui/shared";
 import { specFromMany } from "@genui/shared";
 import { migratePostgresStores } from "@loom/plugin-postgres";
 import { Pool } from "pg";
@@ -26,6 +26,7 @@ import { Pool } from "pg";
 
 interface Options {
   includeDrafts: boolean;
+  hydrate: boolean;
   diff: boolean;
   status?: string;
   out: string;
@@ -43,6 +44,7 @@ function parseArgs(argv: string[]): Options {
   );
   return {
     includeDrafts: flags.has("include-drafts"),
+    hydrate: flags.has("hydrate"),
     diff: flags.has("diff"),
     ...(flags.get("status") ? { status: flags.get("status") as string } : {}),
     out: path.join(repoRoot(), "locales", "spec.json"),
@@ -55,13 +57,18 @@ function repoRoot(): string {
 }
 
 interface Collected {
-  artifacts: { layout?: PublicLayoutSchema; blueprint?: LayoutNode }[];
+  artifacts: {
+    layout?: PublicLayoutSchema;
+    blueprint?: LayoutNode;
+    data?: Record<string, CanonicalDataShape>;
+  }[];
   counts: string;
 }
 
-async function collect(includeDrafts: boolean): Promise<Collected> {
+async function collect(includeDrafts: boolean, hydrate: boolean): Promise<Collected> {
   const { appDb } = await import("../app/store/db");
   const dashboardStore = await import("../app/store/dashboards");
+  const services = await import("../app/services/dashboards");
   const blueprintStore = await import("../app/store/blueprints");
   const { getProduction } = await import("../app/store/governance");
 
@@ -78,11 +85,35 @@ async function collect(includeDrafts: boolean): Promise<Collected> {
 
   const artifacts: Collected["artifacts"] = [];
   let dashboards = 0;
+  let hydrated = 0;
+  let emptyHydrations = 0;
+  let hydrateFailures = 0;
   for (const row of dashRows) {
     if (!row.checkpoint_id) continue;
     const checkpoint = await dashboardStore.getCheckpoint(row.checkpoint_id);
     if (checkpoint === undefined) continue;
-    artifacts.push({ layout: checkpoint.layout });
+    // Column headers and series labels are only in hydrated data (see
+    // specFromMany), so reaching them means calling the live tools.
+    let data: Record<string, CanonicalDataShape> | undefined;
+    if (hydrate) {
+      try {
+        data = await services.hydrateAll(checkpoint, "extract");
+        if (Object.keys(data).length === 0) emptyHydrations++;
+        hydrated++;
+      } catch (err) {
+        // Reported, never swallowed. A silent catch here meant --hydrate looked
+        // like it worked while collecting no column headers at all, which is
+        // indistinguishable from a dashboard that has no tables.
+        if (hydrateFailures < 3) {
+          console.warn(
+            `  ! could not hydrate ${row.id}: ${err instanceof Error ? err.message : String(err)}`
+          );
+        }
+        hydrateFailures++;
+        data = undefined;
+      }
+    }
+    artifacts.push({ layout: checkpoint.layout, ...(data !== undefined && { data }) });
     dashboards++;
   }
 
@@ -98,6 +129,19 @@ async function collect(includeDrafts: boolean): Promise<Collected> {
     if (!version) continue;
     artifacts.push({ blueprint: version.layout });
     blueprints++;
+  }
+  if (hydrate) {
+    console.log(`Hydrated ${hydrated} dashboard(s); ${hydrateFailures} could not be hydrated`);
+    // A tool call that FAILS comes back as an error result rather than an
+    // exception, and hydrateAll filters those out — so "hydrated 135" with no
+    // data at all looks identical to "these dashboards have no tables". Said
+    // plainly, because the fix is to start the backend and run it again.
+    if (hydrated > 0 && emptyHydrations === hydrated) {
+      console.warn(
+        "  ! every hydration returned NO data — the domain backend is probably not running, " +
+          "so no column headers or series labels were collected."
+      );
+    }
   }
   return {
     artifacts,
@@ -139,7 +183,7 @@ async function main(): Promise<void> {
   await migrateAppTables(migrationPool);
   await migrationPool.end();
 
-  const { artifacts, counts } = await collect(opts.includeDrafts);
+  const { artifacts, counts } = await collect(opts.includeDrafts, opts.hydrate);
   // Keys already in use are the input that makes a REWORDING keep its key.
   // Minting is a pure function of the words, so without this a copy edit would
   // move the key and orphan every translation instead of marking them stale.
@@ -149,7 +193,14 @@ async function main(): Promise<void> {
 
   if (opts.status !== undefined) {
     const file = path.join(repoRoot(), "locales", opts.status, `${DEFAULT_NAMESPACE}.json`);
-    const messages = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, string>;
+    const raw = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, unknown>;
+    // A resource is either a flat map or the §48.3 envelope — and the envelope is
+    // what `i18n:package --import` writes, so reading the file as a flat map
+    // reported every real translation as MISSING and the envelope's own four
+    // fields as orphans. The loader has always accepted both; this did not.
+    const messages = (
+      raw.messages !== null && typeof raw.messages === "object" ? raw.messages : raw
+    ) as Record<string, string>;
     const status = resourceStatus(spec, {
       namespace: "genui",
       locale: opts.status,

@@ -158,13 +158,28 @@ export function localizationSpec(
   entries: LocalizationEntry[],
   version = "1.0"
 ): LocalizationSpec {
+  // ONE entry per key. Keys deliberately collapse casing variants — "Revenue by
+  // region" and "Revenue by Region" are one translation task — so the same key
+  // legitimately arrives more than once, and listing it twice would ask a
+  // translator to do that task twice under a name that can only hold one answer.
+  //
+  // It also broke `--status`: with two source messages under one key, whichever
+  // hash was stamped matched one of them and not the other, and a fully
+  // translated locale reported strings as stale.
+  //
+  // First wins, which is the earliest by the caller's own traversal order — the
+  // same tie-break the key registry used when it decided the two were one key.
+  const byKey = new Map<string, LocalizationEntry>();
+  for (const entry of entries) {
+    if (!byKey.has(entry.key)) byKey.set(entry.key, entry);
+  }
   // Sorted by key so a spec regenerated from the same artifact is byte-identical
   // and its diff shows only real change.
   return {
     version,
     namespace,
     sourceLocale: SOURCE_LOCALE,
-    entries: [...entries].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)),
+    entries: [...byKey.values()].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)),
   };
 }
 

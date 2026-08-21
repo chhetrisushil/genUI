@@ -109,7 +109,10 @@ truncating subtags, so a `de` folder also serves a browser asking for `de-AT`.
 | --- | --- |
 | `pnpm i18n:extract` | Refresh `en/genui.json` from the SOURCE — safe to run anywhere |
 | `pnpm i18n:extract-content` | Refresh it from the STORED dashboards — needs the real database |
+| `… --include-drafts` | Include UNPUBLISHED dashboards. Without it only published ones are read |
+| `… --hydrate` | Also collect table column headers and series labels — needs the backend running |
 | `pnpm i18n:spec` | Write `spec.json` + `keys.json` (needs the real database) |
+| `pnpm i18n:spec --include-drafts --hydrate` | The same two flags, and usually what you want |
 | `pnpm i18n:spec --diff` | What changed since the last spec, classified semantic / non-semantic |
 | `pnpm i18n:spec --status=de-DE` | What a locale still owes: current / stale / missing / orphaned |
 | `pnpm i18n:package <locale>` | Write the package to hand to a translator |
@@ -124,6 +127,41 @@ edit it by hand — change the `t("…")` call in the source, or the dashboard, 
 re-extract. Neither pass deletes the other's keys, which is also why
 `i18n:check` only asserts that source strings are PRESENT: CI has no dashboards
 and must not judge their keys.
+
+## What actually gets scanned
+
+Two flags decide whether your strings are found at all, and without them the
+commands succeed having read almost nothing.
+
+**Unpublished dashboards are skipped.** The default is published dashboards and
+production blueprints — you translate what ships. If everything you have is a
+draft, you will see:
+
+```
+Scanned 0 dashboard(s), 4 blueprint(s)
+No PUBLISHED dashboards. Pass --include-drafts to include unpublished ones.
+```
+
+**Column headers need `--hydrate`, and a running backend.** A table's column
+headers and a chart's series labels are not in the stored dashboard at all. The
+layout names the *widget*; the measure names come back from the tool when the
+page is rendered, and are never saved. So reaching them means calling the tools:
+
+```bash
+pnpm dev &                                       # the backend must be up
+pnpm i18n:extract-content --include-drafts --hydrate
+pnpm i18n:spec           --include-drafts --hydrate
+```
+
+Without a backend the tool calls fail, hydration returns nothing, and you get:
+
+```
+! every hydration returned NO data — the domain backend is probably not running,
+  so no column headers or series labels were collected.
+```
+
+That warning exists because the failure is otherwise invisible: a dashboard whose
+tools are down looks exactly like a dashboard with no tables.
 
 ## Placeholders
 
@@ -175,6 +213,10 @@ from a catalogue.
 and the measure names on its charts and tables. A model writes those at
 generation time, per dashboard, so they cannot be found by reading the source.
 They are read out of the stored dashboards instead.
+
+Except the measure names — column headers and series labels are not stored
+anywhere. They arrive with the data at render time, which is why collecting them
+takes `--hydrate` and a running backend (see **What actually gets scanned**).
 
 Both land in the same `en/genui.json`, so a phrase the two share ("Revenue",
 "Region") is one entry, translated once, applying to both.

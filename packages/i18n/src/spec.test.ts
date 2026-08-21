@@ -92,6 +92,19 @@ describe("building entries", () => {
     expect(counted.parameters).toEqual([{ name: "count", type: "plural" }]);
   });
 
+  it("lists a key once, however many source strings collapse onto it", () => {
+    // Keys collapse casing variants on purpose — "Revenue by region" and
+    // "Revenue by Region" are ONE translation task. Listing the key twice asks
+    // for that task twice under a name that can hold one answer, and made a
+    // fully translated locale report strings as stale.
+    const spec = localizationSpec("dash", [
+      localizationEntry({ key: "widget.revenue", sourceMessage: "Revenue", context: "c" }),
+      localizationEntry({ key: "widget.revenue", sourceMessage: "REVENUE", context: "c" }),
+    ]);
+    expect(spec.entries).toHaveLength(1);
+    expect(spec.entries[0].sourceMessage).toBe("Revenue");
+  });
+
   it("sorts entries so a regenerated spec diffs cleanly", () => {
     const spec = localizationSpec("dash", [
       localizationEntry({ key: "z", sourceMessage: "Z", context: "c" }),

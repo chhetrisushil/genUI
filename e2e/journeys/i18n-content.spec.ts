@@ -110,7 +110,13 @@ test("hydrated measure names translate, and the data underneath does not", async
       (d.rows as (string | number | null)[][]).some((r) => r.includes("SKU-ALPHA"))
   ) as { columns: string[]; rows: (string | number | null)[][] } | undefined;
   expect(table?.columns).toContain("[human] Produkt");
-  expect(table?.rows[0]).toContain("SKU-ALPHA");
+  // The row that HOLDS it, not row 0. The finder above matches a table where
+  // some row contains "SKU-ALPHA"; asserting on the first row additionally
+  // assumed an ordering the query never promised, so a change in the seeded
+  // data made this fail while the behaviour under test was fine.
+  const row = table?.rows.find((r) => r.includes("SKU-ALPHA"));
+  expect(row).toBeDefined();
+  expect(row).toContain("SKU-ALPHA");
 });
 
 test("a published page renders translated for a login-free visitor", async ({ request }) => {
