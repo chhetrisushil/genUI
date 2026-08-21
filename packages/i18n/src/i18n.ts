@@ -58,6 +58,7 @@ export class I18n {
   private currentCatalog: Catalog;
   private readonly listeners = new Set<(locale: string) => void>();
   private readonly onIssue: (issue: I18nIssue) => void;
+  private readonly observers = new Set<(issue: I18nIssue) => void>();
 
   constructor(options: I18nOptions = {}) {
     this.currentLocale = options.locale ?? SOURCE_LOCALE;
@@ -66,6 +67,30 @@ export class I18n {
     // Bound at construction so `const { t } = i18n` and `t` passed as a callback both
     // work — components destructure it constantly.
     this.t = this.t.bind(this);
+  }
+
+  /**
+   * Subscribe to translation problems after construction.
+   *
+   * Separate from the constructor's `onIssue`, which is a policy the OWNER of the
+   * instance sets (log, throw, ignore). This is for bystanders — telemetry, an
+   * authoring panel showing which strings fell back — who must be able to watch
+   * without taking that policy over. Returns an unsubscribe.
+   */
+  observe(sink: (issue: I18nIssue) => void): () => void {
+    this.observers.add(sink);
+    return () => this.observers.delete(sink);
+  }
+
+  private report(issue: I18nIssue): void {
+    this.onIssue(issue);
+    for (const observer of this.observers) {
+      try {
+        observer(issue);
+      } catch {
+        // One bad observer must not stop the others, or the render.
+      }
+    }
   }
 
   get locale(): string {
@@ -91,11 +116,11 @@ export class I18n {
     } else {
       text = message;
       if (this.currentLocale !== SOURCE_LOCALE) {
-        this.onIssue({ kind: "missing", locale: this.currentLocale, message });
+        this.report({ kind: "missing", locale: this.currentLocale, message });
       }
     }
     return formatMessage(text, this.currentLocale, params, (error) =>
-      this.onIssue({ kind: "malformed", locale: this.currentLocale, message: text, error })
+      this.report({ kind: "malformed", locale: this.currentLocale, message: text, error })
     );
   }
 

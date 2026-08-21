@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type * as http from "node:http";
 import { messageOf } from "@genui/i18n";
 import { type TranslateFn, msg } from "@genui/i18n";
+import { SOURCE_LOCALE } from "@genui/i18n";
 import type {
   CreateExperimentRequest,
   ForkResponse,
@@ -25,6 +26,11 @@ import { getChat } from "../chat/surface";
 import { injectUserRender } from "../compose/publicLayout";
 import type { DomainMcpServer } from "../domain/mcpServer";
 import { serverI18n } from "../i18n";
+import {
+  localizationReport,
+  recordLocalizationEvent,
+  resetLocalizationTelemetry,
+} from "../observability/localization";
 import { profileReport, resetProfile } from "../profile";
 import * as access from "../services/access";
 import * as authoring from "../services/blueprints";
@@ -36,6 +42,7 @@ import * as governance from "../services/governance";
 import * as authhydrate from "../services/hydrate";
 import * as ingest from "../services/ingest";
 import * as publish from "../services/publish";
+import { isSourceLocale } from "../services/translate";
 import {
   localizeChat,
   localizeData,
@@ -118,6 +125,15 @@ function publicCors(res: http.ServerResponse): void {
 /** Max accepted request body. Bounds memory per request (a hostile or buggy
  * client can't stream an unbounded body into memory). */
 const MAX_BODY_BYTES = 2 * 1024 * 1024; // 2 MB
+
+/** Client localization reports are capped per request; the reporter batches. */
+const MAX_CLIENT_EVENTS = 50;
+const CLIENT_EVENT_KINDS = new Set([
+  "key_missing",
+  "invalid_message",
+  "format_error",
+  "resource_unavailable",
+]);
 
 function parseBody(req: http.IncomingMessage): Promise<unknown> {
   return new Promise((resolve, reject) => {
@@ -210,6 +226,43 @@ export function createApiRouter(
       return handle(async () => {
         const report = await healthCheck();
         json(res, report.status === "ok" ? 200 : 503, report);
+      });
+    }
+
+    // Localization gaps the SERVER cannot see: a chrome string with no catalogue
+    // entry, a value the reader's Intl refused to format. Unauthenticated on
+    // purpose — a published page has no session, and those readers are exactly
+    // the ones whose language is most likely to be missing.
+    //
+    // Which makes the body untrusted. Rather than rate-limit free text, the keys
+    // are checked against the SOURCE catalogue: a report can only ever name a
+    // string this build actually ships, so the input is a bounded enumeration
+    // and an attacker cannot invent entries to bury the real ones.
+    if (method === "POST" && path === "/api/observability/localization") {
+      return handle(async () => {
+        const body = (await parseBody(req)) as {
+          locale?: unknown;
+          events?: unknown;
+        };
+        const locale = typeof body.locale === "string" ? body.locale.slice(0, 35) : "";
+        const events = Array.isArray(body.events) ? body.events.slice(0, MAX_CLIENT_EVENTS) : [];
+        if (locale !== "" && !isSourceLocale(locale)) {
+          const known = serverI18n.catalog(SOURCE_LOCALE);
+          for (const raw of events) {
+            if (raw === null || typeof raw !== "object") continue;
+            const event = raw as { kind?: unknown; key?: unknown; detail?: unknown };
+            if (!CLIENT_EVENT_KINDS.has(event.kind as string)) continue;
+            const key = typeof event.key === "string" ? event.key : undefined;
+            if (key !== undefined && !(key in known)) continue;
+            recordLocalizationEvent({
+              kind: event.kind as "key_missing",
+              locale,
+              ...(key !== undefined && { key }),
+            });
+          }
+        }
+        // 204: the reporter uses sendBeacon and never reads a response.
+        res.writeHead(204).end();
       });
     }
 
@@ -814,6 +867,21 @@ export function createApiRouter(
       return handle(async () => {
         if (!isAdmin(userId)) return json(res, 403, { error: msg("admin only") });
         json(res, 200, profileReport());
+      });
+    }
+    // Which languages are actually covered, and which keys are falling back.
+    // Admin only: the miss list names internal catalogue keys.
+    if (method === "GET" && path === "/api/admin/localization") {
+      return handle(async () => {
+        if (!isAdmin(userId)) return json(res, 403, { error: msg("admin only") });
+        json(res, 200, localizationReport());
+      });
+    }
+    if (method === "POST" && path === "/api/admin/localization/reset") {
+      return handle(async () => {
+        if (!isAdmin(userId)) return json(res, 403, { error: msg("admin only") });
+        resetLocalizationTelemetry();
+        json(res, 200, { ok: true });
       });
     }
     // Zero the counters, so a measurement can be scoped to one deliberate workload

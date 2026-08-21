@@ -80,6 +80,14 @@ let token: string;
 beforeAll(async () => {
   const localesDir = fs.mkdtempSync(path.join(os.tmpdir(), "genui-i18n-"));
   fs.writeFileSync(path.join(localesDir, "de.json"), JSON.stringify(DE), "utf8");
+  // The SOURCE catalogue too: the client-report endpoint validates incoming keys
+  // against it, so with no en.json it would (correctly, fail-closed) reject
+  // everything — including the keys this suite expects to be accepted.
+  fs.writeFileSync(
+    path.join(localesDir, "en.json"),
+    JSON.stringify({ Publish: "Publish" }),
+    "utf8"
+  );
   const server = await startTestServer({ localesDir });
   baseUrl = server.baseUrl;
   close = server.close;
@@ -199,5 +207,45 @@ describe("a locale reaches every response that carries generated content", () =>
       `/api/dashboards/${dashboardId}`
     );
     expect(titles(res.layout).some((t) => t.startsWith("[de] "))).toBe(false);
+  });
+});
+
+describe("the client gap reporter's ingest endpoint", () => {
+  const post = (body: unknown): Promise<Response> =>
+    fetch(`${baseUrl}/api/observability/localization`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+
+  it("takes a report with no session at all", async () => {
+    // A published page has no login, and its readers are exactly the ones whose
+    // language is most likely to be missing.
+    const res = await post({ locale: "de", events: [{ kind: "key_missing", key: "Publish" }] });
+    expect(res.status).toBe(204);
+  });
+
+  it("shrugs off a malformed body rather than failing", async () => {
+    for (const body of [{}, { locale: 5 }, { locale: "de", events: "nope" }, { events: [null] }]) {
+      expect((await post(body)).status).toBe(204);
+    }
+  });
+
+  it("does not let an unauthenticated caller invent catalogue keys", async () => {
+    // The body is untrusted. Keys are checked against the SOURCE catalogue, so a
+    // report can only name a string this build ships — an attacker cannot flood
+    // the report with fabricated entries to bury the real gaps.
+    await alice("POST", "/api/admin/localization/reset");
+    await post({
+      locale: "de",
+      events: [
+        { kind: "key_missing", key: "Publish" },
+        { kind: "key_missing", key: "totally-made-up-key-4f3a" },
+      ],
+    });
+    const report = await alice.json<{ top: { key: string }[] }>("GET", "/api/admin/localization");
+    const keys = report.top.map((a) => a.key);
+    expect(keys).toContain("Publish");
+    expect(keys).not.toContain("totally-made-up-key-4f3a");
   });
 });
