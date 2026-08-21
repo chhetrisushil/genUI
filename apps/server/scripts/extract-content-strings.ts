@@ -48,6 +48,31 @@ function repoRoot(): string {
   return path.resolve(__dirname, "../../..");
 }
 
+/**
+ * Wait until the tool registry answers, or give up.
+ *
+ * The MCP domain server this process talks to binds ASYNCHRONOUSLY as the app
+ * modules load, so hydrating immediately is a race: the calls fail, every result
+ * comes back an error, hydrateAll filters them out, and the run reports having
+ * hydrated everything while collecting nothing. Which script won that race
+ * depended on how much other work it happened to do first.
+ *
+ * Probing the registry makes it deterministic, and turns "collected nothing"
+ * into a statement made before the work rather than a silence discovered after.
+ */
+async function toolsReady(): Promise<boolean> {
+  const { listToolInfo } = await import("../app/wiring");
+  for (let attempt = 0; attempt < 20; attempt++) {
+    try {
+      if ((await listToolInfo()).length > 0) return true;
+    } catch {
+      // Not up yet.
+    }
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  return false;
+}
+
 async function collect(
   includeDrafts: boolean,
   hydrate: boolean
@@ -56,6 +81,8 @@ async function collect(
   dashboards: number;
   blueprints: number;
   hydrated: number;
+  /** Hydrations that succeeded but returned no data — the tools were down. */
+  emptyHydrations: number;
 }> {
   const { appDb } = await import("../app/store/db");
   const dashboardStore = await import("../app/store/dashboards");
@@ -76,6 +103,15 @@ async function collect(
            FROM app.dashboards WHERE published_checkpoint_id IS NOT NULL`
   );
 
+  // Probed once, before the loop: 68 hydrations that cannot work are 68 slow
+  // ways to collect nothing.
+  const canHydrate = hydrate ? await toolsReady() : false;
+  if (hydrate && !canHydrate) {
+    console.warn(
+      "  ! the tool registry never came up — skipping hydration, so no column headers or series labels will be collected."
+    );
+  }
+
   const lists: TranslatableText[][] = [];
   let dashboards = 0;
   let hydrated = 0;
@@ -95,7 +131,7 @@ async function collect(
     //
     // Opt-in because it calls the live tools: slower, and it needs the domain
     // backend up. The strings it finds are the ones nothing else can reach.
-    if (hydrate) {
+    if (canHydrate) {
       try {
         const data = await dashboardStore2.hydrateAll(checkpoint, "extract");
         if (Object.keys(data).length === 0) emptyHydrations++;
@@ -124,7 +160,7 @@ async function collect(
     blueprints++;
   }
 
-  return { items: mergeTranslatable(...lists), dashboards, blueprints, hydrated };
+  return { items: mergeTranslatable(...lists), dashboards, blueprints, hydrated, emptyHydrations };
 }
 
 async function main(): Promise<void> {
@@ -138,7 +174,7 @@ async function main(): Promise<void> {
   await migrateAppTables(migrationPool);
   await migrationPool.end();
 
-  const { items, dashboards, blueprints, hydrated } = await collect(
+  const { items, dashboards, blueprints, hydrated, emptyHydrations } = await collect(
     opts.includeDrafts,
     opts.hydrate
   );
