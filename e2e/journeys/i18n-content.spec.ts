@@ -110,6 +110,21 @@ test("hydrated measure names translate, and the data underneath does not", async
       (d.rows as (string | number | null)[][]).some((r) => r.includes("SKU-ALPHA"))
   ) as { columns: string[]; rows: (string | number | null)[][] } | undefined;
   expect(table?.columns).toContain("[human] Produkt");
+
+  // BOTH lookup paths, on one page. "Product" resolves through the English text
+  // and "SKU" through its minted key `data.sku` — the scheme `i18n:spec` hands
+  // a translator and a returned locale file is keyed by.
+  //
+  // This is the assertion that was missing when the renderer looked up English
+  // text while the spec handed out minted keys: every fixture in the suite was
+  // English-keyed, so a locale file produced exactly as instructed resolved
+  // nothing and every test stayed green.
+  expect(table?.columns).toContain("[human] Artikelnummer");
+  expect(table?.columns).toContain("[human] Lager");
+
+  // And a column NOT in the fixture comes back as its own English, which is
+  // what makes the two above mean something.
+  expect(table?.columns).toContain("Region");
   // The row that HOLDS it, not row 0. The finder above matches a table where
   // some row contains "SKU-ALPHA"; asserting on the first row additionally
   // assumed an ordering the query never promised, so a change in the seeded

@@ -16,20 +16,41 @@ import { migrateLoomDb, seedDomainDb } from "../apps/server/test/db";
  * composer deterministically produces — which is what lets the journey assert that
  * GENERATED text (not chrome) came back translated, without a live model.
  *
- * Values are prefixed `[human]` so the journey can tell the TIERS apart: the
- * offline model stands in for a machine translation and prefixes `[zz]`, so a
- * string carrying `[human]` can only have come from this file — which is what makes
- * the catalogue-beats-cache precedence assertable end to end.
+ * Values are prefixed `[human]` so the journey can tell the TIERS apart: a string
+ * carrying `[human]` can only have come from this file.
  *
- * Deliberately partial. The titles left out are the ones that prove the machine
- * tier fills the gaps rather than the page falling back to English.
+ * ── Both lookup paths, on purpose ────────────────────────────────────────────
+ *
+ * Resolution tries the MINTED KEY first and the English text second, and this
+ * fixture deliberately uses each for different strings so one page exercises
+ * both. That split is not decoration: the spec handed translators
+ * `widget.revenue_30d` while the renderer looked up "Revenue (30d)", and every
+ * fixture being English-keyed is exactly why the suite stayed green through it.
+ *
+ * ── Deliberately partial ─────────────────────────────────────────────────────
+ *
+ * The strings left out are the ones that prove an untranslated string falls back
+ * to its own English rather than going blank. Adding them all would make the
+ * fixture prove less.
  */
 const CONTENT_LOCALE = {
+  // Keyed by ENGLISH TEXT — the scheme already shipped, and still supported.
   "Sales & Inventory Overview": "[human] Verkaufs- und Bestandsübersicht",
   "Revenue (30d)": "[human] Umsatz (30T)",
   "Revenue by region (30d)": "[human] Umsatz nach Region (30T)",
   Revenue: "[human] Umsatz",
   Product: "[human] Produkt",
+
+  // Keyed by MINTED KEY — what `i18n:spec` hands a translator, and what a
+  // returned locale file is keyed by. Column headers, which reach the catalogue
+  // only through a hydrating extraction.
+  "data.sku": "[human] Artikelnummer",
+  "data.warehouse": "[human] Lager",
+  "data.qty": "[human] Menge",
+  "data.reorder_at": "[human] Nachbestellen bei",
+
+  // Left untranslated on purpose: "Category", "Units", "Stockout risk" and the
+  // rest must come back as their own English.
 };
 
 /**
