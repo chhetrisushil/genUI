@@ -6,6 +6,7 @@ import type { CanonicalDataShape, LayoutNode, PublicLayoutSchema } from "@genui/
 import { specFromMany } from "@genui/shared";
 import { migratePostgresStores } from "@loom/plugin-postgres";
 import { Pool } from "pg";
+import { openToolSession } from "./boot-tools";
 
 // ── Generating the translation contract ──────────────────────────────────────
 //
@@ -65,31 +66,6 @@ interface Collected {
   counts: string;
 }
 
-/**
- * Wait until the tool registry answers, or give up.
- *
- * The MCP domain server this process talks to binds ASYNCHRONOUSLY as the app
- * modules load, so hydrating immediately is a race: the calls fail, every result
- * comes back an error, hydrateAll filters them out, and the run reports having
- * hydrated everything while collecting nothing. Which script won that race
- * depended on how much other work it happened to do first.
- *
- * Probing the registry makes it deterministic, and turns "collected nothing"
- * into a statement made before the work rather than a silence discovered after.
- */
-async function toolsReady(): Promise<boolean> {
-  const { listToolInfo } = await import("../app/wiring");
-  for (let attempt = 0; attempt < 20; attempt++) {
-    try {
-      if ((await listToolInfo()).length > 0) return true;
-    } catch {
-      // Not up yet.
-    }
-    await new Promise((r) => setTimeout(r, 500));
-  }
-  return false;
-}
-
 async function collect(includeDrafts: boolean, hydrate: boolean): Promise<Collected> {
   const { appDb } = await import("../app/store/db");
   const dashboardStore = await import("../app/store/dashboards");
@@ -108,10 +84,11 @@ async function collect(includeDrafts: boolean, hydrate: boolean): Promise<Collec
            FROM app.dashboards WHERE published_checkpoint_id IS NOT NULL`
   );
 
-  const canHydrate = hydrate ? await toolsReady() : false;
+  const session = hydrate ? await openToolSession() : undefined;
+  const canHydrate = session?.ready === true;
   if (hydrate && !canHydrate) {
     console.warn(
-      "  ! the tool registry never came up — skipping hydration, so no column headers or series labels will be collected."
+      "  ! the domain tools are unreachable — skipping hydration, so no column headers or series labels will be collected."
     );
   }
 
@@ -175,6 +152,7 @@ async function collect(includeDrafts: boolean, hydrate: boolean): Promise<Collec
       );
     }
   }
+  await session?.close();
   return {
     artifacts,
     counts: `${dashboards} dashboard(s), ${blueprints} blueprint(s)`,
