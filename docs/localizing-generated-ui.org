@@ -1,0 +1,468 @@
+#+TITLE: Localizing Generated UI
+#+SUBTITLE: An implementation guide
+#+OPTIONS: toc:3 num:nil ^:nil
+#+STARTUP: overview
+
+Conventional i18n assumes a developer wrote every string. When a model writes
+them at runtime, most of that machinery stops applying. This is how to build the
+part that does.
+
+#+BEGIN_EXAMPLE
+  Source              Revenue (30d)
+  fr-FR               Chiffre d'affaires (30 j)
+  ar-SA               الإيرادات (30 يومًا)
+  ja-JP               売上高（30日）
+  same value, ar-SA   ٣٬٧٦٠٬٦٤٤٫٠٠ US$
+#+END_EXAMPLE
+
+* Why the usual approach fails
+
+Every i18n framework assumes the same thing: a developer typed the string, so a
+build-time scanner can find it.
+
+In a product where a model composes the interface, that assumption breaks in a
+specific place. A dashboard's own words — its title, its widget headings, the
+names of the measures on its charts — are written at generation time, per
+artifact, and stored in a database. No amount of scanning source code will find
+them, because they were never in the source.
+
+Everything else follows from that. The strings arrive after the build; the set of
+them grows as users create things; and the same product surface carries both
+kinds at once — the button you wrote and the chart title a model wrote, side by
+side in one sentence of layout. A working design has to translate both without
+pretending they are the same.
+
+* The core idea
+
+#+BEGIN_QUOTE
+Store one artifact, in the source language. Translate it on the way out.
+#+END_QUOTE
+
+The stored dashboard stays canonically English. When a request arrives, the
+server walks the artifact and substitutes from the reader's catalogue, producing
+a translated copy that is never written back. Every language is a /view/ of the
+same object.
+
+This buys three things that are hard to get any other way:
+
+- A content-addressed artifact keeps its hash in every language, so fork, rebase,
+  merge and determinism checks keep working untouched.
+- A dashboard saved a year ago renders in a language added today, with no
+  migration and nothing regenerated.
+- A missing translation degrades *string by string*. There is no half-broken
+  page, only a partly-English one.
+
+The alternative — rewriting artifacts per language — means N copies to keep in
+step, a migration every time a language lands, and a hash that changes with the
+reader. It is worth naming that as the road not taken, because it is the obvious
+one.
+
+* Two kinds of text, one catalogue
+
+| Kind          | Where it comes from          | How you find it                    |
+|---------------+------------------------------+------------------------------------|
+| Chrome        | Your source — ~t("Publish")~ | Compiler-API scan of the codebase  |
+| Content       | A model, at generation time  | Walk the stored artifacts          |
+| Measure names | A tool, at render time       | Hydrate the artifact, read results |
+
+That third row is the one people miss, and it cost us a full round trip to find.
+A table's /column headers/ and a chart's /series labels/ are not in the stored
+dashboard. The layout names the widget; the measure names come back with the data
+and are never saved. An extractor that reads only stored artifacts can never see
+them, and a translator is never shown the words a reader actually reads across
+the top of a table.
+
+Reaching them means calling the live tools during extraction. Make that a flag,
+make the flag start whatever backend it needs, and never let it fail quietly.
+
+Both kinds land in *one catalogue*, so a phrase the two share — "Revenue",
+"Region" — is one entry, translated once, applying to both.
+
+** What is never translated
+
+Data is not text. Table cells, a bar chart's category labels, product names, and
+the options in a dropdown pass through byte-for-byte. The distinction that
+matters most is subtle:
+
+#+BEGIN_EXAMPLE
+  series[].label   "Revenue"     → a MEASURE name.        translate
+  bars[].label     "EMEA"        → a GROUP-BY value.      never
+  table.columns    "Product"     → a column NAME.         translate
+  table.rows       "Acme Widget" → the data itself.       never
+  options[]        "pending"     → submitted back to a
+                                   backend as an enum.    never
+#+END_EXAMPLE
+
+Translating a group-by value corrupts the chart it describes. Translating an
+option submits a German string where an API expects ~pending~.
+
+#+BEGIN_QUOTE
+Put this rule in *one traversal* with two visitors — collect and apply — so a
+field that is offered for translation is necessarily a field that gets
+substituted. Two parallel implementations will drift, and the drift is invisible
+in English.
+#+END_QUOTE
+
+* Values are not text
+
+#+BEGIN_QUOTE
+Store what a number /means/, never how it looked to whoever produced it.
+#+END_QUOTE
+
+#+BEGIN_SRC js
+  value:  1234567.89
+  format: { semanticType: "currency", currency: "USD" }
+
+  // en-US → $1,234,567.89        de-DE → 1.234.567,89 $
+  // ar-SA → ١٬٢٣٤٬٥٦٧٫٨٩ US$     ja-JP → $1,234,567.89
+#+END_SRC
+
+Once a tool has produced the string ~"$1,234,567.89"~, the number is gone and no
+locale can recover it. This is the one failure that cannot be fixed downstream,
+which is why it belongs in the schema rather than in a style guide.
+
+Note which half localizes. ~USD~ stays ~USD~ for every reader — a German reader
+looking at American revenue is owed German digit grouping, not a currency
+conversion. Converting is a business decision with a rate and a date attached,
+and it belongs to whichever service produced the number.
+
+** The separation almost everyone gets wrong
+
+Locale negotiation returns a locale you ship a catalogue for. Formatting must
+*not* inherit it. ~Intl~ has data for essentially every locale without you
+shipping anything, so a reader who asks for French with no ~fr~ catalogue should
+get English words and /French numbers/.
+
+#+BEGIN_EXAMPLE
+  message locale   negotiated against what you ship   → "Publish"
+  format locale    whatever the reader asked for      → 1 234,56
+#+END_EXAMPLE
+
+Losing correct number formatting because nobody has translated a button yet is a
+self-inflicted downgrade. Keep two locales in the request context, not one.
+
+* Keys a model cannot mint
+
+The instinct is to have the model emit a stable key alongside each string. It
+does not work, and the failure is silent.
+
+A key must survive regeneration. Ask a model twice for a revenue dashboard and it
+answers ~dashboard.revenue~, then ~revenue.total~, then ~kpi.revenue~. Each drift
+orphans every translation of that string — and because a good design falls back
+to English, /nothing visibly breaks/. You ship an English page and every check
+reports success.
+
+Mint them in code instead, from the string's own normalized words:
+
+#+BEGIN_EXAMPLE
+  "Revenue by Region"  ─┐
+                        ├─→  widget.revenue_by_region
+  "Revenue by region"  ─┘
+#+END_EXAMPLE
+
+Deterministic, so regeneration produces the same key with no shared state.
+Normalized, so casing and punctuation variants collapse into one translation
+task. On our first real estate that turned 43 messages into 38 — five pairs that
+would have been commissioned twice, from two people, with no guarantee the
+answers matched.
+
+** Independence from wording is about lifetime, not origin
+
+Deriving a key from the words seems to contradict "keys must be independent of
+the source language". It does not. The key is derived once and then *frozen*: a
+persisted registry maps key → source, so a later copy edit keeps the key and
+marks its translations /stale/ rather than orphaning them. Minting alone handles
+regeneration; the registry handles rewording. You need both.
+
+** State the limit out loud
+
+Identical English collapses to one key even when it means two things. "Order" the
+purchase and "Order" the sort sequence are /Bestellung/ and /Reihenfolge/. No
+automatic scheme separates them. Put the ambiguity where a translator will see it
+— in the context field — and let a human split the key by hand.
+
+* The translator's contract
+
+A catalogue is a poor brief. ~"Order": "Order"~ tells a translator nothing about
+which kind of order, or whether there are twelve characters of room.
+
+Generate a specification alongside it, derived from the artifact so the two
+cannot disagree:
+
+#+BEGIN_SRC json
+  {
+    "key":           "widget.gross_revenue",
+    "sourceMessage": "Gross revenue",
+    "context":       "Widget title — one line, limited width",
+    "uiLocation":    "Dashboard > Gross revenue > title",
+    "parameters":    [{ "name": "count", "type": "plural" }],
+    "constraints":   { "maxLines": 1 },
+    "sourceHash":    "b2bed1f4bb34e221"
+  }
+#+END_SRC
+
+** Hash each key, not the release
+
+Versioning the whole specification cannot answer the only question that matters
+when English changes: /which of my translations are now stale?/ At release
+granularity, one copy edit invalidates an entire locale or nothing at all.
+
+A per-key hash of the source message makes it exact. Stamp it on import rather
+than asking the translator to copy it — a field a person types by hand is a field
+that will eventually be wrong.
+
+#+BEGIN_EXAMPLE
+  current 58   stale 4   missing 5   orphaned 3   unverifiable 0
+#+END_EXAMPLE
+
+*unverifiable* matters: a translation with no recorded hash might be current or
+years stale. Report it as unknown rather than assuming it is fine — assuming is
+how a stale translation ships.
+
+* The pipeline
+
+These are genuinely ordered — each step consumes the previous one's output.
+
+1. *Extract from source.* Scan for ~t("…")~ calls with the compiler API, not a
+   regex. Report non-literal calls loudly: ~t(someVariable)~ can never be
+   extracted and will never be translated.
+
+2. *Extract from stored artifacts.* Walk the database. Keep this a *separate
+   command* from the source scan — it must run against real data, and chaining
+   the two means a developer's local test fixtures get shipped to a translation
+   team as product copy. We made that mistake.
+
+3. *Extract from hydrated data.* Call the live tools to reach column headers and
+   series labels. Nothing else can see them.
+
+4. *Generate the specification.* Mint keys, attach context, constraints and
+   parameters, hash each source message. Persist the key registry.
+
+5. *Export a package.* The spec, the source catalogue, a README, and a starting
+   file with *every key present and blank* — so a key cannot be mistyped or
+   silently omitted.
+
+6. *Validate on the way back in.* This is the half with teeth. Everything
+   upstream validates strings you wrote; a returned file is written elsewhere, in
+   a tool you do not control, and is otherwise merged on trust.
+
+** What the importer must reject
+
+#+BEGIN_EXAMPLE
+  ERROR  malformed message: expected "}" at offset 37
+  ERROR  "{name}" is missing — would render with a hole in the sentence
+  ERROR  "{nombre}" is not a parameter — would render literally
+  ERROR  plural/select with no "other" arm
+#+END_EXAMPLE
+
+The last one is why a machine has to do this. A plural missing its ~other~ arm
+renders correctly in German and /throws in Polish/, because which categories a
+language needs is a property of that language. A reviewer reading the German sees
+a correct German sentence; the defect is in a language neither of them is looking
+at.
+
+Everything else /warns/: a translation identical to its English, one longer than
+its slot, a key the product has dropped. Refusing a whole file over any of those
+teaches people to stop running the importer, and a gate people route around
+protects nothing.
+
+* Gates
+
+Two, at different moments, checking different things.
+
+** Presubmit — is the artifact well-formed?
+
+Empty default message, a default message that is just the key, two different
+strings sharing one key, unparseable ICU, a placeholder with no binding. These
+*fail*: they are defects in the artifact, fixable before anyone sees them.
+
+Baked-in presentation — ~$1,234.56~, US digit grouping, a numeric date — only
+*warns*. The detection is a heuristic, and a product genuinely called "1,000
+Ways" should not be unpublishable.
+
+** Promotion — is the language ready?
+
+#+BEGIN_SRC json
+  { "requiredLocales": ["en", "de-DE"],
+    "optionalLocales": ["fr-FR"],
+    "minimumCoverage": 0.95 }
+#+END_SRC
+
+Measure coverage against the strings in /the artifact being promoted/, not the
+whole catalogue. A dashboard using forty of a thousand product strings is ready
+in German when those forty are.
+
+Default the threshold below 100%. Demanding every last string means one
+late-added tooltip blocks a release, and the predictable response is to stop
+requiring locales at all.
+
+#+BEGIN_QUOTE
+If your locale files live in version control, most per-locale /approval/ state is
+already answered — a translation is approved when its pull request is merged,
+reviewed and audited by the tooling you already have. Build only the thing
+version control cannot do: refuse a promotion.
+#+END_QUOTE
+
+* The cost of silence
+
+#+BEGIN_QUOTE
+A mandatory default message means a missing translation is invisible. That is
+right for the reader and dangerous for you.
+#+END_QUOTE
+
+The reader gets fluent English and never files a bug. So does the person who
+could fix it. This design deliberately chooses a silent failure mode, which means
+it has to be instrumented or it cannot be seen at all.
+
+| Who        | Sees                         |
+|------------+------------------------------|
+| End user   | "Export"                     |
+| Telemetry  | ~localization.fallback_used~ |
+| The author | "falling back — no de-DE"    |
+
+** Counters, not events
+
+The obvious reading — emit an event per occurrence — is a metrics flood. Thirty
+unresolved strings on one dashboard emit thirty events /per page view/, forever,
+all saying the same thing. What an operator needs is the *set* of gaps, so
+aggregate by (locale, key, reason) and count. Track demand alongside, so a
+fallback count becomes a coverage rate.
+
+One subtlety: if your bounded map evicts by write order, re-set an entry when you
+update it. Otherwise a gap that is /still happening/ ages out before a one-off
+that never recurred.
+
+* Direction and access
+
+** Right-to-left
+
+Write the CSS with logical properties — ~margin-inline-start~,
+~inset-inline-end~, ~text-align: start~ — and the browser mirrors the layout from
+~dir~ alone. One artifact serves both directions with nothing in it mentioning a
+direction.
+
+*Charts should not mirror.* A time axis reads left-to-right in data visualisation
+across languages, RTL publications included. Flipping one makes a rising trend
+descend — a false statement about the data, not a translation of it. Let
+components declare ~mirror~ / ~preserve~, and pin the plots.
+
+Direction should follow the language actually /rendered/, not the one requested.
+An RTL locale with no catalogue would otherwise mirror a layout whose every word
+is English, which reads worse than not mirroring.
+
+Converting once is easy; staying converted is not. One ~margin-left~ added months
+later breaks Arabic silently, and nobody reviewing an English screenshot catches
+it. Enforce it with a test that scans the source.
+
+** Accessible names
+
+A chart is an ~<svg>~ full of coordinates — to a screen reader it is nothing at
+all. Generate a description from the data, and note that it must be /both/
+localized (it is prose) and formatted for the reader (its numbers are the
+reader's):
+
+#+BEGIN_EXAMPLE
+  "Revenue by region: bar chart with 4 bars, highest EMEA at $1.2M"
+#+END_EXAMPLE
+
+Build it as one whole ICU message with named parameters, never by concatenating
+fragments. English clause order does not survive translation, and a translator
+can only move a clause that is inside the string you gave them.
+
+* Traps
+
+Every one of these shipped. Each failed silently; several reported success.
+
+** The renderer and the specification disagree about keys
+
+The spec hands translators ~widget.gross_revenue~. The renderer looks up ~"Gross
+revenue"~, because stored artifacts hold bare strings. A locale file produced
+/exactly as instructed/ resolves nothing.
+
+Make resolution try the explicit key, then the derived key, then the source text
+— so all three schemes work and adoption is incremental. Then test with a
+catalogue keyed the way your own package tells a translator to key it.
+
+** The loader drops the format the importer writes
+
+The importer stamps ~{ message, sourceHash }~ per key. The loader kept string
+values only, and silently discarded every entry.
+
+#+BEGIN_EXAMPLE
+  file present · well-formed · fully translated · catalogue empty · page English
+#+END_EXAMPLE
+
+Nothing reported a problem. Any place two components agree on a file format is a
+place to write a test that round-trips it.
+
+** A failed tool call is a result, not an exception
+
+Hydration "succeeded" for 109 dashboards and collected nothing, because failed
+calls come back as error /results/ that a filter quietly drops.
+
+#+BEGIN_EXAMPLE
+  Hydrated 109 dashboard(s); 0 could not be hydrated → 0 columns
+#+END_EXAMPLE
+
+Indistinguishable from "these dashboards have no tables". Probe once before the
+loop and say plainly when the answer is no.
+
+** Published-only by default
+
+Extraction that reads published artifacts is right for production and useless on
+a developer machine where everything is a draft. It reports success having read
+nothing. Print the count, and name the flag when it is zero.
+
+** Every fixture keyed the same way
+
+Our test catalogues were all keyed by English text, so the suite exercised only
+the scheme that already shipped and stayed green through the key mismatch above.
+If your system supports two lookup paths, one fixture must use each.
+
+** Non-catalogue files in the catalogue directory
+
+~spec.json~ and ~keys.json~ are well-formed locale tags as far as a regex is
+concerned. They appeared in the language picker as languages.
+
+** The percent formatter rounds to whole numbers
+
+~Intl~'s percent style defaults to zero fraction digits, so a 12.5% delta renders
+as ~13%~ — every rate and change figure in the product, silently. Set the
+fraction digits explicitly.
+
+** The type system cannot see string coercion
+
+Widening a field to a union finds every site the compiler can reach — and none of
+the ones inside template literals, JSX slots, or ~.join()~. Those render
+~[object Object]~. Grep for them by hand; the compiler will not.
+
+* Build order
+
+Roughly the sequence we would repeat, chosen so each stage is useful on its own
+rather than only at the end.
+
+| Stage                                     | Why here                                             |
+|-------------------------------------------+------------------------------------------------------|
+| Semantic values and formatting            | Fixes behaviour already /wrong/; needs no translator |
+| Read-time projection with source fallback | The load-bearing shape; everything later assumes it  |
+| Telemetry                                 | Before the gaps become invisible, not after          |
+| Specification and per-key hashing         | The artifact a translation team actually consumes    |
+| Deterministic key minting                 | Now measurable, because telemetry exists             |
+| Presubmit gate                            | Keeps every invariant above true over time           |
+| RTL, accessible names, import validation  | Independent of each other; order by audience         |
+
+A note on sequencing that is easy to get backwards: build the /formatting/ layer
+first. It is the only part that improves the product with no translator involved
+at all — ~?locale=fr-FR~ gives correct French numbers and dates on day one — and
+it is the part most likely to be quietly wrong already.
+
+A pseudo-locale earns its keep early too. Generate one from the source catalogue,
+accented and about a third longer, and you can find every layout that only fits
+English before anyone has been paid to translate a word.
+
+* Colophon
+
+Drawn from one production implementation across seventeen changes: a
+schema-driven dashboard product where an LLM composes the interface and an
+external team returns locale files. Every trap listed is one that shipped and had
+to be found.
