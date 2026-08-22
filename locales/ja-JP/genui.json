@@ -1,0 +1,275 @@
+{
+  "namespace": "genui",
+  "locale": "ja-JP",
+  "version": "1",
+  "messages": {
+    "dashboard.sales_inventory_overview": {
+      "message": "売上・在庫の概要",
+      "sourceHash": "60fa5f17c3007b58"
+    },
+    "dashboard.sales_inventory_overview_fork": {
+      "message": "売上・在庫の概要（フォーク）",
+      "sourceHash": "d2002ca58125535f"
+    },
+    "dashboard.sales_overview_filterable": {
+      "message": "売上概要 — フィルター可能",
+      "sourceHash": "a4b6f36efb97e41e"
+    },
+    "data.category": {
+      "message": "カテゴリ",
+      "sourceHash": "079a052719914d71"
+    },
+    "data.gross_revenue": {
+      "message": "総売上高",
+      "sourceHash": "ec272441be48489b"
+    },
+    "data.orders": {
+      "message": "注文数",
+      "sourceHash": "e87b30a62af9f12c"
+    },
+    "data.product": {
+      "message": "商品",
+      "sourceHash": "de1f02481331134c"
+    },
+    "data.qty": {
+      "message": "数量",
+      "sourceHash": "869c5819f08245f3"
+    },
+    "data.region": {
+      "message": "地域",
+      "sourceHash": "b51270e19988f9bd"
+    },
+    "data.reorder_at": {
+      "message": "発注点",
+      "sourceHash": "d019e6bd57c6d17d"
+    },
+    "data.revenue": {
+      "message": "売上高",
+      "sourceHash": "ed413c5e180d6edb"
+    },
+    "data.sku": {
+      "message": "SKU",
+      "sourceHash": "97de9a19fa44513a"
+    },
+    "data.top_sellers_well_stocked": {
+      "message": "在庫十分な売れ筋商品",
+      "sourceHash": "3daeede511ce1f93"
+    },
+    "data.units": {
+      "message": "販売数",
+      "sourceHash": "0b382cb50ce7e39c"
+    },
+    "data.warehouse": {
+      "message": "倉庫",
+      "sourceHash": "45c927d0487a3da4"
+    },
+    "field.apply": {
+      "message": "適用",
+      "sourceHash": "b8f855b49234b81b"
+    },
+    "filter.bucket_size": {
+      "message": "集計単位",
+      "sourceHash": "b1689c555366760c"
+    },
+    "filter.granularity": {
+      "message": "粒度",
+      "sourceHash": "78fddab88d23f157"
+    },
+    "filter.limit": {
+      "message": "上限",
+      "sourceHash": "91a65cb55433adb4"
+    },
+    "filter.low_stock_only": {
+      "message": "在庫僅少のみ",
+      "sourceHash": "c1553b0280d5716f"
+    },
+    "filter.max_rows_default_10": {
+      "message": "最大行数（既定は10）",
+      "sourceHash": "beaed011ea101d14"
+    },
+    "filter.only_rows_at_below_reorder_point": {
+      "message": "発注点以下の行のみ",
+      "sourceHash": "860cad2fa70ed8ca"
+    },
+    "filter.optional_product_category_filter": {
+      "message": "商品カテゴリによる絞り込み（任意）",
+      "sourceHash": "91475c61bd0fb804"
+    },
+    "filter.optional_region_filter": {
+      "message": "地域による絞り込み（任意）",
+      "sourceHash": "ab1854b8f2bed17b"
+    },
+    "filter.restrict_to_these_skus": {
+      "message": "対象を次のSKUに限定",
+      "sourceHash": "01cc34176dac6a61"
+    },
+    "filter.skus": {
+      "message": "SKU",
+      "sourceHash": "66a04324dd47214b"
+    },
+    "filter.the_window_every_time_bound_widget_is_fetched_for": {
+      "message": "時間軸を持つ各ウィジェットが読み込まれる期間です。",
+      "sourceHash": "0669351ac104d9db"
+    },
+    "filter.time_range": {
+      "message": "期間",
+      "sourceHash": "100cf8f7a4d6e611"
+    },
+    "widget.7_day_revenue": {
+      "message": "7日間の売上高",
+      "sourceHash": "23726c3ea734b6d9"
+    },
+    "widget.active_users": {
+      "message": "アクティブユーザー",
+      "sourceHash": "558cdc6efe186f7b"
+    },
+    "widget.conversion_rate": {
+      "message": "コンバージョン率",
+      "sourceHash": "66a0d3b4254af6c5"
+    },
+    "widget.d1": {
+      "message": "d1",
+      "sourceHash": "08917f07b53bf526"
+    },
+    "widget.daily_sales_revenue_trend": {
+      "message": "日次売上高の推移",
+      "sourceHash": "d5df391261c79251"
+    },
+    "widget.filters": {
+      "message": "フィルター",
+      "sourceHash": "a8beb6b1182241ac"
+    },
+    "widget.inventory_health": {
+      "message": "在庫状況",
+      "sourceHash": "849a4efb5d5b01e7"
+    },
+    "widget.inventory_level_trend": {
+      "message": "在庫水準の推移",
+      "sourceHash": "e2586c1f390685ae"
+    },
+    "widget.items_to_reorder": {
+      "message": "発注が必要な商品",
+      "sourceHash": "5473b21296377bd7"
+    },
+    "widget.low_stock_items": {
+      "message": "在庫僅少の商品",
+      "sourceHash": "d46b31f2fb7d5cf7"
+    },
+    "widget.low_stock_status": {
+      "message": "在庫僅少の状況",
+      "sourceHash": "6dbc5b5ee8870550"
+    },
+    "widget.m1": {
+      "message": "m1",
+      "sourceHash": "08a98b07b5509b6b"
+    },
+    "widget.monthly_revenue_trend": {
+      "message": "月次売上高の推移",
+      "sourceHash": "548494e36945e219"
+    },
+    "widget.order_count": {
+      "message": "注文数",
+      "sourceHash": "f4bb548cc86013e4"
+    },
+    "widget.orders_table": {
+      "message": "注文一覧",
+      "sourceHash": "b9f4a82b7b7dd658"
+    },
+    "widget.q3_revenue": {
+      "message": "第3四半期の売上高",
+      "sourceHash": "ce02808a3456e42d"
+    },
+    "widget.recent_orders": {
+      "message": "最近の注文",
+      "sourceHash": "6674ba251215b873"
+    },
+    "widget.recent_transactions": {
+      "message": "最近の取引",
+      "sourceHash": "73d793fe40caa90f"
+    },
+    "widget.revenue_30d": {
+      "message": "売上高（30日）",
+      "sourceHash": "a0630ffdb1006ed7"
+    },
+    "widget.revenue_by_region": {
+      "message": "地域別の売上高",
+      "sourceHash": "d6722daab0768a24"
+    },
+    "widget.revenue_by_region_30d": {
+      "message": "地域別の売上高（30日）",
+      "sourceHash": "ac7ff031ac28ab30"
+    },
+    "widget.revenue_fork": {
+      "message": "売上高（フォーク）",
+      "sourceHash": "9788594fd25a6722"
+    },
+    "widget.revenue_orders": {
+      "message": "売上高と注文数",
+      "sourceHash": "7cd211618c0053c6"
+    },
+    "widget.revenue_orders_daily": {
+      "message": "売上高と注文数 — 日次",
+      "sourceHash": "0b86c144f2ccd0cd"
+    },
+    "widget.revenue_orig": {
+      "message": "売上高（元）",
+      "sourceHash": "145f608afe802039"
+    },
+    "widget.revenue_trend": {
+      "message": "売上高の推移",
+      "sourceHash": "500e44a2d52da274"
+    },
+    "widget.revenue_trend_chart": {
+      "message": "売上高推移のグラフ",
+      "sourceHash": "b9fb7171c6d8b224"
+    },
+    "widget.stock_trend_over_time": {
+      "message": "在庫の推移",
+      "sourceHash": "a551b6fe045dd4b1"
+    },
+    "widget.stock_vs_sales_dual_axis_trend": {
+      "message": "在庫と売上（2軸）",
+      "sourceHash": "ce19cb119991000d"
+    },
+    "widget.stockout_risk": {
+      "message": "在庫切れリスク",
+      "sourceHash": "599ec8f693742002"
+    },
+    "widget.system_status": {
+      "message": "システム状態",
+      "sourceHash": "d2fa988f1774cfde"
+    },
+    "widget.t1": {
+      "message": "t1",
+      "sourceHash": "08c7ff07b56a5e16"
+    },
+    "widget.top_products_30d": {
+      "message": "売れ筋商品（30日）",
+      "sourceHash": "10261ca6e19c061c"
+    },
+    "widget.top_products_by_revenue": {
+      "message": "売上高別の売れ筋商品",
+      "sourceHash": "3954132b89171a35"
+    },
+    "widget.top_seller_stock_health": {
+      "message": "売れ筋商品の在庫状況",
+      "sourceHash": "95c0d4a58da4a544"
+    },
+    "widget.top_selling_products": {
+      "message": "最も売れている商品",
+      "sourceHash": "6059c37b0b3c0324"
+    },
+    "widget.total_revenue": {
+      "message": "売上高合計",
+      "sourceHash": "b72b8d5b522aecad"
+    },
+    "widget.total_skus": {
+      "message": "SKU総数",
+      "sourceHash": "845513f458e67529"
+    },
+    "widget.weekly_takeaway": {
+      "message": "週次サマリー",
+      "sourceHash": "b5576a3158e7ccbf"
+    }
+  }
+}
