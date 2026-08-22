@@ -10,6 +10,7 @@ import {
 } from "@genui/shared";
 import { migratePostgresStores } from "@loom/plugin-postgres";
 import { Pool } from "pg";
+import { openToolSession } from "./boot-tools";
 
 // ── Extracting the strings a MODEL wrote ─────────────────────────────────────
 //
@@ -48,31 +49,6 @@ function repoRoot(): string {
   return path.resolve(__dirname, "../../..");
 }
 
-/**
- * Wait until the tool registry answers, or give up.
- *
- * The MCP domain server this process talks to binds ASYNCHRONOUSLY as the app
- * modules load, so hydrating immediately is a race: the calls fail, every result
- * comes back an error, hydrateAll filters them out, and the run reports having
- * hydrated everything while collecting nothing. Which script won that race
- * depended on how much other work it happened to do first.
- *
- * Probing the registry makes it deterministic, and turns "collected nothing"
- * into a statement made before the work rather than a silence discovered after.
- */
-async function toolsReady(): Promise<boolean> {
-  const { listToolInfo } = await import("../app/wiring");
-  for (let attempt = 0; attempt < 20; attempt++) {
-    try {
-      if ((await listToolInfo()).length > 0) return true;
-    } catch {
-      // Not up yet.
-    }
-    await new Promise((r) => setTimeout(r, 500));
-  }
-  return false;
-}
-
 async function collect(
   includeDrafts: boolean,
   hydrate: boolean
@@ -105,10 +81,11 @@ async function collect(
 
   // Probed once, before the loop: 68 hydrations that cannot work are 68 slow
   // ways to collect nothing.
-  const canHydrate = hydrate ? await toolsReady() : false;
+  const session = hydrate ? await openToolSession() : undefined;
+  const canHydrate = session?.ready === true;
   if (hydrate && !canHydrate) {
     console.warn(
-      "  ! the tool registry never came up — skipping hydration, so no column headers or series labels will be collected."
+      "  ! the domain tools are unreachable — skipping hydration, so no column headers or series labels will be collected."
     );
   }
 
@@ -160,6 +137,7 @@ async function collect(
     blueprints++;
   }
 
+  await session?.close();
   return { items: mergeTranslatable(...lists), dashboards, blueprints, hydrated, emptyHydrations };
 }
 

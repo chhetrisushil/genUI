@@ -110,7 +110,7 @@ truncating subtags, so a `de` folder also serves a browser asking for `de-AT`.
 | `pnpm i18n:extract` | Refresh `en/genui.json` from the SOURCE — safe to run anywhere |
 | `pnpm i18n:extract-content` | Refresh it from the STORED dashboards — needs the real database |
 | `… --include-drafts` | Include UNPUBLISHED dashboards. Without it only published ones are read |
-| `… --hydrate` | Also collect table column headers and series labels — needs the backend running |
+| `… --hydrate` | Also collect table column headers and series labels (starts the tool server itself) |
 | `pnpm i18n:spec` | Write `spec.json` + `keys.json` (needs the real database) |
 | `pnpm i18n:spec --include-drafts --hydrate` | The same two flags, and usually what you want |
 | `pnpm i18n:spec --diff` | What changed since the last spec, classified semantic / non-semantic |
@@ -142,26 +142,29 @@ Scanned 0 dashboard(s), 4 blueprint(s)
 No PUBLISHED dashboards. Pass --include-drafts to include unpublished ones.
 ```
 
-**Column headers need `--hydrate`, and a running backend.** A table's column
-headers and a chart's series labels are not in the stored dashboard at all. The
-layout names the *widget*; the measure names come back from the tool when the
-page is rendered, and are never saved. So reaching them means calling the tools:
+**Column headers need `--hydrate`.** A table's column headers and a chart's
+series labels are not in the stored dashboard at all. The layout names the
+*widget*; the measure names come back from the tool when the page is rendered,
+and are never saved. So reaching them means calling the tools:
 
 ```bash
-pnpm dev &                                       # the backend must be up
 pnpm i18n:extract-content --include-drafts --hydrate
 pnpm i18n:spec           --include-drafts --hydrate
 ```
 
-Without a backend the tool calls fail, hydration returns nothing, and you get:
+No separate server needed. The command starts the domain tool server itself if
+nothing is serving, and uses the one you already have if `pnpm dev` is running —
+which it leaves alone afterwards. Requiring a second terminal to run an
+extraction was a bad trade, and forgetting it produced a run that reported
+hydrating everything while collecting nothing.
+
+If the tools are genuinely unreachable it says so and skips, rather than making
+109 calls that cannot work:
 
 ```
-! every hydration returned NO data — the domain backend is probably not running,
-  so no column headers or series labels were collected.
+! the domain tools are unreachable — skipping hydration, so no column headers
+  or series labels will be collected.
 ```
-
-That warning exists because the failure is otherwise invisible: a dashboard whose
-tools are down looks exactly like a dashboard with no tables.
 
 ## Placeholders
 
