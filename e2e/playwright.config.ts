@@ -43,6 +43,11 @@ export default defineConfig({
     stderr: "pipe",
     env: {
       GENUI_LLM_OFFLINE: "1",
+      // Golden plan corpus: lets a journey ask for a specific recorded plan by
+      // name (`corpus:<name>`). Unmatched prompts — which is every other
+      // journey — fall through to the canned offline dashboard unchanged, and a
+      // unit test asserts no corpus matcher can steal one of their prompts.
+      GENUI_LLM_CORPUS: path.join(__dirname, "../apps/server/test/corpus/plans"),
       GENUI_HTTP_PORT: String(PORT),
       GENUI_MCP_PORT: String(Number(process.env.E2E_MCP_PORT ?? 18788)),
       GENUI_AUTH_SECRET: "e2e-secret",

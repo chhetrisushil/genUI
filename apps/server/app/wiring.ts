@@ -2,6 +2,7 @@ import { TypedFailure } from "@loom/core";
 import type { LlmProvider } from "@loom/llm";
 import { InMemoryContentStore } from "@loom/plugin-content";
 import { McpClient } from "@loom/plugin-mcp";
+import { CorpusLlmProvider, corpusDirFromEnv } from "./llm/corpus";
 import { FallbackProvider, OfflineLlmProvider } from "./llm/offline";
 import { GeminiJsonProvider } from "./llm/provider";
 import { env } from "./store/db";
@@ -75,18 +76,34 @@ export const agentGemini = new GeminiJsonProvider({
 });
 
 /**
+ * The deterministic provider offline mode uses.
+ *
+ * GENUI_LLM_CORPUS names a golden-plan directory (see llm/corpus.ts) and swaps
+ * in the corpus provider, so a browser journey can ask for a specific recorded
+ * plan by name instead of only ever seeing the one canned dashboard. It is a
+ * TEST seam: unset — which is every deployment — this is `OfflineLlmProvider`
+ * exactly as before, and the corpus is never read.
+ */
+const deterministic = (): LlmProvider => {
+  const dir = corpusDirFromEnv();
+  if (dir === undefined) return new OfflineLlmProvider();
+  console.warn(`[genui] serving generated plans from the golden corpus at ${dir}`);
+  return CorpusLlmProvider.fromDir(dir);
+};
+
+/**
  * The providers the effects actually use. GENUI_LLM_OFFLINE=1 forces the
  * deterministic offline provider; otherwise Gemini with an offline fallback on
  * quota/network failure — so generation keeps working when the model is down.
  */
 export const offlineForced = process.env.GENUI_LLM_OFFLINE === "1" || !gemini.hasKey();
 export const llm: LlmProvider = offlineForced
-  ? new OfflineLlmProvider()
-  : new FallbackProvider(gemini, new OfflineLlmProvider(), onFallback);
+  ? deterministic()
+  : new FallbackProvider(gemini, deterministic(), onFallback);
 /** Provider for the agent model effect (config.ts wires this into registerAgentLoopEffects). */
 export const agentLlm: LlmProvider = offlineForced
-  ? new OfflineLlmProvider()
-  : new FallbackProvider(agentGemini, new OfflineLlmProvider(), onFallback);
+  ? deterministic()
+  : new FallbackProvider(agentGemini, deterministic(), onFallback);
 
 export async function ensureScript(source: string): Promise<{ __loomContent: string }> {
   const ref = await scripts.put(new TextEncoder().encode(source));

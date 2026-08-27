@@ -1,0 +1,42 @@
+{
+  "name": "wrong-shape-reshape",
+  "label": "repairable",
+  "note": "A reshape script that runs cleanly in the sandbox and returns a well-formed CanonicalDataShape — of the WRONG type: `bars` handed to a timeseries_chart. Nothing throws, so only the per-widget canonical-shape gate separates this from a chart that renders empty. The second script is subtler still: right type, but `value` arrives as a string, which plots as NaN.",
+  "match": "revenue as a chart with a custom mapping",
+  "plan": {
+    "title": "Revenue trend",
+    "summary": "Revenue over time with a hand-written mapping.",
+    "components": [
+      {
+        "id": "revenue_trend",
+        "type": "timeseries_chart",
+        "title": "Revenue — daily",
+        "role": "what",
+        "position": { "x": 0, "y": 0, "w": 12, "h": 4 },
+        "priority": "P0",
+        "config": {},
+        "dataPlan": {
+          "tool": "sales.revenue_timeseries",
+          "params": { "from": "$now-30d", "to": "$now", "granularity": "day" },
+          "dependsOn": [],
+          "reshapeScript": "(() => ({ type: \"bars\", unit: \"USD\", bars: input.buckets.map(b => ({ label: b.ts, value: b.gross_cents / 100 })) }))()"
+        }
+      },
+      {
+        "id": "stock_trend",
+        "type": "timeseries_chart",
+        "title": "Stock on hand — daily",
+        "role": "why",
+        "position": { "x": 0, "y": 4, "w": 12, "h": 4 },
+        "priority": "P1",
+        "config": {},
+        "dataPlan": {
+          "tool": "inventory.timeseries",
+          "params": { "from": "$now-30d", "to": "$now", "granularity": "day" },
+          "dependsOn": [],
+          "reshapeScript": "(() => ({ type: \"timeseries\", series: [ { label: \"Stock on hand\", unit: \"units\", points: input.buckets.map(b => ({ timestamp: b.ts, value: String(b.total_qty) })) } ] }))()"
+        }
+      }
+    ]
+  }
+}

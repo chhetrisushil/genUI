@@ -1,0 +1,34 @@
+{
+  "name": "empty-static-note",
+  "label": "reject",
+  "note": "A note widget with no config.text, and a form widget with fields but no submit template. Both are the same mistake: the model treated a static widget as if the platform would fill in its content. An empty note renders as a blank tile with a title, which reads as a broken dashboard rather than a missing one, so it has to fail the gate.",
+  "plan": {
+    "title": "Notes",
+    "summary": "A commentary panel.",
+    "components": [
+      {
+        "id": "commentary",
+        "type": "note",
+        "title": "What changed this week",
+        "role": "why",
+        "position": { "x": 0, "y": 0, "w": 12, "h": 2 },
+        "priority": "P1",
+        "config": {}
+      },
+      {
+        "id": "report_form",
+        "type": "form",
+        "title": "Build a report",
+        "role": "what",
+        "position": { "x": 0, "y": 2, "w": 12, "h": 6 },
+        "priority": "P0",
+        "config": {
+          "form": {
+            "submitLabel": "Generate",
+            "fields": [{ "name": "metric", "label": "Metric", "kind": "text" }]
+          }
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,53 @@
+{
+  "name": "duplicate-component-ids",
+  "label": "reject",
+  "note": "Two components sharing the id `revenue`, one of them the target of a dependsOn. Component ids are the manifest's primary key: selectWaves builds `byId` from them, {{nodes.<id>.output}} resolves through them, and refine matches a checkpoint's components by them. A duplicate makes every one of those silently pick a winner, so the plan has to die at the gate.",
+  "plan": {
+    "title": "Revenue",
+    "summary": "Revenue trend and summary.",
+    "components": [
+      {
+        "id": "revenue",
+        "type": "timeseries_chart",
+        "title": "Revenue — daily",
+        "role": "what",
+        "position": { "x": 0, "y": 0, "w": 12, "h": 4 },
+        "priority": "P0",
+        "config": {},
+        "dataPlan": {
+          "tool": "sales.revenue_timeseries",
+          "params": { "from": "$now-30d", "to": "$now", "granularity": "day" },
+          "dependsOn": []
+        }
+      },
+      {
+        "id": "revenue",
+        "type": "metric_card",
+        "title": "Revenue (30d)",
+        "role": "what",
+        "position": { "x": 0, "y": 4, "w": 4, "h": 2 },
+        "priority": "P1",
+        "config": {},
+        "dataPlan": {
+          "tool": "sales.summary",
+          "params": { "from": "$now-30d", "to": "$now" },
+          "dependsOn": []
+        }
+      },
+      {
+        "id": "top_products",
+        "type": "data_table",
+        "title": "Top products",
+        "role": "why",
+        "position": { "x": 4, "y": 4, "w": 8, "h": 4 },
+        "priority": "P2",
+        "config": {},
+        "dataPlan": {
+          "tool": "sales.top_products",
+          "params": { "from": "{{nodes.revenue.output.from}}", "to": "$now", "limit": 5 },
+          "dependsOn": ["revenue"]
+        }
+      }
+    ]
+  }
+}

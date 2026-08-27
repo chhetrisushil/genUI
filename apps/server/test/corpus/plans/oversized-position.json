@@ -1,0 +1,39 @@
+{
+  "name": "oversized-position",
+  "label": "reject",
+  "note": "Grid geometry outside every bound the schema sets: a 20-column width on a 12-column grid, a negative x, and a height of 40. normalizePositions repairs OVERLAP, not nonsense — see overlapping-positions for the repairable half of this pair. The split matters: a plan this far off has misunderstood the grid, and salvaging it silently would hide that from the retry pass.",
+  "plan": {
+    "title": "Oversized",
+    "summary": "Widgets that do not fit the grid.",
+    "components": [
+      {
+        "id": "too_wide",
+        "type": "timeseries_chart",
+        "title": "Revenue — daily",
+        "role": "what",
+        "position": { "x": 0, "y": 0, "w": 20, "h": 4 },
+        "priority": "P0",
+        "config": {},
+        "dataPlan": {
+          "tool": "sales.revenue_timeseries",
+          "params": { "from": "$now-30d", "to": "$now", "granularity": "day" },
+          "dependsOn": []
+        }
+      },
+      {
+        "id": "negative_x",
+        "type": "metric_card",
+        "title": "Revenue (30d)",
+        "role": "what",
+        "position": { "x": -2, "y": 4, "w": 4, "h": 40 },
+        "priority": "P1",
+        "config": {},
+        "dataPlan": {
+          "tool": "sales.summary",
+          "params": { "from": "$now-30d", "to": "$now" },
+          "dependsOn": []
+        }
+      }
+    ]
+  }
+}

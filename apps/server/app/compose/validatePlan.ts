@@ -48,16 +48,30 @@ export async function validatePlan(
   const failuresFor = (componentId: string): string[] =>
     preexisting.has(componentId) ? [] : failures;
 
-  // Cheap static gate first: unknown tools and unknown dependencies. Static
+  // Cheap static gate first: unknown tools and unresolvable dependencies. Static
   // components (no dataPlan) carry inline content — nothing to validate here.
   const ids = new Set(plan.components.map((c) => c.id));
+  // A dependency must name a DATA component. Depending on a static one passes
+  // every other check — the id exists, the plan parses — but a static component
+  // mints no manifest node, so at hydrate time the {{nodes.<id>.output.…}}
+  // template resolves against nothing and the tool is called with a null where
+  // an argument belonged. Nothing throws and nothing is logged; the widget just
+  // shows wrong data. The two cases carry DIFFERENT messages because these
+  // strings are fed back to the model on the retry pass, and "unknown component"
+  // would send it hunting for a typo it did not make.
+  const dataIds = new Set(plan.components.filter((c) => c.dataPlan !== undefined).map((c) => c.id));
   for (const c of plan.components) {
     if (c.dataPlan === undefined) continue;
     if (!toolByName.has(c.dataPlan.tool)) {
       failures.push(`component "${c.id}": tool "${c.dataPlan.tool}" does not exist`);
     }
     for (const dep of c.dataPlan.dependsOn) {
-      if (!ids.has(dep)) failures.push(`component "${c.id}": dependsOn unknown component "${dep}"`);
+      if (ids.has(dep) && !dataIds.has(dep)) {
+        failures.push(
+          `component "${c.id}": dependsOn "${dep}", which is a static widget and produces no data`
+        );
+      } else if (!ids.has(dep))
+        failures.push(`component "${c.id}": dependsOn unknown component "${dep}"`);
     }
   }
   const pins = new Map(tools.map((t) => [t.name, t.schemaHash]));

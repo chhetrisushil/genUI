@@ -1,0 +1,51 @@
+{
+  "name": "depends-on-static",
+  "label": "repairable",
+  "note": "A data widget whose dependsOn names a NOTE. Every surface check passes — the plan parses, the id exists, the tool is real — but a static widget mints no manifest node, so at hydrate time the {{nodes.…}} template resolves against nothing and inventory.levels is called with `skus: [null]`. Nothing throws and nothing is logged; the widget simply shows the wrong stock. Found by the property tests, which generated it before any model did.",
+  "unresolvedParams": ["callout_stock"],
+  "staticGate": true,
+  "match": "stock for the sku called out in the commentary",
+  "plan": {
+    "title": "Commentary and stock",
+    "summary": "An explanatory note and the stock levels it refers to.",
+    "components": [
+      {
+        "id": "commentary",
+        "type": "note",
+        "title": "This week's callout",
+        "role": "what",
+        "position": {
+          "x": 0,
+          "y": 0,
+          "w": 12,
+          "h": 2
+        },
+        "priority": "P0",
+        "config": {
+          "text": "SKU-1042 has been selling through unusually fast."
+        }
+      },
+      {
+        "id": "callout_stock",
+        "type": "data_table",
+        "title": "Stock for the called-out SKU",
+        "role": "why",
+        "position": {
+          "x": 0,
+          "y": 2,
+          "w": 12,
+          "h": 4
+        },
+        "priority": "P1",
+        "config": {},
+        "dataPlan": {
+          "tool": "inventory.levels",
+          "params": {
+            "skus": ["{{nodes.commentary.output.sku}}"]
+          },
+          "dependsOn": ["commentary"]
+        }
+      }
+    ]
+  }
+}

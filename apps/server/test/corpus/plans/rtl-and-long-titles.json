@@ -1,0 +1,54 @@
+{
+  "name": "rtl-and-long-titles",
+  "label": "valid",
+  "note": "Titles at the schema's 80-character ceiling, a right-to-left title, and one carrying an emoji and a combining mark. Generated titles are model prose, so they are the string most likely to break layout, truncation and bidi handling — and nothing else in the hermetic suite produces one.",
+  "match": "long or right-to-left titles",
+  "plan": {
+    "title": "تقرير المبيعات والمخزون",
+    "summary": "A dashboard whose generated titles stress text handling rather than data.",
+    "components": [
+      {
+        "id": "rtl_trend",
+        "type": "timeseries_chart",
+        "title": "الإيرادات اليومية على مدى الثلاثين يوماً الماضية",
+        "role": "what",
+        "position": { "x": 0, "y": 0, "w": 12, "h": 4 },
+        "priority": "P0",
+        "config": {},
+        "dataPlan": {
+          "tool": "sales.revenue_timeseries",
+          "params": { "from": "$now-30d", "to": "$now", "granularity": "day" },
+          "dependsOn": []
+        }
+      },
+      {
+        "id": "long_title",
+        "type": "metric_card",
+        "title": "Gross revenue across every region, channel and product category, last 30 days",
+        "role": "what",
+        "position": { "x": 0, "y": 4, "w": 4, "h": 2 },
+        "priority": "P1",
+        "config": {},
+        "dataPlan": {
+          "tool": "sales.summary",
+          "params": { "from": "$now-30d", "to": "$now" },
+          "dependsOn": []
+        }
+      },
+      {
+        "id": "emoji_title",
+        "type": "bar_chart",
+        "title": "📈 Revenue by region — Å Ω 汉字 عربى",
+        "role": "why",
+        "position": { "x": 4, "y": 4, "w": 8, "h": 4 },
+        "priority": "P2",
+        "config": {},
+        "dataPlan": {
+          "tool": "sales.revenue_by_region",
+          "params": { "from": "$now-30d", "to": "$now" },
+          "dependsOn": []
+        }
+      }
+    ]
+  }
+}

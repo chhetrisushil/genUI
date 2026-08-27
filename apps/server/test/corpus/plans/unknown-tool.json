@@ -1,0 +1,80 @@
+{
+  "name": "unknown-tool",
+  "label": "repairable",
+  "note": "A hallucinated tool name alongside two real widgets. The single most common live-model failure: `sales.churn_rate` reads plausibly and passes the schema (dataPlan.tool is an open string), so only validatePlan's static gate catches it. The user must get the two working widgets, not an error page.",
+  "staticGate": true,
+  "match": "churn",
+  "plan": {
+    "title": "Revenue and churn",
+    "summary": "Revenue trend with a churn breakdown.",
+    "components": [
+      {
+        "id": "revenue_trend",
+        "type": "timeseries_chart",
+        "title": "Revenue — daily",
+        "role": "what",
+        "position": {
+          "x": 0,
+          "y": 0,
+          "w": 12,
+          "h": 4
+        },
+        "priority": "P0",
+        "config": {},
+        "dataPlan": {
+          "tool": "sales.revenue_timeseries",
+          "params": {
+            "from": "$now-30d",
+            "to": "$now",
+            "granularity": "day"
+          },
+          "dependsOn": []
+        }
+      },
+      {
+        "id": "churn",
+        "type": "metric_card",
+        "title": "Churn rate (30d)",
+        "role": "what",
+        "position": {
+          "x": 0,
+          "y": 4,
+          "w": 4,
+          "h": 2
+        },
+        "priority": "P1",
+        "config": {},
+        "dataPlan": {
+          "tool": "sales.churn_rate",
+          "params": {
+            "from": "$now-30d",
+            "to": "$now"
+          },
+          "dependsOn": []
+        }
+      },
+      {
+        "id": "by_region",
+        "type": "bar_chart",
+        "title": "Revenue by region (30d)",
+        "role": "why",
+        "position": {
+          "x": 4,
+          "y": 4,
+          "w": 8,
+          "h": 4
+        },
+        "priority": "P1",
+        "config": {},
+        "dataPlan": {
+          "tool": "sales.revenue_by_region",
+          "params": {
+            "from": "$now-30d",
+            "to": "$now"
+          },
+          "dependsOn": []
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,50 @@
+{
+  "name": "static-mixed",
+  "label": "valid",
+  "note": "A static note sitting BETWEEN two data widgets. Handles number only data components, so this is the plan that catches an off-by-one leaving a gap (OPQ_001, OPQ_003) or minting a handle for the note.",
+  "plan": {
+    "title": "Weekly readout",
+    "summary": "Revenue trend with an explanatory note and a supporting table.",
+    "components": [
+      {
+        "id": "revenue_trend",
+        "type": "timeseries_chart",
+        "title": "Revenue — daily",
+        "role": "what",
+        "position": { "x": 0, "y": 0, "w": 12, "h": 4 },
+        "priority": "P0",
+        "config": {},
+        "dataPlan": {
+          "tool": "sales.revenue_timeseries",
+          "params": { "from": "$now-30d", "to": "$now", "granularity": "day" },
+          "dependsOn": []
+        }
+      },
+      {
+        "id": "caveat",
+        "type": "note",
+        "title": "How to read this",
+        "role": "why",
+        "position": { "x": 0, "y": 4, "w": 12, "h": 2 },
+        "priority": "P2",
+        "config": {
+          "text": "Revenue is gross and excludes refunds settled after the period close."
+        }
+      },
+      {
+        "id": "by_region",
+        "type": "bar_chart",
+        "title": "Revenue by region (30d)",
+        "role": "why",
+        "position": { "x": 0, "y": 6, "w": 12, "h": 4 },
+        "priority": "P1",
+        "config": {},
+        "dataPlan": {
+          "tool": "sales.revenue_by_region",
+          "params": { "from": "$now-30d", "to": "$now" },
+          "dependsOn": []
+        }
+      }
+    ]
+  }
+}

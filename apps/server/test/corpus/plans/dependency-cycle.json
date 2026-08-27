@@ -1,0 +1,57 @@
+{
+  "name": "dependency-cycle",
+  "label": "repairable",
+  "note": "Two nodes that depend on each other. Every id resolves, so the static gate passes it; topoWaves then degrades a cycle into one final wave rather than looping, which means both nodes run with their {{nodes.…}} templates unresolved. Kept as `repairable` because the tool call is what fails — the point of the entry is that the server must not hang or emit a half-resolved argument.",
+  "cyclic": true,
+  "match": "revenue cross-referenced with inventory both ways",
+  "plan": {
+    "title": "Cross-referenced revenue and stock",
+    "summary": "Revenue filtered by the low-stock SKUs, and stock filtered by the top sellers.",
+    "components": [
+      {
+        "id": "top_sellers",
+        "type": "data_table",
+        "title": "Top sellers among low-stock items",
+        "role": "what",
+        "position": {
+          "x": 0,
+          "y": 0,
+          "w": 12,
+          "h": 4
+        },
+        "priority": "P0",
+        "config": {},
+        "dataPlan": {
+          "tool": "sales.top_products",
+          "params": {
+            "from": "$now-30d",
+            "to": "$now",
+            "skus": ["{{nodes.low_stock.output.items[0].sku}}"]
+          },
+          "dependsOn": ["low_stock"]
+        }
+      },
+      {
+        "id": "low_stock",
+        "type": "data_table",
+        "title": "Stock for the top sellers",
+        "role": "why",
+        "position": {
+          "x": 0,
+          "y": 4,
+          "w": 12,
+          "h": 4
+        },
+        "priority": "P1",
+        "config": {},
+        "dataPlan": {
+          "tool": "inventory.levels",
+          "params": {
+            "skus": ["{{nodes.top_sellers.output.rows[0].sku}}"]
+          },
+          "dependsOn": ["top_sellers"]
+        }
+      }
+    ]
+  }
+}
