@@ -179,8 +179,10 @@ export function plannedComponentSchema(ownerId?: string) {
 export const PlannedComponentSchema = plannedComponentSchema();
 export type PlannedComponent = z.infer<typeof PlannedComponentSchema>;
 
-/** The compose-plan schema, scoped to an owner (see `plannedComponentSchema`). */
-export function composePlanSchema(ownerId?: string) {
+/** The compose-plan OBJECT, scoped to an owner (see `plannedComponentSchema`).
+ * Kept un-refined so `generatePlanSchema` can still `.extend()` it — a
+ * superRefine yields a ZodEffects, which cannot be extended. */
+function composePlanObject(ownerId?: string) {
   return z.object({
     summary: z.string().min(1).max(600),
     components: z.array(plannedComponentSchema(ownerId)).min(1).max(10),
@@ -193,14 +195,43 @@ export function composePlanSchema(ownerId?: string) {
   });
 }
 
+/**
+ * Component ids are the manifest's primary key, so a duplicate has to die here.
+ *
+ * Nothing downstream treats them as anything else: `selectWaves` builds its
+ * lookup by id, `{{nodes.<id>.output…}}` resolves through it, and refine matches
+ * a stored checkpoint's components by it. A repeated id makes every one of those
+ * silently pick a winner — the dependent node reads the wrong widget's output,
+ * and a refine drops the loser — with no error on any path. The zod gate is the
+ * only place that can see the whole component list at once.
+ */
+function uniqueComponentIds(plan: { components: { id: string }[] }, ctx: z.RefinementCtx): void {
+  const seen = new Set<string>();
+  for (const [i, c] of plan.components.entries()) {
+    if (seen.has(c.id)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `duplicate component id "${c.id}" — every component needs its own id`,
+        path: ["components", i, "id"],
+      });
+    }
+    seen.add(c.id);
+  }
+}
+
+/** The compose-plan schema, scoped to an owner (see `plannedComponentSchema`). */
+export function composePlanSchema(ownerId?: string) {
+  return composePlanObject(ownerId).superRefine(uniqueComponentIds);
+}
+
 export const ComposePlanSchema = composePlanSchema();
 export type ComposePlan = z.infer<typeof ComposePlanSchema>;
 
 /** The merged generate call emits the title too (no separate intent step). */
 export function generatePlanSchema(ownerId?: string) {
-  return composePlanSchema(ownerId).extend({
-    title: z.string().min(1).max(120),
-  });
+  return composePlanObject(ownerId)
+    .extend({ title: z.string().min(1).max(120) })
+    .superRefine(uniqueComponentIds);
 }
 
 export const GeneratePlanSchema = generatePlanSchema();

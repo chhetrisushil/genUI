@@ -1,0 +1,128 @@
+import * as path from "node:path";
+import type { ExecutionContext } from "@loom/workflow-runtime";
+import { describe, expect, it } from "vitest";
+import { loadCorpus } from "../llm/corpus";
+import type { ToolInfo } from "../wiring";
+import { generatePlanSchema } from "./validate";
+import { validatePlan } from "./validatePlan";
+
+// ── The cheap static gate ────────────────────────────────────────────────────
+// validatePlan runs a pure, tool-free pass over the plan before it spends a
+// single MCP call, and returns early when that pass finds anything. This suite
+// covers exactly that pass, which is why it needs no context: `ctx` is not
+// touched on any path reached here, and a plan that got past it would be
+// exercising the live-tool machinery instead.
+//
+// Everything is driven off the golden corpus, so a recorded plan cannot be added
+// with a `staticGate` claim that nothing checks.
+
+const corpus = loadCorpus(path.resolve(__dirname, "../../test/corpus/plans"));
+const schema = generatePlanSchema();
+
+const TOOLS: ToolInfo[] = [
+  "sales.revenue_timeseries",
+  "sales.summary",
+  "sales.top_products",
+  "sales.revenue_by_region",
+  "inventory.levels",
+  "inventory.timeseries",
+  "products.list",
+  "regions.list",
+  "sales.forecast",
+].map((name) => ({
+  name,
+  description: name,
+  inputSchema: { type: "object", properties: {} },
+  schemaHash: `sha-${name}`,
+}));
+
+// Never dereferenced on the static-gate path — see the note above.
+const ctx = null as unknown as ExecutionContext;
+
+const gate = (plan: unknown) =>
+  validatePlan(
+    ctx,
+    schema.parse(plan),
+    TOOLS,
+    "bp_test",
+    "Test",
+    "u_test",
+    "2026-01-15T12:00:00.000Z",
+    "@a0"
+  );
+
+describe("validatePlan static gate", () => {
+  const gated = corpus.filter((e) => e.staticGate);
+
+  it("has corpus entries claiming static-gate coverage", () => {
+    expect(gated.length).toBeGreaterThan(0);
+  });
+
+  it.each(gated)("rejects $name before calling any tool", async (entry) => {
+    const { failures, data } = await gate(entry.plan);
+    expect(failures.length, entry.note).toBeGreaterThan(0);
+    // The early return is the whole point: it must not have run anything.
+    expect(data).toEqual({});
+  });
+
+  // The other half of the claim. A `repairable` plan that is NOT marked for the
+  // static gate has to get PAST it — that is what makes the later, expensive
+  // gates load-bearing rather than redundant.
+  it.each(corpus.filter((e) => e.label === "repairable" && !e.staticGate))(
+    "lets $name past the static gate",
+    async (entry) => {
+      // Reaching a tool call means the static pass found nothing, which is what
+      // is under test; the call itself needs a context this suite does not have.
+      await expect(gate(entry.plan)).rejects.toThrow();
+    }
+  );
+
+  it("names a hallucinated tool in its failure message", async () => {
+    const entry = corpus.find((e) => e.name === "unknown-tool");
+    const { failures } = await gate(entry?.plan);
+    expect(failures.join("\n")).toContain("sales.churn_rate");
+  });
+
+  // These strings are appended to the retry prompt, so they are instructions to
+  // the model, not just diagnostics. "unknown component" would send it looking
+  // for a typo when the id is right there in the plan and merely static.
+  it("tells a dependency on a static widget apart from a dangling one", async () => {
+    const onStatic = await gate(corpus.find((e) => e.name === "depends-on-static")?.plan);
+    expect(onStatic.failures.join("\n")).toMatch(/static widget and produces no data/);
+    expect(onStatic.failures.join("\n")).not.toMatch(/unknown component/);
+
+    const dangling = await gate(corpus.find((e) => e.name === "dangling-dependency")?.plan);
+    expect(dangling.failures.join("\n")).toMatch(/unknown component "best_sellers"/);
+  });
+
+  it("reports every failure in one pass, not just the first", async () => {
+    const { failures } = await gate({
+      title: "Broken",
+      summary: "Two independent mistakes.",
+      components: [
+        {
+          id: "a",
+          type: "metric_card",
+          title: "A",
+          role: "what",
+          position: { x: 0, y: 0, w: 4, h: 2 },
+          priority: "P0",
+          config: {},
+          dataPlan: { tool: "sales.nope", params: {}, dependsOn: [] },
+        },
+        {
+          id: "b",
+          type: "metric_card",
+          title: "B",
+          role: "what",
+          position: { x: 4, y: 0, w: 4, h: 2 },
+          priority: "P0",
+          config: {},
+          dataPlan: { tool: "sales.summary", params: {}, dependsOn: ["ghost"] },
+        },
+      ],
+    });
+    // One retry costs a full generation, so it has to carry everything wrong.
+    expect(failures.length).toBe(2);
+  });
+});

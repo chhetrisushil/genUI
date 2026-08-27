@@ -1,0 +1,67 @@
+{
+  "name": "overlapping-positions",
+  "label": "valid",
+  "note": "Every widget claims the same cell, and one is 10 columns wide starting at x=8 (off-grid). Models do this constantly — position is the field they are worst at. The plan is VALID: normalizePositions is expected to clamp and de-overlap it rather than the pipeline rejecting it, so this pins that repair down.",
+  "plan": {
+    "title": "Stacked overview",
+    "summary": "Four widgets a model placed on top of each other.",
+    "components": [
+      {
+        "id": "a_trend",
+        "type": "timeseries_chart",
+        "title": "Revenue — daily",
+        "role": "what",
+        "position": { "x": 0, "y": 0, "w": 8, "h": 4 },
+        "priority": "P0",
+        "config": {},
+        "dataPlan": {
+          "tool": "sales.revenue_timeseries",
+          "params": { "from": "$now-30d", "to": "$now", "granularity": "day" },
+          "dependsOn": []
+        }
+      },
+      {
+        "id": "b_summary",
+        "type": "metric_card",
+        "title": "Revenue (30d)",
+        "role": "what",
+        "position": { "x": 0, "y": 0, "w": 4, "h": 2 },
+        "priority": "P1",
+        "config": {},
+        "dataPlan": {
+          "tool": "sales.summary",
+          "params": { "from": "$now-30d", "to": "$now" },
+          "dependsOn": []
+        }
+      },
+      {
+        "id": "c_regions",
+        "type": "bar_chart",
+        "title": "Revenue by region",
+        "role": "why",
+        "position": { "x": 8, "y": 0, "w": 10, "h": 4 },
+        "priority": "P1",
+        "config": {},
+        "dataPlan": {
+          "tool": "sales.revenue_by_region",
+          "params": { "from": "$now-30d", "to": "$now" },
+          "dependsOn": []
+        }
+      },
+      {
+        "id": "d_stock",
+        "type": "data_table",
+        "title": "Stockout risk",
+        "role": "why",
+        "position": { "x": 0, "y": 0, "w": 6, "h": 4 },
+        "priority": "P2",
+        "config": {},
+        "dataPlan": {
+          "tool": "inventory.levels",
+          "params": { "low_stock_only": true },
+          "dependsOn": []
+        }
+      }
+    ]
+  }
+}

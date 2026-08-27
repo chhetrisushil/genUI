@@ -1,0 +1,58 @@
+{
+  "name": "dangling-dependency",
+  "label": "repairable",
+  "note": "A dataPlan whose dependsOn — and whose {{nodes.…}} template — name a component the model never emitted. Schema-clean, because dependsOn is a bare string array. If the static gate ever stops catching it, the template resolves to `undefined` and the tool is silently called with an argument missing, which is far worse than a visible failure.",
+  "staticGate": true,
+  "unresolvedParams": ["leader_stock"],
+  "match": "stock for the best seller",
+  "plan": {
+    "title": "Best seller stock",
+    "summary": "Stock levels for the current best-selling product.",
+    "components": [
+      {
+        "id": "revenue_trend",
+        "type": "timeseries_chart",
+        "title": "Revenue — daily",
+        "role": "what",
+        "position": {
+          "x": 0,
+          "y": 0,
+          "w": 12,
+          "h": 4
+        },
+        "priority": "P0",
+        "config": {},
+        "dataPlan": {
+          "tool": "sales.revenue_timeseries",
+          "params": {
+            "from": "$now-30d",
+            "to": "$now",
+            "granularity": "day"
+          },
+          "dependsOn": []
+        }
+      },
+      {
+        "id": "leader_stock",
+        "type": "data_table",
+        "title": "Stock for the best seller",
+        "role": "why",
+        "position": {
+          "x": 0,
+          "y": 4,
+          "w": 12,
+          "h": 4
+        },
+        "priority": "P1",
+        "config": {},
+        "dataPlan": {
+          "tool": "inventory.levels",
+          "params": {
+            "skus": ["{{nodes.best_sellers.output.rows[0].sku}}"]
+          },
+          "dependsOn": ["best_sellers"]
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "name": "unknown-widget-type",
+  "label": "reject",
+  "note": "A widget type that is not in the catalogue. Models invent plausible neighbours of the types you gave them — `pie_chart` and `heatmap` are the two this catalogue attracts — and a type that reaches the client has nothing to render it. The zod gate must refuse the whole plan so the retry pass gets a chance to name a real type.",
+  "plan": {
+    "title": "Revenue split",
+    "summary": "Revenue by region as a pie chart.",
+    "components": [
+      {
+        "id": "region_split",
+        "type": "pie_chart",
+        "title": "Revenue by region",
+        "role": "what",
+        "position": { "x": 0, "y": 0, "w": 6, "h": 4 },
+        "priority": "P0",
+        "config": {},
+        "dataPlan": {
+          "tool": "sales.revenue_by_region",
+          "params": { "from": "$now-30d", "to": "$now" },
+          "dependsOn": []
+        }
+      }
+    ]
+  }
+}

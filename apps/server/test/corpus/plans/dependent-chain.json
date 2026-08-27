@@ -1,0 +1,58 @@
+{
+  "name": "dependent-chain",
+  "label": "valid",
+  "note": "A three-deep dependsOn chain, which the canned offline dashboard never produces (it has one dependent node). Proves selectWaves emits three ordered waves and that a template resolves against a value produced two waves earlier.",
+  "plan": {
+    "title": "Top product deep dive",
+    "summary": "Find the top product, then its stock, then its regional split.",
+    "components": [
+      {
+        "id": "top_products",
+        "type": "data_table",
+        "title": "Top products (30d)",
+        "role": "what",
+        "position": { "x": 0, "y": 0, "w": 12, "h": 4 },
+        "priority": "P0",
+        "config": {},
+        "dataPlan": {
+          "tool": "sales.top_products",
+          "params": { "from": "$now-30d", "to": "$now", "limit": 5 },
+          "dependsOn": []
+        }
+      },
+      {
+        "id": "leader_stock",
+        "type": "data_table",
+        "title": "Stock for the leading SKU",
+        "role": "why",
+        "position": { "x": 0, "y": 4, "w": 6, "h": 4 },
+        "priority": "P1",
+        "config": {},
+        "dataPlan": {
+          "tool": "inventory.levels",
+          "params": { "skus": ["{{nodes.top_products.output.rows[0].sku}}"] },
+          "dependsOn": ["top_products"]
+        }
+      },
+      {
+        "id": "leader_trend",
+        "type": "timeseries_chart",
+        "title": "Stock trend for that SKU",
+        "role": "why",
+        "position": { "x": 6, "y": 4, "w": 6, "h": 4 },
+        "priority": "P2",
+        "config": {},
+        "dataPlan": {
+          "tool": "inventory.timeseries",
+          "params": {
+            "from": "$now-30d",
+            "to": "$now",
+            "granularity": "day",
+            "warehouse": "{{nodes.leader_stock.output.items[0].warehouse}}"
+          },
+          "dependsOn": ["leader_stock"]
+        }
+      }
+    ]
+  }
+}

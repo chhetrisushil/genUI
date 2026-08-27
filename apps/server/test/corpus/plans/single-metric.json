@@ -1,0 +1,25 @@
+{
+  "name": "single-metric",
+  "label": "valid",
+  "note": "Lower bound of the plan schema: one component, one tool, no dependencies. Catches code that assumes a dashboard has several widgets (grid packing, wave scheduling, the 'what/why' split).",
+  "plan": {
+    "title": "Revenue",
+    "summary": "Gross revenue over the last 30 days.",
+    "components": [
+      {
+        "id": "revenue",
+        "type": "metric_card",
+        "title": "Revenue (30d)",
+        "role": "what",
+        "position": { "x": 0, "y": 0, "w": 4, "h": 2 },
+        "priority": "P0",
+        "config": {},
+        "dataPlan": {
+          "tool": "sales.summary",
+          "params": { "from": "$now-30d", "to": "$now" },
+          "dependsOn": []
+        }
+      }
+    ]
+  }
+}
