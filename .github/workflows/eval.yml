@@ -71,21 +71,29 @@ jobs:
       GENUI_MCP_APPS_PORT: "0"
 
     steps:
-      - name: Fail fast without a key
-        # The runner refuses a degraded run anyway, but failing here says why in
-        # one line instead of after six generations.
+      # SKIP, not fail, when the key is absent. A repository without the secret
+      # configured would otherwise show a red X on every pull request that
+      # touches a prompt — and a check that is red for a reason nobody can act
+      # on is a check people stop reading. The warning still lands in the run
+      # summary, which is loud enough for a scheduled run to notice.
+      - name: Check for a key
+        id: key
         run: |
           if [ -z "$GEMINI_API_KEY" ]; then
-            echo "GEMINI_API_KEY is not set — add it as a repository secret." >&2
-            exit 1
+            echo "::warning::GEMINI_API_KEY is not configured — skipping the generation eval. Add it as a repository secret to enable this job."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Checkout genUI
+        if: steps.key.outputs.run == 'true'
         uses: actions/checkout@v4
         with:
           path: genUI
 
       - name: Checkout loom (sibling dependency)
+        if: steps.key.outputs.run == 'true'
         uses: actions/checkout@v4
         with:
           repository: chhetrisushil/loom
@@ -93,10 +101,12 @@ jobs:
           token: ${{ secrets.LOOM_REPO_TOKEN }}
           path: loom
 
-      - uses: pnpm/action-setup@v4
+      - if: steps.key.outputs.run == 'true'
+        uses: pnpm/action-setup@v4
         with:
           version: 10.10.0
-      - uses: actions/setup-node@v4
+      - if: steps.key.outputs.run == 'true'
+        uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
@@ -105,20 +115,24 @@ jobs:
             loom/pnpm-lock.yaml
 
       - name: Build loom
+        if: steps.key.outputs.run == 'true'
         working-directory: loom
         run: |
           pnpm install --frozen-lockfile
           pnpm -r build
 
       - name: Install genUI
+        if: steps.key.outputs.run == 'true'
         working-directory: genUI
         run: pnpm install --frozen-lockfile
 
       - name: Build libraries
+        if: steps.key.outputs.run == 'true'
         working-directory: genUI
         run: pnpm build:libs
 
       - name: Create domain database
+        if: steps.key.outputs.run == 'true'
         env:
           PGPASSWORD: genui
         run: createdb -h localhost -p 5432 -U genui genui_domain
@@ -127,6 +141,7 @@ jobs:
       # has none, and the runner treats a missing baseline as "nothing to compare
       # against" rather than as a pass.
       - name: Fetch the previous report as a baseline
+        if: steps.key.outputs.run == 'true'
         working-directory: genUI
         env:
           GH_TOKEN: ${{ github.token }}
@@ -137,12 +152,24 @@ jobs:
           test -f baseline/eval-report.json && echo "baseline found" || echo "no baseline yet"
 
       - name: Run the eval
+        if: steps.key.outputs.run == 'true'
         working-directory: genUI
         run: |
+          # Full if-statements, not `[ cond ] && VAR=x`: the runner's shell is
+          # `bash -e`, and that form returns 1 whenever the condition is false —
+          # which is the NORMAL case for both of these, so the step would exit
+          # before running anything.
           BASELINE=""
-          [ -f baseline/eval-report.json ] && BASELINE="--baseline baseline/eval-report.json"
+          if [ -f baseline/eval-report.json ]; then
+            BASELINE="--baseline baseline/eval-report.json"
+          fi
           JUDGE=""
-          [ "${{ inputs.judge }}" = "true" ] && JUDGE="--judge"
+          if [ "${{ inputs.judge }}" = "true" ]; then
+            JUDGE="--judge"
+          fi
+          # PIPESTATUS, because `| tee` would otherwise report tee's success and
+          # swallow the exit code that says a regression was found.
+          set -o pipefail
           pnpm --filter @genui/server eval -- \
             --samples "${{ inputs.samples || '1' }}" \
             --out "$GITHUB_WORKSPACE/genUI/eval-report.json" \
@@ -151,7 +178,7 @@ jobs:
       # Uploaded even on failure: a run that found a regression is exactly the
       # report someone needs to read, and it is also the next run's baseline.
       - name: Upload the report
-        if: always()
+        if: always() && steps.key.outputs.run == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: generation-eval-report
@@ -161,7 +188,7 @@ jobs:
           retention-days: 90
 
       - name: Summarize
-        if: always()
+        if: always() && steps.key.outputs.run == 'true'
         working-directory: genUI
         run: |
           echo '```' >> "$GITHUB_STEP_SUMMARY"
