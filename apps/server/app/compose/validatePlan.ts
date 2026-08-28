@@ -9,6 +9,7 @@ import type { ToolInfo } from "../wiring";
 import { ensureScript } from "../wiring";
 import { shapeFor } from "./catalogue";
 import { type PrivateExecutionManifest, resolveParams, selectWaves } from "./manifest";
+import type { PlanDiagnostic, PlanFailureKind } from "./outcome";
 import { planToArtifacts } from "./publicLayout";
 import { builtinReshape } from "./reshapers";
 import { CanonicalDataShapeSchema, type ComposePlan } from "./validate";
@@ -24,6 +25,14 @@ export interface PlanValidationResult {
   data: Record<string, CanonicalDataShape>;
   /** Human-readable failures, fed back to the LLM on the retry attempt. */
   failures: string[];
+  /**
+   * The SAME failures, classified. Kept parallel to `failures` rather than
+   * replacing it: those strings are a prompt — they are appended to the retry
+   * request and the model reads them — so their wording answers to what helps a
+   * model correct itself, which is a different job from being countable.
+   * One entry per string, in the same order.
+   */
+  diagnostics: PlanDiagnostic[];
 }
 
 export async function validatePlan(
@@ -44,9 +53,25 @@ export async function validatePlan(
   preexisting: Set<string> = new Set()
 ): Promise<PlanValidationResult> {
   const failures: string[] = [];
+  const diagnostics: PlanDiagnostic[] = [];
   const toolByName = new Map(tools.map((t) => [t.name, t]));
-  const failuresFor = (componentId: string): string[] =>
-    preexisting.has(componentId) ? [] : failures;
+  /**
+   * Record a failure. `componentId` attributes it when there is one to blame —
+   * that is what makes a rate answerable per widget type — but does NOT apply
+   * the `preexisting` filter, because the static gate never did: a plan naming a
+   * tool that no longer exists is broken for a refine too.
+   */
+  const fail = (kind: PlanFailureKind, message: string, componentId?: string): void => {
+    failures.push(message);
+    diagnostics.push({ kind, ...(componentId !== undefined && { componentId }) });
+  };
+  /** Record a component's failure, unless it is pre-existing breakage a refine
+   * must not be blamed for (see `preexisting`). */
+  const failComponent = (kind: PlanFailureKind, componentId: string, message: string): void => {
+    if (preexisting.has(componentId)) return;
+    failures.push(message);
+    diagnostics.push({ kind, componentId });
+  };
 
   // Cheap static gate first: unknown tools and unresolvable dependencies. Static
   // components (no dataPlan) carry inline content — nothing to validate here.
@@ -63,21 +88,27 @@ export async function validatePlan(
   for (const c of plan.components) {
     if (c.dataPlan === undefined) continue;
     if (!toolByName.has(c.dataPlan.tool)) {
-      failures.push(`component "${c.id}": tool "${c.dataPlan.tool}" does not exist`);
+      fail("unknownTool", `component "${c.id}": tool "${c.dataPlan.tool}" does not exist`, c.id);
     }
     for (const dep of c.dataPlan.dependsOn) {
       if (ids.has(dep) && !dataIds.has(dep)) {
-        failures.push(
-          `component "${c.id}": dependsOn "${dep}", which is a static widget and produces no data`
+        fail(
+          "dependsOnStatic",
+          `component "${c.id}": dependsOn "${dep}", which is a static widget and produces no data`,
+          c.id
         );
       } else if (!ids.has(dep))
-        failures.push(`component "${c.id}": dependsOn unknown component "${dep}"`);
+        fail(
+          "unknownDependency",
+          `component "${c.id}": dependsOn unknown component "${dep}"`,
+          c.id
+        );
     }
   }
   const pins = new Map(tools.map((t) => [t.name, t.schemaHash]));
   const schemas = new Map(tools.map((t) => [t.name, t.inputSchema]));
   const artifacts = planToArtifacts(plan, blueprintId, title, pins, schemas);
-  if (failures.length > 0) return { artifacts, data: {}, failures };
+  if (failures.length > 0) return { artifacts, data: {}, failures, diagnostics };
 
   const { manifest } = artifacts;
   const now = new Date(nowIso);
@@ -100,8 +131,8 @@ export async function validatePlan(
       wave.forEach((node, i) => raw.set(node.id, outs[i]));
     } catch (err) {
       if (err instanceof TypedFailure) {
-        failures.push(`tool call failed (${err.channel}): ${JSON.stringify(err.payload)}`);
-        return { artifacts, data: {}, failures };
+        fail("toolCallFailed", `tool call failed (${err.channel}): ${JSON.stringify(err.payload)}`);
+        return { artifacts, data: {}, failures, diagnostics };
       }
       throw err;
     }
@@ -149,7 +180,9 @@ export async function validatePlan(
         } catch (evalErr) {
           rethrowIfSuspension(evalErr);
           scriptShaped[i] = undefined;
-          failuresFor(node.componentId).push(
+          failComponent(
+            "reshapeCrashed",
+            node.componentId,
             `component "${node.componentId}": reshape script crashed: ${describeEffectFailure(evalErr)}`
           );
         }
@@ -161,7 +194,9 @@ export async function validatePlan(
     if (node.reshape.script) return scriptShapedById.get(node.id);
     const built = builtinReshape(node.tool, node.componentType, raw.get(node.id));
     if (built === undefined) {
-      failuresFor(node.componentId).push(
+      failComponent(
+        "noBuiltinReshaper",
+        node.componentId,
         `component "${node.componentId}": no built-in reshaper for ${node.tool} → ${node.componentType}; provide a reshapeScript`
       );
     }
@@ -175,14 +210,18 @@ export async function validatePlan(
     const parsed = CanonicalDataShapeSchema.safeParse(shaped[i]);
     const component = componentById.get(node.componentId);
     if (!parsed.success) {
-      failuresFor(node.componentId).push(
+      failComponent(
+        "invalidCanonicalShape",
+        node.componentId,
         `component "${node.componentId}": reshape output is not a valid canonical shape: ${JSON.stringify(parsed.error.issues).slice(0, 500)}; raw tool output sample: ${JSON.stringify(raw.get(node.id)).slice(0, 500)}`
       );
       return;
     }
     const expected = component ? shapeFor(userId, component.type) : undefined;
     if (expected !== undefined && parsed.data.type !== expected) {
-      failuresFor(node.componentId).push(
+      failComponent(
+        "wrongShapeForWidget",
+        node.componentId,
         `component "${node.componentId}": widget type ${component?.type} needs shape "${expected}" but the script returned "${parsed.data.type}"`
       );
       return;
@@ -190,7 +229,7 @@ export async function validatePlan(
     data[node.outputHandle] = parsed.data;
   });
 
-  return { artifacts, data, failures };
+  return { artifacts, data, failures, diagnostics };
 }
 
 export type { PrivateExecutionManifest };

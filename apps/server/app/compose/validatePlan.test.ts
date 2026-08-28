@@ -95,6 +95,29 @@ describe("validatePlan static gate", () => {
     expect(dangling.failures.join("\n")).toMatch(/unknown component "best_sellers"/);
   });
 
+  // The strings are a PROMPT (appended to the retry request) and the diagnostics
+  // are a METRIC. Keeping them parallel is what lets the wording change for the
+  // model's benefit without silently reclassifying anything downstream.
+  it("classifies every failure it reports, one for one", async () => {
+    for (const entry of gated) {
+      const { failures, diagnostics } = await gate(entry.plan);
+      expect(diagnostics.length, entry.name).toBe(failures.length);
+    }
+  });
+
+  it("names the kind for each static-gate failure", async () => {
+    const hallucinated = await gate(corpus.find((e) => e.name === "unknown-tool")?.plan);
+    expect(hallucinated.diagnostics.map((d) => d.kind)).toEqual(["unknownTool"]);
+
+    const onStatic = await gate(corpus.find((e) => e.name === "depends-on-static")?.plan);
+    expect(onStatic.diagnostics).toEqual([
+      { kind: "dependsOnStatic", componentId: "callout_stock" },
+    ]);
+
+    const dangling = await gate(corpus.find((e) => e.name === "dangling-dependency")?.plan);
+    expect(dangling.diagnostics.map((d) => d.kind)).toEqual(["unknownDependency"]);
+  });
+
   it("reports every failure in one pass, not just the first", async () => {
     const { failures } = await gate({
       title: "Broken",

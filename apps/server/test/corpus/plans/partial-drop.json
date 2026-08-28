@@ -1,0 +1,65 @@
+{
+  "name": "partial-drop",
+  "label": "repairable",
+  "note": "The plan that produces a PARTIAL result: two widgets wire up correctly, one carries a reshape script returning the wrong canonical type, and a static note explains the dashboard. Both attempts fail validation identically, so the flow ships what validated — the degraded path that used to be indistinguishable from a clean success. It gets past the static gate on purpose: a hallucinated tool aborts the whole plan with no data at all, so only a per-component reshape failure can produce a partial.",
+  "plan": {
+    "title": "Revenue overview",
+    "summary": "Revenue over time, by region, and as a headline figure.",
+    "components": [
+      {
+        "id": "revenue_trend",
+        "type": "timeseries_chart",
+        "title": "Revenue — daily",
+        "role": "what",
+        "position": { "x": 0, "y": 0, "w": 12, "h": 4 },
+        "priority": "P0",
+        "config": {},
+        "dataPlan": {
+          "tool": "sales.revenue_timeseries",
+          "params": { "from": "$now-30d", "to": "$now", "granularity": "day" },
+          "dependsOn": []
+        }
+      },
+      {
+        "id": "headline",
+        "type": "metric_card",
+        "title": "Revenue (30d)",
+        "role": "what",
+        "position": { "x": 0, "y": 4, "w": 4, "h": 2 },
+        "priority": "P1",
+        "config": {},
+        "dataPlan": {
+          "tool": "sales.summary",
+          "params": { "from": "$now-30d", "to": "$now" },
+          "dependsOn": [],
+          "reshapeScript": "(() => ({ type: \"bars\", unit: \"USD\", bars: [ { label: \"Gross\", value: input.gross_cents / 100 } ] }))()"
+        }
+      },
+      {
+        "id": "by_region",
+        "type": "bar_chart",
+        "title": "Revenue by region (30d)",
+        "role": "why",
+        "position": { "x": 4, "y": 4, "w": 8, "h": 4 },
+        "priority": "P1",
+        "config": {},
+        "dataPlan": {
+          "tool": "sales.revenue_by_region",
+          "params": { "from": "$now-30d", "to": "$now" },
+          "dependsOn": []
+        }
+      },
+      {
+        "id": "caveat",
+        "type": "note",
+        "title": "How to read this",
+        "role": "why",
+        "position": { "x": 0, "y": 8, "w": 12, "h": 2 },
+        "priority": "P2",
+        "config": {
+          "text": "Revenue is gross and excludes refunds settled after the period close."
+        }
+      }
+    ]
+  }
+}
