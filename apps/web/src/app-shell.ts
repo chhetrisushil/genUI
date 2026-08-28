@@ -218,6 +218,7 @@ export class GenuiApp extends LitElement {
         <span class="rbac">
           ${t("viewing as")}
           <select
+            aria-label=${t("View as another user")}
             .value=${user.id}
             @change=${(e: Event) => this.switchUser((e.target as HTMLSelectElement).value)}
           >

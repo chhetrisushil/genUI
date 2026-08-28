@@ -137,7 +137,12 @@ export class WidgetFrame extends LitElement {
     .bar.editable {
       cursor: grab;
     }
+    /* An <h3>, reset to the bar's own type. It is a heading because that is what
+       it IS — a screen reader navigates a dashboard by heading, and a title that
+       is only a styled <span> leaves the whole grid as one undifferentiated run
+       of text. The reset keeps it pixel-identical to the span it replaced. */
     .title {
+      margin: 0;
       font-size: 12px;
       font-weight: 600;
       color: var(--gx-text-dim);
@@ -412,6 +417,24 @@ export class WidgetFrame extends LitElement {
   `,
   ];
 
+  /**
+   * Expose each widget as a NAMED REGION on the host element.
+   *
+   * A dashboard is a set of independent things to read, and without this it
+   * reaches a screen reader as one flat run: no way to jump between widgets, and
+   * no way to know which chart is being described. The name has to be set on the
+   * HOST rather than inside — `aria-labelledby` cannot cross a shadow boundary,
+   * so the title element in the shadow root is unreachable as a label target.
+   *
+   * Written in `updated` because the title is model-generated and changes on
+   * refine, so a value captured once at connect would go stale.
+   */
+  updated(changed: Map<string, unknown>): void {
+    super.updated(changed);
+    this.setAttribute("role", "region");
+    this.setAttribute("aria-label", messageOf(this.component.title ?? this.component.id));
+  }
+
   render() {
     const c = this.component;
     return html`
@@ -423,7 +446,7 @@ export class WidgetFrame extends LitElement {
       >
         ${c.role === "what" ? html`<span class="tag what">${t("PRIMARY")}</span>` : nothing}
         ${this.selected ? html`<span class="selected-tag">${t("IN CHAT")}</span>` : nothing}
-        <span class="title">${messageOf(this.component.title ?? this.component.id)}</span>
+        <h3 class="title">${messageOf(this.component.title ?? this.component.id)}</h3>
         ${
           this.hydration.status === "ready" && this.hydration.repaired
             ? html`<span class="tag repaired" title=${t("The data mapping was auto-repaired after a backend change")}>${t("REPAIRED")}</span>`

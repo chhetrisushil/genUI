@@ -2,7 +2,7 @@
   "name": "genui",
   "private": true,
   "version": "0.0.1",
-  "description": "GenUI \u2014 Generative UI platform built on loom",
+  "description": "GenUI — Generative UI platform built on loom",
   "scripts": {
     "db:local:start": "bash scripts/pg-local.sh start",
     "db:local:stop": "bash scripts/pg-local.sh stop",
@@ -18,13 +18,13 @@
     "test:integration": "pnpm build:libs && pnpm --filter @genui/server test:integration",
     "test:e2e": "playwright test --config e2e/playwright.config.ts",
     "probe": "node scripts/prober.mjs",
-    "//build:libs": "Every packages/* library is consumed as a BUILT artifact \u2014 package.json points `types` and `exports` at dist/, not src/. So a checkout with no dist/ cannot typecheck or test: tsc reports TS2307 and vitest 'Failed to resolve entry for package'. tsc -b is incremental, so the commands below pay for this once. Kept as an explicit prerequisite rather than a `prepare` hook, so `pnpm install` never fails on a type error.",
+    "//build:libs": "Every packages/* library is consumed as a BUILT artifact — package.json points `types` and `exports` at dist/, not src/. So a checkout with no dist/ cannot typecheck or test: tsc reports TS2307 and vitest 'Failed to resolve entry for package'. tsc -b is incremental, so the commands below pay for this once. Kept as an explicit prerequisite rather than a `prepare` hook, so `pnpm install` never fails on a type error.",
     "build:libs": "pnpm --filter \"./packages/*\" build",
     "typecheck": "pnpm build:libs && pnpm -r typecheck",
     "lint": "biome check .",
     "lint:fix": "biome check --write .",
     "gen": "pnpm --filter @genui/server gen",
-    "//i18n": "locales/en.json is the UNION of two passes and is never hand-edited. `i18n:extract` scans the SOURCE for t(\"\u2026\") calls \u2014 safe to run anywhere. `i18n:extract-content` walks the STORED dashboards for the strings a model wrote, so it must be run against real data: on a dev machine it would merge whatever test dashboards happen to be in the local database. The two are deliberately NOT chained for that reason. Both merge; neither deletes the other's keys. `i18n:check` is the CI gate \u2014 it fails when a SOURCE string is missing (CI has no dashboards, so it cannot judge content keys).",
+    "//i18n": "locales/en.json is the UNION of two passes and is never hand-edited. `i18n:extract` scans the SOURCE for t(\"…\") calls — safe to run anywhere. `i18n:extract-content` walks the STORED dashboards for the strings a model wrote, so it must be run against real data: on a dev machine it would merge whatever test dashboards happen to be in the local database. The two are deliberately NOT chained for that reason. Both merge; neither deletes the other's keys. `i18n:check` is the CI gate — it fails when a SOURCE string is missing (CI has no dashboards, so it cannot judge content keys).",
     "i18n:extract": "pnpm --filter @genui/i18n build && pnpm --filter @genui/i18n extract",
     "i18n:check": "pnpm --filter @genui/i18n build && pnpm --filter @genui/i18n exec node dist/cli.js extract --check",
     "i18n:status": "pnpm --filter @genui/i18n build && pnpm --filter @genui/i18n status",
@@ -35,6 +35,7 @@
     "i18n:draft": "pnpm --filter @genui/server i18n:draft"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.13.0",
     "@biomejs/biome": "1.9.4",
     "@playwright/test": "^1.61.1"
   },

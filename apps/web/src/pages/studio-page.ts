@@ -534,6 +534,7 @@ export class StudioPage extends LitElement {
         ${this.guestShareToken ? html`<span class="guest">${t("co-authoring a shared draft")}</span>` : nothing}
         <input
           class="title-input"
+          aria-label=${t("Dashboard title")}
           .value=${this.dashTitle}
           ?disabled=${!this.canEdit}
           @change=${(e: Event) => this.rename((e.target as HTMLInputElement).value)}
