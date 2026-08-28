@@ -57,7 +57,7 @@ import { addNotification } from "../store/notifications";
 import { ensurePublishedLink, revokePublishedLink } from "../store/published-links";
 import { createShare, getShare } from "../store/shares";
 import { getUser } from "../store/users";
-import { activeModelLabel, listToolInfo, llm } from "../wiring";
+import { activeModelLabel, listToolInfo, llm, llmFallbackCount } from "../wiring";
 
 export { UserFacingError };
 
@@ -389,6 +389,9 @@ export async function generateDashboard(
   const tools = await listToolInfo();
   const brandGuide = applicationId ? await getApplicationGuide(applicationId) : undefined;
   const executionId = `gen-${dashboardId}`;
+  // Snapshot the degradation counter so the recorded outcome can say whether the
+  // MODEL answered or the canned offline plan did (see `llmFallbackCount`).
+  const fallbacksBefore = llmFallbackCount();
   trackExecution(executionId, userId, requestId);
   try {
     // Generation now runs through the task-DAG spine: a single-step workflow
@@ -423,6 +426,7 @@ export async function generateDashboard(
         userId,
         ...(ok && { dashboardId }),
         model: activeModelLabel(),
+        degraded: llmFallbackCount() > fallbacksBefore,
         outcome: out.outcome,
       });
     }

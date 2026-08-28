@@ -42,3 +42,7 @@ translation-package/
 # namespace. Ignored here so that cannot happen by accident; commit it with
 # `git add -f locales/keys.json` from a production extraction.
 locales/keys.json
+
+# Generation-eval output: a measurement of one run on one machine, not source.
+# CI carries it between runs as a build artifact (see .github/workflows/eval.yml).
+eval-report.json

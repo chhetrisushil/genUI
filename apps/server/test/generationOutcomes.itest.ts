@@ -123,6 +123,44 @@ describe("generation outcome store", () => {
     expect(base.previous).toBeNull();
   });
 
+  // The canned offline plan validates perfectly, so every degraded row is
+  // "clean". Counting them makes generation quality look its very best at the
+  // exact moment the model is unavailable — which is why they are excluded.
+  it("keeps degraded generations out of the baseline", async () => {
+    await record(outcome());
+    await recordGenerationOutcome({
+      id: "gen-itest-degraded",
+      userId: "alice",
+      model: MODEL,
+      degraded: true,
+      outcome: outcome(),
+    });
+
+    const listed = await listGenerationOutcomes({ sinceDays: 1, model: MODEL });
+    expect(listed.map((r) => r.id)).not.toContain("gen-itest-degraded");
+
+    const base = await generationBaseline({ days: 1, model: MODEL });
+    expect(base.current.total, "only the live generation counts").toBe(1);
+    expect(base.degradedExcluded).toBe(1);
+  });
+
+  it("can still produce the degraded rows when asked for them", async () => {
+    await recordGenerationOutcome({
+      id: "gen-itest-degraded-2",
+      userId: "alice",
+      model: MODEL,
+      degraded: true,
+      outcome: outcome(),
+    });
+    const all = await listGenerationOutcomes({
+      sinceDays: 1,
+      model: MODEL,
+      includeDegraded: true,
+    });
+    expect(all.map((r) => r.id)).toContain("gen-itest-degraded-2");
+    expect(all[0].degraded).toBe(true);
+  });
+
   // Telemetry must never cost a user their dashboard, and this is called on the
   // failure path too — where throwing would replace a useful error with a
   // database one.

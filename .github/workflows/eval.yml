@@ -1,0 +1,169 @@
+name: Generation eval
+
+# ── Axis B: is the live model still producing good plans? ────────────────────
+#
+# Deliberately NOT part of CI. This job is non-deterministic, spends real quota,
+# and can go red because a provider had a bad minute — every property that makes
+# a pull-request gate useless. It runs on a schedule instead, and its result is a
+# report somebody reads.
+#
+# Triggers:
+#   - daily, so the series has points to compare
+#   - on any change to the PROMPTS or the composer contract, because a prompt
+#     edit is a code change with no unit test: nothing else in this repo would
+#     notice it made generation worse
+#   - manually, with a sample count, when someone is deliberately measuring
+#
+# BUDGET: `prompts x samples` generations, doubled when the judge runs. The free
+# tier allows 20 calls/day per model, so the default (6 prompts x 1 sample, no
+# judge) leaves room for a manual re-run. Raise `samples` only on a paid key.
+
+on:
+  schedule:
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+    inputs:
+      samples:
+        description: "Samples per prompt (each costs one generation)"
+        default: "1"
+      judge:
+        description: "Run the rubric judge (DOUBLES the model calls)"
+        type: boolean
+        default: false
+  pull_request:
+    paths:
+      - "apps/server/app/llm/prompts.ts"
+      - "apps/server/app/eval/**"
+      - "apps/server/app/compose/catalogue.ts"
+
+concurrency:
+  # Never two eval runs at once: they share one quota, and the second would
+  # measure the first one's rate limiting.
+  group: generation-eval
+  cancel-in-progress: false
+
+jobs:
+  eval:
+    runs-on: ubuntu-latest
+    # A fork PR has no access to the key, and the run would silently degrade to
+    # the offline fallback — which scores a perfect clean rate off a canned plan.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: genui
+          POSTGRES_PASSWORD: genui
+          POSTGRES_DB: genui_loom
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U genui"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      TEST_DATABASE_URL_LOOM: postgres://genui:genui@localhost:5432/genui_loom?sslmode=disable
+      TEST_DATABASE_URL_DOMAIN: postgres://genui:genui@localhost:5432/genui_domain?sslmode=disable
+      DATABASE_URL_LOOM: postgres://genui:genui@localhost:5432/genui_loom?sslmode=disable
+      DATABASE_URL_DOMAIN: postgres://genui:genui@localhost:5432/genui_domain?sslmode=disable
+      # Nothing here serves dashboards to an MCP host; the port would just clash.
+      GENUI_MCP_APPS_PORT: "0"
+
+    steps:
+      - name: Fail fast without a key
+        # The runner refuses a degraded run anyway, but failing here says why in
+        # one line instead of after six generations.
+        run: |
+          if [ -z "$GEMINI_API_KEY" ]; then
+            echo "GEMINI_API_KEY is not set — add it as a repository secret." >&2
+            exit 1
+          fi
+
+      - name: Checkout genUI
+        uses: actions/checkout@v4
+        with:
+          path: genUI
+
+      - name: Checkout loom (sibling dependency)
+        uses: actions/checkout@v4
+        with:
+          repository: chhetrisushil/loom
+          ref: main
+          token: ${{ secrets.LOOM_REPO_TOKEN }}
+          path: loom
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.10.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: |
+            genUI/pnpm-lock.yaml
+            loom/pnpm-lock.yaml
+
+      - name: Build loom
+        working-directory: loom
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm -r build
+
+      - name: Install genUI
+        working-directory: genUI
+        run: pnpm install --frozen-lockfile
+
+      - name: Build libraries
+        working-directory: genUI
+        run: pnpm build:libs
+
+      - name: Create domain database
+        env:
+          PGPASSWORD: genui
+        run: createdb -h localhost -p 5432 -U genui genui_domain
+
+      # The previous run's report is the baseline. `|| true`: the first ever run
+      # has none, and the runner treats a missing baseline as "nothing to compare
+      # against" rather than as a pass.
+      - name: Fetch the previous report as a baseline
+        working-directory: genUI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download --repo "$GITHUB_REPOSITORY" --name generation-eval-report --dir baseline \
+            $(gh run list --repo "$GITHUB_REPOSITORY" --workflow eval.yml --status success \
+                --limit 1 --json databaseId --jq '.[0].databaseId') || true
+          test -f baseline/eval-report.json && echo "baseline found" || echo "no baseline yet"
+
+      - name: Run the eval
+        working-directory: genUI
+        run: |
+          BASELINE=""
+          [ -f baseline/eval-report.json ] && BASELINE="--baseline baseline/eval-report.json"
+          JUDGE=""
+          [ "${{ inputs.judge }}" = "true" ] && JUDGE="--judge"
+          pnpm --filter @genui/server eval -- \
+            --samples "${{ inputs.samples || '1' }}" \
+            --out "$GITHUB_WORKSPACE/genUI/eval-report.json" \
+            $BASELINE $JUDGE | tee eval-output.txt
+
+      # Uploaded even on failure: a run that found a regression is exactly the
+      # report someone needs to read, and it is also the next run's baseline.
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: generation-eval-report
+          path: |
+            genUI/eval-report.json
+            genUI/eval-output.txt
+          retention-days: 90
+
+      - name: Summarize
+        if: always()
+        working-directory: genUI
+        run: |
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          cat eval-output.txt >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || echo "the eval produced no output" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"

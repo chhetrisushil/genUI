@@ -59,8 +59,34 @@ export const scripts = new InMemoryContentStore();
 // multiplies across its iterations. Capping the budget is the dominant latency
 // lever; both are env-tunable and default to accuracy-preserving (never zero).
 
-const onFallback = (err: unknown): void =>
+// How many times the live provider has degraded to the offline fallback. Read as
+// a DELTA around one generation to tell whether that generation was actually
+// served by the model — see `llmFallbackCount`.
+let fallbackCount = 0;
+
+const onFallback = (err: unknown): void => {
+  fallbackCount += 1;
   console.warn(`[genui] Gemini unavailable, using offline fallback: ${String(err).slice(0, 160)}`);
+};
+
+/**
+ * A running count of degradations, for callers that need to know whether the
+ * MODEL answered or the canned offline plan did.
+ *
+ * This distinction is invisible everywhere else: `FallbackProvider` degrades per
+ * CALL, while the model label is chosen once at wiring time, so a quota-limited
+ * generation would otherwise be recorded as a live-model result. The offline
+ * plan validates perfectly, so those rows are all `clean` — a quality baseline
+ * built from them reads as flawless precisely when the model is unavailable.
+ *
+ * Process-wide, so a delta taken around one generation can be attributed to a
+ * CONCURRENT one instead. That over-reports degradation and never under-reports
+ * it, which is the safe direction: a baseline that looks degraded gets
+ * investigated, and one that looks clean does not.
+ */
+export function llmFallbackCount(): number {
+  return fallbackCount;
+}
 
 /** The live Gemini provider for SINGLE-SHOT effects (also boot-log introspection:
  * hasKey/model). Lower thinking budget — these calls are near-mechanical. */
