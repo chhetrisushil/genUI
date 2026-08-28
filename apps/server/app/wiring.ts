@@ -105,6 +105,19 @@ export const agentLlm: LlmProvider = offlineForced
   ? deterministic()
   : new FallbackProvider(agentGemini, deterministic(), onFallback);
 
+/**
+ * What produced this generation, for a quality baseline to group on.
+ *
+ * A baseline is only meaningful within one model — comparing last week's
+ * numbers against a different model measures the swap, not a regression — and
+ * offline generation must be labelled as such so canned plans never dilute the
+ * live rates.
+ */
+export function activeModelLabel(): string {
+  if (corpusDirFromEnv() !== undefined) return "corpus";
+  return offlineForced ? "offline" : gemini.modelName;
+}
+
 export async function ensureScript(source: string): Promise<{ __loomContent: string }> {
   const ref = await scripts.put(new TextEncoder().encode(source));
   return { __loomContent: ref.__loomContent };

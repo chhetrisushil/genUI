@@ -70,6 +70,7 @@ import {
 import * as comments from "../store/comments";
 import * as store from "../store/dashboards";
 import { newId } from "../store/db";
+import { generationBaseline } from "../store/generationOutcomes";
 import { addNotification, listNotifications, markNotificationsRead } from "../store/notifications";
 import { getPublishedLink, getPublishedLinkByDashboard } from "../store/published-links";
 import { getShare, listShares, revokeShare } from "../store/shares";
@@ -899,6 +900,21 @@ export function createApiRouter(
         if (!isAdmin(userId)) return json(res, 403, { error: msg("admin only") });
         resetLocalizationTelemetry();
         json(res, 200, { ok: true });
+      });
+    }
+    // Generation quality: this window's outcome rates against the window before
+    // it. Admin only — the rows name users and dashboards.
+    //
+    // Two windows rather than a verdict on purpose. What counts as a regression
+    // is a policy call belonging to whoever is paging, and a threshold decided
+    // here would be one nobody could see or change.
+    if (method === "GET" && path === "/api/admin/generation-stats") {
+      return handle(async () => {
+        if (!isAdmin(userId)) return json(res, 403, { error: msg("admin only") });
+        const q = new URL(req.url ?? "", "http://x").searchParams;
+        const days = Math.min(Math.max(1, Number(q.get("days") ?? "7") || 7), 90);
+        const model = q.get("model") ?? undefined;
+        json(res, 200, await generationBaseline({ days, ...(model && { model }) }));
       });
     }
     // Zero the counters, so a measurement can be scoped to one deliberate workload
