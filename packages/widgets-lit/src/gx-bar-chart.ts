@@ -71,7 +71,10 @@ export class GxBarChart extends LitElement {
     const h = this.height;
     const innerW = w - M.left - M.right;
     const innerH = h - M.top - M.bottom;
-    const maxV = Math.max(...bars.map((b) => b.value), 0);
+    // Finite values only. A single Infinite bar — a reshape script dividing by a
+    // count that was zero — otherwise becomes the axis maximum, scaling every
+    // real bar to zero height and putting NaN into the gridline geometry.
+    const maxV = Math.max(...bars.filter((b) => Number.isFinite(b.value)).map((b) => b.value), 0);
     const sy = linearScale([0, maxV * 1.08 || 1], [M.top + innerH, M.top]);
     const ticks = niceTicks(0, maxV * 1.08 || 1, 4);
     const band = innerW / bars.length;
@@ -93,6 +96,10 @@ export class GxBarChart extends LitElement {
             svg`<text x=${M.left - 6} y=${sy(t) + 3} text-anchor="end">${formatTick(t, fmt)}</text>`
         )}
         ${bars.map((b, i) => {
+          // A value that cannot be plotted gets no bar. The category keeps its
+          // axis label, so the gap is visible as missing data rather than as a
+          // bar of some invented height.
+          if (!Number.isFinite(b.value)) return nothing;
           const x = M.left + band * i + (band - barW) / 2;
           const y = sy(b.value);
           return svg`
