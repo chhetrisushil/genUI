@@ -18,6 +18,9 @@ export interface GenerationOutcomeRow extends GenerationOutcome {
   dashboardId: string | null;
   /** The model that produced it — a baseline is only comparable within one. */
   model: string;
+  /** The live model did not actually answer: the provider degraded to the canned
+   * offline plan. Recorded so it can be EXCLUDED — see the column comment. */
+  degraded: boolean;
   createdAt: Date;
 }
 
@@ -26,6 +29,8 @@ export async function recordGenerationOutcome(entry: {
   userId: string;
   dashboardId?: string;
   model: string;
+  /** True when the provider fell back to the offline plan for this generation. */
+  degraded?: boolean;
   outcome: GenerationOutcome;
 }): Promise<void> {
   const o = entry.outcome;
@@ -33,8 +38,8 @@ export async function recordGenerationOutcome(entry: {
     await appDb.query(
       `INSERT INTO app.generation_outcomes
          (id, user_id, dashboard_id, model, result, attempts, parse_retries,
-          widgets_planned, widgets_kept, failure_kinds)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+          widgets_planned, widgets_kept, failure_kinds, degraded)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
        ON CONFLICT (id) DO NOTHING`,
       [
         entry.id,
@@ -47,6 +52,7 @@ export async function recordGenerationOutcome(entry: {
         o.widgetsPlanned,
         o.widgetsKept,
         o.failureKinds,
+        entry.degraded ?? false,
       ]
     );
   } catch (err) {
@@ -69,22 +75,37 @@ const ROW = (r: Record<string, unknown>): GenerationOutcomeRow => ({
   widgetsPlanned: r.widgets_planned as number,
   widgetsKept: r.widgets_kept as number,
   failureKinds: (r.failure_kinds as PlanFailureKind[]) ?? [],
+  degraded: (r.degraded as boolean) ?? false,
   createdAt: r.created_at as Date,
 });
 
-/** Raw outcomes over a window, newest first. `model` narrows to one model. */
+/** One recorded outcome by its execution id. */
+export async function getGenerationOutcome(id: string): Promise<GenerationOutcomeRow | undefined> {
+  const { rows } = await appDb.query("SELECT * FROM app.generation_outcomes WHERE id = $1", [id]);
+  return rows[0] === undefined ? undefined : ROW(rows[0]);
+}
+
+/**
+ * Raw outcomes over a window, newest first. `model` narrows to one model.
+ *
+ * Degraded rows are EXCLUDED unless `includeDegraded` asks for them: a canned
+ * offline plan says nothing about the model, and it always validates, so
+ * counting those rows makes quality look its best when the model is down.
+ */
 export async function listGenerationOutcomes(opts: {
   sinceDays: number;
   model?: string;
   limit?: number;
+  includeDegraded?: boolean;
 }): Promise<GenerationOutcomeRow[]> {
   const { rows } = await appDb.query(
     `SELECT * FROM app.generation_outcomes
       WHERE created_at >= now() - ($1 || ' days')::interval
         AND ($2::text IS NULL OR model = $2)
+        AND ($4::boolean OR NOT degraded)
       ORDER BY created_at DESC
       LIMIT $3`,
-    [String(opts.sinceDays), opts.model ?? null, opts.limit ?? 5000]
+    [String(opts.sinceDays), opts.model ?? null, opts.limit ?? 5000, opts.includeDegraded ?? false]
   );
   return rows.map(ROW);
 }
@@ -92,6 +113,9 @@ export async function listGenerationOutcomes(opts: {
 export interface GenerationBaseline {
   window: { days: number; model: string | null };
   current: ReturnType<typeof generationStats>;
+  /** Generations excluded because the model did not answer them. A high count
+   * means the window is thin, not that quality moved. */
+  degradedExcluded: number;
   /** The SAME window immediately before `current`, for comparison. Null when
    * there is nothing recorded there — a zeroed baseline would read as a
    * catastrophic regression rather than as no data. */
@@ -117,11 +141,13 @@ export async function generationBaseline(opts: {
         AND ($2::text IS NULL OR model = $2)`,
     [String(opts.days), opts.model ?? null]
   );
-  const current = rows.filter((r) => r.is_current).map(ROW);
-  const previous = rows.filter((r) => !r.is_current).map(ROW);
+  const live = rows.filter((r) => r.degraded !== true);
+  const current = live.filter((r) => r.is_current).map(ROW);
+  const previous = live.filter((r) => !r.is_current).map(ROW);
   return {
     window: { days: opts.days, model: opts.model ?? null },
     current: generationStats(current),
+    degradedExcluded: rows.length - live.length,
     previous: previous.length === 0 ? null : generationStats(previous),
   };
 }

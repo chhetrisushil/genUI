@@ -13,6 +13,8 @@
     "loom:analyze": "mkdir -p .loom && loom-compile app .loom && cp .loom/loom-manifest.json loom-manifest.json",
     "loom:doctor": "pnpm loom:analyze && loom doctor",
     "typecheck": "tsc --noEmit",
+    "//eval": "Axis B of the testing strategy: is the live MODEL producing good plans? Non-deterministic and quota-bound (free tier: 20 calls/day per model), so it is a scheduled job, never a PR gate. Needs GEMINI_API_KEY and a migrated DB.",
+    "eval": "tsx scripts/eval-generation.ts",
     "i18n:extract-content": "tsx scripts/extract-content-strings.ts",
     "i18n:spec": "tsx scripts/localization-spec.ts",
     "i18n:package": "tsx scripts/translation-package.ts",

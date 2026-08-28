@@ -65,8 +65,15 @@ export async function migrateAppTables(pool: Pool): Promise<void> {
       widgets_planned int  NOT NULL,
       widgets_kept    int  NOT NULL,
       failure_kinds   text[] NOT NULL DEFAULT '{}',
+      -- The live model did NOT answer this one: it degraded to the canned
+      -- offline plan (quota, outage). That plan validates perfectly, so these
+      -- rows are always 'clean' and would make the baseline look best exactly
+      -- when the model is unavailable. Excluded from stats by default.
+      degraded        boolean NOT NULL DEFAULT false,
       created_at      timestamptz NOT NULL DEFAULT now()
     );
+    ALTER TABLE app.generation_outcomes
+      ADD COLUMN IF NOT EXISTS degraded boolean NOT NULL DEFAULT false;
     -- Every query is "this window, optionally one model", ordered by time.
     CREATE INDEX IF NOT EXISTS idx_generation_outcomes_at
       ON app.generation_outcomes (created_at DESC);
