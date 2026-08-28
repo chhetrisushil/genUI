@@ -70,12 +70,46 @@ jobs:
             genUI/pnpm-lock.yaml
             loom/pnpm-lock.yaml
 
+      # ── Cache loom's compiled output ─────────────────────────────────────
+      # Building loom from source is 138s of a ~470s job, and it produces the
+      # same bytes every time unless loom itself moved. Keyed on loom's exact
+      # commit, so a hit is precisely what the build would have written.
+      #
+      # NO `restore-keys`. A near-miss would hand this job a `dist` built from a
+      # DIFFERENT loom commit while `pnpm install` wired up the current one —
+      # the resulting failure looks like a genUI bug and is nothing of the sort.
+      # An exact hit or a full rebuild; nothing in between.
+      - name: Resolve the loom revision
+        id: loom
+        working-directory: loom
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the loom build
+        id: loom-dist
+        uses: actions/cache@v4
+        with:
+          # genUI links packages/*, plugins/* AND tools/{cli,compiler} — the
+          # last two are what `loom:doctor` runs, so omitting them would cache a
+          # tree that installs fine and then fails at the doctor step.
+          path: |
+            loom/packages/*/dist
+            loom/plugins/*/dist
+            loom/tools/*/dist
+          key: loom-dist-${{ runner.os }}-node22-${{ steps.loom.outputs.sha }}
+
       # loom must be installed + built (genUI imports its compiled `dist`).
+      # `pnpm install` runs EITHER WAY: the cache carries build output, not
+      # node_modules, so the symlink farm is always built fresh against the
+      # lockfile rather than restored in a state pnpm did not create.
       - name: Build loom
         working-directory: loom
         run: |
           pnpm install --frozen-lockfile
-          pnpm -r build
+          if [ "${{ steps.loom-dist.outputs.cache-hit }}" = "true" ]; then
+            echo "loom @ ${{ steps.loom.outputs.sha }} restored from cache — skipping build"
+          else
+            pnpm -r build
+          fi
 
       - name: Install genUI
         working-directory: genUI
