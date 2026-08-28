@@ -49,6 +49,30 @@ export async function migrateAppTables(pool: Pool): Promise<void> {
     );
     CREATE INDEX IF NOT EXISTS idx_comments_dash ON app.comments (dashboard_id);
 
+    -- How each generation ended (compose/outcome.ts). One row per /api/generate,
+    -- written on the success, degraded AND failure paths, so a quality baseline
+    -- is computed over every attempt rather than only the ones that worked.
+    -- No FK to dashboards: a generation that failed never created one, and that
+    -- is precisely the row a baseline must not lose.
+    CREATE TABLE IF NOT EXISTS app.generation_outcomes (
+      id              text PRIMARY KEY,
+      user_id         text NOT NULL,
+      dashboard_id    text,
+      model           text NOT NULL,
+      result          text NOT NULL,
+      attempts        int  NOT NULL,
+      parse_retries   int  NOT NULL,
+      widgets_planned int  NOT NULL,
+      widgets_kept    int  NOT NULL,
+      failure_kinds   text[] NOT NULL DEFAULT '{}',
+      created_at      timestamptz NOT NULL DEFAULT now()
+    );
+    -- Every query is "this window, optionally one model", ordered by time.
+    CREATE INDEX IF NOT EXISTS idx_generation_outcomes_at
+      ON app.generation_outcomes (created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_generation_outcomes_model_at
+      ON app.generation_outcomes (model, created_at DESC);
+
     -- Native A/B testing: two checkpoints of a dashboard as variants A/B.
     CREATE TABLE IF NOT EXISTS app.experiments (
       id                   text PRIMARY KEY,

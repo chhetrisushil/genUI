@@ -7,6 +7,8 @@ import type { FlowRunner, RegisteredFlow } from "@loom/workflow-runtime";
 import { z } from "zod";
 import { catalogueDocFor } from "../../compose/catalogue";
 import type { PrivateExecutionManifest } from "../../compose/manifest";
+import type { AttemptTrace, GenerationOutcome } from "../../compose/outcome";
+import { summarizeGeneration } from "../../compose/outcome";
 import type { GeneratePlan, LlmParsed } from "../../compose/validate";
 import { sumUsage } from "../../compose/validate";
 import { validatePlan } from "../../compose/validatePlan";
@@ -42,6 +44,13 @@ export interface GenerateOutput {
   data?: Record<string, CanonicalDataShape>;
   /** LLM tokens this generation spent (summed over every model call, incl. retries). */
   tokens?: TokenUsage;
+  /**
+   * How this generation actually ended — clean, retried, partial or failed —
+   * with the failure kinds that got it there. Always present, including on the
+   * failure path, because a generation that produced nothing is the single most
+   * important thing for a quality baseline to count.
+   */
+  outcome?: GenerationOutcome;
 }
 
 const runner: FlowRunner<GenerateInput, GenerateOutput> = async (ctx, input) => {
@@ -66,9 +75,13 @@ const runner: FlowRunner<GenerateInput, GenerateOutput> = async (ctx, input) => 
   // failures appended (a NEW step identity per pass).
   let lastError = "";
   const tokens = { input: 0, output: 0 }; // summed over every model call below
+  // One entry per pass, whatever happens in it — `summarizeGeneration` turns the
+  // trace into the outcome, so every `return` below just hands it the same list.
+  const trace: AttemptTrace[] = [];
   for (const attempt of [0, 1]) {
     const genInput: GenerateLlmInput =
       attempt === 0 ? base : { ...base, previousError: { error: lastError, raw: "" } };
+    let parseRetried = false;
     let planRes = (await ctx.run(
       llmStep$<GenerateLlmInput>(`generate@a${attempt}`, LLM_GENERATE),
       genInput
@@ -83,9 +96,17 @@ const runner: FlowRunner<GenerateInput, GenerateOutput> = async (ctx, input) => 
         }
       )) as LlmParsed<GeneratePlan>;
       sumUsage(tokens, planRes.usage);
+      parseRetried = true;
     }
     if (!planRes.ok) {
       lastError = planRes.error;
+      trace.push({
+        parseRetried,
+        planParsed: false,
+        widgetsPlanned: 0,
+        widgetsValidated: 0,
+        diagnostics: [],
+      });
       continue;
     }
     const plan = planRes.value;
@@ -105,6 +126,13 @@ const runner: FlowRunner<GenerateInput, GenerateOutput> = async (ctx, input) => 
       `@a${attempt}`
     );
     if (result.failures.length === 0) {
+      trace.push({
+        parseRetried,
+        planParsed: true,
+        widgetsPlanned: plan.components.length,
+        widgetsValidated: plan.components.length,
+        diagnostics: [],
+      });
       return {
         ok: true,
         summary: plan.summary,
@@ -112,13 +140,20 @@ const runner: FlowRunner<GenerateInput, GenerateOutput> = async (ctx, input) => 
         manifest: result.artifacts.manifest,
         data: result.data,
         tokens,
+        outcome: summarizeGeneration(trace),
       };
     }
     // Partial success on the final attempt: keep the components that validated.
     if (attempt === 1 && Object.keys(result.data).length > 0) {
       const goodHandles = new Set(Object.keys(result.data));
+      // Keep a component when its data validated OR when it has no data at all.
+      // A static widget — a note explaining the dashboard, a form, a control
+      // panel — carries its content inline and never hydrates, so nothing about
+      // it CAN fail validation. Requiring a validated handle dropped every one
+      // of them from a partial result, deleting the model's own commentary
+      // because some unrelated widget's tool wiring was wrong.
       const components = result.artifacts.layout.components.filter(
-        (c) => c.opaqueHandle !== undefined && goodHandles.has(c.opaqueHandle)
+        (c) => c.opaqueHandle === undefined || goodHandles.has(c.opaqueHandle)
       );
       const filters = pruneFilterCatalogue(
         result.artifacts.layout.filters,
@@ -133,15 +168,31 @@ const runner: FlowRunner<GenerateInput, GenerateOutput> = async (ctx, input) => 
       const manifest = {
         nodes: result.artifacts.manifest.nodes.filter((n) => goodHandles.has(n.outputHandle)),
       };
+      trace.push({
+        parseRetried,
+        planParsed: true,
+        widgetsPlanned: plan.components.length,
+        widgetsValidated: components.length,
+        diagnostics: result.diagnostics,
+      });
+      const dropped = plan.components.length - components.length;
       return {
         ok: true,
-        summary: `${plan.summary} (I dropped ${result.failures.length} widget(s) whose data wiring failed validation.)`,
+        summary: `${plan.summary} (I dropped ${dropped} widget(s) whose data wiring failed validation.)`,
         layout,
         manifest,
         data: result.data,
         tokens,
+        outcome: summarizeGeneration(trace),
       };
     }
+    trace.push({
+      parseRetried,
+      planParsed: true,
+      widgetsPlanned: plan.components.length,
+      widgetsValidated: 0,
+      diagnostics: result.diagnostics,
+    });
     lastError = `The previous plan failed validation:\n- ${result.failures.join("\n- ")}`;
   }
 
@@ -149,6 +200,7 @@ const runner: FlowRunner<GenerateInput, GenerateOutput> = async (ctx, input) => 
     ok: false,
     error: `I couldn't build that dashboard. Last problem: ${lastError.slice(0, 400)}`,
     tokens,
+    outcome: summarizeGeneration(trace),
   };
 };
 

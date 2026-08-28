@@ -52,11 +52,12 @@ import { tryDeterministicRefine } from "../refine/deterministic";
 import { getApplicationGuide } from "../store/applications";
 import * as store from "../store/dashboards";
 import { newId } from "../store/db";
+import { recordGenerationOutcome } from "../store/generationOutcomes";
 import { addNotification } from "../store/notifications";
 import { ensurePublishedLink, revokePublishedLink } from "../store/published-links";
 import { createShare, getShare } from "../store/shares";
 import { getUser } from "../store/users";
-import { listToolInfo, llm } from "../wiring";
+import { activeModelLabel, listToolInfo, llm } from "../wiring";
 
 export { UserFacingError };
 
@@ -412,6 +413,19 @@ export async function generateDashboard(
     }
     const step = result.output.steps.find((s) => s.id === "build_dashboard");
     const out = step?.output as GenerateOutput | undefined;
+    // Recorded BEFORE the failure check, so a generation that produced nothing
+    // still lands in the baseline. Counting only the ones that worked would
+    // make the failure rate structurally zero.
+    if (out?.outcome !== undefined) {
+      const ok = out.ok && out.layout !== undefined && out.manifest !== undefined;
+      await recordGenerationOutcome({
+        id: executionId,
+        userId,
+        ...(ok && { dashboardId }),
+        model: activeModelLabel(),
+        outcome: out.outcome,
+      });
+    }
     if (out === undefined || !out.ok || !out.layout || !out.manifest) {
       throw new UserFacingError(out?.error ?? result.output.error ?? "generation failed");
     }
