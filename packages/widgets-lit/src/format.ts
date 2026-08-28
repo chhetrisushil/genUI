@@ -32,8 +32,20 @@ export function localeCtx(): LocaleContext {
   return cached.ctx;
 }
 
+/**
+ * What a number that is not a number looks like.
+ *
+ * An em dash, not "∞" and not "Infinity". A KPI reading ∞ claims revenue was
+ * infinite; a KPI reading — says the figure is missing, which is what actually
+ * happened. Non-finite values should be stopped at the canonical-shape gate on
+ * the server (they are, now) — this is the second line, so a value that gets
+ * through some other way degrades to something honest instead of nonsense.
+ */
+const NOT_A_NUMBER = "—";
+
 /** Render a measure at full precision — a KPI, a hovered value, a table cell. */
 export function measure(value: number, format?: SemanticFormat): string {
+  if (!Number.isFinite(value)) return NOT_A_NUMBER;
   return formatSemantic(value, format ?? { semanticType: "number" }, localeCtx());
 }
 
@@ -44,6 +56,7 @@ export function measure(value: number, format?: SemanticFormat): string {
  * percentage keep their style so an axis still says what it is measuring.
  */
 export function tick(value: number, format?: SemanticFormat): string {
+  if (!Number.isFinite(value)) return NOT_A_NUMBER;
   const base = format ?? { semanticType: "number" };
   return formatSemantic(
     value,

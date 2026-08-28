@@ -242,7 +242,20 @@ export const RepairOutputSchema = z.object({
 });
 export type RepairOutput = z.infer<typeof RepairOutputSchema>;
 
-/** Runtime validator for what a reshape script must produce. */
+/**
+ * Runtime validator for what a reshape script must produce.
+ *
+ * NUMBERS MUST BE FINITE. `z.number()` rejects NaN but ACCEPTS ±Infinity, and a
+ * reshape script reaches Infinity the easy way — dividing by a count that
+ * happened to be zero, or summing a column that overflowed. It then passed this
+ * gate, was stored, and reached the widgets, where it became the axis maximum
+ * and scaled every real value to nothing. Rejecting it HERE is what matters:
+ * this is the only point where the failure is still attached to the script that
+ * caused it, so the retry pass can tell the model to fix it. The widgets guard
+ * themselves too, but by then nobody knows whose fault it was.
+ */
+const finite = () => z.number().finite();
+
 export const CanonicalDataShapeSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("timeseries"),
@@ -252,7 +265,7 @@ export const CanonicalDataShapeSchema = z.discriminatedUnion("type", [
           label: z.string(),
           unit: z.string().optional(),
           axis: z.enum(["left", "right"]).optional(),
-          points: z.array(z.object({ timestamp: z.string(), value: z.number() })),
+          points: z.array(z.object({ timestamp: z.string(), value: finite() })),
         })
       )
       .min(1),
@@ -260,19 +273,19 @@ export const CanonicalDataShapeSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("table"),
     columns: z.array(z.string()).min(1),
-    rows: z.array(z.array(z.union([z.string(), z.number(), z.null()]))),
+    rows: z.array(z.array(z.union([z.string(), finite(), z.null()]))),
   }),
   z.object({
     type: z.literal("metric"),
-    value: z.number(),
+    value: finite(),
     unit: z.string().optional(),
     label: z.string().optional(),
-    deltaPct: z.number().nullable().optional(),
+    deltaPct: finite().nullable().optional(),
   }),
   z.object({
     type: z.literal("bars"),
     unit: z.string().optional(),
-    bars: z.array(z.object({ label: z.string(), value: z.number() })),
+    bars: z.array(z.object({ label: z.string(), value: finite() })),
   }),
   z.object({
     type: z.literal("status"),
