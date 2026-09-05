@@ -162,11 +162,34 @@ export async function ensureScript(source: string): Promise<{ __loomContent: str
  * legitimately a few MB of JSON, and a viewer whose dashboard silently stopped
  * rendering is a worse failure than a large row. Raise it here, in one place,
  * if a real widget ever needs more.
+ *
+ * `wallClockMs` and `maxOutputBytes` are COUPLED — raise one and you must raise
+ * the other. QuickJS evaluates synchronously on the main thread, so this is also
+ * the longest a single reshape can block the event loop. Measured, reshaping a
+ * table to canonical shape: 2k rows / 0.11 MiB ≈ 18 ms, 20k rows / 1.1 MiB
+ * ≈ 112 ms, 60k rows / 3.4 MiB ≈ 337 ms. A script emitting just under the 4 MiB
+ * ceiling therefore needs a few hundred ms, and a wall clock below that would
+ * kill the exact widget the raised ceiling exists to permit. 1 s leaves ~3x
+ * headroom over the largest permitted output on slower hardware than a dev Mac,
+ * while halving the window a runaway script can hold the loop for.
+ *
+ * `interruptBudget` is effectively unreachable at these settings and is kept as
+ * a backstop, not a working guard: a tight `while (true)` makes ~2.6k interrupt
+ * callbacks per second, so the wall clock always trips first. Harmless — both
+ * kinds route to drift-repair identically (only `output` is special-cased, see
+ * {@link isOutputCeiling}) — but do not read a `cpu` kill as reachable in prod;
+ * the tests that exercise that channel override the budget to force it.
+ *
+ * NOTE: the wall clock is a SOFT bound. It is only checked when QuickJS invokes
+ * the interrupt handler, so a script doing very large work between callbacks can
+ * overshoot it — an allocation-heavy loop was observed running ~2 s regardless of
+ * this value, terminating on `memoryBytes` rather than the clock. Bounding that
+ * class needs a hard kill (a worker thread we can terminate), not a lower number.
  */
 export const SANDBOX_LIMITS = {
   memoryBytes: 32 * 1024 * 1024,
   interruptBudget: 10_000,
-  wallClockMs: 2_000,
+  wallClockMs: 1_000,
   maxOutputBytes: 4 * 1024 * 1024,
 } as const;
 
