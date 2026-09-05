@@ -1,3 +1,4 @@
+import { cpus } from "node:os";
 import { TypedFailure } from "@loom/core";
 import type { LlmProvider } from "@loom/llm";
 import { InMemoryContentStore } from "@loom/plugin-content";
@@ -164,14 +165,15 @@ export async function ensureScript(source: string): Promise<{ __loomContent: str
  * if a real widget ever needs more.
  *
  * `wallClockMs` and `maxOutputBytes` are COUPLED — raise one and you must raise
- * the other. QuickJS evaluates synchronously on the main thread, so this is also
- * the longest a single reshape can block the event loop. Measured, reshaping a
+ * the other. QuickJS evaluation is synchronous and cannot yield, so this is also
+ * the longest a single reshape blocks whichever thread runs it — the server's
+ * own, until {@link SANDBOX_WORKERS} moved it off. Measured, reshaping a
  * table to canonical shape: 2k rows / 0.11 MiB ≈ 18 ms, 20k rows / 1.1 MiB
  * ≈ 112 ms, 60k rows / 3.4 MiB ≈ 337 ms. A script emitting just under the 4 MiB
  * ceiling therefore needs a few hundred ms, and a wall clock below that would
  * kill the exact widget the raised ceiling exists to permit. 1 s leaves ~3x
  * headroom over the largest permitted output on slower hardware than a dev Mac,
- * while halving the window a runaway script can hold the loop for.
+ * while halving the window a runaway script can hold a thread for.
  *
  * `interruptBudget` is effectively unreachable at these settings and is kept as
  * a backstop, not a working guard: a tight `while (true)` makes ~2.6k interrupt
@@ -180,11 +182,12 @@ export async function ensureScript(source: string): Promise<{ __loomContent: str
  * {@link isOutputCeiling}) — but do not read a `cpu` kill as reachable in prod;
  * the tests that exercise that channel override the budget to force it.
  *
- * NOTE: the wall clock is a SOFT bound. It is only checked when QuickJS invokes
- * the interrupt handler, so a script doing very large work between callbacks can
- * overshoot it — an allocation-heavy loop was observed running ~2 s regardless of
- * this value, terminating on `memoryBytes` rather than the clock. Bounding that
- * class needs a hard kill (a worker thread we can terminate), not a lower number.
+ * NOTE: the wall clock is a SOFT bound IN-ENGINE. It is only checked when QuickJS
+ * invokes the interrupt handler, so a script doing very large work between
+ * callbacks can overshoot it — an allocation-heavy loop was observed running ~2 s
+ * regardless of this value, terminating on `memoryBytes` rather than the clock.
+ * With {@link SANDBOX_WORKERS} on, the pool terminates the worker outright at
+ * `wallClockMs + hardKillGraceMs`, which is what actually bounds that class.
  */
 export const SANDBOX_LIMITS = {
   memoryBytes: 32 * 1024 * 1024,
@@ -238,3 +241,36 @@ export function formatToolDocs(tools: ToolInfo[]): string {
     .map((t) => `### ${t.name}\n${t.description}\nINPUT SCHEMA: ${JSON.stringify(t.inputSchema)}`)
     .join("\n\n");
 }
+
+/**
+ * Worker threads the sandbox evaluates reshape scripts on (loom ADR 0089).
+ *
+ * On by default. QuickJS evaluation is synchronous and cannot yield, so
+ * in-process a reshape holds the server's event loop for its whole duration and
+ * `fanout(..., { limit: 4 })` in validatePlan is fictitious concurrency — four
+ * invocations in flight, one evaluation running. Measured on four concurrent
+ * CPU-bound reshapes: in-process 1291 ms wall with the loop unavailable for
+ * 1287 ms of it; on four workers, 337 ms with the loop unavailable for 4 ms.
+ *
+ * It also supplies the hard kill the in-engine guards structurally cannot: see
+ * the soft-bound note on {@link SANDBOX_LIMITS}.
+ *
+ * Capped at 4 to match validatePlan's fanout limit — more threads than the
+ * fan-out will ever use is memory (a WASM heap each) for no throughput — and one
+ * core is left for the event loop that has to marshal the results.
+ *
+ * `GENUI_SANDBOX_WORKERS=0` puts evaluation back in-process. Kept as an escape
+ * hatch rather than a supported mode: if the pool ever misbehaves in production,
+ * the fallback is a restart with one env var, not a deploy.
+ */
+export const SANDBOX_WORKERS = ((): number => {
+  const raw = process.env.GENUI_SANDBOX_WORKERS;
+  if (raw === undefined || raw === "") return Math.max(1, Math.min(4, cpus().length - 1));
+  const count = Number(raw);
+  if (!Number.isInteger(count) || count < 0) {
+    // Refuse rather than fall back: a typo here would silently return the server
+    // to the behaviour this exists to fix, and nothing would say so.
+    throw new Error(`GENUI_SANDBOX_WORKERS must be a non-negative integer (got "${raw}")`);
+  }
+  return count;
+})();

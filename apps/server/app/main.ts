@@ -8,7 +8,7 @@ import { applyRemoteSse, closeAllClients } from "./http/sse";
 import { DOMAIN_DB_URL, LOOM_DB_URL, appDb, closePools, domainDb } from "./store/db";
 import { cachedAllowedRegions } from "./store/users";
 import { composeRegionResolver } from "./store/viewerScope";
-import { MCP_PORT, gemini, mcpClient } from "./wiring";
+import { MCP_PORT, SANDBOX_WORKERS, gemini, mcpClient } from "./wiring";
 
 // Boot order matters:
 //   1. migrate loom's store tables (events/snapshots/refs/timers/…)
@@ -163,7 +163,32 @@ async function main(): Promise<void> {
   console.log(`[genui] MCP domain server on ${mcp.url}`);
   await mcpClient.connect();
 
-  const { app } = await import("./config");
+  const { app, sandbox } = await import("./config");
+  // Spawn the sandbox worker threads and compile QuickJS on each BEFORE serving.
+  // Without this the first SANDBOX_WORKERS reshapes each pay a thread spawn plus
+  // a ~25 ms WASM compile, on whichever request happened to be first.
+  //
+  // Not fatal, deliberately: only script-reshaped widgets go through the sandbox
+  // (the built-in reshapers cover the common tools and never touch QuickJS), so a
+  // pool that cannot start degrades some tiles rather than the service — and
+  // refusing to boot over that would be the larger outage. But it is reported as
+  // an ERROR carrying its own remedy, because the alternative failure mode is a
+  // server that looks healthy while every scripted widget fails, and the lazy
+  // warm on first use will not rescue it: if the worker entry does not resolve
+  // (loom unbuilt, layout moved), it will not resolve later either.
+  if (sandbox !== undefined) {
+    const warmStart = Date.now();
+    try {
+      await sandbox.warm();
+      console.log(
+        `[genui] sandbox: ${SANDBOX_WORKERS === 0 ? "in-process" : `${SANDBOX_WORKERS} worker thread(s)`} ready in ${Date.now() - warmStart}ms`
+      );
+    } catch (err) {
+      console.error(
+        `[genui] sandbox worker pool FAILED to start — every script-reshaped widget will fail until this is fixed. Set GENUI_SANDBOX_WORKERS=0 to evaluate in-process instead. Cause: ${String(err)}`
+      );
+    }
+  }
   const { baselineInitialTools } = await import("./domain/toolWatch");
   await baselineInitialTools();
 
@@ -251,6 +276,9 @@ async function main(): Promise<void> {
     });
     await Promise.allSettled([
       stopBus(),
+      // The pool holds live threads; a terminated worker mid-reshape only costs
+      // a dashboard tile that was already going to be dropped by the drain above.
+      sandbox?.close(),
       mcp.close(),
       mcpApps?.stop(),
       slack?.stop(),

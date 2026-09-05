@@ -4,6 +4,7 @@ import { ProfilingEventStore } from "@loom/event-runtime";
 import { type ChildSupervisor, superviseChildren } from "@loom/orchestration";
 import { registerMcpInvoke } from "@loom/plugin-mcp";
 import { PostgresTimerStore, postgresStorage } from "@loom/plugin-postgres";
+import type { SandboxEvalEffect } from "@loom/plugin-sandbox";
 import { registerSandboxEval } from "@loom/plugin-sandbox";
 import { registerAgentLoopEffects } from "./agents/loop";
 import { DELEGATION_SECRET, capabilityAuthorizer } from "./capabilities/authz";
@@ -24,7 +25,7 @@ import { middleware } from "./middleware";
 import { PROFILE_ENABLED, bindWriteProfiler } from "./profile";
 import { env, loomDb } from "./store/db";
 import { handleAgentSurfacePatch } from "./surface/agentSurface";
-import { SANDBOX_LIMITS, agentLlm, llm, mcpClient, scripts } from "./wiring";
+import { SANDBOX_LIMITS, SANDBOX_WORKERS, agentLlm, llm, mcpClient, scripts } from "./wiring";
 
 // The composition root: durable Postgres event log (branching on, for forks
 // and time-travel), durable timers (the tool-watch cron), and the four effect
@@ -36,6 +37,13 @@ import { SANDBOX_LIMITS, agentLlm, llm, mcpClient, scripts } from "./wiring";
 // with no event-log writes (loom's prescribed pattern for reads; see
 // hydrate/transient.ts). Set synchronously inside defineConfig's execution.registerEffects.
 export let effectRuntime: EffectRuntime | undefined;
+
+// The sandbox executor, captured for its lifecycle: `warm()` at boot spawns the
+// worker threads and compiles QuickJS on each, so no request pays that; `close()`
+// on shutdown ends them. Both live in main.ts — registerEffects is synchronous,
+// and nothing here should spawn a thread merely because a module was imported.
+// biome-ignore lint/style/useConst: assigned inside defineConfig's registerEffects, read by main.ts.
+export let sandbox: SandboxEvalEffect | undefined;
 
 // Child-workflow supervision (@loom/orchestration): run-workflow's capability
 // steps call awaitChild, which records a spawn intent + suspends the parent; the
@@ -135,7 +143,15 @@ export const app = defineConfig({
       // isolates host globals; these bound memory, CPU (interrupt ticks),
       // wall-clock, and emitted output so a runaway/memory-bomb script can't wedge
       // a hydration or bloat the event log. See SANDBOX_LIMITS for the reasoning.
-      registerSandboxEval(fx, scripts, { limits: SANDBOX_LIMITS });
+      // `workers` (loom ADR 0089) evaluates on threads instead of the event
+      // loop, and gives the pool a hard kill for a script the interrupt handler
+      // never reaches. See SANDBOX_WORKERS for the measurements and the
+      // GENUI_SANDBOX_WORKERS=0 escape hatch. main.ts warms it at boot and
+      // closes it on shutdown — the pool holds live threads.
+      sandbox = registerSandboxEval(fx, scripts, {
+        limits: SANDBOX_LIMITS,
+        workers: { count: SANDBOX_WORKERS },
+      });
       registerLlmEffects(fx, llm);
       // ReAct agents (run-workflow "agent" steps). ADR 0087 — the loop runs in
       // run-workflow's RUNNER body, so what registers here is the seam it reaches:
