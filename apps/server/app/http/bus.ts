@@ -1,7 +1,7 @@
-import { randomUUID } from "node:crypto";
 import type { ServerEvent } from "@genui/shared";
 import { Client } from "pg";
 import { appDb } from "../store/db";
+import { INSTANCE_ID } from "../store/instance";
 
 // ── Cross-instance event bus (Postgres LISTEN/NOTIFY) ────────────────────────
 // Opt-in clustering (GENUI_CLUSTER=1). The in-memory SSE fan-out, generation
@@ -12,9 +12,9 @@ import { appDb } from "../store/db";
 // the other replicas deliver to their own local connections.
 //
 // Each message carries the originating instance id; a replica ignores its own
-// messages (it already delivered locally) to avoid double-delivery.
+// messages (it already delivered locally) to avoid double-delivery. The id is
+// the same one the timer leases record as their owner (store/instance.ts).
 
-export const INSTANCE_ID = randomUUID();
 const CHANNEL = "genui_bus";
 /** pg_notify payloads are capped at 8000 bytes; stay under with headroom. */
 const MAX_PAYLOAD = 7000;

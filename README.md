@@ -335,6 +335,33 @@ MCP Apps host that mounts the real `ui://` resource in a sandboxed iframe:
 node apps/server/bin/mcp-app-preview.mjs <public-token>   # → http://localhost:8790
 ```
 
+## Operating
+
+Three loom front doors, all resolving their stores from `apps/server/app/config.ts`
+(run from `apps/server`; the loom database must be reachable):
+
+```bash
+pnpm loom:doctor                 # pre-flight: flow graph, verify, timers, wake ownership, keys
+pnpm loom:census                 # what is in flight, by age — and whether anything owns it
+pnpm loom:recover                # dry run: what a recovery pass WOULD re-drive
+pnpm loom:recover -- --apply     # re-drive executions whose lease expired
+```
+
+`doctor` is the CI gate: every check that reads the composition runs against the
+real one, so a skipped check means an input genuinely is not wired, not that the
+config was never loaded. Two are skipped by design (no agent memory store, no
+encrypting store); the verify advisory names the step-factory targets loom's
+static reach analysis cannot resolve, which `capabilities/grants.test.ts` covers
+by import closure instead.
+
+Durable timer wakes are **lease-owned**: a replica claims an execution before
+resuming it, so under `GENUI_CLUSTER=1` a wake runs once rather than on every
+replica polling the timer store, and a wake whose replica died leaves an expired
+lease behind as evidence. That evidence is what `recover` acts on. It does not
+reach a run nothing ever leased — an HTTP-started generation whose server died
+mid-run sits in the census's `no lease at all` band until loom leases whole runs
+(loom #408); the census is how you see how many there are.
+
 ## Testing
 
 A full hermetic, deterministic suite spans unit → integration → browser e2e, plus a

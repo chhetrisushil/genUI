@@ -3,7 +3,7 @@ import type { EffectRuntime } from "@loom/effect-runtime";
 import { ProfilingEventStore } from "@loom/event-runtime";
 import { type ChildSupervisor, superviseChildren } from "@loom/orchestration";
 import { registerMcpInvoke } from "@loom/plugin-mcp";
-import { PostgresTimerStore, postgresStorage } from "@loom/plugin-postgres";
+import { PostgresLeaseStore, PostgresTimerStore, postgresStorage } from "@loom/plugin-postgres";
 import type { SandboxEvalEffect } from "@loom/plugin-sandbox";
 import { registerSandboxEval } from "@loom/plugin-sandbox";
 import { registerAgentLoopEffects } from "./agents/loop";
@@ -24,6 +24,7 @@ import {
 import { middleware } from "./middleware";
 import { PROFILE_ENABLED, bindWriteProfiler } from "./profile";
 import { env, loomDb } from "./store/db";
+import { INSTANCE_ID } from "./store/instance";
 import { handleAgentSurfacePatch } from "./surface/agentSurface";
 import { SANDBOX_LIMITS, SANDBOX_WORKERS, agentLlm, llm, mcpClient, scripts } from "./wiring";
 
@@ -122,6 +123,24 @@ export const app = defineConfig({
     // connections against a budget nobody had counted it into.
     store: new PostgresTimerStore(loomDb),
     pollMs: 2000,
+    // Ownership before a wake (loom #380). `TimerStore.due()` has no claim, so
+    // under GENUI_CLUSTER=1 every replica polling this store receives the same
+    // due timer and every one of them resumes the execution — fencing keeps the
+    // log correct, but each loser still pays for its effects (an LLM call, a
+    // fan-out of MCP invokes) up to the point it loses. With a lease store a
+    // replica CLAIMS the execution first and the others skip without completing
+    // the timer, so a wake is never lost if the claimant dies in between.
+    //
+    // On a single node this costs two indexed statements per fire (the tool-watch
+    // cron: once a minute) and changes nothing else. It also turns an orphan into
+    // EVIDENCE: `pnpm loom:recover` can re-drive executions whose lease expired
+    // without anyone having to guess a staleness rule.
+    //
+    // The 60 s default TTL is the tolerance for a replica that DIED, not a bound
+    // on a run — the claim is renewed every 20 s for as long as the wake takes.
+    // Renewal rides this process's event loop, which is one more reason reshape
+    // scripts evaluate on the sandbox worker pool rather than on it.
+    leases: { store: new PostgresLeaseStore(loomDb), owner: INSTANCE_ID },
   },
   execution: {
     effectMiddleware: middleware,

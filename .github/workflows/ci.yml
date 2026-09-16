@@ -148,7 +148,11 @@ jobs:
       # loom's pre-flight tier. `doctor` runs every check whose input it can
       # discover and NAMES the ones it skipped, so partial coverage reads as
       # partial rather than as a pass. The flow-graph check needs the compiler
-      # manifest, which loom:analyze emits.
+      # manifest, which loom:analyze emits; the other five read the COMPOSITION,
+      # so the script loads app/config.ts (under tsx, with autostart suppressed
+      # by loom's loader). That needs the loom database reachable — the timer
+      # and lease stores migrate on construction — which is why this runs after
+      # the service is up, and why DATABASE_URL_LOOM is set job-wide above.
       - name: loom doctor
         working-directory: genUI/apps/server
         run: pnpm loom:doctor
