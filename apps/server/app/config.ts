@@ -141,6 +141,16 @@ export const app = defineConfig({
     // Renewal rides this process's event loop, which is one more reason reshape
     // scripts evaluate on the sandbox worker pool rather than on it.
     leases: { store: new PostgresLeaseStore(loomDb), owner: INSTANCE_ID },
+    // `fenced` stays OFF, deliberately. It would attach a K9.4 token to every
+    // timer-driven resume — and a store that has seen a token REJECTS any later
+    // append without one. Every other writer here is unfenced: the HTTP gate
+    // responses (dashboards.ts, governance.ts), every `runtime.start` in the
+    // services, and the child supervisor, which has no fence option at all. So
+    // flipping this alone would turn the first timed wake on an execution into a
+    // guarantee that its next human response is refused. "Fenced everywhere" is
+    // the precondition loom's own option text states; it is a cross-cutting
+    // change, and the leases above already remove the duplicate wake it would
+    // have made safe. `cancel()` fences on its own regardless (orphans.ts).
   },
   execution: {
     effectMiddleware: middleware,

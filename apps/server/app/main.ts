@@ -5,6 +5,7 @@ import { startDomainMcpServer } from "./domain/mcpServer";
 import { applyRevocation, initAuth } from "./http/auth";
 import { startBus, stopBus } from "./http/bus";
 import { applyRemoteSse, closeAllClients } from "./http/sse";
+import { clusteredRule, singleNodeRule, startOrphanSweeper } from "./orphans";
 import { DOMAIN_DB_URL, LOOM_DB_URL, appDb, closePools, domainDb } from "./store/db";
 import { cachedAllowedRegions } from "./store/users";
 import { composeRegionResolver } from "./store/viewerScope";
@@ -121,6 +122,9 @@ async function startMcpAppsServer(): Promise<{ stop: () => Promise<void> } | und
 }
 
 async function main(): Promise<void> {
+  // Taken before anything can start an execution: the single-node orphan rule
+  // is "newest event predates this instant", so it must precede the config import.
+  const bootAt = Date.now();
   try {
     const migrationPool = new Pool({ connectionString: LOOM_DB_URL, max: 1 });
     await migratePostgresStores(migrationPool);
@@ -242,6 +246,28 @@ async function main(): Promise<void> {
   const { startHttpServer } = await import("./http/server");
   const server = startHttpServer({ mcp });
 
+  // Retire the runs the previous process left `running` — see orphans.ts for why
+  // this cancels rather than re-drives. After the listener is up, detached: the
+  // scan folds every execution in the log, and a client should not wait on that.
+  // The rules never touch a run this process started (single node: the newest
+  // event predates bootAt; clustered: idle past the threshold), so running beside
+  // live traffic is safe. GENUI_ORPHAN_SWEEP=0 is the kill switch.
+  const sweeper =
+    process.env.GENUI_ORPHAN_SWEEP === "0"
+      ? undefined
+      : startOrphanSweeper({
+          runtime: app.runtime,
+          source: app.stores.eventStore,
+          rule: clustered
+            ? clusteredRule(Number(process.env.GENUI_ORPHAN_STALE_MS ?? 15 * 60_000))
+            : singleNodeRule(bootAt),
+          // A replica that dies while others live is noticed by nobody's boot, so
+          // clustered deployments sweep periodically; a single node cannot orphan
+          // anything while it is up, so once at boot is complete.
+          everyMs: clustered ? Number(process.env.GENUI_ORPHAN_SWEEP_MS ?? 10 * 60_000) : 0,
+          log: (message) => console.log(`[genui] ${message}`),
+        });
+
   // genUI as an MCP Apps server: any MCP host (Claude among them) can open a
   // published dashboard and render it inline from the pinned ui:// template.
   const mcpApps = await startMcpAppsServer();
@@ -274,6 +300,7 @@ async function main(): Promise<void> {
       server.close(() => resolve());
       setTimeout(resolve, 10_000).unref(); // hard cap on the drain
     });
+    sweeper?.stop();
     await Promise.allSettled([
       stopBus(),
       // The pool holds live threads; a terminated worker mid-reshape only costs

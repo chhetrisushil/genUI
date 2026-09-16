@@ -359,8 +359,18 @@ resuming it, so under `GENUI_CLUSTER=1` a wake runs once rather than on every
 replica polling the timer store, and a wake whose replica died leaves an expired
 lease behind as evidence. That evidence is what `recover` acts on. It does not
 reach a run nothing ever leased — an HTTP-started generation whose server died
-mid-run sits in the census's `no lease at all` band until loom leases whole runs
-(loom #408); the census is how you see how many there are.
+mid-run (loom does not yet lease whole runs, loom #408).
+
+Those runs are handled by genUI's own **orphan sweep** at boot: every execution
+is consumed by the request that started it, so a run the previous process left
+`running` has nobody left to read its result, and re-driving it would only spend
+model quota. The sweep **cancels** it instead — durable, audited with a reason,
+fenced so a zombie cannot write — and the census stops counting it. On a single
+node the rule is exact (newest event predates this boot); under `GENUI_CLUSTER=1`
+it is a staleness threshold (`GENUI_ORPHAN_STALE_MS`, default 15 min) applied at
+boot and every `GENUI_ORPHAN_SWEEP_MS` (default 10 min). `GENUI_ORPHAN_SWEEP=0`
+turns it off. The scan folds every execution in the log, so its cost grows until
+retention is wired.
 
 ## Testing
 
