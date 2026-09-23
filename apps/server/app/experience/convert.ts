@@ -47,6 +47,7 @@ import { toLocalizedText } from "./text";
 // ERROR FINDINGS: a result with any `error` is not converted, whether or not `experience` is
 // present (an `experience` is still returned when the ops replay, so a dry run can inspect it).
 // `experience` is absent iff the ops did not replay or the conversion failed outright.
+// A result with ANY error finding (incl. `unresolved-template`/`dangling-dependency`) may still carry an experience; callers must not run it without gating.
 //
 // Dropped on purpose: `UIComponent.actions` (no genUI surface reads it; nothing to carry).
 
@@ -567,8 +568,15 @@ function treeOf(
   return root;
 }
 
+/**
+ * One provider per BOUND node (a node whose handle some component binds). A node no component
+ * binds is never declared as a provider — an orphan provider fails presubmit pin freshness,
+ * which is what `removeProvider` exists to avoid: it lives on only as a step another provider
+ * inlines (no finding), or else is skipped with an `unbound-node` warn.
+ */
 function providersOf(
   nodes: ManifestNode[],
+  bound: ReadonlySet<string>,
   findings: Finding[],
   scripts: Map<string, string>
 ): Record<string, ProviderSpec> {
@@ -576,6 +584,7 @@ function providersOf(
   const providers: Record<string, ProviderSpec> = {};
   const handles = new Map<string, string>();
   const reported = new Set<string>();
+  const unbound: ManifestNode[] = [];
   for (const node of nodes) {
     // Legacy resolves a handle with `nodeByHandle` = the FIRST node carrying it; later ones
     // were never served. Keep that, and say so.
@@ -591,12 +600,28 @@ function providersOf(
       continue;
     }
     handles.set(node.outputHandle, node.id);
+    if (!bound.has(node.outputHandle)) {
+      unbound.push(node);
+      continue;
+    }
     const p = providerFor(node, byId, reported);
     findings.push(...p.findings);
     if (p.spec === undefined) continue;
     if (p.script !== undefined) scripts.set(p.spec.reshaping.scriptRef, p.script);
     providers[node.outputHandle] = p.spec;
   }
+  const inlined = new Set<string>();
+  for (const spec of Object.values(providers))
+    for (const step of spec.executionGraph) inlined.add(step.stepId);
+  for (const node of unbound)
+    if (!inlined.has(node.id))
+      findings.push(
+        warn(
+          "unbound-node",
+          `manifest node "${node.id}" (handle ${node.outputHandle}) is bound by no component and inlined by no provider; not declared`,
+          node.componentId
+        )
+      );
   return providers;
 }
 
@@ -625,7 +650,9 @@ function diffCore(base: Experience, input: ConvertInput): ConvertResult & { afte
   const scripts = new Map<string, string>();
   const { components, nodes, views, handles: produced } = readInput(input, findings);
   const target = treeOf(input, components, views, findings);
-  const providers = providersOf(nodes, findings, scripts);
+  const bound = new Set<string>();
+  for (const c of components) if (c.opaqueHandle !== undefined) bound.add(c.opaqueHandle);
+  const providers = providersOf(nodes, bound, findings, scripts);
   // A bound component whose handle no manifest node produces can never load.
   for (const c of components)
     if (c.opaqueHandle !== undefined && !produced.has(c.opaqueHandle))
