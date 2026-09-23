@@ -632,3 +632,33 @@ describe("diffArtifacts — what loom-ui cannot clear", () => {
     expect(errorsOf(d)).toEqual([]);
   });
 });
+
+describe("artifactsToExperience — manifest nodes no component binds", () => {
+  it("an unbound node is not declared as a provider: a warn names it", () => {
+    const r = conv(
+      { components: [comp()] },
+      { nodes: [mnode(), mnode({ id: "lone", componentId: "lone", outputHandle: "OPQ_009" })] }
+    );
+    expect(Object.keys(must(r.experience).providers)).toEqual(["OPQ_001"]);
+    const f = r.findings.filter((x) => x.code === "unbound-node");
+    expect(f).toHaveLength(1);
+    expect(f[0].severity).toBe("warn");
+    expect(f[0].message).toContain('"lone"');
+  });
+
+  it("an unbound node another provider inlines stays only as that inlined step, with no finding", () => {
+    const r = conv(
+      { components: [comp({ id: "c", opaqueHandle: "OPQ_002" })] },
+      {
+        nodes: [
+          mnode({ id: "a", componentId: "a", outputHandle: "OPQ_001" }),
+          mnode({ id: "c", componentId: "c", outputHandle: "OPQ_002", dependsOn: ["a"] }),
+        ],
+      }
+    );
+    expect(r.findings).toEqual([]);
+    const exp = must(r.experience);
+    expect(Object.keys(exp.providers)).toEqual(["OPQ_002"]);
+    expect(exp.providers.OPQ_002.executionGraph.map((s) => s.stepId)).toEqual(["a", "c"]);
+  });
+});
