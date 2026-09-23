@@ -1,0 +1,54 @@
+{
+  "name": "wizard-view",
+  "label": "valid",
+  "note": "A plan whose only view is a WIZARD: three steps (a metric, a bar chart, a note). Its container carries the Layout role \"wizard\" (loom IR 2.2.0), which the web's container renderer pages one step at a time with Back/Next; every other surface lists the steps in order. Hidden steps hydrate when first shown.",
+  "plan": {
+    "title": "Revenue walkthrough",
+    "summary": "Headline revenue, then where it comes from, then how to read it.",
+    "views": [{ "id": "steps", "kind": "wizard", "title": "Walkthrough" }],
+    "components": [
+      {
+        "id": "headline",
+        "type": "metric_card",
+        "title": "Revenue (30d)",
+        "role": "what",
+        "position": { "x": 0, "y": 0, "w": 12, "h": 2 },
+        "viewId": "steps",
+        "priority": "P0",
+        "config": {},
+        "dataPlan": {
+          "tool": "sales.summary",
+          "params": { "from": "$now-30d", "to": "$now" },
+          "dependsOn": []
+        }
+      },
+      {
+        "id": "by_region",
+        "type": "bar_chart",
+        "title": "Revenue by region",
+        "role": "why",
+        "position": { "x": 0, "y": 2, "w": 12, "h": 4 },
+        "viewId": "steps",
+        "priority": "P1",
+        "config": {},
+        "dataPlan": {
+          "tool": "sales.revenue_by_region",
+          "params": { "from": "$now-30d", "to": "$now" },
+          "dependsOn": []
+        }
+      },
+      {
+        "id": "caveat",
+        "type": "note",
+        "title": "How to read this",
+        "role": "why",
+        "position": { "x": 0, "y": 6, "w": 12, "h": 2 },
+        "viewId": "steps",
+        "priority": "P2",
+        "config": {
+          "text": "Revenue is gross and excludes refunds settled after the period close."
+        }
+      }
+    ]
+  }
+}
