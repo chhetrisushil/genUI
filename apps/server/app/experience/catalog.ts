@@ -22,30 +22,33 @@ export const GENUI_CONTROLS_KIND = "GenuiControls";
 /** Props every genUI widget may carry for its frame chrome (never rendered by an lu-* element). */
 export const GENUI_CHROME_PROPS = ["role"] as const;
 
+/** A kind's own props plus genUI's chrome props — every contract derives them from one list. */
+const withChrome = (...own: string[]): string[] => [...own, ...GENUI_CHROME_PROPS];
+
 const CONTRACT_BY_SHAPE: Readonly<Record<string, KindContract>> = {
   timeseries: {
     kind: "TimeSeries",
-    props: ["unit", "format", "role", "hiddenSeries"],
+    props: withChrome("unit", "format", "hiddenSeries"),
     binding: "required",
   },
   bars: {
     kind: "BarChart",
-    props: ["unit", "format", "role", "hiddenSeries"],
+    props: withChrome("unit", "format", "hiddenSeries"),
     binding: "required",
   },
-  metric: { kind: "Kpi", props: ["unit", "format", "role"], binding: "required" },
-  table: { kind: "Table", props: ["role", "hiddenColumns"], binding: "required" },
-  status: { kind: "StatusCard", props: ["role"], binding: "required" },
+  metric: { kind: "Kpi", props: withChrome("unit", "format"), binding: "required" },
+  table: { kind: "Table", props: withChrome("hiddenColumns"), binding: "required" },
+  status: { kind: "StatusCard", props: withChrome(), binding: "required" },
 };
-const NOTE: KindContract = { kind: "Note", props: ["text", "role"], binding: "none" };
+const NOTE: KindContract = { kind: "Note", props: withChrome("text"), binding: "none" };
 const FORM: KindContract = {
   kind: GENUI_FORM_KIND,
-  props: ["form", "submit", "role"],
+  props: withChrome("form", "submit"),
   binding: "none",
 };
 const CONTROLS: KindContract = {
   kind: GENUI_CONTROLS_KIND,
-  props: ["controls", "submitLabel", "role"],
+  props: withChrome("controls", "submitLabel"),
   binding: "none",
 };
 // A user component draws through loom-ui's embedded kinds. `data` is a STATIC component's
@@ -54,18 +57,22 @@ const CONTROLS: KindContract = {
 // static) — "optional absorbs either neighbour" (loom-ui loomCatalog.ts).
 const A2UI: KindContract = {
   kind: "A2UIView",
-  props: ["view", "data", "role"],
+  props: withChrome("view", "data"),
   binding: "optional",
 };
 const SANDBOX: KindContract = {
   kind: "SandboxView",
-  props: ["code", "data", "role"],
+  props: withChrome("code", "data"),
   binding: "optional",
 };
 
-/** The loom-ui kind a canonical shape renders as. */
+/** The contract for a canonical shape — own keys only, so `"constructor"` is not a shape. */
+const shapeContract = (shape: string): KindContract | undefined =>
+  Object.hasOwn(CONTRACT_BY_SHAPE, shape) ? CONTRACT_BY_SHAPE[shape] : undefined;
+
+/** The loom-ui kind a canonical shape renders as (undefined for a shape with no kind). */
 export function kindForShape(shape: string): string | undefined {
-  return CONTRACT_BY_SHAPE[shape]?.kind;
+  return shapeContract(shape)?.kind;
 }
 
 const both = (c: KindContract): SemanticEntry["surfaces"] => ({ web: c, terminal: c });
@@ -75,7 +82,7 @@ function contractFor(entry: CatalogueEntry): KindContract {
   if (entry.type === "form") return FORM;
   if (entry.type === "controls") return CONTROLS;
   if (entry.static) return NOTE;
-  const c = CONTRACT_BY_SHAPE[entry.canonicalShape];
+  const c = shapeContract(entry.canonicalShape);
   if (c === undefined)
     throw new Error(
       `widget "${entry.type}" has no loom-ui kind for shape "${entry.canonicalShape}"`

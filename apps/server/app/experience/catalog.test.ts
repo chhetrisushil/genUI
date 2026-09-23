@@ -2,7 +2,14 @@ import { compile, genesis, loomCatalogFor, validateExperience } from "@loom-ui/c
 import { HYDRATION_PROJECTION_ID, HYDRATION_PROJECTION_VERSION } from "@loom-ui/hydration";
 import { describe, expect, it } from "vitest";
 import { registerUserWidget, unregisterUserWidget } from "../compose/catalogue";
-import { GENUI_CONTROLS_KIND, GENUI_FORM_KIND, TYPE_VERSION, catalogFor } from "./catalog";
+import {
+  GENUI_CHROME_PROPS,
+  GENUI_CONTROLS_KIND,
+  GENUI_FORM_KIND,
+  TYPE_VERSION,
+  catalogFor,
+  kindForShape,
+} from "./catalog";
 
 describe("genUI's semantic catalogue", () => {
   it("lists every built-in widget type at one version, on web and terminal", () => {
@@ -112,5 +119,67 @@ describe("genUI's semantic catalogue", () => {
     });
     expect(ok).toBe(true);
     expect(JSON.stringify(blueprint)).toContain('"text":"[Hello]"');
+  });
+
+  it("maps each canonical shape to its loom-ui kind and an unknown shape to undefined", () => {
+    expect(kindForShape("timeseries")).toBe("TimeSeries");
+    expect(kindForShape("bars")).toBe("BarChart");
+    expect(kindForShape("metric")).toBe("Kpi");
+    expect(kindForShape("table")).toBe("Table");
+    expect(kindForShape("status")).toBe("StatusCard");
+    expect(kindForShape("no_such_shape")).toBeUndefined();
+    expect(kindForShape("toString")).toBeUndefined();
+  });
+
+  it("declares every genUI chrome prop on every kind, user components included", () => {
+    registerUserWidget("carol", {
+      type: "sandboxed",
+      canonicalShape: "metric",
+      shape: "",
+      goodFor: "",
+      defaultSize: { w: 3, h: 2 },
+      render: { kind: "sandbox", code: "" } as never,
+    });
+    try {
+      for (const surface of ["web", "terminal"] as const) {
+        for (const e of loomCatalogFor(catalogFor("carol"), surface).catalog.entries) {
+          for (const p of GENUI_CHROME_PROPS) expect(e.props).toContain(p);
+        }
+      }
+    } finally {
+      unregisterUserWidget("carol", "sandboxed");
+    }
+  });
+
+  it("refuses a data-bound widget whose canonical shape has no loom-ui kind", () => {
+    registerUserWidget("dave", {
+      type: "mystery",
+      canonicalShape: "no_such_shape",
+      shape: "",
+      goodFor: "",
+      defaultSize: { w: 3, h: 2 },
+    });
+    try {
+      expect(() => catalogFor("dave")).toThrow(
+        'widget "mystery" has no loom-ui kind for shape "no_such_shape"'
+      );
+      expect(() => catalogFor(undefined)).not.toThrow();
+    } finally {
+      unregisterUserWidget("dave", "mystery");
+    }
+    // An inherited Object.prototype key is not a shape.
+    registerUserWidget("dave", {
+      type: "proto",
+      canonicalShape: "constructor",
+      shape: "",
+      goodFor: "",
+      defaultSize: { w: 3, h: 2 },
+    });
+    try {
+      expect(kindForShape("constructor")).toBeUndefined();
+      expect(() => catalogFor("dave")).toThrow('has no loom-ui kind for shape "constructor"');
+    } finally {
+      unregisterUserWidget("dave", "proto");
+    }
   });
 });
