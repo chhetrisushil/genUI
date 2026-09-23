@@ -23,7 +23,9 @@ describe("loom-ui is linked and consistent with the linked loom", () => {
   });
 
   it("compiles to the Blueprint IR the linked loom exposes", () => {
-    // loom-ui 544565f targets IR 2.1.0 (placement + section titles, loom ADR 0098).
-    expect(BLUEPRINT_IR_VERSION).toBe("2.1.0");
+    // loom-ui ea2c3a9 (PR #18, layout-role container renderers) pins loom 2a244b6,
+    // which carries loom #444 (Blueprint IR 2.2.0 — an optional role on every
+    // Layout, ADR 0099).
+    expect(BLUEPRINT_IR_VERSION).toBe("2.2.0");
   });
 });
