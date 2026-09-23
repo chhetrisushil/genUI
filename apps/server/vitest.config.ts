@@ -8,7 +8,7 @@ export default defineConfig({
   resolve: { conditions: ["require", "default"] },
   test: {
     environment: "node",
-    exclude: ["**/node_modules/**", "**/dist/**", "**/*.itest.ts"],
+    exclude: ["**/node_modules/**", "**/dist/**", "**/*.itest.ts", ".loom/**"],
     coverage: {
       provider: "v8",
       reporter: ["text-summary", "html", "lcov"],
