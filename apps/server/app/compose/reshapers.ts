@@ -115,6 +115,11 @@ const BUILTINS: Record<string, Reshaper> = {
   }),
 };
 
+/** Every built-in reshaper by its `${tool}|${widgetType}` key — what hydration registers as `Named` reshapers. */
+export function builtinReshapers(): Readonly<Record<string, Reshaper>> {
+  return { ...BUILTINS };
+}
+
 export function hasBuiltin(tool: string, widgetType: string): boolean {
   return `${tool}|${widgetType}` in BUILTINS;
 }

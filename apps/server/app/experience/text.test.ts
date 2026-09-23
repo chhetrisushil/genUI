@@ -15,6 +15,14 @@ describe("MessageLike ↔ LocalizedText", () => {
     expect(toLocalizedText(m)).toEqual({ key: "widget.revenue_30d", fallback: "Revenue (30d)" });
     expect(toMessageLike({ key: "widget.revenue_30d", fallback: "Revenue (30d)" })).toEqual(m);
   });
+  it("a localized value whose key IS its text comes back as the bare string", () => {
+    // Not a loss: under genUI's key = text rule a bare string and this localized value are the same message.
+    expect(
+      toMessageLike(
+        toLocalizedText({ kind: "localized", key: "Revenue", defaultMessage: "Revenue" })
+      )
+    ).toBe("Revenue");
+  });
   it("round-trips both forms", () => {
     for (const m of [
       "Stockout risk",
