@@ -662,3 +662,44 @@ describe("artifactsToExperience — manifest nodes no component binds", () => {
     expect(exp.providers.OPQ_002.executionGraph.map((s) => s.stepId)).toEqual(["a", "c"]);
   });
 });
+
+describe("artifactsToExperience — review round 2", () => {
+  it("unbound-node counts reachability from BOUND nodes, so a refused provider's upstreams are not called unbound", () => {
+    const depUnpinned = conv(
+      { components: [comp({ id: "c", opaqueHandle: "OPQ_003" })] },
+      {
+        nodes: [
+          mnode({ id: "a", componentId: "a", outputHandle: "OPQ_001", expectedSchemaHash: "" }),
+          mnode({ id: "c", componentId: "c", outputHandle: "OPQ_003", dependsOn: ["a"] }),
+        ],
+      }
+    );
+    expect(codesOf(depUnpinned)).toEqual(["schema-unpinned"]);
+    const longCycle = conv(
+      { components: [comp({ opaqueHandle: "H_a" })] },
+      {
+        nodes: [
+          mnode({ id: "a", outputHandle: "H_a", dependsOn: ["b"] }),
+          mnode({ id: "b", outputHandle: "H_b", dependsOn: ["c"] }),
+          mnode({ id: "c", outputHandle: "H_c", dependsOn: ["a"] }),
+        ],
+      }
+    );
+    expect(codesOf(longCycle)).toEqual(["dependency-cycle"]);
+  });
+
+  it("a bad priority is a row warn normalised to P1 (what legacy's controller did: not P0, not P2 ⇒ batched) — the dashboard still converts", () => {
+    const r = conv({ components: [comp({ priority: 7 })] }, { nodes: [mnode()] });
+    expect(errorsOf(r)).toEqual([]);
+    expect(codesOf(r)).toContain("invalid-priority");
+    const node = findNode(must(r.experience).root, "rev");
+    expect(node).toMatchObject({ binding: { handle: "OPQ_001", priority: "P1" } });
+  });
+
+  it("a role other than what/why is a row warn and the role prop is dropped", () => {
+    const r = conv({ components: [comp({ role: { x: 1 } })] }, { nodes: [mnode()] });
+    expect(errorsOf(r)).toEqual([]);
+    expect(codesOf(r)).toContain("invalid-role");
+    expect(findNode(must(r.experience).root, "rev")).not.toHaveProperty("props.role");
+  });
+});

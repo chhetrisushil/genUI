@@ -323,6 +323,9 @@ export function providerFor(
   };
 }
 
+const ROLES: ReadonlySet<string> = new Set(["what", "why"]);
+const PRIORITIES: ReadonlySet<string> = new Set(["P0", "P1", "P2"]);
+
 /** Render definitions injected at serve time from the owner's registry, never stored. */
 const INJECTED_CONFIG = new Set(["a2uiView", "a2uiCode"]);
 /** Stored `config` key → Experience prop, where the names differ (Decision 7). */
@@ -365,7 +368,17 @@ function propsOf(
     }
     props[k] = v;
   }
-  if (c.role !== undefined) props.role = c.role;
+  if (c.role !== undefined) {
+    if (ROLES.has(c.role as string)) props.role = c.role;
+    else
+      findings.push(
+        warn(
+          "invalid-role",
+          `component "${c.id}": role ${JSON.stringify(c.role)} is not "what" or "why"; dropped`,
+          c.id
+        )
+      );
+  }
   return props;
 }
 
@@ -392,6 +405,24 @@ function geometryOf(
   return { x, y, w, h };
 }
 
+/**
+ * The component's binding. A priority that is not P0–P2 is normalised to P1 with a row warn —
+ * never a failed replay. P1 is what legacy's HydrationController did with it (not P0, not P2 ⇒
+ * batched).
+ */
+function bindingOf(c: UIComponent, findings: Finding[]): NonNullable<SemanticNode["binding"]> {
+  const handle = c.opaqueHandle as string;
+  if (PRIORITIES.has(c.priority as string)) return { handle, priority: c.priority };
+  findings.push(
+    warn(
+      "invalid-priority",
+      `component "${c.id}": priority ${JSON.stringify(c.priority)} is not P0, P1 or P2; loaded as P1 (batched), as legacy did`,
+      c.id
+    )
+  );
+  return { handle, priority: "P1" };
+}
+
 function semanticNode(
   c: UIComponent,
   order: string,
@@ -410,9 +441,7 @@ function semanticNode(
     ...(placed && { row: g.y + 1, rowSpan: g.h, column: g.x + 1 }),
     ...(c.title !== undefined && { label: toLocalizedText(c.title) }),
     props: propsOf(c, allowed, findings),
-    ...(c.opaqueHandle !== undefined && {
-      binding: { handle: c.opaqueHandle, priority: c.priority },
-    }),
+    ...(c.opaqueHandle !== undefined && { binding: bindingOf(c, findings) }),
   };
 }
 
@@ -610,11 +639,23 @@ function providersOf(
     if (p.script !== undefined) scripts.set(p.spec.reshaping.scriptRef, p.script);
     providers[node.outputHandle] = p.spec;
   }
-  const inlined = new Set<string>();
-  for (const spec of Object.values(providers))
-    for (const step of spec.executionGraph) inlined.add(step.stepId);
+  // Reachability from the BOUND nodes (whether or not their provider was refused): a node an
+  // unrunnable provider would inline is that provider's problem, already reported, not unbound.
+  const reached = new Set<string>();
+  const stack = nodes.filter((n) => bound.has(n.outputHandle));
+  while (stack.length > 0) {
+    const n = stack.pop() as ManifestNode;
+    if (reached.has(n.id)) continue;
+    reached.add(n.id);
+    const next = new Set(n.dependsOn);
+    templateTargets(n.params, next);
+    for (const id of next) {
+      const d = byId.get(id);
+      if (d !== undefined && !reached.has(id)) stack.push(d);
+    }
+  }
   for (const node of unbound)
-    if (!inlined.has(node.id))
+    if (!reached.has(node.id))
       findings.push(
         warn(
           "unbound-node",
@@ -819,8 +860,8 @@ export function diffArtifacts(base: Experience, input: ConvertInput): ConvertRes
 
 /**
  * The sealed Experience the artifacts describe, built from genesis. `experience` is absent iff
- * the ops did not replay or the conversion failed — then `findings` carries exactly ONE error
- * saying why. Callers gate on error findings (see the CONTRACT above), never on the presence of
+ * the ops did not replay or the conversion failed. A replay failure is reported exactly once (any
+ * per-row errors found earlier precede it); an outright failure is the single `convert-failed`. Callers gate on error findings (see the CONTRACT above), never on the presence of
  * an experience alone.
  */
 export function artifactsToExperience(
