@@ -21,6 +21,8 @@
   },
   "dependencies": {
     "@genui/shared": "workspace:*",
+    "@loom-ui/core": "*",
+    "@loom-ui/hydration": "*",
     "@loom/core": "link:../../../loom/packages/core",
     "@loom/projection-runtime": "link:../../../loom/packages/projection-runtime"
   },

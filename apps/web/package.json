@@ -16,6 +16,10 @@
     "@genui/shared": "workspace:*",
     "@genui/ui-sdk": "workspace:*",
     "@genui/widgets-lit": "workspace:*",
+    "@loom-ui/core": "*",
+    "@loom-ui/hydration": "*",
+    "@loom-ui/renderer-lit": "*",
+    "@loom/blueprint-runtime": "link:../../../loom/packages/blueprint-runtime",
     "@loom/projection-runtime": "link:../../../loom/packages/projection-runtime",
     "lit": "^3.2.1"
   },
