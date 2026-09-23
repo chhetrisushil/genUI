@@ -10,6 +10,12 @@ non-breaking `ProjectionRuntime.subscribeSelector` (ADR 0068) that the SDK's
 hydration store and the terminal renderer consume. Rebuilding loom with breaking
 changes may break this app.
 
+`../loom-ui` must be checked out at the commit `LOOM_UI_REF` in
+`.github/workflows/ci.yml`, installed and built (`pnpm install && pnpm build`
+there), and `../loom` at loom-ui's own `LOOM_REF`. genUI links loom-ui's BUILT
+dist through `pnpm.overrides`; editing loom-ui means rebuilding it before genUI
+sees the change.
+
 ## Stack
 
 - **Runtime**: loom durable workflows (Postgres event log), MCP tools, QuickJS
