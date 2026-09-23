@@ -27,6 +27,9 @@
   "dependencies": {
     "@genui/i18n": "workspace:*",
     "@genui/shared": "workspace:*",
+    "@loom-ui/core": "*",
+    "@loom-ui/hydration": "*",
+    "@loom-ui/planner": "*",
     "@loom/agent": "link:../../../loom/packages/agent",
     "@loom/agent-surface": "link:../../../loom/packages/agent-surface",
     "@loom/app": "link:../../../loom/packages/app",

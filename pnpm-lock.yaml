@@ -4,6 +4,13 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+overrides:
+  '@loom-ui/core': link:../loom-ui/packages/core
+  '@loom-ui/hydration': link:../loom-ui/packages/hydration
+  '@loom-ui/planner': link:../loom-ui/packages/planner
+  '@loom-ui/renderer-lit': link:../loom-ui/packages/renderer-lit
+  '@loom-ui/renderer-terminal': link:../loom-ui/packages/renderer-terminal
+
 importers:
 
   .:
@@ -48,6 +55,15 @@ importers:
       '@genui/shared':
         specifier: workspace:*
         version: link:../../packages/shared
+      '@loom-ui/core':
+        specifier: link:../../../loom-ui/packages/core
+        version: link:../../../loom-ui/packages/core
+      '@loom-ui/hydration':
+        specifier: link:../../../loom-ui/packages/hydration
+        version: link:../../../loom-ui/packages/hydration
+      '@loom-ui/planner':
+        specifier: link:../../../loom-ui/packages/planner
+        version: link:../../../loom-ui/packages/planner
       '@loom/agent':
         specifier: link:../../../loom/packages/agent
         version: link:../../../loom/packages/agent
@@ -172,6 +188,21 @@ importers:
       '@genui/ui-sdk':
         specifier: workspace:*
         version: link:../../packages/ui-sdk
+      '@loom-ui/core':
+        specifier: link:../../../loom-ui/packages/core
+        version: link:../../../loom-ui/packages/core
+      '@loom-ui/hydration':
+        specifier: link:../../../loom-ui/packages/hydration
+        version: link:../../../loom-ui/packages/hydration
+      '@loom-ui/renderer-terminal':
+        specifier: link:../../../loom-ui/packages/renderer-terminal
+        version: link:../../../loom-ui/packages/renderer-terminal
+      '@loom/blueprint-runtime':
+        specifier: link:../../../loom/packages/blueprint-runtime
+        version: link:../../../loom/packages/blueprint-runtime
+      '@loom/projection-runtime':
+        specifier: link:../../../loom/packages/projection-runtime
+        version: link:../../../loom/packages/projection-runtime
       ink:
         specifier: ^7.1.1
         version: 7.1.1(@types/react@19.2.17)(react-devtools-core@6.1.5)(react@19.2.7)
@@ -224,6 +255,18 @@ importers:
       '@genui/widgets-lit':
         specifier: workspace:*
         version: link:../../packages/widgets-lit
+      '@loom-ui/core':
+        specifier: link:../../../loom-ui/packages/core
+        version: link:../../../loom-ui/packages/core
+      '@loom-ui/hydration':
+        specifier: link:../../../loom-ui/packages/hydration
+        version: link:../../../loom-ui/packages/hydration
+      '@loom-ui/renderer-lit':
+        specifier: link:../../../loom-ui/packages/renderer-lit
+        version: link:../../../loom-ui/packages/renderer-lit
+      '@loom/blueprint-runtime':
+        specifier: link:../../../loom/packages/blueprint-runtime
+        version: link:../../../loom/packages/blueprint-runtime
       '@loom/projection-runtime':
         specifier: link:../../../loom/packages/projection-runtime
         version: link:../../../loom/packages/projection-runtime
@@ -293,6 +336,12 @@ importers:
       '@genui/shared':
         specifier: workspace:*
         version: link:../shared
+      '@loom-ui/core':
+        specifier: link:../../../loom-ui/packages/core
+        version: link:../../../loom-ui/packages/core
+      '@loom-ui/hydration':
+        specifier: link:../../../loom-ui/packages/hydration
+        version: link:../../../loom-ui/packages/hydration
       '@loom/core':
         specifier: link:../../../loom/packages/core
         version: link:../../../loom/packages/core
