@@ -71,9 +71,18 @@ jobs:
       - name: Derive the loom revision from loom-ui's pin
         id: loom
         run: |
-          sha=$(grep -E '^\s*LOOM_REF:\s*[0-9a-f]{40}\s*$' loom-ui/.github/workflows/ci.yml | sed -E 's/.*LOOM_REF:\s*([0-9a-f]{40}).*/\1/')
-          if [ -z "$sha" ]; then
-            echo "loom-ui/.github/workflows/ci.yml has no full-sha LOOM_REF to derive loom from" >&2
+          file=loom-ui/.github/workflows/ci.yml
+          # POSIX [[:space:]], not \s: \s is a GNU extension and this script
+          # must behave the same under BSD and GNU grep/sed.
+          pattern='^[[:space:]]*LOOM_REF:[[:space:]]*[0-9a-f]{40}[[:space:]]*$'
+          count=$(grep -Ec "$pattern" "$file")
+          if [ "$count" -ne 1 ]; then
+            echo "::error::Expected exactly one full-sha LOOM_REF line in $file to derive the loom pin (loom-ui @ ${LOOM_UI_REF}) from, found $count" >&2
+            exit 1
+          fi
+          sha=$(grep -E "$pattern" "$file" | sed -E "s/.*LOOM_REF:[[:space:]]*([0-9a-f]{40}).*/\1/")
+          if ! printf '%s' "$sha" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "::error::Derived loom sha from $file (loom-ui @ ${LOOM_UI_REF}) is not exactly 40 lowercase hex characters: '$sha'" >&2
             exit 1
           fi
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
