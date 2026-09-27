@@ -1,0 +1,320 @@
+# `app/experience/` — the dashboard ↔ Experience bridge
+
+genUI's legacy dashboard shape is a `PublicLayoutSchema` (`layout`, served to the
+client) plus a `PrivateExecutionManifest` (`manifest`, the MCP execution graph that
+hydrates it). loom-ui's shape is a Blueprint `Experience` — a semantic node tree
+plus a `providers` map — compiled to `web`/`terminal` by a `SemanticCatalog`. This
+directory is the adapter layer between the two: it lets genUI keep writing and
+reading its own tables (`layout`/`manifest` columns) while the rest of the
+migration moves onto loom-ui's IR.
+
+Nothing here is wired into a live code path yet (no runtime callers land until
+Part C onward). This PR ships the adapters, their fixtures and their tests only.
+
+## Files
+
+| File | What it does |
+|---|---|
+| `catalog.ts` (B1) | genUI's widget registry, expressed as a loom-ui `SemanticCatalog`. |
+| `text.ts` (B2) | `MessageLike` (genUI) ↔ `LocalizedText` (loom-ui). |
+| `convert.ts` (B3 forward, B4 reverse) | `artifactsToExperience` / `diffArtifacts` (layout+manifest → Experience) and `experienceToArtifacts` (Experience → layout+manifest, the 6.1 dual-write bridge). Never throws — see [Findings](#findings-the-converters-never-throw). |
+| `reshapers.ts` | genUI's 8 built-in `(tool, widgetType)` reshapers, wrapped as loom-ui `Named` reshapers. |
+| `fixtures.test-support.ts` | Shared fixtures: the offline plan, every `valid` corpus plan (real schema-hash pins), the new `wizard-view` corpus plan, and hand-written legacy rows exercising the edge cases below. |
+| `catalog.test.ts`, `text.test.ts`, `convert.test.ts`, `roundTrip.test.ts`, `values.test.ts`, `loomUi.test.ts` | Unit coverage for the above. |
+
+## Widget registry → `SemanticCatalog` (`catalog.ts`)
+
+`catalogFor(ownerId)` builds one `SemanticCatalog` entry per registered widget
+type — built-ins plus that owner's own components (`widgetsFor`) — at
+`TYPE_VERSION = "1.0.0"`. Each entry resolves to the **same** `KindContract` on
+both `web` and `terminal` (genUI has no surface-specific widget behaviour).
+
+The five data shapes map onto loom-ui's framework kinds:
+
+| `canonicalShape` | loom-ui kind | Extra props (beyond chrome) |
+|---|---|---|
+| `timeseries` | `TimeSeries` | `unit`, `format`, `hiddenSeries` |
+| `bars` | `BarChart` | `unit`, `format`, `hiddenSeries` |
+| `metric` | `Kpi` | `unit`, `format` |
+| `table` | `Table` | `hiddenColumns` |
+| `status` | `StatusCard` | (none) |
+
+Non-shape widget kinds:
+
+| genUI concept | loom-ui kind | Notes |
+|---|---|---|
+| static widget (`entry.static`) | `Note` | `textProps: ["text"]`; binding `"none"`. |
+| `entry.type === "form"` | `GenuiForm` (`GENUI_FORM_KIND`) | genUI-specific kind name; binding `"none"`. |
+| `entry.type === "controls"` | `GenuiControls` (`GENUI_CONTROLS_KIND`) | genUI-specific kind name; binding `"none"`. |
+| user component, `render.kind === "declarative"` | `A2UIView` | props `view`, `data`; binding `"optional"` (a static component inlines `data`; a data-bound one gets it from the binding — "optional absorbs either neighbour"). |
+| user component, `render.kind === "sandbox"` | `SandboxView` | props `code`, `data`; binding `"optional"`, same reasoning. |
+
+**Widened contracts, and why.** Every contract above adds genUI's own **chrome
+props** on top of loom-ui's default framework contract: currently just `role`
+(`GENUI_CHROME_PROPS = ["role"]`), read by genUI's widget-frame, never by an
+`lu-*` element. `withChrome(...own)` is the single place every contract derives
+this from, so a new chrome prop is added once and every kind picks it up
+(verified by a test that checks every resolved kind, both surfaces). loom-ui
+permits this because a kind outside its own builtin catalogue may declare any
+contract, as long as every entry resolving to that kind agrees
+(`loomCatalogFor` raises `kind-contract-conflict` otherwise) — genUI's `A2UIView`
+and `SandboxView` contracts are themselves genUI-defined, not loom-ui builtins.
+
+A widget whose `canonicalShape` has no entry in `CONTRACT_BY_SHAPE` makes
+`catalogFor` **throw** at registration time (own-key lookup only —
+`Object.hasOwn`, so `"constructor"` or `"toString"` never resolve to
+`Object`'s own methods as if they were a shape). This is a startup-time
+programming error, not a per-row finding: it means a widget was registered
+with an unknown shape, which nothing in `app/experience/` can convert.
+
+## `MessageLike` ↔ `LocalizedText` (`text.ts`)
+
+genUI's `MessageLike` is a bare string or `{ kind: "localized", key, defaultMessage,
+params? }`. loom-ui's `LocalizedText` is `{ key: string, fallback: string }` — no
+`params`. The mapping:
+
+- `toLocalizedText`: a bare string becomes `{ key: s, fallback: s }` (genUI's own
+  "key = text" convention for un-keyed content); a localized value becomes
+  `{ key, fallback: defaultMessage }`. Any `params` are silently unrepresentable
+  here — `convert.ts` is the layer that turns that into a `localized-params-dropped`
+  warning (see below), because only there is there a node/finding to attach it to.
+- `toMessageLike` (the inverse): `key === fallback` comes back as the bare string
+  (it was one); otherwise `{ kind: "localized", key, defaultMessage: fallback }`.
+  `params` never come back — there is nowhere they could have survived to.
+
+## Layout + manifest → Experience (`convert.ts`, forward)
+
+`artifactsToExperience` (fresh Experience from genesis) and `diffArtifacts` (a
+diff against an existing base — used by the dual-write path and by
+`artifactsToExperience` internally) share one core (`diffCore`) so a stored
+legacy row, a freshly generated plan, and a refine diff all land as the **same**
+Experience shape.
+
+### Mapping table
+
+| Legacy | Experience | Notes |
+|---|---|---|
+| a `View` (`layout.views[i]`) | a `ContainerNode` with id `view:<id>` (`viewContainerId`, `VIEW_PREFIX = "view:"`) | Root ids `"root"` and any id starting `view:` are reserved on a `UIComponent` — using one is a `malformed-component` error. |
+| view `kind: "wizard"` | the container's Layout `role` set to `"wizard"` (`WIZARD_ROLE`, IR 2.2.0 / ADR 0099, loom-ui gap G2) | genUI's web registers a Back/Next container renderer for this role (`DomRenderOptions.containers`, Part E). Every other surface (terminal, and every other flow kind — form/doc/stack) draws the plain titled `column` — those three flow kinds ARE the plain column, they need no role. |
+| `component.position` (`{x,y,w,h}`) | `SemanticNode` placement (`row`, `rowSpan`, `column`, `span`) — **grid views only** | Kept exactly as stored — **no re-normalisation**. A flow view's children get no placement (a flow container places nothing); they carry order instead. |
+| a grid view's children | placed in the grid, in reading order `(y, x)` for sibling-order purposes | Order (`orderKeyAfterAll`) only matters where loom-ui reads it (flow containers); a grid reads placement. |
+| a flow view's children | unplaced, in **array order** — the same order `renderStack` draws them in | No sort is applied; the stored array order is authoritative for a flow view. |
+| `component.opaqueHandle` | `SemanticNode.binding.handle` | Preserved verbatim — comment pins, experiment variants and share links key on it. |
+| `component.config` (minus injected keys `a2uiView`/`a2uiCode`) | `SemanticNode.props` | Renamed where the two vocabularies differ: `a2uiData` ↔ `data` (`CONFIG_TO_PROP` / `PROP_TO_CONFIG`). A config key not in the resolved kind's contract is dropped with `undeclared-prop`. |
+| `component.title` | `SemanticNode.label` (a `LocalizedText`) | Via `text.ts`, with the `localized-params-dropped` warning when params would be lost. |
+| a manifest node (`ManifestNode`) that some component's handle names | a `ProviderSpec` in `Experience.providers`, keyed by `outputHandle` | Only for **bound** nodes — see [Providers](#manifest-node--provider-inlined-dependency-closure). |
+| `reshape.script` (a QuickJS source string) | `reshaping = { engine: "QuickJS", scriptRef: <content address> }` | `scriptRef` is `contentAddress(script)` (`@loom/plugin-content`) — the content IS the address; the caller persists `script → source` from `ConvertResult.scripts`. |
+| no script (a built-in reshape) | `reshaping = { engine: "Named", scriptRef: "<tool>|<componentType>" }` | Matches the key `reshapers.ts`'s `namedReshapers` registry uses. A `Named` ref with no matching built-in is a `no-reshaper` error. |
+| `node.expectedSchemaHash === ""` | **no provider is built** | A pin is never invented. Reported once per tool as `schema-unpinned` — never `unpinned` guessed at, never a stand-in hash. |
+| `{{nodes.<id>.output(.path)?}}` template | `{{steps.<id>.output(.path)?}}` | `rewriteTemplates` at every string leaf; `unrewriteTemplates` is its exact inverse. |
+
+### Manifest node → provider (inlined dependency closure)
+
+`providerFor` builds **one provider per bound handle**: the node's own
+`MCPToolNode` step, plus every step its transitive dependency closure needs,
+**inlined into the same `executionGraph`** — the node's own step is always
+**last**. This is Decision-level: loom-ui has no separate "shared step" concept,
+so genUI's dependency graph (`dependsOn` + template targets) is flattened per
+provider.
+
+- A node no component binds is **never declared as a provider** — an orphan
+  provider would fail presubmit pin freshness. It survives only if another
+  provider's closure inlines it (no finding); otherwise it is skipped with an
+  `unbound-node` warning. Reachability is computed from the bound nodes
+  (`dependsOn` + template targets), so a node upstream of a refused provider
+  (unpinned or cyclic) is not double-reported as unbound.
+- A cyclic closure refuses the whole provider: `dependency-cycle` (one finding
+  per distinct cycle, canonicalised to start at its lexicographically-least
+  node id, so every provider that meets the same cycle reports it identically).
+- A template that names a node the dashboard doesn't have: `unresolved-template`.
+- `filterable` on the built step is `overridableOf(node)`: the node's own
+  non-templated argument names, plus its declared `filterable` names, minus
+  anything fed by a template and always minus `__user`.
+
+### Findings (the converters never throw)
+
+**Contract.** Every entry point returns `Finding[]` instead of throwing. A
+malformed row is a per-row `error`; anything unforeseen is caught as one
+`convert-failed` error, so one bad row never aborts a whole migration batch.
+**Callers gate on error findings**: a result with any `error` is not converted,
+whether or not `experience` is present (an `experience` can still be returned
+when the ops replay, so a dry run can inspect it — but a result with *any*
+error, including `unresolved-template`/`dangling-dependency`, may still carry
+one, and it must not be run without gating). `experience` is absent **iff** the
+ops did not replay, or the conversion failed outright.
+
+Every finding has a `severity` of `"error"` or `"warn"`. **Errors are what a
+caller must gate on** — the row did not convert, or the piece named by the
+finding did not. **Warnings are lossy-but-completed normalisations** — the row
+converted, but not byte-for-byte as stored (legacy's own past leniency, applied
+consistently going forward).
+
+#### Error codes (forward + reverse)
+
+| Code | Direction | Meaning |
+|---|---|---|
+| `malformed-layout` | forward | `layout.components` or `layout.views` is not an array. |
+| `malformed-manifest` | forward | `manifest.nodes` is not an array. |
+| `malformed-component` | forward | A component fails its shape check (bad/missing field, or a reserved id `root`/`view:*`). |
+| `malformed-node` | forward | A manifest node fails its shape check. |
+| `malformed-view` | forward | A view fails its shape check. |
+| `unbound-handle` | forward | A component is bound to a handle no manifest node produces. |
+| `schema-unpinned` | forward | A step in a provider's closure has `expectedSchemaHash === ""`; no pin is ever invented, so the provider is refused. |
+| `dependency-cycle` | forward | A provider's dependency closure is cyclic; the graph cannot run. |
+| `unresolved-template` | forward | A node's template names a dependency that isn't a data node of this dashboard. |
+| `no-reshaper` | forward | A `Named` reshape has no built-in for `<tool>|<componentType>`, and no script. |
+| `unknown-type` | forward | A component's `type` is not in the owner's catalogue. |
+| `invalid-text` | forward | `config.text` is not a message (string or localized value). |
+| `kind-changed` | forward | A node's kind (`container`/`semantic`) changed between base and target — needs remove+insert, not a diff. |
+| `convert-failed` | forward + reverse | Anything unforeseen; the converter never throws. |
+| `shared-handle-type-mismatch` | reverse | Two components of **different types** bind the same handle; legacy's one manifest node can only reshape for the first type. |
+| `unknown-handle` | reverse | A bound node's handle has no provider in the Experience. |
+| `empty-provider` | reverse | A provider's `executionGraph` is empty. |
+| `script-missing` | reverse | A `QuickJS` provider's `scriptRef` has no source in the content store (`scriptSource` returned `undefined`). |
+| `unprojectable-reshaper` | reverse | A reshaper legacy cannot run: a non-`<tool>|<componentType>` `Named` ref, or any non-`QuickJS`/`Named` engine (e.g. JSONPath). |
+| `duplicate-step-id` | reverse | Two providers' own steps would collide on the same manifest node id. |
+| `dependency-not-projected` | reverse | See [the known non-reversible case](#the-known-non-reversible-case-dependency-not-projected) below. |
+
+#### Warning codes (forward + reverse)
+
+| Code | Direction | Meaning |
+|---|---|---|
+| `orphan-view-component` | forward | A component's `viewId` names an undeclared view; kept, unplaced, appended to the first view. |
+| `duplicate-output-handle` | forward | Two manifest nodes share an `outputHandle`; the first (as stored) is kept — matches legacy's `nodeByHandle`. |
+| `unbound-node` | forward | A manifest node bound by no component, and inlined by no provider, is dropped (not declared). |
+| `invalid-priority` | forward | A component's priority is not P0/P1/P2; normalised to **P1** (what legacy's `HydrationController` did with such a value — not P0, not P2 ⇒ batched). |
+| `invalid-role` | forward + reverse | A `role` prop/config value is not `"what"`/`"why"`; dropped. |
+| `undeclared-prop` | forward | A stored `config` key is not one of the resolved kind's props; dropped. |
+| `geometry-clamped` | forward | A stored position was outside the 12-column grid; clamped/rounded, and drawn at the clamped value. |
+| `localized-params-dropped` | forward | A localized value's `params` are not carried (`LocalizedText` has none); its text shows unformatted. |
+| `label-not-cleared` | forward | A component's title was removed, but loom-ui's `setLabel` has no "clear" form; the old label remains. |
+| `props-not-removed` | forward | `setProps` merges; a config key that vanished from the row is not removed from the Experience. |
+| `binding-not-cleared` | forward | A component's handle was removed, but loom-ui has no "unbind" op; the old binding remains. |
+| `shared-handle` | reverse | Two components of the **same** type bind one handle; the manifest node belongs to the first, so legacy's per-component lookups (authoring view, configure, rebind) miss the second. |
+| `nested-container` | reverse | A container nests deeper than a view; its nodes are flattened into the view, unplaced. |
+| `root-node-in-first-view` | reverse | A semantic node sits on the root beside declared views; legacy draws it in the first view, so it is written below that view's content. |
+| `view-kind-mismatch` | reverse | The stored view kind disagrees with what the container actually draws as; the container wins, written as its own kind. |
+| `inlined-step-diverged` | reverse | A provider inlines a dependency step differently from that step's own provider; legacy runs the node once, as its own provider has it. |
+
+A replay failure that isn't one of the above (an op loom-ui itself refuses, e.g.
+`handle-mismatch`, `missing-provider`, `provider-still-bound`) surfaces as a
+single error finding carrying **loom-ui's own** refusal code and message,
+reported at most once per call.
+
+## Experience → layout + manifest (`convert.ts`, reverse — the 6.1 dual-write bridge)
+
+`experienceToArtifacts(exp, fields, scriptSource)` is the inverse of the forward
+direction: it keeps the legacy `layout`/`manifest` columns populated while the
+Experience is the source of truth. `fields: DashboardFields` carries what an
+Experience has no slot for at all — `title`, `timeRange`, `filters`, and the
+stored view *kinds* (form/doc/stack/grid/wizard — an Experience only knows
+grid-vs-not, plus the `wizard` role). `scriptSource` resolves a `QuickJS`
+`scriptRef` back to source from the content store.
+
+**This bridge is scaffolding for 6.1 and is deleted in 6.3**, once nothing reads
+the legacy columns any more.
+
+### Documented, accepted losses (6.1 → 6.3)
+
+These are round-tripped exactly (asserted by `roundTrip.test.ts`), not bugs:
+
+- **A flow-view component's `x`/`y`/`h` becomes synthetic.** A component in a
+  non-grid view has no placement in the Experience (a flow container places
+  nothing), so it's written back at `{x: 0, y: <running>, h: 2}` (its `w` is its
+  span). Neither the web (`renderStack`) nor the TUI read this — both draw a
+  flow view in document order, full width. **Two readers do**, and the effect is
+  visible: codegen (`codegen/generate.ts`) uses the `y`/`h` for the exported
+  HTML/React targets' `grid-row` start/span, so each flow cell now draws 2 rows
+  tall at its running row; and the MCP payload (`mcp/payload.ts`'s
+  `readingOrder`, sorted by y then x) now lists a flow view's widgets in
+  **document order** rather than by their (no-longer-meaningful) stored y.
+  Accepted for 6.1 — there is no geometry in the Experience to write back.
+- **`filterable` widens.** The written `filterable` is the step's `overridable`
+  list: the stored names plus every baked, non-templated param name (never
+  `__user`, never a templated param). This is behaviour-neutral: legacy's
+  override rule is already `key in params || filterable.includes(key)`, so a
+  wider `filterable` changes nothing observable.
+- **`dependsOn` is rewritten** as the step's own dependency list: sorted,
+  naming every node a template reads (not just what was originally declared).
+- **An unbound component's `priority`** is not carried (nothing schedules a
+  component with no handle); written as `P2`.
+- **A label / view title / text prop whose key equals its text** comes back as
+  the bare string (see `text.ts`); a localized value's `params` never survive
+  either direction.
+- **A binding's `sensitivity`** has no legacy slot at all.
+- Whatever the forward direction already normalised with a warning (an orphan
+  view component appended unplaced, a bad priority loaded as P1, clamped
+  geometry, an invalid role dropped, an undeclared prop dropped, the first node
+  of a duplicate handle, an unbound un-inlined node dropped) comes back **as
+  that normalised value**, never as the originally-stored one — there is no
+  "original" left in the Experience to recover.
+
+### The known non-reversible case: `dependency-not-projected`
+
+A manifest node that no component binds, but that survives because another
+provider's closure **inlines** it, converts cleanly in the forward direction
+(no finding at all — see [Providers](#manifest-node--provider-inlined-dependency-closure)).
+Going back, that inlined step has no bound node of its own to become a manifest
+row: legacy's `selectWaves` resolves dependencies **by manifest node id**, and
+the forward converter never wrote one for a step it only inlined. The reverse
+therefore refuses with `dependency-not-projected` — an **error**, not a warning,
+because writing the row without it would leave the legacy manifest dangling a
+reference to a node that isn't there.
+
+In practice `planToArtifacts` never produces such a row (every manifest node
+belongs to its own component), so only a hand-edited or malformed legacy row
+hits this. It's a real edge of the mapping, not a defect: **the migration
+(Part G) needs to know this combination — inlined-but-unbound — cannot be
+dual-written**, and should either avoid producing it or accept that such a row
+degrades to forward-only until 6.3.
+
+## How to add a widget type
+
+1. Register it where genUI's other widgets are: `apps/server/app/compose/catalogue.ts`,
+   via `registerWidget` (built-in, at module load) or `registerUserWidget(ownerId, entry)`
+   (per-owner, runtime). Give it a `type`, and either a `canonicalShape` (a data
+   widget) or `static: true` (an inline-content widget), plus `defaultSize`,
+   `goodFor`, etc., as the other entries do.
+2. `catalogFor` (`catalog.ts`) picks it up automatically through `widgetsFor(ownerId)`
+   — no change needed there for an existing canonical shape, `form`/`controls`
+   type, static widget, or user-component render kind (`declarative`/`sandbox`).
+3. **If the widget introduces a genuinely NEW canonical shape** (one of the five
+   in the mapping table above doesn't fit), add a `kind` for it in
+   `CONTRACT_BY_SHAPE` in `catalog.ts` — the shape string is the exact
+   `CanonicalDataShape.type` discriminant, and the contract's `props` should use
+   `withChrome(...)` so it automatically carries genUI's chrome props. Without
+   an entry there, `catalogFor` throws at registration (see
+   [Widget registry](#widget-registry--semanticcatalog-catalogts) above) rather
+   than silently admitting a widget nothing can render.
+4. If the widget needs a built-in (script-free) reshape, add it to
+   `apps/server/app/compose/reshapers.ts`'s `BUILTINS`, keyed
+   `"<tool>|<widgetType>"` — `reshapers.ts` in this directory wraps the whole
+   registry as loom-ui `Named` reshapers automatically (`NAMED_RESHAPER_KEYS`).
+   No script means the model omits `reshape.script` (token saving) and hydration
+   skips the QuickJS sandbox for that widget.
+
+## Fixtures
+
+`fixtures.test-support.ts` is the shared fixture set for `convert.test.ts`,
+`roundTrip.test.ts` and `values.test.ts`:
+
+- the offline plan and every `valid` corpus plan (`apps/server/test/corpus/plans/`),
+  pinned with the domain server's real `expectedSchemaHash` values (so
+  `schema-unpinned` never fires on a fixture that's supposed to be clean);
+- a new `wizard-view` corpus plan, exercising the `WIZARD_ROLE` mapping end to end;
+- hand-written legacy rows for the edge cases: views including a wizard, a user
+  component with inline data, a dangling dependency, and an unpinned tool.
+
+`values.test.ts` (B5) covers every `(tool, widgetType)` Named reshaper against
+an **empty**-input fixture, plus two **null-cell** fixtures — proving loom-ui's
+value contracts accept "no data yet" without a caller having to special-case it
+(an empty array reshapes to `[]`, which satisfies every array-valued contract
+field; `null` numeric/string cells reshape to `0`/`"null"`, both valid).
+
+## loom-ui pin
+
+genUI links `@loom-ui/*` via `pnpm.overrides` → `link:../loom-ui/packages/*`,
+pinned at `ea2c3a9` (Blueprint IR 2.2.0, ADR 0099 — container Layout `role`, the
+mechanism `WIZARD_ROLE` depends on). `apps/server/vitest.config.ts` excludes
+`.loom/**` from unit runs (B0) so `loom-compile` output never leaks into the
+unit suite as a phantom test file.
