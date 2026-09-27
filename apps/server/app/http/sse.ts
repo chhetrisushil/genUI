@@ -142,7 +142,13 @@ async function deliverDashboard(e: DashboardEvent): Promise<void> {
 }
 
 function enqueueDashboard(e: DashboardEvent): void {
-  const next = (chains.get(e.dashboardId) ?? Promise.resolve()).then(() => deliverDashboard(e));
+  // Never rejects: a throw in a delivery is logged, and the dashboard's next frame still flows
+  // (a rejected link would skip every later `then` and surface as an unhandled rejection).
+  const next = (chains.get(e.dashboardId) ?? Promise.resolve())
+    .then(() => deliverDashboard(e))
+    .catch((err: unknown) => {
+      console.error(`[sse] delivery for ${e.dashboardId} failed; frame dropped:`, err);
+    });
   chains.set(e.dashboardId, next);
   void next.finally(() => {
     if (chains.get(e.dashboardId) === next) chains.delete(e.dashboardId);

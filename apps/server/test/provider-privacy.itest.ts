@@ -754,4 +754,63 @@ describe("every viewer-reachable route, as a viewer (fix round 1)", () => {
     expect((await alice("DELETE", `/api/dashboards/${fresh}/shares/${review1}`)).status).toBe(200);
     expect((await audienceOf(fresh, ["bob"])).has("bob")).toBe(false);
   });
+
+  it("a COVERED snapshot token keeps what it had (shared 200, dashboard review, hydrate 404, authoring/fork 403); its live seat is re-checked at fan-out", async () => {
+    const gen = await alice.json<GenerateResponse>("POST", "/api/generate", {
+      prompt: "a snapshot bob's regions do cover",
+      requestId: "privacy-covered",
+    });
+    const id = gen.dashboardId;
+    const snapToken = (
+      await alice.json<ShareResponse>("POST", `/api/dashboards/${id}/share`, { mode: "snapshot" })
+    ).token;
+    const snapshotId = (
+      await pool.query<{ snapshot_id: string }>(
+        "SELECT snapshot_id FROM app.share_links WHERE token = $1",
+        [snapToken]
+      )
+    ).rows[0].snapshot_id;
+    const scope = (regions: string[]) =>
+      pool.query("UPDATE app.snapshots SET scope_regions = $2 WHERE id = $1", [
+        snapshotId,
+        regions,
+      ]);
+    await scope(["EMEA"]); // a scope Bob (EMEA) covers
+    const headers = {
+      authorization: `Bearer ${bobToken}`,
+      "x-share-token": snapToken,
+      "content-type": "application/json",
+    };
+    expect((await fetch(`${baseUrl}/api/shared/${snapToken}`, { headers })).status).toBe(200);
+    const detail = await fetch(`${baseUrl}/api/dashboards/${id}`, { headers });
+    expect(detail.status).toBe(200);
+    expect(((await detail.json()) as { access: string }).access).toBe("review");
+    const hydrate = await fetch(`${baseUrl}/api/hydrate`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        dashboardId: id,
+        batchId: "covered",
+        shareToken: snapToken,
+        requests: gen.layout.components
+          .filter((c) => c.opaqueHandle !== undefined)
+          .map((c) => ({ componentId: c.id, opaqueHandle: c.opaqueHandle, priority: c.priority })),
+      }),
+    });
+    expect(hydrate.status).toBe(404); // a snapshot's data is frozen in the share: never live
+    expect((await fetch(`${baseUrl}/api/dashboards/${id}/authoring`, { headers })).status).toBe(
+      403
+    );
+    const fork = await fetch(`${baseUrl}/api/shared/${snapToken}/fork`, {
+      method: "POST",
+      headers,
+    });
+    expect(fork.status).toBe(403);
+    expect((await audienceOf(id, ["bob"])).get("bob")).toBe("review");
+
+    // The scope no longer covered (as if Bob's regions were narrowed): the seat is gone at the
+    // next fan-out, although the recipient row is still there.
+    await scope(["EMEA", "NA"]);
+    expect((await audienceOf(id, ["bob"])).has("bob")).toBe(false);
+  });
 });

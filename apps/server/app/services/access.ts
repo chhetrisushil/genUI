@@ -29,7 +29,12 @@ export async function resolveAccess(
       // whose regions do not cover it. The token then grants NOTHING — no route, and no seat in
       // the live audience (whose agent panels carry live data). A legacy snapshot without a
       // recorded scope stays unrestricted, as /api/shared treats it.
-      if (share.mode === "snapshot" && !(await coversSnapshot(userId, share.snapshotId)))
+      // The sharer is exempt from their own snapshot's scope, as /api/shared exempts them.
+      if (
+        share.mode === "snapshot" &&
+        share.createdBy !== userId &&
+        !(await coversSnapshot(userId, share.snapshotId))
+      )
         return "none";
       // The recipient becomes part of this dashboard's live-event audience, at this link's level.
       await recordShareVisit(dashboardId, userId, shareToken);

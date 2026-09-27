@@ -67,7 +67,7 @@ export function HistoryDrawer({
       )}
       {active ? (
         <Text color={theme.dim}>
-          {canEdit ? "↑↓ select · ⏎ preview · R restore · F fork" : "↑↓ select · ⏎ preview"}
+          {canEdit ? t("↑↓ select · ⏎ preview · R restore · F fork") : t("↑↓ select · ⏎ preview")}
         </Text>
       ) : null}
     </Box>

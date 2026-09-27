@@ -62,11 +62,19 @@ export async function audienceOf(
   const owner = owners[0]?.owner_id;
   if (owner === undefined) return out;
   const { rows } = await appDb.query<{ user_id: string; mode: ShareMode; access: ShareAccess }>(
+    // A snapshot seat is re-checked HERE, at every fan-out, not only when it was taken: the
+    // snapshot's region scope must still be covered by the recipient's regions (the sharer and
+    // a legacy snapshot without a scope are exempt, as /api/shared and resolveAccess treat
+    // them), so a recipient whose regions were narrowed loses the seat.
     `SELECT v.user_id, s.mode, s.access
        FROM app.share_recipients v
        JOIN app.share_links s ON s.token = v.token AND s.dashboard_id = v.dashboard_id
+       JOIN app.users u ON u.id = v.user_id
+       LEFT JOIN app.snapshots sn ON sn.id = s.snapshot_id
       WHERE v.dashboard_id = $1 AND v.user_id = ANY($2)
-        AND (s.expires_at IS NULL OR s.expires_at > now())`,
+        AND (s.expires_at IS NULL OR s.expires_at > now())
+        AND (s.mode <> 'snapshot' OR s.created_by = v.user_id
+             OR sn.scope_regions IS NULL OR sn.scope_regions <@ u.allowed_regions)`,
     [dashboardId, [...userIds]]
   );
   for (const r of rows) {
