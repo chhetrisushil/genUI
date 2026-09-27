@@ -121,6 +121,34 @@ describe("pushDashboardEvent", () => {
     ]);
   });
 
+  it("a delivery that throws is logged, never an unhandled rejection, and the dashboard's next frame flows", async () => {
+    const bob = fakeRes();
+    addClient("bob", bob);
+    const unhandled: unknown[] = [];
+    const onUnhandled = (r: unknown) => unhandled.push(r);
+    process.on("unhandledRejection", onUnhandled);
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      // An audience whose iteration throws: the throw escapes the lookup's own try/catch.
+      const poisoned = new Map<string, AccessLevel>([["bob", "review"]]);
+      poisoned[Symbol.iterator] = () => {
+        throw new Error("boom");
+      };
+      vi.mocked(audienceOf).mockResolvedValueOnce(poisoned);
+      vi.mocked(audienceOf).mockResolvedValue(new Map([["bob", "review"]]));
+      pushDashboardEvent({ dashboardId: "t", editor: chat("t", "x1"), viewer: chat("t", "x1") });
+      pushDashboardEvent({ dashboardId: "t", editor: chat("t", "x2"), viewer: chat("t", "x2") });
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(unhandled).toEqual([]);
+      expect(error).toHaveBeenCalled();
+      expect(bob.frames.join("")).toContain('"id":"x2"');
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+      error.mockRestore();
+    }
+  });
+
   it("the bus frame carries `viewer` only when it differs from `editor`", () => {
     const same = chat("d", "x");
     pushDashboardEvent({ dashboardId: "d", editor: same, viewer: same });

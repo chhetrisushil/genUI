@@ -134,4 +134,21 @@ describe("resolveAccess", () => {
     vi.mocked(getSnapshotScope).mockResolvedValue(null);
     expect(await resolveAccess("bob", "dash_1", "tok")).toBe("review");
   });
+
+  it("the sharer is exempt from their own snapshot's region scope (as /api/shared exempts them)", async () => {
+    vi.mocked(getDashboard).mockResolvedValue(asDash({ ownerId: "alice" }));
+    vi.mocked(getShare).mockResolvedValue(
+      asShare({
+        dashboardId: "dash_1",
+        mode: "snapshot",
+        access: "review",
+        snapshotId: "snap_1",
+        createdBy: "carol",
+      })
+    );
+    vi.mocked(getSnapshotScope).mockResolvedValue(["NA", "EMEA"]);
+    vi.mocked(getUser).mockResolvedValue({ id: "carol", name: "Carol", allowedRegions: [] });
+    expect(await resolveAccess("carol", "dash_1", "tok")).toBe("review");
+    expect(await resolveAccess("dave", "dash_1", "tok")).toBe("none");
+  });
 });
