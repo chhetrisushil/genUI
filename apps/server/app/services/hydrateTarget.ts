@@ -21,6 +21,11 @@ export async function hydrateTarget(
   if (req.shareToken !== undefined) {
     const share = await getShare(req.shareToken);
     if (!share || share.mode !== "live") throw new UserFacingError("share link not found", 404);
+    // A token opens ITS dashboard only. The route resolved the caller's access against the
+    // requested dashboardId; a token of another dashboard beside it is refused, or an owner of
+    // one dashboard could load — and repair — another with a review token (confused deputy).
+    if (share.dashboardId !== req.dashboardId)
+      throw new UserFacingError("you don't have access to this dashboard", 403);
     checkpoint = await store.getCheckpoint(share.checkpointId);
     // Its owner is its dashboard's (never the untrusted body's dashboardId). Whether it is the
     // head is a fact; whether this load may REPAIR is `repairsOnLoad`'s, from the caller's access.

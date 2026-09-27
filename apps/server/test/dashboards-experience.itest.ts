@@ -453,6 +453,37 @@ describe("who may repair the head", () => {
     expect(repaired.id).not.toBe(staleId);
   });
 
+  it("a review token of THIS dashboard beside the id of one the caller OWNS is refused (403), and repairs nothing", async () => {
+    const { staleId } = await stalePin();
+    const notices = await repairNotices();
+    const token = await share({ mode: "live", access: "review" });
+    const bobs = (
+      await (
+        await fetch(`${baseUrl}/api/generate`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${bobToken}`, "content-type": "application/json" },
+          body: JSON.stringify({ prompt: "bob's own", requestId: "dx-bob-own" }),
+        })
+      ).json()
+    ).dashboardId as string;
+    const head = await headOf(dashboardId);
+    const res = await fetch(`${baseUrl}/api/hydrate`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${bobToken}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        batchId: "x-confused",
+        dashboardId: bobs, // Bob OWNS this one…
+        shareToken: token, // …and holds only a review token for alice's
+        requests: requestsOf(head.layout),
+      }),
+    });
+    expect(res.status).toBe(403);
+    const text = await res.text();
+    expect(text).not.toContain('"results"');
+    expect((await headOf(dashboardId)).id).toBe(staleId); // no repair on alice's dashboard
+    expect(await repairNotices()).toBe(notices);
+  });
+
   it("the owner on the head repairs", async () => {
     const { handle } = await stalePin();
     const head = await headOf(dashboardId);
@@ -601,6 +632,60 @@ describe("legacy rows (pre-flight P16): converted on their first write, never re
     expect(owned.results.find((r) => r.opaqueHandle === target?.outputHandle)?.status).toBe(
       "REPAIRED"
     );
+  });
+
+  it("a legacy head: a review token of it beside the id of a dashboard the caller owns is 403, with no repair run", async () => {
+    const gen = await alice.json<GenerateResponse>("POST", "/api/generate", {
+      prompt: "a source for a confused-deputy legacy copy",
+      requestId: "dx-legacy-confused",
+    });
+    const src = await headOf(gen.dashboardId);
+    const target = src.manifest.nodes.find((n) => n.outputHandle !== "");
+    const manifest = {
+      nodes: src.manifest.nodes.map((n) =>
+        n.id === target?.id
+          ? { ...n, reshape: { script: "(() => { throw new Error('drifted'); })()" } }
+          : n
+      ),
+    };
+    const id = await legacyDashboard("confused legacy", src.layout, manifest);
+    const head = await headOf(id);
+    const { token } = await alice.json<{ token: string }>("POST", `/api/dashboards/${id}/share`, {
+      mode: "live",
+      access: "review",
+    });
+    const bob = await login(serverUrl, "bob");
+    const bobs = (
+      await (
+        await fetch(`${serverUrl}/api/generate`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${bob}`, "content-type": "application/json" },
+          body: JSON.stringify({ prompt: "bob's own legacy check", requestId: "dx-bob-legacy" }),
+        })
+      ).json()
+    ).dashboardId as string;
+    const runs = async (): Promise<number> =>
+      Number(
+        (
+          await pool.query<{ n: string }>(
+            "SELECT count(DISTINCT execution_id) AS n FROM public.events WHERE execution_id LIKE 'rep-%'"
+          )
+        ).rows[0].n
+      );
+    const before = await runs();
+    const res = await fetch(`${serverUrl}/api/hydrate`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${bob}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        batchId: "x-legacy-confused",
+        dashboardId: bobs,
+        shareToken: token,
+        requests: requestsOf(head.layout),
+      }),
+    });
+    expect(res.status).toBe(403);
+    expect(await runs()).toBe(before);
+    expect((await headOf(id)).id).toBe(head.id);
   });
 
   it("a head the converter refuses keeps the legacy write path; a loom-ui Operation is 409 not-migrated", async () => {

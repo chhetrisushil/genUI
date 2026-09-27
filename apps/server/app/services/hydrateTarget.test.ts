@@ -26,13 +26,28 @@ describe("hydrateTarget — which checkpoint a hydrate reads, whose it is, and w
   it("a share-token viewer reads the OWNER's dashboard (whose catalogue checks the contracts); whether it is the head is a FACT, not a rights decision", async () => {
     vi.mocked(getShare).mockResolvedValue({
       mode: "live",
+      dashboardId: "dash_1",
       checkpointId: "ck_1",
     } as Awaited<ReturnType<typeof getShare>>);
-    const t = await hydrateTarget({ dashboardId: "ignored", shareToken: "tok" });
+    const t = await hydrateTarget({ dashboardId: "dash_1", shareToken: "tok" });
     // ck_1 is the current head; whether this load may REPAIR is repairsOnLoad's call.
     expect(t).toEqual({ checkpoint: ckpt, dashboardOwner: "carol", isHead: true });
-    // The owner is the checkpoint's dashboard's, never the (untrusted) body's dashboardId.
+    // The owner is the checkpoint's dashboard's (which must be the requested one).
     expect(store.getDashboard).toHaveBeenCalledWith("dash_1");
+  });
+
+  // A share token opens ITS dashboard only. The route resolves access against the body's
+  // dashboardId, so a token of dashboard A beside the id of B (which the caller may own) must be
+  // refused — or an owner of B would repair A with A's review token.
+  it("a share whose dashboard is not the requested dashboard is 403", async () => {
+    vi.mocked(getShare).mockResolvedValue({
+      mode: "live",
+      dashboardId: "dash_1",
+      checkpointId: "ck_1",
+    } as Awaited<ReturnType<typeof getShare>>);
+    await expect(
+      hydrateTarget({ dashboardId: "dash_owned_elsewhere", shareToken: "tok" })
+    ).rejects.toMatchObject({ status: 403 });
   });
 
   it("an unknown or snapshot share is 404", async () => {

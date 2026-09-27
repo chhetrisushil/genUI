@@ -814,3 +814,43 @@ describe("every viewer-reachable route, as a viewer (fix round 1)", () => {
     expect((await audienceOf(id, ["bob"])).has("bob")).toBe(false);
   });
 });
+
+describe("ids that name another dashboard's objects are not reachable through this one (final review)", () => {
+  it("a comment of dashboard B cannot be resolved or deleted through dashboard A's route", async () => {
+    const a = (
+      await alice.json<GenerateResponse>("POST", "/api/generate", {
+        prompt: "comment host A",
+        requestId: "privacy-comments-a",
+      })
+    ).dashboardId;
+    const b = (
+      await alice.json<GenerateResponse>("POST", "/api/generate", {
+        prompt: "comment host B",
+        requestId: "privacy-comments-b",
+      })
+    ).dashboardId;
+    const onB = await alice.json<{ id: string }>("POST", `/api/dashboards/${b}/comments`, {
+      body: "B's comment",
+    });
+    // Bob can comment on A (a review share), and tries B's comment id through A.
+    const token = (
+      await alice.json<ShareResponse>("POST", `/api/dashboards/${a}/share`, {
+        mode: "live",
+        access: "review",
+      })
+    ).token;
+    const bobToken = await login(baseUrl, "bob");
+    const through = (method: string, path: string) =>
+      fetch(`${baseUrl}/api/dashboards/${a}${path}`, {
+        method,
+        headers: { authorization: `Bearer ${bobToken}`, "x-share-token": token },
+      });
+    expect((await through("POST", `/comments/${onB.id}/resolve`)).status).toBe(404);
+    expect((await through("DELETE", `/comments/${onB.id}`)).status).toBe(404);
+    const { comments } = await alice.json<{ comments: { id: string; resolved: boolean }[] }>(
+      "GET",
+      `/api/dashboards/${b}/comments`
+    );
+    expect(comments.find((c) => c.id === onB.id)).toMatchObject({ resolved: false });
+  });
+});

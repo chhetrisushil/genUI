@@ -46,13 +46,25 @@ export async function listComments(dashboardId: string): Promise<CommentInfo[]> 
   }));
 }
 
-export async function resolveComment(id: string, resolved: boolean): Promise<void> {
-  await appDb.query(
-    "UPDATE app.comments SET resolved = $2, resolved_at = CASE WHEN $2 THEN now() ELSE NULL END WHERE id = $1",
-    [id, resolved]
+/** Resolve/reopen a comment OF THIS DASHBOARD (false when it has no such comment): access was
+ * resolved for `dashboardId`, so a comment id of another dashboard must not be reachable. */
+export async function resolveComment(
+  dashboardId: string,
+  id: string,
+  resolved: boolean
+): Promise<boolean> {
+  const { rowCount } = await appDb.query(
+    "UPDATE app.comments SET resolved = $3, resolved_at = CASE WHEN $3 THEN now() ELSE NULL END WHERE id = $1 AND dashboard_id = $2",
+    [id, dashboardId, resolved]
   );
+  return (rowCount ?? 0) > 0;
 }
 
-export async function deleteComment(id: string): Promise<void> {
-  await appDb.query("DELETE FROM app.comments WHERE id = $1", [id]);
+/** Delete a comment OF THIS DASHBOARD (false when it has no such comment). */
+export async function deleteComment(dashboardId: string, id: string): Promise<boolean> {
+  const { rowCount } = await appDb.query(
+    "DELETE FROM app.comments WHERE id = $1 AND dashboard_id = $2",
+    [id, dashboardId]
+  );
+  return (rowCount ?? 0) > 0;
 }
