@@ -1100,6 +1100,54 @@ function sanitizeParamOverrides(
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
+/** In-flight head repairs, by `${dashboardId}\0${headCheckpointId}` (single flight). */
+const repairFlights = new Map<
+  string,
+  Promise<{ experience: Experience; handles: Set<string> } | undefined>
+>();
+
+/**
+ * Repair a drifting head once: author the fix (the model flow for output drift), fold it into a
+ * `repair` checkpoint on the head, announce it. The repaired Experience and handles, or
+ * undefined when nothing was written (no fix, a concurrent writer moved the head — 409 — or the
+ * projection refused it — 422).
+ */
+async function repairHead(
+  ce: CheckpointExperience,
+  served: Awaited<ReturnType<typeof serveDashboard>>,
+  checkpoint: store.CheckpointRecord,
+  ownerId: string,
+  dashboardOwner: string | undefined
+): Promise<{ experience: Experience; handles: Set<string> } | undefined> {
+  const { ops, scripts: repairScripts } = await repairOperations(ce, served, ownerId);
+  const applied = ops.length > 0 ? applyProviderOps(ce.experience, ops) : undefined;
+  if (!applied?.ok) return undefined;
+  let ckpt: CheckpointInfo;
+  try {
+    ckpt = (
+      await writeCheckpoint({
+        dashboardId: checkpoint.dashboardId,
+        ownerId,
+        kind: "repair",
+        label: REPAIR_LABEL,
+        experience: applied.experience,
+        fields: ce.fields,
+        scripts: repairScripts,
+        parentCheckpointId: checkpoint.id,
+        expectedHeadId: checkpoint.id, // only heal the live head; skip if it moved
+      })
+    ).info;
+  } catch (err) {
+    // A concurrent writer moved the head (409), or the repaired artifact has no faithful legacy
+    // projection (422): serve what we have, persist nothing.
+    if (err instanceof UserFacingError && (err.status === 409 || err.status === 422))
+      return undefined;
+    throw err;
+  }
+  await announceRepair(checkpoint.dashboardId, dashboardOwner, ckpt);
+  return { experience: applied.experience, handles: new Set(ops.map((o) => o.handle)) };
+}
+
 /**
  * Widget-scoped overrides, keyed by component id. Same sanitizing as the
  * dashboard-level map — these arrive from the same untrusted place — and capped
@@ -1150,48 +1198,37 @@ export async function hydrate(
   const served = await serveDashboard({ ...same, experience: ce.experience, body: req });
   const repaired = new Set<string>();
   if (!readOnly && (served.drifts.length > 0 || served.reshapeFailures.length > 0)) {
-    const { ops, scripts: repairScripts } = await repairOperations(ce, served, ownerId);
-    const applied = ops.length > 0 ? applyProviderOps(ce.experience, ops) : undefined;
-    if (applied?.ok) {
-      let ckpt: CheckpointInfo | undefined;
-      try {
-        ckpt = (
-          await writeCheckpoint({
-            dashboardId: checkpoint.dashboardId,
-            ownerId,
-            kind: "repair",
-            label: REPAIR_LABEL,
-            experience: applied.experience,
-            fields: ce.fields,
-            scripts: repairScripts,
-            parentCheckpointId: checkpoint.id,
-            expectedHeadId: checkpoint.id, // only heal the live head; skip if it moved
-          })
-        ).info;
-      } catch (err) {
-        // A concurrent writer moved the head (409), or the repaired artifact has no faithful
-        // legacy projection (422): serve what we have, persist nothing.
-        if (!(err instanceof UserFacingError && (err.status === 409 || err.status === 422)))
-          throw err;
-      }
-      if (ckpt !== undefined) {
-        await announceRepair(checkpoint.dashboardId, dashboardOwner, ckpt);
-        // Serve the repaired handles again, against the NEW artifact.
-        const handles = new Set(ops.map((o) => o.handle));
-        const again = req.requests.filter((r) => handles.has(r.opaqueHandle));
-        const reserved = await serveDashboard({
-          ...same,
-          experience: applied.experience,
-          body: { ...req, requests: again },
+    // Single flight per (dashboard, head): concurrent loads of the same drifting head share ONE
+    // repair (one model spend, one repair checkpoint); a follower waits for the leader's
+    // outcome and is served the repaired handles too, instead of paying again and losing 409.
+    const key = `${checkpoint.dashboardId}\u0000${checkpoint.id}`;
+    let flight = repairFlights.get(key);
+    if (flight === undefined) {
+      flight = repairHead(ce, served, checkpoint, ownerId, dashboardOwner);
+      repairFlights.set(key, flight);
+      const settled = flight;
+      void settled
+        .catch(() => undefined)
+        .finally(() => {
+          if (repairFlights.get(key) === settled) repairFlights.delete(key);
         });
-        const byHandle = new Map(again.map((r, i) => [r.opaqueHandle, reserved.results[i]]));
-        req.requests.forEach((r, i) => {
-          const fresh = byHandle.get(r.opaqueHandle);
-          if (fresh === undefined) return;
-          served.results[i] = fresh;
-          if (fresh.state === "ready") repaired.add(r.opaqueHandle);
-        });
-      }
+    }
+    const outcome = await flight;
+    if (outcome !== undefined) {
+      // Serve the repaired handles again, against the NEW artifact.
+      const again = req.requests.filter((r) => outcome.handles.has(r.opaqueHandle));
+      const reserved = await serveDashboard({
+        ...same,
+        experience: outcome.experience,
+        body: { ...req, requests: again },
+      });
+      const byHandle = new Map(again.map((r, i) => [r.opaqueHandle, reserved.results[i]]));
+      req.requests.forEach((r, i) => {
+        const fresh = byHandle.get(r.opaqueHandle);
+        if (fresh === undefined) return;
+        served.results[i] = fresh;
+        if (fresh.state === "ready") repaired.add(r.opaqueHandle);
+      });
     }
   }
   return toHydrationResponse(req, served, repaired);

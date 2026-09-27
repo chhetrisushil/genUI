@@ -18,7 +18,11 @@ import { recordRefs, refsOf } from "./experiences";
 // head lazily on its first write (services/experience.ts `ensureExperience`, Part D) and the
 // batch migration (Part G). Same rules both ways — intent synthesized once per dashboard, the
 // parent checkpoint's hash as the version parent, verified with validateExperience + compile on
-// both surfaces — so a row converted lazily is byte-identical to one the migration converts.
+// both surfaces. A row converted lazily is byte-identical to one the migration converts ONLY
+// when its parent checkpoint's version is the same in both — i.e. when parents are converted in
+// order and each child is parented on the hash its parent row ALREADY has (`version_hash`).
+// The migration must therefore read existing hashes and never re-derive a parent's version (a
+// re-derived parent under a different intent or conversion rule would re-hash every child).
 
 export interface LegacyRow {
   id: string;

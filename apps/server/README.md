@@ -37,19 +37,31 @@ A dashboard checkpoint is a sealed loom-ui **Experience**. Through 6.1 it is wri
 | `app.checkpoints.fields` | The dashboard fields beside the Experience: `title`, `timeRange`, the filter catalogue, and the view kinds. |
 | `app.checkpoints.editor_label` | The editor-only words behind a neutral `label` (a generate prompt or a refine instruction). See *Provider privacy*. |
 | `app.share_recipients(dashboard_id, user_id, token)` | Who opened the dashboard through which share link. This is the live-event audience. |
+| `app.experience_refs(version_hash, blob_address)` | Every blob a version needs: its own bytes and each QuickJS script its providers name. Drives retention. |
 | `app.schema_migrations` | Runs of one-off data migrations (Part G). |
 
 ### Content store
-`TieredContentStore` is memory in front of Postgres (`PgContentStore`). A put writes the durable tier first; a get fills memory on a miss. Two stores exist: `experienceBlobs` (Experiences) and `wiring.scripts` (the sandbox reads a provider's `scriptRef` from here, so a repaired script survives a restart).
+`TieredContentStore` is memory in front of Postgres (`PgContentStore`). A put writes the durable tier first; a get fills memory on a miss. With Postgres attached, the memory tier is an O(1) LRU cache bounded by entries (10 000) and bytes (64 MiB); both bounds are configurable. With nothing attached (tests, the offline harness), memory is the store and never evicts. Two stores exist: `experienceBlobs` (Experiences) and `wiring.scripts` (the sandbox reads a provider's `scriptRef` from here, so a repaired script survives a restart).
 
 Every process that reads or writes checkpoints calls `attachDurableContent()` once, after the migration. That includes `main.ts`, `scripts/boot-tools.ts` and the in-process test harnesses. Without it, a version written elsewhere is unreadable, and one written here cannot be recorded (`experience_versions` FK-references the blob).
 
 ### Legacy rows (`version_hash IS NULL`)
 - **Reads** (GET, hydrate) of a legacy row take the pre-6.1 code path, unchanged. A read never converts.
 - **The first write** to a legacy head converts it first (`ensureExperience`). It uses the same `convertLegacyRow` and `persistConversion` that Part G's migration runs, and the conversion is idempotent. The write then advances from the converted version.
+- **Byte-identical to the migration's output, with one condition.** A lazily converted row matches what the migration produces only when parents are converted in order, each child parented on the hash its parent row already has. Part G must parent on existing hashes and never re-derive one.
 - **A row the converter refuses** stays legacy and keeps the pre-6.1 write path. The same happens to a row without a faithful reverse projection. The old web is never answered "not migrated".
 - **Copies** (restore, fork) convert a legacy source in memory and never rewrite the source row.
 - **After deploy**, Part G's migration converts the remaining rows. The web and TUI (Parts E/F) merge only once no `NULL` rows remain.
+
+### Retention
+Deleting a dashboard runs as one transaction:
+1. The dashboard's checkpoints, shares and snapshots go by cascade.
+2. Its Experience versions that no remaining checkpoint references are deleted.
+3. The blobs those versions named are deleted when nothing references them any more (`app.experience_refs`).
+
+Forks and restores on other dashboards that share a hash or a script keep them. So a deleted dashboard's private generate prompt (inside `intent.objective`) leaves the store.
+
+The references are recorded on every version write, including the migration's `persistConversion`. They are backfilled at boot for older rows. `PgContentStore.delete` keeps any blob that is still referenced.
 
 ### Lineage
 - A writer with new artifacts (generate, refine, remap, variant) diffs them against the head's Experience, so the new version's `parents` is the head.
@@ -84,7 +96,7 @@ The request body is unchanged. `requestsOf` maps the wire onto handle requests, 
 - **Decision 8:** one batch is one pass, capped at `CALLS_PER_BATCH = 4` concurrent calls; an upstream step shared by two providers is called once per pass (memo).
 - **Decision 19:** a picked window maps onto every overridable argument whose DECLARED value is a relative-time token, whatever it is called; granularity adapts from the window's span. A blank widget filter drops that param for the widget, so the baked default applies. A same-named dashboard or widget param beats the window.
 - **Decision 18:** a widget whose template reads an absent upstream row is `EMPTY` on the wire and draws "No data". It is never an error and never repaired. A wrong template path stays an error.
-- **Result mapping:** `ready` → `SUCCESS` (`REPAIRED` when repaired in this pass), `empty` → `EMPTY`, `stale`/`error` → `ERROR` with the public finding only. Full findings go to the server log, deduped.
+- **Result mapping:** `ready` → `SUCCESS` (`REPAIRED` when repaired in this pass), `empty` → `EMPTY`, `stale`/`error` → `ERROR`. An `ERROR` carries the PUBLIC finding code as `errorCode`, and `error` is genUI's catalogue text for that code, rendered in the reader's language (`@genui/shared` hydration-errors). A drift waiting for repair reads "This widget's data is temporarily unavailable". The web and TUI frames render the code through their own catalogues. Full findings go to the server log, deduped.
 
 ### Repair (Decision 12)
 A load repairs durably only when the **head** is loaded by the **owner or an editor** (the owner, or a live edit share). The decision is made in one place, `repairsOnLoad(access, isHead)` in `services/hydrateTarget.ts`. It uses the caller's resolved access, never which field carried a share token. Such a load runs with `inputDrift: "report"` and `captureSample: true`.
@@ -95,4 +107,4 @@ On the head:
 - **Input drift** is repaired with `remapOperation`.
 - **`output-contract-drift`, and `reshape-*` failures other than the output ceiling,** go to the `repair-manifest` flow, which authors a QuickJS script from the (tainted) sample.
 
-The resulting ops fold into a `repair` checkpoint whose parent is the stale version. The handles are served again and answered `REPAIRED`. The owner gets a `drift_repaired` notification and chat line, both with no tool names. A concurrent write (409) or a blocked projection (422) serves what the load already has. A legacy row (`version_hash IS NULL`) takes the pre-6.1 hydrate under the same rule. For a viewer it runs no repair flow at all (no model spend) and answers a drifted widget `ERROR` while it waits for a repair. It repairs, and persists the repair, only for a `repairsOnLoad` caller.
+The resulting ops fold into a `repair` checkpoint whose parent is the stale version. The handles are served again and answered `REPAIRED`. The owner gets a `drift_repaired` notification and chat line, both with no tool names. Concurrent loads of the same drifting head share one repair (a single flight per dashboard and head): one model spend and one repair checkpoint, and every waiting load is served the repaired handles. A write that still loses to another writer (409), or a blocked projection (422), serves what the load already has. A legacy row (`version_hash IS NULL`) takes the pre-6.1 hydrate under the same rule. For a viewer it runs no repair flow at all (no model spend) and answers a drifted widget `ERROR` while it waits for a repair. It repairs, and persists the repair, only for a `repairsOnLoad` caller.

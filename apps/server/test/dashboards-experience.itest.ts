@@ -620,6 +620,88 @@ describe("deleting a dashboard deletes what only it referenced", () => {
   });
 });
 
+// Final review M5: concurrent owner loads of one drifting head share ONE repair (single flight).
+describe("repair single flight", () => {
+  let dashboardId: string;
+  beforeAll(async () => {
+    dashboardId = (
+      await alice.json<GenerateResponse>("POST", "/api/generate", {
+        prompt: "single flight",
+        requestId: "dx-single-flight",
+      })
+    ).dashboardId;
+  }, 60_000);
+
+  it("two concurrent owner loads of a drifting head pay the model ONCE; both are served the repair", async () => {
+    // A provider whose QuickJS reshape throws: output drift, repaired by the model flow.
+    const drift = async () => {
+      const head0 = await headOf(dashboardId);
+      const exp = await getVersion(head0.versionHash as string);
+      const script = new TextEncoder().encode(
+        `(() => { throw new Error("drift ${Date.now()} ${Math.random()}"); })()`
+      );
+      const scriptRef = (await new PgContentStore(pool).put(script)).__loomContent;
+      const [handle, spec] = Object.entries(exp.providers)[0] as [
+        string,
+        Experience["providers"][string],
+      ];
+      const ckpt = await saveCheckpoint({
+        dashboardId,
+        kind: "visual",
+        label: "drifting reshape",
+        layout: head0.layout,
+        manifest: head0.manifest,
+        experience: {
+          ...exp,
+          versionHash: "",
+          parents: [exp.versionHash],
+          providers: {
+            ...exp.providers,
+            [handle]: { ...spec, reshaping: { engine: "QuickJS", scriptRef } },
+          },
+        },
+        fields: head0.fields,
+        parentCheckpointId: head0.id,
+        expectedHeadId: head0.id,
+      });
+      return { handle, ckpt };
+    };
+    const runs = async (): Promise<number> =>
+      Number(
+        (
+          await pool.query<{ n: string }>(
+            "SELECT count(DISTINCT execution_id) AS n FROM public.events WHERE execution_id LIKE 'rep-%'"
+          )
+        ).rows[0].n
+      );
+    const repairsOf = async (parent: string): Promise<number> =>
+      (
+        await pool.query(
+          "SELECT id FROM app.checkpoints WHERE dashboard_id = $1 AND kind = 'repair' AND parent_checkpoint_id = $2",
+          [dashboardId, parent]
+        )
+      ).rowCount ?? 0;
+
+    // What ONE load of a drifting head spends.
+    const solo = await drift();
+    const soloBefore = await runs();
+    await hydrate(dashboardId, (await headOf(dashboardId)).layout);
+    const oneLoad = (await runs()) - soloBefore;
+    expect(oneLoad).toBeGreaterThan(0);
+
+    // Two concurrent loads spend exactly that — once — and both are served the repair.
+    const pair = await drift();
+    const before = await runs();
+    const layout = (await headOf(dashboardId)).layout;
+    const [a, b] = await Promise.all([hydrate(dashboardId, layout), hydrate(dashboardId, layout)]);
+    expect((await runs()) - before).toBe(oneLoad);
+    for (const res of [a, b])
+      expect(res.results.find((r) => r.opaqueHandle === pair.handle)?.status).toBe("REPAIRED");
+    expect(await repairsOf(pair.ckpt.id)).toBe(1);
+    expect(await repairsOf(solo.ckpt.id)).toBe(1);
+  });
+});
+
 describe("legacy rows (pre-flight P16): converted on their first write, never refused", () => {
   /** A row as a pre-6.1 server wrote it: legacy columns only, `version_hash` NULL. */
   async function legacyDashboard(
