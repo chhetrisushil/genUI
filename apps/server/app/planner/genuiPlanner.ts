@@ -33,7 +33,7 @@ import {
   readReportedUsage,
   totalUsage,
 } from "@loom-ui/planner";
-import { unwrapTainted } from "@loom/classify";
+import { type TaintedValue, tainted, unwrapTainted } from "@loom/classify";
 import type { ContentStore } from "@loom/plugin-content";
 import { z } from "zod";
 import { catalogueDocFor, widgetEntryFor } from "../compose/catalogue";
@@ -126,7 +126,13 @@ export interface DashboardRevision extends PlanResult {
   summary: string;
   /** The dashboard fields beside the revised Experience (title kept; time range re-derived). */
   fields: DashboardFields;
-  /** handle → value from the sample/proof pass, for the handles the revision changed. */
+  /**
+   * handle → value from the sample/proof pass. Refine: every validated handle in the
+   * REVISED plan, not only the ones the refine changed — `validatePlan` samples the whole
+   * manifest each pass, `preexisting` only decides whether a FAILURE there blocks the
+   * refine, not whether the node is sampled. Repair: only the handle(s) this repair
+   * actually fixed.
+   */
   data: Record<string, CanonicalDataShape>;
   /** QuickJS scriptRef → source for the scripts the revision introduced. */
   scripts: Record<string, string>;
@@ -480,6 +486,11 @@ export class GenuiPlanner implements Planner {
       capabilities: input.capabilities,
       ...(input.context !== undefined && { context: input.context }),
       ...(input.surface !== undefined && { surface: input.surface }),
+      // WHICH handles have an observed sample is part of the key (it decides which providers
+      // can be re-pinned at all) — never the sample values themselves. Without this, two drift
+      // reports on the same base+request+context that disagree only on which handles carry a
+      // sample would collide on one decision id and replay each other's repair.
+      ...(input.observed !== undefined && { observedHandles: Object.keys(input.observed) }),
     });
     if (input.experience.versionHash === "")
       return Promise.resolve(
@@ -821,15 +832,35 @@ export class GenuiPlanner implements Planner {
         contract: entry?.shape ?? `a CanonicalDataShape with "type": "${shapeName}"`,
         rawSampleJson: JSON.stringify(sample).slice(0, 6000),
       };
+      // `lastError`/`lastDetail` are what goes back to the MODEL on the next attempt
+      // (`previousError`) — `lastError` MUST be fixed vocabulary only (a code, a kind name,
+      // a zod issue's code+path — never a value), `lastDetail` carries anything that can
+      // quote the sample or the reshaped value, tainted, sent as its OWN message (ADR 0085,
+      // ../llm/effects.ts's `Retryable`/`retryNote`). `lastFailureMessage` is the fuller,
+      // human-facing text for the `repair-failed` finding the CALLER sees — that sink is
+      // never replayed into a prompt, so it keeps whatever detail helps a person debug it.
       let lastError = "";
+      let lastDetail: TaintedValue<string> | undefined;
+      let lastFailureMessage = "";
       let done = false;
       for (let attempt = 0; attempt < this.maxAttempts && !done; attempt++) {
         const res = await this.opts.model.repair(
-          attempt === 0 ? req : { ...req, previousError: { error: lastError, raw: "" } }
+          attempt === 0
+            ? req
+            : {
+                ...req,
+                previousError: {
+                  error: lastError,
+                  raw: "",
+                  ...(lastDetail !== undefined && { detail: lastDetail }),
+                },
+              }
         );
         const trace = meter(res);
         if (!res.ok) {
-          lastError = res.error;
+          lastError = res.error; // the model's OWN parse error — safe verbatim
+          lastDetail = undefined;
+          lastFailureMessage = res.error;
           attempts.push(trace(false, [err("model-output-invalid", res.error)]));
           continue;
         }
@@ -845,17 +876,41 @@ export class GenuiPlanner implements Planner {
           );
           const out = CanonicalDataShapeSchema.safeParse(shaped);
           if (!out.success || out.data.type !== shapeName) {
-            lastError = out.success
+            // `out.data.type` (parse succeeded) is one of CanonicalDataShapeSchema's own
+            // closed set of literal shape names — never arbitrary tool text, safe verbatim.
+            // A parse FAILURE is reduced to CODE + PATH only: a zod issue's `message` or
+            // `received` can echo the reshaped value's own content (the value is the
+            // sample, reshaped), so it never reaches the model directly (ADR 0085) — the
+            // fuller text still goes into the finding the caller sees.
+            lastFailureMessage = out.success
               ? `script returned shape "${out.data.type}" but the widget needs "${shapeName}"`
               : `script output failed the canonical gate: ${JSON.stringify(out.error.issues).slice(0, 600)}`;
-            attempts.push(trace(true, [err("genui:invalidCanonicalShape", lastError, node.id)]));
+            lastError = out.success
+              ? lastFailureMessage
+              : `script output failed the canonical gate: ${JSON.stringify(
+                  out.error.issues.map((i) => ({
+                    code: i.code,
+                    path: i.path.join(".") || "<root>",
+                  }))
+                ).slice(0, 400)}`;
+            lastDetail = undefined;
+            attempts.push(
+              trace(true, [err("genui:invalidCanonicalShape", lastFailureMessage, node.id)])
+            );
             continue;
           }
           // The check hydration runs on a contract provider: every kind the handle feeds, sorted.
-          const refused = kinds.map((kind) => checkKindValue(kind, shaped)).find((r) => !r.ok);
-          if (refused !== undefined && !refused.ok) {
-            lastError = refused.finding.message;
-            attempts.push(trace(true, [{ ...refused.finding, nodeId: node.id }]));
+          const refusal = kinds
+            .map((kind) => ({ kind, result: checkKindValue(kind, shaped) }))
+            .find((r) => !r.result.ok);
+          if (refusal !== undefined && !refusal.result.ok) {
+            // `finding.message` interpolates the failing zod issue (can echo the reshaped
+            // value's content) — kept in the finding the CALLER sees, never sent back to
+            // the model. `refusal.kind` is bounded to the widget's own declared kinds.
+            lastFailureMessage = refusal.result.finding.message;
+            lastError = `value-contract: the reshaped value does not satisfy kind "${refusal.kind}"'s contract`;
+            lastDetail = undefined;
+            attempts.push(trace(true, [{ ...refusal.result.finding, nodeId: node.id }]));
             continue;
           }
           scripts[scriptRef] = script;
@@ -868,15 +923,21 @@ export class GenuiPlanner implements Planner {
           attempts.push(trace(true, []));
           done = true;
         } catch (e) {
-          lastError = `script crashed in the sandbox: ${e instanceof Error ? e.message : String(e)}`;
-          attempts.push(trace(true, [err("genui:reshapeCrashed", lastError, node.id)]));
+          // A sandbox exception's message is free text a script can construct however it
+          // likes from the sample it crashed on — never safe to interpolate directly. Sent
+          // back to the model as its OWN tainted message, exactly like the sample itself.
+          const raw = e instanceof Error ? e.message : String(e);
+          lastFailureMessage = `script crashed in the sandbox: ${raw}`;
+          lastError = "script crashed in the sandbox; see the flagged detail above for why";
+          lastDetail = tainted(raw, `mcp:${terminal.toolName}`);
+          attempts.push(trace(true, [err("genui:reshapeCrashed", lastFailureMessage, node.id)]));
         }
       }
       if (!done)
         failures.push({
           handle,
           code: "repair-failed",
-          message: `handle "${handle}": ${lastError.slice(0, 400)}`,
+          message: `handle "${handle}": ${lastFailureMessage.slice(0, 400)}`,
           nodeId: node.id,
         });
     }

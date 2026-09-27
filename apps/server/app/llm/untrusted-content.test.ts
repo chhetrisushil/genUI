@@ -1,3 +1,4 @@
+import { tainted } from "@loom/classify";
 import { EffectRuntime } from "@loom/effect-runtime";
 import type { LlmProvider, LlmRequest, LlmResponse } from "@loom/llm";
 import { describe, expect, it } from "vitest";
@@ -82,5 +83,36 @@ describe.each([
     // guardRequest THROWS on tainted content in a system position rather than
     // fencing it, so this is really asserting we never routed it there.
     expect(String(provider.requests[0].system ?? "")).not.toContain(INJECTION);
+  });
+
+  it("fences a retry's `previousError.detail` the same way (never folded into retryNote's plain text)", async () => {
+    const { provider, fx } = harness();
+    // `detail` is what a caller (GenuiPlanner.repair) uses for anything derived from the
+    // sample itself — a value-contract message, a sandbox crash — that `error` (fixed
+    // vocabulary only) must never carry.
+    await fx.invokeTransient(toolId, {
+      ...input,
+      previousError: {
+        error: "script crashed in the sandbox; see the flagged detail above for why",
+        raw: "",
+        detail: tainted(INJECTION, "mcp:acme/sales"),
+      },
+    });
+
+    const req = provider.requests[0];
+    const fenced = req.messages.filter(
+      (m) => typeof m.content === "string" && m.content.includes("<untrusted-input")
+    );
+    // Two fenced messages now: the sample and the retry detail.
+    expect(fenced.length).toBeGreaterThanOrEqual(2);
+    expect(fenced.map((m) => String(m.content)).join("\n")).toContain(INJECTION);
+    const instructions = req.messages.filter((m) => !fenced.includes(m));
+    for (const m of instructions) {
+      expect(String(m.content)).not.toContain(INJECTION);
+    }
+    // `error` (fixed vocabulary) DOES reach the instruction verbatim — that's the point of it.
+    expect(instructions.map((m) => String(m.content)).join("\n")).toContain(
+      "script crashed in the sandbox; see the flagged detail above for why"
+    );
   });
 });
