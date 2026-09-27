@@ -5,6 +5,7 @@ import { SANDBOX_TOOL_ID } from "@loom/plugin-sandbox";
 import type { FlowRunner, RegisteredFlow } from "@loom/workflow-runtime";
 import { z } from "zod";
 import { catalogueDocFor } from "../../compose/catalogue";
+import { durableExecutor } from "../../compose/executor";
 import type { PrivateExecutionManifest } from "../../compose/manifest";
 import type { ComposePlan, LlmParsed } from "../../compose/validate";
 import { sumUsage } from "../../compose/validate";
@@ -91,7 +92,7 @@ const runner: FlowRunner<RefineFlowInput, RefineFlowOutput> = async (ctx, input)
     );
 
     const result = await validatePlan(
-      ctx,
+      durableExecutor(ctx),
       planRes.value,
       input.tools,
       input.blueprintId,
