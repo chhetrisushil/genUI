@@ -38,7 +38,30 @@ export class PgContentStore implements ContentStore {
   }
 
   async delete(ref: ContentRef): Promise<void> {
-    await this.pool.query("DELETE FROM app.content_blobs WHERE address = $1", [ref.__loomContent]);
+    try {
+      await this.pool.query("DELETE FROM app.content_blobs WHERE address = $1", [
+        ref.__loomContent,
+      ]);
+    } catch (err) {
+      if ((err as { code?: string }).code === FOREIGN_KEY_VIOLATION) {
+        throw new ContentStillReferencedError(ref.__loomContent, err);
+      }
+      throw err;
+    }
+  }
+}
+
+/** Postgres SQLSTATE for a foreign-key violation. */
+const FOREIGN_KEY_VIOLATION = "23503";
+
+/** A blob cannot be erased while a row (e.g. `app.experience_versions`) still references it. */
+export class ContentStillReferencedError extends Error {
+  constructor(
+    readonly address: string,
+    cause?: unknown
+  ) {
+    super(`content still referenced: ${address}`, { cause });
+    this.name = "ContentStillReferencedError";
   }
 }
 
@@ -64,9 +87,10 @@ export class TieredContentStore implements ContentStore {
   }
 
   async put(bytes: Uint8Array): Promise<ContentRef> {
-    const ref = await this.memory.put(bytes);
+    // Durable FIRST: if it throws, memory stays untouched, so a blob is never served
+    // from memory as though it had been persisted (a crash would then lose it silently).
     if (this.durable !== undefined) await this.durable.put(bytes);
-    return ref;
+    return this.memory.put(bytes);
   }
 
   async get(ref: ContentRef): Promise<Uint8Array | null> {
