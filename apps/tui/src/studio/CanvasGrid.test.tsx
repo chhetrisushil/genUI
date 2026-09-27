@@ -81,4 +81,36 @@ describe("CanvasGrid (Ink bridge over the loom hydration projection)", () => {
     expect(frame).toContain("22"); // B untouched
     expect(frame).not.toContain("11");
   });
+  it("draws an EMPTY answer as the localized no-data text, never an error", async () => {
+    const hydration = new HydrationController(
+      async (req) => ({
+        batchId: req.batchId,
+        results: req.requests.map((r) =>
+          r.opaqueHandle === "A"
+            ? { componentId: r.componentId, opaqueHandle: r.opaqueHandle, status: "EMPTY" as const }
+            : {
+                componentId: r.componentId,
+                opaqueHandle: r.opaqueHandle,
+                status: "SUCCESS" as const,
+                data: { type: "metric" as const, value: 22 },
+              }
+        ),
+      }),
+      "dash"
+    );
+    const { lastFrame } = render(
+      <CanvasGrid
+        layout={layout}
+        hydration={hydration}
+        termCols={120}
+        focusedId="c1"
+        refineContextId={null}
+      />
+    );
+    await tick();
+    const frame = lastFrame() ?? "";
+    expect(frame).toContain("○ no data");
+    expect(frame).not.toContain("⚠");
+    expect(frame).toContain("22");
+  });
 });

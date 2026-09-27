@@ -198,8 +198,9 @@ export class HydrationController {
         const repaired = result.status === "REPAIRED";
         if (cur.status === "ready" && !repaired && sameData(cur.data, result.data)) continue;
         this.projection.set(result.opaqueHandle, { status: "ready", data: result.data, repaired });
-      } else if (cur.status !== "ready") {
-        // Only surface an error if there's no good data already on screen to keep.
+      } else if (cur.status !== "ready" && cur.status !== "empty") {
+        // Only surface an error if there's no answer already on screen to keep — good data, or
+        // an answered "No data" (a transient failure must not flash an error over either).
         this.projection.set(result.opaqueHandle, {
           status: "error",
           error: result.error ?? "hydration failed",
