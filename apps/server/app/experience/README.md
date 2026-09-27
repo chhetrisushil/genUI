@@ -109,7 +109,7 @@ Experience shape.
 | `reshape.script` (a QuickJS source string) | `reshaping = { engine: "QuickJS", scriptRef: <content address> }` | `scriptRef` is `contentAddress(script)` (`@loom/plugin-content`) — the content IS the address; the caller persists `script → source` from `ConvertResult.scripts`. |
 | no script (a built-in reshape) | `reshaping = { engine: "Named", scriptRef: "<tool>|<componentType>" }` | Matches the key `reshapers.ts`'s `namedReshapers` registry uses. A `Named` ref with no matching built-in is a `no-reshaper` error. |
 | `node.expectedSchemaHash === ""` | **no provider is built** | A pin is never invented. Reported once per tool as `schema-unpinned` — never `unpinned` guessed at, never a stand-in hash. |
-| `{{nodes.<id>.output.<path>}}` template | `{{steps.<id>.output.<path>}}` | `rewriteTemplates` at every string leaf. The grammar is legacy's `DEP_TEMPLATE` **exactly** (`compose/manifest.ts`): the path after `.output` is required. A bare `{{nodes.<id>.output}}` (or any other `{{nodes.…` string that is not one) is what legacy passes to the tool **literally** — so does the converter: no dependency, not rewritten, a `bare-node-template` warning. |
+| `{{nodes.<id>.output.<path>}}` template | `{{steps.<id>.output.<path>}}` | `rewriteTemplates` at every string leaf; `unrewriteTemplates` inverts it with the same grammar (a step reference without a path is refused on the way back: `unprojectable-template`). The grammar is legacy's `DEP_TEMPLATE` **exactly** (`compose/manifest.ts`): the path after `.output` is required. A bare `{{nodes.<id>.output}}` (or any other `{{nodes.…` string that is not one) is what legacy passes to the tool **literally** — so does the converter: no dependency, not rewritten, a `bare-node-template` warning. |
 
 ### Manifest node → provider (inlined dependency closure)
 
@@ -212,6 +212,7 @@ consistently going forward).
 | `empty-provider` | reverse | A provider's `executionGraph` is empty. |
 | `script-missing` | reverse | A `QuickJS` provider's `scriptRef` has no source in the content store (`scriptSource` returned `undefined`). |
 | `unprojectable-reshaper` | reverse | A reshaper legacy cannot run: a non-`<tool>|<componentType>` `Named` ref, or any non-`QuickJS`/`Named` engine (e.g. JSONPath). |
+| `unprojectable-template` | reverse | A step argument is a `{{steps.…` reference legacy's `DEP_TEMPLATE` cannot express (e.g. a bare `{{steps.a.output}}`, no path — a planner can write one); legacy would pass it to the tool literally, so the node is not written. Names the node and the argument. |
 | `duplicate-step-id` | reverse | Two providers' own steps would collide on the same manifest node id. |
 | `dependency-not-projected` | reverse | See [the known non-reversible case](#the-known-non-reversible-case-dependency-not-projected) below. |
 
