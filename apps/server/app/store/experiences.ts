@@ -25,6 +25,8 @@ export async function putVersion(
     throw new UserFacingError(`cannot store the dashboard's artifact: ${put.finding.message}`, 500);
   }
   const versionHash = put.experience.versionHash;
+  // `dashboard_id` is ADVISORY (first writer wins on a shared hash): authorise through the
+  // checkpoint's dashboard, never through this column.
   await appDb.query(
     `INSERT INTO app.experience_versions (version_hash, dashboard_id, content_ref)
      VALUES ($1, $2, $3) ON CONFLICT (version_hash) DO NOTHING`,

@@ -386,7 +386,7 @@ export async function migrateAppTables(pool: Pool): Promise<void> {
     -- A sealed Experience by its versionHash; the blob is the bytes putExperience wrote.
     CREATE TABLE IF NOT EXISTS app.experience_versions (
       version_hash text PRIMARY KEY,
-      dashboard_id text NOT NULL,
+      dashboard_id text NOT NULL,             -- advisory (first writer wins); authorise via the checkpoint's dashboard
       content_ref  text NOT NULL REFERENCES app.content_blobs(address),
       created_at   timestamptz NOT NULL DEFAULT now()
     );
