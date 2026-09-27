@@ -54,14 +54,18 @@ describe("B2 — genUI's reshaped values satisfy loom-ui's contracts even when e
     const [tool, widgetType] = key.split("|");
     const kind = requireKind(widgetType);
     it(`${key}: an empty result is a valid ${kind}`, () => {
+      // `checkKindValue` accepts `undefined` (the loading row), so a missing fixture or a reshaper
+      // that returns nothing would pass vacuously: require both.
+      expect(EMPTY[tool], `no empty fixture for ${tool}`).toBeDefined();
       const value = builtinReshape(tool, widgetType, EMPTY[tool]);
+      expect(value, `${key} reshaped an empty result to undefined`).toBeDefined();
       expect(checkKindValue(kind, value)).toEqual({ ok: true });
     });
     if (NULLS[tool] !== undefined)
       it(`${key}: a null cell is a valid ${kind}`, () => {
-        expect(checkKindValue(kind, builtinReshape(tool, widgetType, NULLS[tool]))).toEqual({
-          ok: true,
-        });
+        const value = builtinReshape(tool, widgetType, NULLS[tool]);
+        expect(value, `${key} reshaped a null-bearing result to undefined`).toBeDefined();
+        expect(checkKindValue(kind, value)).toEqual({ ok: true });
       });
   }
 });
