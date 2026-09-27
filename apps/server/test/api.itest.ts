@@ -125,6 +125,15 @@ describe("generate + dashboards + RBAC", () => {
       label: "op",
     });
     expect(res.status).toBe(409);
+    expect(((await res.json()) as { error: string }).error).toBe("not-migrated");
+    // A malformed op (null, a primitive) or a non-array `ops` is the client's error: 400, never 500.
+    for (const ops of [[null], [42], ["op"], { op: "remove" }]) {
+      const bad = await alice("PATCH", `/api/dashboards/${dashboardId}/layout`, {
+        ops,
+        label: "bad",
+      });
+      expect(bad.status).toBe(400);
+    }
     const after = await alice.json<{ checkpoints: unknown[] }>(
       "GET",
       `/api/dashboards/${dashboardId}/checkpoints`

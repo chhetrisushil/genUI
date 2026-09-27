@@ -1390,8 +1390,13 @@ export function createApiRouter(
       if (method === "PATCH" && rest === "/layout") {
         return handle(async () => {
           access.requireAccess(access.canEdit(level));
-          const body = (await parseBody(req)) as PatchLayoutRequest;
-          const ops = body.ops ?? [];
+          const body = (await parseBody(req)) as Partial<PatchLayoutRequest> | null;
+          const ops: unknown = body?.ops ?? [];
+          // A wire body: `ops` and each op are checked before anything reads them, so a
+          // malformed request is the client's 400, never a TypeError's 500.
+          if (!Array.isArray(ops) || !ops.every((o) => o !== null && typeof o === "object")) {
+            throw new UserFacingError("invalid layout ops", 400);
+          }
           // loom-ui `Operation`s (no `op` key) apply to an Experience head; until the patch
           // path folds them (D5) they are refused, as a head that is not an Experience will be.
           if (!ops.every((o): o is LayoutOp => "op" in o)) {
@@ -1401,7 +1406,7 @@ export function createApiRouter(
             res,
             200,
             localizeGenerated(
-              await svc.applyLayoutOps(dashboardId, userId, ops, body.label ?? "Layout edited"),
+              await svc.applyLayoutOps(dashboardId, userId, ops, body?.label ?? "Layout edited"),
               locale
             )
           );

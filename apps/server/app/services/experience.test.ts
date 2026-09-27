@@ -84,6 +84,37 @@ describe("serving an Experience", () => {
     expect(en({ key: "Revenue (30d)", fallback: "Revenue (30d)" })).toBe("Revenue (30d)");
   });
 
+  it("a label naming an Object.prototype member is text, in every locale", async () => {
+    const fx = (await legacyFixtures()).find((f) => f.name === "offline-plan")!;
+    const exp = mustConvert(
+      artifactsToExperience({
+        dashboardId: "d",
+        ownerId: "alice",
+        layout: fx.layout,
+        manifest: fx.manifest,
+        intent: INTENT,
+        meta: META,
+      })
+    );
+    const names = ["constructor", "__proto__", "toString"];
+    const extra = names.map((n) => ({ key: n, fallback: n }));
+    for (const locale of ["en", "de"]) {
+      const resolve = labelResolver(exp, locale, extra);
+      for (const n of names) expect(resolve({ key: n, fallback: n })).toBe(n);
+      expect(resolve({ key: "constructor", fallback: "Build" })).toBe("Build");
+    }
+    const catalog = vi
+      .spyOn(serverI18n, "catalog")
+      .mockReturnValue(JSON.parse('{"__proto__":"Prototyp"}'));
+    try {
+      expect(labelResolver(exp, "de", extra)({ key: "__proto__", fallback: "__proto__" })).toBe(
+        "Prototyp"
+      );
+    } finally {
+      catalog.mockRestore();
+    }
+  });
+
   it("injects the owner's render definition into a user component's props without touching the stored tree", async () => {
     const view = { nodes: [{ id: "t", component: "Text", props: { text: "hi" } }] };
     registerUserWidget("dave", {

@@ -48,6 +48,17 @@ import { recordLocalizationDemand, recordLocalizationEvent } from "../observabil
 /** A string longer than this is prose, not a label; it is left alone. */
 const MAX_TEXT_LENGTH = 2_000;
 
+/**
+ * The translation of `text` in a `resolveTranslations` map, own entries only: text that names
+ * an Object.prototype member ("constructor", "toString") is text, never the inherited member.
+ */
+export function translationOf(
+  map: Readonly<Record<string, string>>,
+  text: string
+): string | undefined {
+  return Object.hasOwn(map, text) ? map[text] : undefined;
+}
+
 /** Nothing to do at all: this locale IS the source text. */
 export function isSourceLocale(locale: string): boolean {
   return locale.toLowerCase() === SOURCE_LOCALE;
@@ -64,11 +75,13 @@ export function resolveTranslations(
   items: readonly TranslatableText[],
   locale: string
 ): Record<string, string> {
-  if (isSourceLocale(locale) || items.length === 0) return {};
+  // Null-prototype: the keys are model-written text, so "__proto__" must be an entry (a plain
+  // object's setter would swallow it) and "constructor" must not read Object.prototype's.
+  const resolved: Record<string, string> = Object.create(null);
+  if (isSourceLocale(locale) || items.length === 0) return resolved;
   const catalogue = serverI18n.catalog(locale);
-  const resolved: Record<string, string> = {};
   const entry = (k: string | undefined): string | undefined => {
-    if (k === undefined) return undefined;
+    if (k === undefined || !Object.hasOwn(catalogue, k)) return undefined;
     const hit = catalogue[k];
     return typeof hit === "string" && hit !== "" ? hit : undefined;
   };
@@ -225,9 +238,9 @@ export function localizeChat<T extends ChatMessage>(messages: readonly T[], loca
       ? m
       : {
           ...m,
-          text: map[m.text] ?? m.text,
+          text: translationOf(map, m.text) ?? m.text,
           ...(m.action && {
-            action: { ...m.action, label: map[m.action.label] ?? m.action.label },
+            action: { ...m.action, label: translationOf(map, m.action.label) ?? m.action.label },
           }),
         }
   );
@@ -279,7 +292,7 @@ export function localizeGenerated<T>(body: T, locale: string): T {
           : []),
         ...(checkpoints ?? []).flatMap((c) => (hasLayout(c) ? collectLayoutText(c.layout) : [])),
       ];
-  const map = items.length === 0 ? {} : resolveTranslations(mergeTranslatable(items), locale);
+  const map = resolveTranslations(mergeTranslatable(items), locale);
   const translate = Object.keys(map).length > 0;
 
   const nextLayout =
@@ -307,7 +320,8 @@ export function localizeGenerated<T>(body: T, locale: string): T {
     ...source,
     ...(nextLayout !== undefined && { layout: nextLayout }),
     ...(data && translate && { data: applyDataText(data, map) }),
-    ...(summary !== undefined && translate && { agentSummary: map[summary] ?? summary }),
+    ...(summary !== undefined &&
+      translate && { agentSummary: translationOf(map, summary) ?? summary }),
     ...(nextCheckpoints !== undefined && { checkpoints: nextCheckpoints }),
   } as T;
 }
@@ -342,5 +356,5 @@ function isShapeMap(value: unknown): value is Record<string, CanonicalDataShape>
 export function localizeText(text: string, locale: string): string {
   if (isSourceLocale(locale) || text.trim() === "") return text;
   const map = resolveTranslations([{ text, origin: "authored" }], locale);
-  return map[text] ?? text;
+  return translationOf(map, text) ?? text;
 }

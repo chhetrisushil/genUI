@@ -12,6 +12,7 @@ import {
   localizeGenerated,
   localizeHydration,
   localizeLayout,
+  localizeText,
   resolveTranslations,
 } from "./translate";
 
@@ -290,5 +291,63 @@ describe("the round trip: a catalogue keyed as the Specification asked", () => {
       "Sales overview": "aus dem Text",
     });
     expect(localizeLayout(layout, "de").title).toBe("aus dem Schlüssel");
+  });
+});
+
+// A translation map is keyed by text a model wrote. Text that names an Object.prototype
+// member is still just text: it must never resolve to the inherited member (which drops the
+// string from the JSON) and a `__proto__` entry must land as an entry, not a prototype.
+describe("text that names an Object.prototype member", () => {
+  const PROTO_NAMES = ["constructor", "__proto__", "toString"];
+
+  it("passes through untranslated when the catalogue has no entry", () => {
+    catalog.mockReturnValue({ Revenue: "Umsatz" });
+    for (const name of PROTO_NAMES) expect(localizeText(name, "de")).toBe(name);
+    const chat = localizeChat(
+      PROTO_NAMES.map((text, i) => ({
+        id: String(i),
+        author: "agent" as const,
+        text,
+        action: { label: text, prompt: "p" },
+      })),
+      "de"
+    );
+    for (const [i, m] of chat.entries()) {
+      expect(m.text).toBe(PROTO_NAMES[i]);
+      expect((m.action as { label: string }).label).toBe(PROTO_NAMES[i]);
+    }
+    for (const name of PROTO_NAMES) {
+      catalog.mockReturnValue({ "Sales overview": "Verkaufsübersicht" });
+      const out = localizeGenerated(
+        {
+          layout: { blueprintId: "b", title: "Sales overview", components: [] },
+          agentSummary: name,
+        },
+        "de"
+      );
+      expect(out.agentSummary).toBe(name);
+      expect(out.layout.title).toBe("Verkaufsübersicht");
+    }
+  });
+
+  it("translates when the catalogue HAS an entry — `__proto__` included, as an own entry", () => {
+    catalog.mockReturnValue(
+      JSON.parse('{"constructor":"Konstruktor","__proto__":"Prototyp","toString":"zuText"}')
+    );
+    const map = resolveTranslations(
+      PROTO_NAMES.map((text) => ({ text, origin: "authored" as const })),
+      "de"
+    );
+    expect(Object.hasOwn(map, "__proto__")).toBe(true);
+    expect(map.__proto__).toBe("Prototyp");
+    expect(localizeText("constructor", "de")).toBe("Konstruktor");
+    expect(localizeText("__proto__", "de")).toBe("Prototyp");
+    expect(localizeText("toString", "de")).toBe("zuText");
+  });
+
+  it("the source locale's empty map resolves nothing either", () => {
+    const map = resolveTranslations([{ text: "constructor", origin: "authored" }], "en");
+    expect(map.constructor).toBeUndefined();
+    expect(map.toString).toBeUndefined();
   });
 });
