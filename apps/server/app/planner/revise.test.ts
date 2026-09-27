@@ -3,7 +3,7 @@ import { type Experience, replay, validateExperience } from "@loom-ui/core";
 import type { DriftRecord } from "@loom-ui/hydration";
 import { terminalSteps } from "@loom-ui/hydration";
 import { driftCapabilities, driftContext, driftRequest } from "@loom-ui/planner";
-import { tainted } from "@loom/classify";
+import { tainted, unwrapTainted } from "@loom/classify";
 import type { LlmRequest, LlmResponse } from "@loom/llm";
 import { InMemoryContentStore } from "@loom/plugin-content";
 import { describe, expect, it } from "vitest";
@@ -58,7 +58,7 @@ function handleOf(exp: Experience, nodeId: string): string {
 }
 
 /** The offline model, with the drift-repair reply scripted and every request recorded. */
-function scriptedRepair(reply: (tool: string) => string) {
+function scriptedRepair(reply: (tool: string, user: string) => string) {
   const inner = new OfflineLlmProvider();
   const requests: LlmRequest[] = [];
   const tools: string[] = [];
@@ -68,13 +68,11 @@ function scriptedRepair(reply: (tool: string) => string) {
     complete: async (req: LlmRequest): Promise<LlmResponse> => {
       requests.push(req);
       if (/schema-drift repair agent/.test(req.system ?? "")) {
-        const user = req.messages
-          .map((m) => (typeof m.content === "string" ? m.content : ""))
-          .join("\n");
+        const user = req.messages.map((m) => String(unwrapTainted(m.content))).join("\n");
         const tool = /(?:TARGET )?TOOL:\s*([^\n]+)/.exec(user)?.[1]?.trim() ?? "";
         tools.push(tool);
         return {
-          content: JSON.stringify({ reshapeScript: reply(tool) }),
+          content: JSON.stringify({ reshapeScript: reply(tool, user) }),
           stopReason: "end_turn",
         } as LlmResponse;
       }
@@ -110,10 +108,35 @@ function repairInput(exp: Experience, fields: unknown, drift: DriftRecord[]) {
     capabilities: driftCapabilities(caps, exp, drift),
     context: {
       drift: driftContext(drift),
-      caller: { dashboardId: "dash_1", ownerId: "alice", nowIso: NOW, fields },
+      // Interim per-handle sample channel (until loom-ui G8): each handle's OWN record's sample.
+      caller: {
+        dashboardId: "dash_1",
+        ownerId: "alice",
+        nowIso: NOW,
+        fields,
+        observedSamples: Object.fromEntries(
+          drift
+            .filter((d) => d.observedSample !== undefined)
+            .map((d) => [d.handle, d.observedSample])
+        ),
+      },
     },
   };
 }
+
+const TABLE_SCRIPT =
+  '(() => ({ type: "table", columns: ["SKU", "Qty"], rows: input.items.map(i => [i.sku, i.qty]) }))()';
+/** Answer by the widget's contract: a status script for a status widget, a table script otherwise. */
+const byContract = (_tool: string, user: string): string =>
+  /"type": "status"/.test(user) ? STATUS_SCRIPT : TABLE_SCRIPT;
+const item = (sku: string) => ({
+  sku,
+  name: sku,
+  warehouse: "Reno",
+  region: "NA",
+  qty: 1,
+  reorder_point: 5,
+});
 
 describe("GenuiPlanner.revise — refine", () => {
   it("returns ONE prompt op whose primitives replay to the revised artifact, ids preserved", async () => {
@@ -364,6 +387,94 @@ describe("GenuiPlanner.revise — drift repair", () => {
       expect.objectContaining({ code: "repair-failed", severity: "warn", nodeId: "low_stock" })
     );
     expect(replay(exp, res.ops).ok).toBe(true);
+  });
+
+  it("repairs a handle ONLY from its own record's sample: a sibling on the same tool without one is not repaired", async () => {
+    const provider = scriptedRepair(byContract);
+    const { fx } = offlinePlanner(provider);
+    const planner = new GenuiPlanner({
+      model: transientModel(fx),
+      invoker: fx,
+      scripts: wiringScripts,
+      modelId: "offline",
+    });
+    const { exp, fields } = await head();
+    const a = handleOf(exp, "stock_status");
+    const b = handleOf(exp, "low_stock"); // same terminal tool (inventory.levels), different args
+    const { observedSample: _s, ...unsampledB } = outputDrift(exp, b, null);
+    const res = await planner.reviseDashboard(
+      repairInput(exp, fields, [outputDrift(exp, a, { items: [item("A-1")] }), unsampledB]),
+      recordingContext()
+    );
+    expect(provider.tools).toEqual(["inventory.levels"]); // one model call: A's
+    const prompt = res.ops[0] as { materialized: { handle: string }[] };
+    expect(prompt.materialized.map((o) => o.handle)).toEqual([a]);
+    expect(res.data[a]).toMatchObject({ headline: "1 position(s)" });
+    expect(res.data[b]).toBeUndefined();
+    expect(res.findings).toContainEqual(
+      expect.objectContaining({ code: "repair-unsampled", severity: "warn", nodeId: "low_stock" })
+    );
+    expect(res.summary).toMatch(/1 of 2/);
+    expect(res.summary).toContain(b);
+  });
+
+  it("disagreeing samples on one tool: each handle is repaired and proven against its OWN sample", async () => {
+    const provider = scriptedRepair(byContract);
+    const { fx } = offlinePlanner(provider);
+    const planner = new GenuiPlanner({
+      model: transientModel(fx),
+      invoker: fx,
+      scripts: wiringScripts,
+      modelId: "offline",
+    });
+    const { exp, fields } = await head();
+    const a = handleOf(exp, "stock_status");
+    const b = handleOf(exp, "low_stock");
+    const res = await planner.reviseDashboard(
+      repairInput(exp, fields, [
+        outputDrift(exp, a, { items: [item("A-1")] }),
+        outputDrift(exp, b, { items: [item("B-1"), item("B-2"), item("B-3")] }),
+      ]),
+      recordingContext()
+    );
+    expect(blockingFindings(res.findings)).toEqual([]);
+    const prompt = res.ops[0] as { materialized: { handle: string }[] };
+    expect(prompt.materialized.map((o) => o.handle).sort()).toEqual([a, b].sort());
+    expect(res.data[a]).toMatchObject({ type: "status", headline: "1 position(s)" });
+    expect(res.data[b]).toMatchObject({
+      type: "table",
+      rows: [
+        ["B-1", 1],
+        ["B-2", 1],
+        ["B-3", 1],
+      ],
+    });
+    const sent = provider.requests.map((r) =>
+      r.messages.map((m) => String(unwrapTainted(m.content))).join("\n")
+    );
+    expect(sent.some((u) => u.includes("A-1") && !u.includes("B-1"))).toBe(true);
+    expect(sent.some((u) => u.includes("B-1") && !u.includes("A-1"))).toBe(true);
+    expect(res.summary).toMatch(/2 of 2/);
+  });
+
+  it("an old script neither the caller nor the store has refuses the repair before any model call", async () => {
+    const provider = scriptedRepair(byContract);
+    const { fx } = offlinePlanner(provider);
+    const planner = new GenuiPlanner({
+      model: transientModel(fx),
+      invoker: fx,
+      scripts: new InMemoryContentStore(),
+      modelId: "offline",
+    });
+    const { exp, fields } = await head();
+    const a = handleOf(exp, "stock_status"); // reshaped by a QuickJS script
+    const res = await planner.reviseDashboard(
+      repairInput(exp, fields, [outputDrift(exp, a, DOMAIN_TOOL_RAW["inventory.levels"])]),
+      recordingContext()
+    );
+    expect(provider.tools).toEqual([]);
+    expect(res.ops).toEqual([]);
+    expect(res.findings.map((f) => f.code)).toContain("script-missing");
   });
 
   it("a drifted handle with no raw sample is reported without a model call", async () => {

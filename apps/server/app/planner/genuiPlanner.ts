@@ -10,7 +10,9 @@ import {
   type Intent,
   type Operation,
   type SemanticNode,
+  checkKindValue,
   genesis,
+  handleKinds,
   replay,
   validateExperience,
   walk,
@@ -751,13 +753,22 @@ export class GenuiPlanner implements Planner {
 
   /**
    * Output drift on the head (spec §3.4): per drifted handle, author a new QuickJS reshape over
-   * the raw sample, PUT it into the sandbox's content store (the sandbox resolves a scriptRef
-   * only through its store — pre-flight P13), prove it there against the widget's canonical
-   * shape, and `remapProvider` the handle to it. The raw sample is the one `driftCapabilities`
-   * attached to the capability of the drifted step — the provider's single TERMINAL step, the
-   * step `executeProvider` reshapes and samples (a dependent widget's first step is its
-   * dependency's tool, never the one to repair from — pre-flight P14 / loom-ui G4). A graph
-   * with several terminals has no single raw output, so it is reported, not guessed.
+   * THAT HANDLE'S OWN raw sample, PUT it into the sandbox's content store (the sandbox resolves a
+   * scriptRef only through its store — pre-flight P13), prove it there with genUI's canonical
+   * gate AND the check hydration runs (`checkKindValue` over every kind the handle feeds,
+   * `handleKinds`), and `remapProvider` the handle to it.
+   *
+   * The sample comes ONLY from the caller's per-handle `observedSamples` (interim, until loom-ui
+   * G8 adds the channel to ReviseInput) — never from a capability's `sampleOutput`, which
+   * `driftCapabilities` attaches per TOOL: two handles on one tool with different arguments
+   * return different outputs, so a tool-level sample cannot say whose output it is. A handle
+   * with no sample of its own is reported (`repair-unsampled`), not guessed. The model is
+   * told the tool of the provider's single TERMINAL step — the step `executeProvider`
+   * reshapes and samples (a dependent widget's first step is its dependency's tool —
+   * pre-flight P14 / loom-ui G4); a graph with several terminals is reported, not guessed.
+   *
+   * An old QuickJS script neither the caller nor the store can supply refuses the whole repair
+   * before any model call, as refine does.
    *
    * A handle that cannot be repaired is reported per handle: as an `error` when nothing was
    * repaired (a failed revision, no ops), as a `warn` beside the repairs that succeeded — so a
@@ -769,58 +780,65 @@ export class GenuiPlanner implements Planner {
     c: ReviseContext,
     drift: readonly DriftContextEntry[]
   ): Promise<DashboardRevision> {
-    const exec = transientExecutor(this.opts.invoker);
+    const handles = [...new Set(drift.map((d) => d.handle))];
+    const providerOf = (h: string) =>
+      Object.hasOwn(input.experience.providers, h) ? input.experience.providers[h] : undefined;
     const sources = await this.sourcesOf(input.experience, c.scripts);
+    const missing = handles.flatMap((h) => {
+      const r = providerOf(h)?.reshaping;
+      return r?.engine === "QuickJS" && !sources.has(r.scriptRef)
+        ? [err("script-missing", `provider ${h}: no source for ${r.scriptRef}`)]
+        : [];
+    });
+    if (missing.length > 0) return this.failedRevision(decisionId, missing);
+
+    const exec = transientExecutor(this.opts.invoker);
+    const kindsByHandle = handleKinds(input.experience, input.catalog, input.surface ?? "web");
     const meter = usageMeter();
     const attempts: AttemptTrace[] = [];
     const ops: Operation[] = [];
-    const failures: { code: string; message: string; nodeId?: string }[] = [];
+    const failures: { code: string; message: string; nodeId?: string; handle: string }[] = [];
     const scripts: Record<string, string> = {};
     const data: Record<string, CanonicalDataShape> = {};
     const encoder = new TextEncoder();
-    const seen = new Set<string>();
-    for (const d of drift) {
-      if (seen.has(d.handle)) continue;
-      seen.add(d.handle);
-      const spec = Object.prototype.hasOwnProperty.call(input.experience.providers, d.handle)
-        ? input.experience.providers[d.handle]
-        : undefined;
-      const binders = bindersOf(input.experience, d.handle);
+    for (const handle of handles) {
+      const spec = providerOf(handle);
+      const binders = bindersOf(input.experience, handle);
+      const node = binders[0];
       const terminals = spec === undefined ? [] : terminalSteps(spec.executionGraph);
       const terminal = terminals.length === 1 ? terminals[0] : undefined;
-      const cap =
-        terminal === undefined
-          ? undefined
-          : input.capabilities.find(
-              (x) => x.toolName === terminal.toolName && x.toolVersion === terminal.toolVersion
-            );
+      const sample = Object.hasOwn(c.observedSamples, handle)
+        ? unwrapTainted(c.observedSamples[handle])
+        : undefined;
       if (
         spec === undefined ||
-        binders.length === 0 ||
+        node === undefined ||
         terminal === undefined ||
-        cap?.sampleOutput === undefined
+        sample === undefined
       ) {
         failures.push({
+          handle,
           code: "repair-unsampled",
-          message: `handle "${d.handle}": no provider, binder, single terminal step or raw sample to repair from`,
+          message: `handle "${handle}": no provider, binder, single terminal step or own raw sample to repair from`,
+          ...(node !== undefined && { nodeId: node.id }),
         });
         continue;
       }
       const shapes = new Set(
         binders.map((n) => widgetEntryFor(c.ownerId, n.type)?.canonicalShape || "")
       );
-      const node = binders[0] as SemanticNode;
       const entry = widgetEntryFor(c.ownerId, node.type);
       const shapeName = entry?.canonicalShape || undefined;
-      if (shapes.size > 1 || shapeName === undefined) {
+      const kinds = kindsByHandle.get(handle) ?? [];
+      if (shapes.size > 1 || shapeName === undefined || kinds.length === 0) {
         failures.push({
+          handle,
           code: "repair-unsupported",
-          message: `handle "${d.handle}": its binders do not consume one canonical shape`,
+          message: `handle "${handle}": its binders do not consume one canonical shape of a known kind`,
           nodeId: node.id,
         });
         continue;
       }
-      const sample = unwrapTainted(cap.sampleOutput);
       const req: RepairInput = {
         tool: terminal.toolName,
         oldScript:
@@ -842,11 +860,13 @@ export class GenuiPlanner implements Planner {
         }
         const script = res.value.reshapeScript;
         // The sandbox resolves a scriptRef through ITS content store: put the source first.
+        // A script that then FAILS its proof stays in the store — content-addressed, referenced
+        // by nothing, so it is garbage only (never served: no provider points at it).
         const scriptRef = (await this.opts.scripts.put(encoder.encode(script))).__loomContent;
         try {
           const shaped = await exec.sandboxOne(
             { scriptRef: { __loomContent: scriptRef }, input: sample },
-            `repair@${d.handle}#${attempt}`
+            `repair@${handle}#${attempt}`
           );
           const out = CanonicalDataShapeSchema.safeParse(shaped);
           if (!out.success || out.data.type !== shapeName) {
@@ -856,11 +876,18 @@ export class GenuiPlanner implements Planner {
             attempts.push(trace(true, [err("genui:invalidCanonicalShape", lastError, node.id)]));
             continue;
           }
+          // The check hydration runs on a contract provider: every kind the handle feeds, sorted.
+          const refused = kinds.map((kind) => checkKindValue(kind, shaped)).find((r) => !r.ok);
+          if (refused !== undefined && !refused.ok) {
+            lastError = refused.finding.message;
+            attempts.push(trace(true, [{ ...refused.finding, nodeId: node.id }]));
+            continue;
+          }
           scripts[scriptRef] = script;
-          data[d.handle] = out.data;
+          data[handle] = out.data;
           ops.push({
             type: "remapProvider",
-            handle: d.handle,
+            handle,
             spec: { ...spec, reshaping: { engine: "QuickJS", scriptRef } },
           });
           attempts.push(trace(true, []));
@@ -872,8 +899,9 @@ export class GenuiPlanner implements Planner {
       }
       if (!done)
         failures.push({
+          handle,
           code: "repair-failed",
-          message: `handle "${d.handle}": ${lastError.slice(0, 400)}`,
+          message: `handle "${handle}": ${lastError.slice(0, 400)}`,
           nodeId: node.id,
         });
     }
@@ -887,6 +915,7 @@ export class GenuiPlanner implements Planner {
     const proven = this.prove(input, op);
     if (blockingFindings(proven).length > 0)
       return this.failedRevision(decisionId, proven, attempts);
+    const unrepaired = failures.map((f) => `"${f.handle}"`);
     return {
       ops: [op],
       findings: [
@@ -897,7 +926,9 @@ export class GenuiPlanner implements Planner {
         ...proven,
       ],
       report: this.report(decisionId, attempts),
-      summary: `Repaired ${ops.length} data mapping(s).`,
+      summary: `Repaired ${ops.length} of ${handles.length} drifted data mapping(s).${
+        unrepaired.length > 0 ? ` Not repaired: ${unrepaired.join(", ")}.` : ""
+      }`,
       fields: c.fields,
       data,
       scripts,
