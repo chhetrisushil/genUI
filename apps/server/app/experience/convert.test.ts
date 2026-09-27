@@ -613,6 +613,45 @@ describe("artifactsToExperience — malformed and adversarial rows", () => {
   });
 });
 
+describe("artifactsToExperience — localized params", () => {
+  it("a localized value's params do not survive (LocalizedText has none): a localized-params-dropped warn per title, view title and text", () => {
+    const withParams = (key: string) => ({
+      kind: "localized" as const,
+      key,
+      defaultMessage: "Hi {n}",
+      params: { n: 3 },
+    });
+    const r = conv(
+      {
+        views: [{ id: "main", kind: "grid", title: withParams("view.t") }],
+        components: [
+          comp({ title: withParams("rev.t") }),
+          comp({
+            id: "n",
+            type: "note",
+            opaqueHandle: undefined,
+            config: { text: withParams("note.t") },
+          }),
+        ],
+      },
+      { nodes: [mnode()] }
+    );
+    expect(errorsOf(r)).toEqual([]);
+    const dropped = r.findings.filter((f) => f.code === "localized-params-dropped");
+    expect(dropped.map((f) => [f.severity, f.nodeId])).toEqual([
+      ["warn", "rev"],
+      ["warn", "n"],
+      ["warn", "view:main"],
+    ]);
+    // Empty params and plain strings are no loss.
+    const none = conv(
+      { components: [comp({ title: { ...withParams("rev.t"), params: {} } })] },
+      { nodes: [mnode()] }
+    );
+    expect(codesOf(none)).not.toContain("localized-params-dropped");
+  });
+});
+
 describe("diffArtifacts — what loom-ui cannot clear", () => {
   it("a vanished label or binding is a warn (loom-ui has no op to clear either)", () => {
     const base = must(conv({ components: [comp()] }, { nodes: [mnode()] }).experience);
