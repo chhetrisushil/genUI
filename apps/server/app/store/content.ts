@@ -1,9 +1,4 @@
-import {
-  type ContentRef,
-  type ContentStore,
-  InMemoryContentStore,
-  contentAddress,
-} from "@loom/plugin-content";
+import { type ContentRef, type ContentStore, contentAddress } from "@loom/plugin-content";
 import type { Pool } from "pg";
 
 /** A pool or a transaction's client: writing through the client puts blobs inside that transaction. */
@@ -65,45 +60,119 @@ export class ContentStillReferencedError extends Error {
   }
 }
 
+/** Bounds of the memory tier while a durable backend is attached. */
+export interface MemoryTierBounds {
+  /** At most this many blobs in memory (default 10 000). */
+  maxEntries?: number;
+  /** At most this many bytes in memory (default 64 MiB); a larger blob is never cached. */
+  maxBytes?: number;
+}
+
+const DEFAULT_MAX_ENTRIES = 10_000;
+const DEFAULT_MAX_BYTES = 64 * 1024 * 1024;
+
 /**
  * Memory in front of an OPTIONAL durable backend. Unit tests and the offline harness run with
- * nothing attached (the sandbox and `ensureScript` share one in-memory store exactly as before);
- * the server attaches Postgres at boot, after the migration, so a script or an artifact written
- * by one process is readable by the next. Reads fill the memory tier; writes go through.
+ * nothing attached (the sandbox and `ensureScript` share one in-memory store exactly as before,
+ * and memory is then the store itself: it never evicts); the server attaches Postgres at boot,
+ * after the migration, so a script or an artifact written by one process is readable by the next.
+ * Reads fill the memory tier; writes go through, durable first.
+ *
+ * With a durable backend attached the memory tier is a CACHE: a least-recently-used map bounded
+ * by entry count and bytes (O(1) per access: a `Map`'s insertion order is the recency order —
+ * a hit is deleted and re-inserted at the end, eviction takes from the front).
  */
 export class TieredContentStore implements ContentStore {
   private durable: ContentStore | undefined;
-  constructor(private memory: ContentStore = new InMemoryContentStore()) {}
+  private memory = new Map<string, Uint8Array>();
+  private bytes = 0;
+  private readonly maxEntries: number;
+  private readonly maxBytes: number;
+
+  constructor(bounds: MemoryTierBounds = {}) {
+    this.maxEntries = bounds.maxEntries ?? DEFAULT_MAX_ENTRIES;
+    this.maxBytes = bounds.maxBytes ?? DEFAULT_MAX_BYTES;
+  }
 
   attach(durable: ContentStore): void {
     this.durable = durable;
+    this.evict();
   }
   detach(): void {
     this.durable = undefined;
   }
   /** Tests only: forget the memory tier, so the next read goes to the durable backend. */
   clearMemory(): void {
-    this.memory = new InMemoryContentStore();
+    this.memory.clear();
+    this.bytes = 0;
+  }
+  /** The memory tier's current size (tests and diagnostics). */
+  memoryStats(): { entries: number; bytes: number } {
+    return { entries: this.memory.size, bytes: this.bytes };
   }
 
   async put(bytes: Uint8Array): Promise<ContentRef> {
     // Durable FIRST: if it throws, memory stays untouched, so a blob is never served
     // from memory as though it had been persisted (a crash would then lose it silently).
-    if (this.durable !== undefined) await this.durable.put(bytes);
-    return this.memory.put(bytes);
+    const ref =
+      this.durable !== undefined
+        ? await this.durable.put(bytes)
+        : { __loomContent: contentAddress(bytes), size: bytes.length };
+    this.remember(ref.__loomContent, bytes);
+    return ref;
   }
 
   async get(ref: ContentRef): Promise<Uint8Array | null> {
-    const hit = await this.memory.get(ref);
-    if (hit !== null) return hit;
+    const hit = this.memory.get(ref.__loomContent);
+    if (hit !== undefined) {
+      this.touch(ref.__loomContent, hit);
+      return hit;
+    }
     const cold = await this.durable?.get(ref);
     if (cold === undefined || cold === null) return null;
-    await this.memory.put(cold);
+    this.remember(ref.__loomContent, cold);
     return cold;
   }
 
   async delete(ref: ContentRef): Promise<void> {
-    await this.memory.delete(ref);
+    this.forget(ref.__loomContent);
     await this.durable?.delete(ref);
+  }
+
+  private touch(address: string, bytes: Uint8Array): void {
+    this.memory.delete(address);
+    this.memory.set(address, bytes);
+  }
+
+  private remember(address: string, bytes: Uint8Array): void {
+    const cached = this.durable !== undefined;
+    // A cache never holds a blob larger than its whole budget (the durable tier has it).
+    if (cached && bytes.length > this.maxBytes) {
+      this.forget(address);
+      return;
+    }
+    if (this.memory.has(address)) {
+      this.touch(address, this.memory.get(address) as Uint8Array);
+      return;
+    }
+    this.memory.set(address, bytes);
+    this.bytes += bytes.length;
+    this.evict();
+  }
+
+  private forget(address: string): void {
+    const held = this.memory.get(address);
+    if (held === undefined) return;
+    this.memory.delete(address);
+    this.bytes -= held.length;
+  }
+
+  /** Least recently used first out, while over either bound — only when memory is a cache. */
+  private evict(): void {
+    if (this.durable === undefined) return;
+    while (this.memory.size > this.maxEntries || this.bytes > this.maxBytes) {
+      const oldest = this.memory.keys().next().value as string;
+      this.forget(oldest);
+    }
   }
 }

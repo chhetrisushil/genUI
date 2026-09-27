@@ -1160,6 +1160,14 @@ export function createApiRouter(
         // Access gate: the caller must own the dashboard or hold a valid share
         // for it. Without this, any logged-in user could hydrate — and force
         // drift-repair writes onto — a dashboard they don't own by guessing its id.
+        // A body share token opens ITS dashboard only: access is resolved for the token's own
+        // dashboard, and a token of another dashboard beside this id is refused — never an owner
+        // of one dashboard hydrating (and repairing) another through a review token.
+        if (body.shareToken !== undefined) {
+          const share = await getShare(body.shareToken);
+          if (!share) return json(res, 404, { error: msg("share link not found") });
+          if (share.dashboardId !== body.dashboardId) access.requireAccess(false);
+        }
         const level = await access.resolveAccess(
           userId,
           body.dashboardId,
@@ -1716,7 +1724,13 @@ export function createApiRouter(
       if (method === "POST" && commentOpMatch) {
         return handle(async () => {
           access.requireAccess(access.canComment(level));
-          await comments.resolveComment(commentOpMatch[1], commentOpMatch[2] === "resolve");
+          // Scoped to THIS dashboard: access was resolved for it, not for the comment's.
+          const ok = await comments.resolveComment(
+            dashboardId,
+            commentOpMatch[1],
+            commentOpMatch[2] === "resolve"
+          );
+          if (!ok) return json(res, 404, { error: msg("comment not found") });
           json(res, 200, { ok: true });
         });
       }
@@ -1724,7 +1738,8 @@ export function createApiRouter(
       if (method === "DELETE" && commentDelMatch) {
         return handle(async () => {
           access.requireAccess(access.canComment(level));
-          await comments.deleteComment(commentDelMatch[1]);
+          const ok = await comments.deleteComment(dashboardId, commentDelMatch[1]);
+          if (!ok) return json(res, 404, { error: msg("comment not found") });
           json(res, 200, { ok: true });
         });
       }
