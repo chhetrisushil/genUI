@@ -1,5 +1,5 @@
 import { type IngestIR, IngestIRSchema, type RefinePlan, RefinePlanSchema } from "@genui/shared";
-import { tainted } from "@loom/classify";
+import { type TaintedValue, tainted } from "@loom/classify";
 import { step$ } from "@loom/core";
 import type { StepDefinition } from "@loom/core";
 import type { EffectRuntime } from "@loom/effect-runtime";
@@ -45,12 +45,29 @@ export const LLM_REPAIR = "llm.repair";
 export const LLM_RESHAPE = "llm.reshape";
 
 interface Retryable {
-  previousError?: { error: string; raw: string };
+  previousError?: {
+    /** MUST be fixed vocabulary the caller wrote itself (a code, a path, a bounded enum
+     * value) — never text derived from a tool's own output. It goes straight into an
+     * instruction message, unfenced (below). */
+    error: string;
+    /** The model's OWN previous raw reply, echoed back verbatim — never tool data. */
+    raw: string;
+    /**
+     * An optional elaboration that MAY quote a tool's own output (e.g. why a reshape
+     * script's result failed a value contract, or a sandbox crash message a script could
+     * construct however it likes from the sample it ran on). ADR 0085: never interpolated
+     * into `error`/`raw` above — sent as its OWN tainted message (`buildRequest` below),
+     * the same way the raw sample itself is, so a producer's bytes never reach an
+     * instruction position unfenced.
+     */
+    detail?: TaintedValue<string>;
+  };
 }
 
 function retryNote(input: Retryable): string {
   if (!input.previousError) return "";
-  return `\n\nYour previous reply was invalid. Zod/parse error: ${input.previousError.error}\nYour previous reply began: ${input.previousError.raw.slice(0, 1500)}\nFix the problem and reply again with ONLY valid JSON per the contract.`;
+  const { error, raw, detail } = input.previousError;
+  return `\n\nYour previous reply was invalid. Zod/parse error: ${error}\nYour previous reply began: ${raw.slice(0, 1500)}${detail !== undefined ? "\n(See the flagged excerpt above for exactly what was wrong with the previous attempt's output.)" : ""}\nFix the problem and reply again with ONLY valid JSON per the contract.`;
 }
 
 /** The owning application's brand guidance, folded into the user message as its own
@@ -319,6 +336,12 @@ export function registerLlmEffects(fx: EffectRuntime, provider: LlmProvider): vo
           // once it is inside the template string it reads exactly like something
           // we wrote. Fenced by guardRequest as <untrusted-input origin="mcp:…">.
           { role: "user", content: tainted(input.rawSampleJson, `mcp:${input.tool}`) },
+          // Same rule for a retry's DETAIL (a value-contract or sandbox-crash message that
+          // can quote the sample) — its own tainted message, never folded into retryNote's
+          // plain string.
+          ...(input.previousError?.detail !== undefined
+            ? [{ role: "user" as const, content: input.previousError.detail }]
+            : []),
           { role: "user", content: `Write the reshape script now.${retryNote(input)}` },
         ],
         temperature: 0.2,
@@ -349,6 +372,9 @@ export function registerLlmEffects(fx: EffectRuntime, provider: LlmProvider): vo
           // changed shape, so the sample reaching the model is, by construction,
           // something the tool started returning that we did not expect.
           { role: "user", content: tainted(input.rawSampleJson, `mcp:${input.tool}`) },
+          ...(input.previousError?.detail !== undefined
+            ? [{ role: "user" as const, content: input.previousError.detail }]
+            : []),
           { role: "user", content: `Write the new reshape script now.${retryNote(input)}` },
         ],
         temperature: 0.2,

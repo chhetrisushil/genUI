@@ -10,7 +10,19 @@ plan validation, unchanged in behaviour, wrapped so that:
 - the decided value is a `DashboardPlan` / `DashboardRevision` that carries
   genUI's own shapes (`layout`/`manifest`-derived `fields`, `data`, `scripts`,
   the outcome trace) **beside** loom-ui's `PlanResult` (`ops`, `findings`,
-  `report`), so nothing genUI's flows read today is lost;
+  `report`) — **when the caller reaches it through `composeDashboard`/
+  `reviseDashboard` directly.** The SPI-level `compose`/`revise` methods (what
+  a generic `Planner` consumer calls, `reviseForDrift` included) return only
+  the narrow `PlanResult` — `revise()` visibly discards `summary`/`fields`/
+  `data`/`scripts` before returning. So on the AUTOMATIC drift-repair path
+  (hydration → `reviseForDrift` → `planner.revise`), those fields are **not**
+  threaded through today: a repaired script is still safely `put` into the
+  content store inside `repair()` regardless of which method the caller used,
+  but the freshly-sampled `data`/updated `fields`/`summary` genUI's own UI
+  would want are lost on that specific path. This is tracked as loom-ui **G10**
+  (a generic result channel for `reviseForDrift`); until it lands, a Part H
+  caller that needs those fields off a repair must call `reviseDashboard`
+  itself rather than go through the generic SPI method;
 - `checkPlannerConformance` (loom-ui's conformance kit) passes against it.
 
 **Nothing is wired into a live flow yet.** `generate-dashboard`/`refine-dashboard`
@@ -93,7 +105,13 @@ ever let those two diverge, a kind the model was validly offered (from the
 wrong owner's catalogue) could be refused by validation against the real one —
 and that refusal is not a model mistake, so it is **not retried**; the plan
 just fails. `genuiPlanner.test.ts` has a two-owner test (`alice`/`bob`) proving
-per-owner catalogue isolation actually holds.
+per-owner catalogue isolation actually holds for `compose`; `revise.test.ts`
+has the same proof for **both** revise paths — a refine test (alice's user
+widget reaches only alice's refine prompt/ops) and a repair test (a widget
+type only alice's catalogue resolves is refused for bob with
+`repair-unsupported`, before any model call, and still repairs normally for
+alice) — since refine and repair each read `c.ownerId` independently of
+compose's own check.
 
 The clock (`nowIso`) is in the same key for the ordinary reason a clock reading
 belongs in a decision's inputs at all: it reaches the prompt (`base.nowIso`)
@@ -201,14 +219,28 @@ even one on the exact same tool:
 - **The sample** comes **only** from `ReviseInput.observed` (loom-ui G8:
   `Readonly<Record<handle, TaintedValue<unknown>>>`, built by
   `observedSamples(drift)` and passed by `reviseForDrift` as a channel
-  separate from `context` — explicitly **not** part of the decision's id, the
-  same way a `CapabilityRef.sampleOutput` isn't). A handle with no entry there
-  is reported as `repair-unsampled`, never guessed from a capability's
-  tool-level `sampleOutput` — two handles that call the same tool with
-  different arguments return different outputs, so a tool-level sample can't
-  say whose output it is. (loom-ui's `driftCapabilities` still builds that
-  tool-level fallback, for a `Planner` that doesn't read `observed` — this one
-  does, so it never uses it.)
+  separate from `context`). A handle with no entry there is reported as
+  `repair-unsampled`, never guessed from a capability's tool-level
+  `sampleOutput` — two handles that call the same tool with different
+  arguments return different outputs, so a tool-level sample can't say whose
+  output it is. (loom-ui's `driftCapabilities` still builds that tool-level
+  fallback, for a `Planner` that doesn't read `observed` — this one does, so
+  it never uses it.)
+
+  **The sample *values* are never part of the decision id** — `planDecisionId`
+  never hashes them, the same way a `CapabilityRef.sampleOutput` isn't (a
+  re-fetched sample of an unchanged shape must not silently re-plan). But
+  **which handles have one at all is**: `reviseDashboard` passes
+  `observedHandles: Object.keys(input.observed)` into `planDecisionId`, which
+  sorts and hashes that list. Omitting it (an earlier bug in this file) let
+  two revise calls that are otherwise byte-identical — same base, request,
+  catalogue, capabilities and `context` — collide on one decision id when they
+  disagreed only on which handles carried a sample: a report with no sample
+  for handle X, decided first as `repair-unsampled`, would then be replayed
+  verbatim for a later report that *does* have X's sample, silently serving
+  the earlier (unrepaired) result instead of repairing it. Covered by
+  `revise.test.ts`'s "the decision id keys on WHICH handles have an observed
+  sample" test, which fails exactly this way without `observedHandles`.
 - **The drifted step** the model is told about (so it can name the tool
   correctly in the prompt) comes from `DriftContextEntry.stepId`, which
   hydration sets to the **terminal** step of the provider's execution graph —
@@ -243,6 +275,31 @@ the handles that *could* be fixed still ship in one `prompt` op, and the
 summary says so explicitly (`"Repaired k of n drifted data mapping(s). Not
 repaired: …"`). The unrepaired handle simply drifts again on its next
 hydration.
+
+**A failed attempt's retry text is fenced too (ADR 0085), not just the initial
+sample.** A repair loop feeds the PREVIOUS attempt's failure back to the model
+(`RepairInput.previousError`) so it can try again — and that failure text can
+itself quote the sample: a `checkKindValue`/canonical-gate refusal describes
+what the *reshaped value* looked like, and a sandbox exception's message is
+whatever the crashing script's own code chose to say, which can embed the raw
+sample it crashed on. None of that is safe to interpolate into a plain
+instruction string. So `previousError.error` (what `retryNote` — `../llm/effects.ts`
+— folds directly into the instruction) is held to **fixed vocabulary only**:
+a model's own parse error, a bounded kind name (`value-contract: the reshaped
+value does not satisfy kind "Kpi"'s contract`), or a zod issue reduced to
+`{code, path}` with `message`/`received` stripped. Anything that can't be
+reduced that way — today, only a sandbox crash's exception message — travels
+as `previousError.detail`, a **tainted** value sent as its own message
+(`buildRequest` for `LLM_REPAIR`/`LLM_RESHAPE`), exactly like the sample
+itself; `retryNote` only adds a pointer to it ("See the flagged excerpt
+above…"), never the text. The FINDING a caller sees for that attempt keeps the
+full, human-readable message either way (`genui:invalidCanonicalShape`,
+`value-contract`, `genui:reshapeCrashed`) — that sink is never replayed into a
+prompt, so richness there is free. Covered by `untrusted-content.test.ts`
+(the `previousError.detail` channel is fenced, never folded into the plain
+instruction) and `revise.test.ts`'s sandbox-crash test (an end-to-end proof
+that a crash naming a marker from the live sample reaches the retry ONLY
+inside a fenced message).
 
 ## Conformance
 

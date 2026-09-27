@@ -8,6 +8,7 @@ import type { LlmRequest, LlmResponse } from "@loom/llm";
 import { InMemoryContentStore } from "@loom/plugin-content";
 import { describe, expect, it } from "vitest";
 import { DOMAIN_TOOL_RAW, offlineTools } from "../../test/fixtures";
+import { registerUserWidget, unregisterUserWidget } from "../compose/catalogue";
 import { catalogFor } from "../experience/catalog";
 import { artifactsToExperience, blockingFindings } from "../experience/convert";
 import { legacyFixtures } from "../experience/fixtures.test-support";
@@ -55,6 +56,18 @@ function handleOf(exp: Experience, nodeId: string): string {
   visit(exp.root as never);
   if (h === undefined) throw new Error(`no binding on ${nodeId}`);
   return h;
+}
+
+/** A deep clone of `exp` with the node `nodeId`'s `type` swapped — for a test proving what
+ * happens when a repair sees a widget type only one owner's catalogue recognizes. */
+function withNodeType(exp: Experience, nodeId: string, type: string): Experience {
+  const clone = JSON.parse(JSON.stringify(exp)) as Experience;
+  const visit = (n: { id: string; type?: string; children?: unknown[] }) => {
+    if (n.id === nodeId) n.type = type;
+    for (const c of (n.children ?? []) as (typeof n)[]) visit(c);
+  };
+  visit(clone.root as never);
+  return clone;
 }
 
 /** The offline model, with the drift-repair reply scripted and every request recorded. */
@@ -161,6 +174,85 @@ describe("GenuiPlanner.revise — refine", () => {
     expect(res.data.OPQ_001).toBeDefined(); // the sample pass re-hydrated the changed handles
     expect(res.report.attempts).toHaveLength(1);
     expect(res.report.usage).toEqual({ inputTokens: 100, outputTokens: 20 });
+  });
+
+  it("is per owner: alice's user component reaches alice's refine prompt/ops, never bob's", async () => {
+    registerUserWidget("alice", {
+      type: "alice_banner",
+      canonicalShape: "",
+      shape: "",
+      goodFor: "alice's own banner",
+      defaultSize: { w: 12, h: 2 },
+      static: true,
+      render: { kind: "declarative", view: { nodes: [] } } as never,
+    });
+    try {
+      const run = async (ownerId: string) => {
+        const { fx } = offlinePlanner();
+        const inner = transientModel(fx);
+        const prompts: string[] = [];
+        // A model that uses what it is offered: it appends the banner iff the catalogue names it.
+        const model = {
+          ...inner,
+          refine: async (i: Parameters<typeof inner.refine>[0]) => {
+            prompts.push(i.catalogue);
+            const r = await inner.refine(i);
+            if (!r.ok || !i.catalogue.includes("alice_banner")) return r;
+            const banner = {
+              id: "alice_banner_node",
+              type: "alice_banner",
+              title: "Banner",
+              role: "what",
+              position: { x: 0, y: 40, w: 12, h: 2 },
+              priority: "P2",
+              config: {},
+            };
+            return {
+              ...r,
+              value: {
+                ...r.value,
+                components: [...r.value.components, banner as (typeof r.value.components)[number]],
+              },
+            };
+          },
+        };
+        const planner = new GenuiPlanner({
+          model,
+          invoker: fx,
+          scripts: wiringScripts,
+          modelId: "offline",
+        });
+        const { exp, fields, scripts } = await head();
+        const res = await planner.reviseDashboard(
+          {
+            experience: exp,
+            request: { text: "no change needed" },
+            catalog: catalogFor(ownerId),
+            capabilities: capabilitiesFromTools(offlineTools()),
+            context: { dashboardId: "dash_1", ownerId, nowIso: NOW, fields, scripts },
+          },
+          recordingContext()
+        );
+        const prompt = res.ops[0] as
+          | { materialized: { type: string; node?: { type: string } }[] }
+          | undefined;
+        const types = (prompt?.materialized ?? []).flatMap((o) =>
+          o.type === "insertNode" && o.node ? [o.node.type] : []
+        );
+        return { prompts, res, types };
+      };
+      const alice = await run("alice");
+      expect(alice.prompts.length).toBeGreaterThan(0);
+      expect(alice.prompts.every((t) => t.includes("alice_banner"))).toBe(true);
+      expect(blockingFindings(alice.res.findings)).toEqual([]);
+      expect(alice.types).toContain("alice_banner");
+      const bob = await run("bob");
+      expect(bob.prompts.length).toBeGreaterThan(0);
+      expect(bob.prompts.some((t) => t.includes("alice_banner"))).toBe(false);
+      expect(bob.types).not.toContain("alice_banner");
+    } finally {
+      unregisterUserWidget("alice", "alice_banner");
+    }
   });
 
   it("refuses an unsealed base with a finding, not a throw", async () => {
@@ -281,6 +373,56 @@ describe("GenuiPlanner.revise — refine", () => {
 });
 
 describe("GenuiPlanner.revise — drift repair", () => {
+  it("is per owner: a widget type only alice's catalogue knows is refused for bob before any model call, repaired for alice", async () => {
+    registerUserWidget("alice", {
+      type: "alice_status_widget",
+      canonicalShape: "status",
+      shape: 'a CanonicalDataShape with "type": "status"',
+      goodFor: "alice's own status widget",
+      defaultSize: { w: 4, h: 2 },
+    });
+    try {
+      const provider = scriptedRepair(() => STATUS_SCRIPT);
+      const { fx } = offlinePlanner(provider);
+      const planner = new GenuiPlanner({
+        model: transientModel(fx),
+        invoker: fx,
+        scripts: wiringScripts,
+        modelId: "offline",
+      });
+      const { exp: base, fields } = await head();
+      const handle = handleOf(base, "stock_status");
+      // Retype the SAME node to alice's own widget — only her catalogue can resolve it.
+      const exp = withNodeType(base, "stock_status", "alice_status_widget");
+      const d = outputDrift(exp, handle, DOMAIN_TOOL_RAW["inventory.levels"]);
+      const runFor = (ownerId: string) =>
+        planner.reviseDashboard(
+          {
+            experience: exp,
+            request: driftRequest(exp, [d]),
+            catalog: catalogFor(ownerId),
+            capabilities: driftCapabilities(capabilitiesFromTools(offlineTools()), exp, [d]),
+            context: {
+              drift: driftContext([d]),
+              caller: { dashboardId: "dash_1", ownerId, nowIso: NOW, fields },
+            },
+            observed: observedSamples([d]),
+          },
+          recordingContext()
+        );
+      const bob = await runFor("bob");
+      expect(provider.tools).toEqual([]); // bob's catalogue never even names the widget's kind
+      expect(bob.ops).toEqual([]);
+      expect(bob.findings.map((f) => f.code)).toContain("repair-unsupported");
+      const alice = await runFor("alice");
+      expect(provider.tools).toEqual(["inventory.levels"]); // alice's own repair proceeds normally
+      expect(blockingFindings(alice.findings)).toEqual([]);
+      expect(alice.ops).toHaveLength(1);
+    } finally {
+      unregisterUserWidget("alice", "alice_status_widget");
+    }
+  });
+
   it("repairs a DEPENDENT widget from the sample of its TERMINAL step, the script put before it is proved", async () => {
     const provider = scriptedRepair(() => STATUS_SCRIPT);
     const { fx } = offlinePlanner(provider);
@@ -350,6 +492,55 @@ describe("GenuiPlanner.revise — drift repair", () => {
     expect(res.ops).toEqual([]);
     expect(res.findings.map((f) => f.code)).toContain("repair-failed");
     expect(res.report.attempts).toHaveLength(2);
+  });
+
+  it("a sandbox crash's message is fenced on the retry, never folded into the plain instruction (ADR 0085)", async () => {
+    // The script's OWN thrown message echoes the sample it crashed on — exactly what a
+    // reshape script can do (it runs against the real raw sample), and exactly what must
+    // never reach the model as plain interpolated text.
+    const CRASH_MARKER = "sh-crash-marker-9f2";
+    let call = 0;
+    const provider = scriptedRepair(() => {
+      call += 1;
+      return call === 1
+        ? `(() => { throw new Error("${CRASH_MARKER} " + JSON.stringify(input)); })()`
+        : STATUS_SCRIPT;
+    });
+    const { fx } = offlinePlanner(provider);
+    const planner = new GenuiPlanner({
+      model: transientModel(fx),
+      invoker: fx,
+      scripts: wiringScripts,
+      modelId: "offline",
+    });
+    const { exp, fields } = await head();
+    const handle = handleOf(exp, "stock_status");
+    const raw = { items: [item("crash-item-marker")] };
+    const res = await planner.reviseDashboard(
+      repairInput(exp, fields, [outputDrift(exp, handle, raw)]),
+      recordingContext()
+    );
+    expect(provider.requests).toHaveLength(2); // the crash, then the retry that succeeds
+    expect(blockingFindings(res.findings)).toEqual([]);
+    expect(res.ops).toHaveLength(1);
+
+    const retryReq = provider.requests[1];
+    const fenced = retryReq.messages.filter(
+      (m) => typeof m.content === "string" && m.content.includes("<untrusted-input")
+    );
+    const fencedText = fenced.map((m) => String(m.content)).join("\n");
+    expect(fencedText).toContain(CRASH_MARKER);
+    expect(fencedText).toContain("crash-item-marker");
+    const instructionText = retryReq.messages
+      .filter((m) => !fenced.includes(m))
+      .map((m) => String(m.content))
+      .join("\n");
+    expect(instructionText).not.toContain(CRASH_MARKER);
+    expect(instructionText).not.toContain("crash-item-marker");
+    // The safe, fixed-vocabulary placeholder IS what reaches the instruction.
+    expect(instructionText).toContain(
+      "script crashed in the sandbox; see the flagged detail above for why"
+    );
   });
 
   it("a partial repair ships the repaired handle; the unrepaired one is a warning, not a block", async () => {
@@ -446,6 +637,33 @@ describe("GenuiPlanner.revise — drift repair", () => {
     expect(sent.some((u) => u.includes("A-1") && !u.includes("B-1"))).toBe(true);
     expect(sent.some((u) => u.includes("B-1") && !u.includes("A-1"))).toBe(true);
     expect(res.summary).toMatch(/2 of 2/);
+  });
+
+  it("the decision id keys on WHICH handles have an observed sample: a later report with one is not replayed from an earlier report without one", async () => {
+    const provider = scriptedRepair(byContract);
+    const { fx } = offlinePlanner(provider);
+    const planner = new GenuiPlanner({
+      model: transientModel(fx),
+      invoker: fx,
+      scripts: wiringScripts,
+      modelId: "offline",
+    });
+    const { exp, fields } = await head();
+    const handle = handleOf(exp, "stock_status");
+    const raw = { items: [item("A-1")] };
+    // Same stepId/expected/observed either way (driftRequest/driftContext never carry the
+    // sample itself), so `request`, `context` and the capability KEYS are byte-identical
+    // between the two calls below — only `ReviseInput.observed` differs.
+    const { observedSample: _s, ...unsampled } = outputDrift(exp, handle, raw);
+    const sampled = outputDrift(exp, handle, raw);
+    const ctx = recordingContext();
+    const first = await planner.reviseDashboard(repairInput(exp, fields, [unsampled]), ctx);
+    expect(first.ops).toEqual([]);
+    expect(first.findings.map((f) => f.code)).toContain("repair-unsampled");
+    const second = await planner.reviseDashboard(repairInput(exp, fields, [sampled]), ctx);
+    expect(provider.tools).toEqual(["inventory.levels"]); // the model WAS called for the 2nd report
+    expect(second.ops).toHaveLength(1);
+    expect(blockingFindings(second.findings)).toEqual([]);
   });
 
   it("an old script neither the caller nor the store has refuses the repair before any model call", async () => {
