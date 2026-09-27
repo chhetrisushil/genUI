@@ -41,14 +41,18 @@ const CONTRACT_BY_SHAPE: Readonly<Record<string, KindContract>> = {
   status: { kind: "StatusCard", props: withChrome(), binding: "required" },
 };
 const NOTE: KindContract = { kind: "Note", props: withChrome("text"), binding: "none" };
+// `text` on every kind a HANDLE-LESS legacy component can be: every legacy reader (web
+// widget-frame, TUI WidgetFrame, renderer-terminal, the MCP payload) draws a handle-less
+// component's `config.text` whatever its type, so a form, a control panel or a static user
+// component may carry it. genUI's OWN contracts, never loom-ui's framework ones.
 const FORM: KindContract = {
   kind: GENUI_FORM_KIND,
-  props: withChrome("form", "submit"),
+  props: withChrome("form", "submit", "text"),
   binding: "none",
 };
 const CONTROLS: KindContract = {
   kind: GENUI_CONTROLS_KIND,
-  props: withChrome("controls", "submitLabel"),
+  props: withChrome("controls", "submitLabel", "text"),
   binding: "none",
 };
 // A user component draws through loom-ui's embedded kinds. `data` is a STATIC component's
@@ -57,12 +61,12 @@ const CONTROLS: KindContract = {
 // static) — "optional absorbs either neighbour" (loom-ui loomCatalog.ts).
 const A2UI: KindContract = {
   kind: "A2UIView",
-  props: withChrome("view", "data"),
+  props: withChrome("view", "data", "text"),
   binding: "optional",
 };
 const SANDBOX: KindContract = {
   kind: "SandboxView",
-  props: withChrome("code", "data"),
+  props: withChrome("code", "data", "text"),
   binding: "optional",
 };
 
@@ -100,7 +104,8 @@ function entryFor(entry: CatalogueEntry): SemanticEntry {
     // convert time (`undeclared-prop`) rather than smuggled into the Blueprint.
     props: [...(contract.props ?? [])],
     binding: entry.static ? "none" : "required",
-    ...(contract.kind === "Note" && { textProps: ["text"] }),
+    // Wherever `text` is a prop it is display text (a LocalizedText the compile localizes).
+    ...(contract.props?.includes("text") && { textProps: ["text"] }),
     surfaces: both(contract),
   };
 }
