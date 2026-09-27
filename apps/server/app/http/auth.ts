@@ -34,6 +34,19 @@ const SECRET = (() => {
   return randomBytes(32).toString("hex");
 })();
 
+// The key a handle inventory's revisions are HMACed under (`services/experience.ts` revisionOf):
+// derived from SECRET under its own label, so it never doubles as a token-signing key. An
+// ephemeral SECRET means revisions change on restart and clients re-ask every handle once —
+// the same class as tokens not surviving a restart.
+const HYDRATION_REVISION_KEY = createHmac("sha256", SECRET)
+  .update("genui.hydration.revision")
+  .digest();
+
+/** The keyed-hash key for handle revisions (a client cannot confirm a guessed provider offline). */
+export function hydrationRevisionKey(): Buffer {
+  return HYDRATION_REVISION_KEY;
+}
+
 // Revoked token ids → their expiry (epoch seconds). Durable (app.revoked_tokens)
 // so revocations survive a restart, cached in memory for O(1) verify (no DB hit
 // per request), and — when clustered — synced across replicas over the bus.

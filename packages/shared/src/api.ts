@@ -1,7 +1,16 @@
+import type { Operation } from "@loom-ui/core";
+import type { HandleInventory } from "@loom-ui/hydration";
+import type { Blueprint } from "@loom/blueprint-runtime";
 import type { A2UIView } from "./a2ui.js";
 import type { CanonicalDataShape } from "./data.js";
-import type { FilterValue } from "./filters.js";
-import type { ComponentType, HydrationPriority, PublicLayoutSchema, TimeRange } from "./layout.js";
+import type { FilterCatalogue, FilterValue } from "./filters.js";
+import type {
+  ComponentType,
+  HydrationPriority,
+  PublicLayoutSchema,
+  TimeRange,
+  View,
+} from "./layout.js";
 
 /** Request/response contracts for every HTTP endpoint. */
 
@@ -38,7 +47,33 @@ export interface DashboardSummary {
   totalTokens?: TokenUsage;
 }
 
-export interface DashboardDetail {
+// ── The served Experience (spec §3.3) ────────────────────────────────────────
+// A dashboard is served as its Blueprint compiled for the viewer's locale, the public handle
+// inventory (handle → keyed revision; never a provider) and the dashboard's own fields. The
+// title stays a dashboard field: the page renders `dashboard.title`, never `Blueprint.title`.
+
+/** The dashboard fields beside the Experience, localized for the viewer. */
+export interface DashboardWire {
+  title: string;
+  timeRange?: TimeRange;
+  filters?: FilterCatalogue;
+  views?: View[];
+}
+
+export interface ExperienceWire {
+  blueprint: Blueprint;
+  inventory: HandleInventory;
+  dashboard: DashboardWire;
+}
+
+/** Present when the dashboard's checkpoint is an Experience; absent on a legacy row. */
+export interface ServedExperience {
+  blueprint?: Blueprint;
+  inventory?: HandleInventory;
+  dashboard?: DashboardWire;
+}
+
+export interface DashboardDetail extends ServedExperience {
   layout: PublicLayoutSchema;
   meta: DashboardSummary & {
     currentCheckpointId: string;
@@ -69,7 +104,7 @@ export function formatTokens(n: number): string {
   return `${k >= 10 ? Math.round(k) : k.toFixed(1)}k`;
 }
 
-export interface GenerateResponse {
+export interface GenerateResponse extends ServedExperience {
   dashboardId: string;
   layout: PublicLayoutSchema;
   agentSummary: string;
@@ -220,7 +255,7 @@ export interface AskResponse {
   /** For "invalid": the per-field validation errors from the server. */
   errors?: FieldError[];
 }
-export interface RefineResponse {
+export interface RefineResponse extends ServedExperience {
   layout: PublicLayoutSchema;
   checkpointId: string;
   agentSummary: string;
@@ -247,10 +282,11 @@ export type LayoutOp =
   | { op: "remove"; componentId: string };
 
 export interface PatchLayoutRequest {
-  ops: LayoutOp[];
+  /** Legacy layout ops or loom-ui Experience operations (spec §3.4). */
+  ops: (LayoutOp | Operation)[];
   label: string;
 }
-export interface PatchLayoutResponse {
+export interface PatchLayoutResponse extends ServedExperience {
   layout: PublicLayoutSchema;
   checkpointId: string;
 }
@@ -327,7 +363,7 @@ export interface ShareResponse {
   access: ShareAccess;
 }
 
-export interface SharedViewResponse {
+export interface SharedViewResponse extends ServedExperience {
   dashboardId: string;
   layout: PublicLayoutSchema;
   mode: ShareMode;
@@ -379,7 +415,7 @@ export interface RemapRequest {
   tool: string;
   params: Record<string, unknown>;
 }
-export interface RemapResponse {
+export interface RemapResponse extends ServedExperience {
   checkpointId: string;
   layout: PublicLayoutSchema;
   /** The remapped handle's fresh data (first paint). */
@@ -476,7 +512,7 @@ export interface PublicNavItem {
 
 /** The public (login-free) page payload: the published blueprint layout, plus the
  * owning application's brand tokens (if any) so the page renders on-brand. */
-export interface PublicPageResponse {
+export interface PublicPageResponse extends ServedExperience {
   dashboardId: string;
   title: string;
   layout: PublicLayoutSchema;
@@ -536,7 +572,7 @@ export interface CreateExperimentRequest {
   variantACheckpointId: string;
   variantBCheckpointId: string;
 }
-export interface ServeVariantResponse {
+export interface ServeVariantResponse extends ServedExperience {
   experimentId: string;
   variant: "A" | "B";
   dashboardId: string;

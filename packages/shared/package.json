@@ -22,6 +22,9 @@
   },
   "dependencies": {
     "@genui/i18n": "workspace:*",
+    "@loom-ui/core": "*",
+    "@loom-ui/hydration": "*",
+    "@loom/blueprint-runtime": "link:../../../loom/packages/blueprint-runtime",
     "zod": "^3.23.8"
   },
   "devDependencies": {
