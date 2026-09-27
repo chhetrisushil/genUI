@@ -353,7 +353,9 @@ export function registerLlmEffects(fx: EffectRuntime, provider: LlmProvider): vo
         ],
         temperature: 0.2,
       }),
-      parseResponse: (res) => parseWith(RepairOutputSchema, res.content),
+      // Usage rides along (as generate/refine do): the planner's drift repair sums it into its
+      // PlanReport, and a repair's tokens are spent whether or not the script parses.
+      parseResponse: (res) => withUsage(parseWith(RepairOutputSchema, res.content), res.usage),
     })
   );
 }
