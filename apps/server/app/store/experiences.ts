@@ -25,15 +25,42 @@ export async function putVersion(
     throw new UserFacingError(`cannot store the dashboard's artifact: ${put.finding.message}`, 500);
   }
   const versionHash = put.experience.versionHash;
-  // `dashboard_id` is ADVISORY (first writer wins on a shared hash): authorise through the
-  // checkpoint's dashboard, never through this column.
-  await appDb.query(
-    `INSERT INTO app.experience_versions (version_hash, dashboard_id, content_ref)
-     VALUES ($1, $2, $3) ON CONFLICT (version_hash) DO NOTHING`,
-    [versionHash, dashboardId, put.ref.__loomContent]
-  );
-  await recordRefs(appDb, versionHash, refsOf(put.experience, put.ref.__loomContent));
+  // The version row and its references commit TOGETHER: a reference that cannot be recorded
+  // (a script deleted by a racing retention) rolls the row back, and the Experience bytes just
+  // put — which carry the private generate prompt — are deleted again unless something else
+  // references them. Never a version without its refs, never orphaned prompt bytes.
+  const client = await appDb.connect();
+  try {
+    await client.query("BEGIN");
+    // `dashboard_id` is ADVISORY (first writer wins on a shared hash): authorise through the
+    // checkpoint's dashboard, never through this column.
+    await client.query(
+      `INSERT INTO app.experience_versions (version_hash, dashboard_id, content_ref, refs_recorded_at)
+       VALUES ($1, $2, $3, now()) ON CONFLICT (version_hash) DO NOTHING`,
+      [versionHash, dashboardId, put.ref.__loomContent]
+    );
+    await recordRefs(client, versionHash, refsOf(put.experience, put.ref.__loomContent));
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK");
+    await experienceBlobs.delete(put.ref).catch(() => undefined); // reference-aware
+    throw err;
+  } finally {
+    client.release();
+  }
   return { versionHash, ref: put.ref };
+}
+
+/** A version the store cannot serve, by loom-ui's finding code (`artifact-missing`, …). */
+export class VersionRefused extends UserFacingError {
+  constructor(
+    readonly versionHash: string,
+    readonly findingCode: string,
+    detail: string
+  ) {
+    super(`dashboard artifact ${versionHash} refused (${findingCode}): ${detail}`, 500);
+    this.name = "VersionRefused";
+  }
 }
 
 /** Every blob a version needs: its own bytes and each QuickJS script its providers name. */
@@ -58,28 +85,87 @@ export async function recordRefs(
 }
 
 /**
- * Record the references of every version written before `app.experience_refs` existed (this
- * branch's own rows). Idempotent: a version that has any reference row is skipped. Run at boot,
- * after the durable content store is attached. Returns how many versions it recorded.
+ * Record the references of every version written before `app.experience_refs` existed. Each
+ * version is attempted ONCE (`refs_recorded_at` marks it, whatever the outcome), so a version
+ * that cannot be read is warned about once, not every boot. References are recorded one by one:
+ * a script that no longer exists is skipped while the version's other blobs are still
+ * protected; an unreadable version still records its own bytes (`content_ref`). Returns how
+ * many versions it visited.
  */
 export async function backfillExperienceRefs(): Promise<number> {
   const { rows } = await appDb.query<{ version_hash: string; content_ref: string }>(
-    `SELECT v.version_hash, v.content_ref FROM app.experience_versions v
-      WHERE NOT EXISTS (SELECT 1 FROM app.experience_refs r WHERE r.version_hash = v.version_hash)`
+    "SELECT version_hash, content_ref FROM app.experience_versions WHERE refs_recorded_at IS NULL"
   );
-  let done = 0;
   for (const r of rows) {
+    let addresses = [r.content_ref];
     try {
-      const exp = await getVersion(r.version_hash);
-      await recordRefs(appDb, r.version_hash, refsOf(exp, r.content_ref));
-      done += 1;
+      addresses = refsOf(await getVersion(r.version_hash), r.content_ref);
     } catch (err) {
-      // A version that cannot be read (tampered/missing) keeps no refs; its blob is still
-      // protected by the content_ref FK, and the log names it.
-      console.warn(`[retention] could not record refs of ${r.version_hash}:`, err);
+      console.warn(
+        `[retention] ${r.version_hash} is unreadable; only its own bytes are kept:`,
+        err
+      );
     }
+    await appDb.query(
+      `INSERT INTO app.experience_refs (version_hash, blob_address)
+       SELECT $1, a FROM unnest($2::text[]) AS a
+        WHERE EXISTS (SELECT 1 FROM app.content_blobs b WHERE b.address = a)
+       ON CONFLICT DO NOTHING`,
+      [r.version_hash, addresses]
+    );
+    await appDb.query(
+      "UPDATE app.experience_versions SET refs_recorded_at = now() WHERE version_hash = $1",
+      [r.version_hash]
+    );
   }
-  return done;
+  return rows.length;
+}
+
+/**
+ * Collect every version no checkpoint references whose dashboard no longer exists — what a
+ * crash (or a lost race) between putting a version and committing its checkpoint leaves behind
+ * once the dashboard is deleted. Reference-aware (`collectUnreferenced`). Run at boot and
+ * periodically. Returns the deleted blob addresses.
+ */
+export async function sweepOrphanVersions(): Promise<string[]> {
+  const client = await appDb.connect();
+  try {
+    await client.query("BEGIN");
+    const { rows } = await client.query<{ version_hash: string }>(
+      `SELECT v.version_hash FROM app.experience_versions v
+        WHERE NOT EXISTS (SELECT 1 FROM app.checkpoints c WHERE c.version_hash = v.version_hash)
+          AND NOT EXISTS (SELECT 1 FROM app.dashboards d WHERE d.id = v.dashboard_id)`
+    );
+    const gone = await collectUnreferenced(
+      client,
+      rows.map((r) => r.version_hash)
+    );
+    await client.query("COMMIT");
+    for (const a of gone) experienceBlobs.forgetCached(a);
+    return gone;
+  } catch (err) {
+    await client.query("ROLLBACK");
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+/** Collect one version if nothing references it (a checkpoint write that failed after putting
+ * it). Reference-aware; errors are logged, never thrown (the caller is already failing). */
+export async function collectIfOrphan(versionHash: string): Promise<void> {
+  const client = await appDb.connect();
+  try {
+    await client.query("BEGIN");
+    const gone = await collectUnreferenced(client, [versionHash]);
+    await client.query("COMMIT");
+    for (const a of gone) experienceBlobs.forgetCached(a);
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    console.warn(`[retention] could not collect orphan version ${versionHash}:`, err);
+  } finally {
+    client.release();
+  }
 }
 
 /**
@@ -132,10 +218,7 @@ export async function getVersion(versionHash: string): Promise<Experience> {
   if (!got.ok) {
     // The finding CODE (artifact-tampered / -invalid / -missing / -unhashable) leads the
     // message: loom-ui's tamper message alone ("does not match") does not name the failure.
-    throw new UserFacingError(
-      `dashboard artifact ${versionHash} refused (${got.finding.code}): ${got.finding.message}`,
-      500
-    );
+    throw new VersionRefused(versionHash, got.finding.code, got.finding.message);
   }
   if (got.experience.versionHash !== versionHash) {
     throw new UserFacingError(

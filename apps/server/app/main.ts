@@ -137,9 +137,21 @@ async function main(): Promise<void> {
     const { attachDurableContent } = await import("./store/durableContent");
     attachDurableContent(appDb);
     // Retention: record the references of versions written before app.experience_refs existed.
-    const { backfillExperienceRefs } = await import("./store/experiences");
+    const { backfillExperienceRefs, sweepOrphanVersions } = await import("./store/experiences");
     const backfilled = await backfillExperienceRefs();
     if (backfilled > 0) console.log(`[genui] retention: recorded refs of ${backfilled} version(s)`);
+    // Retention: versions of deleted dashboards that no checkpoint references (a crash or a lost
+    // race between putting a version and committing its checkpoint) — at boot, then hourly.
+    const sweep = async (): Promise<void> => {
+      try {
+        const gone = await sweepOrphanVersions();
+        if (gone.length > 0) console.log(`[genui] retention: swept ${gone.length} orphan blob(s)`);
+      } catch (err) {
+        console.error("[genui] retention sweep failed:", err);
+      }
+    };
+    await sweep();
+    setInterval(() => void sweep(), 60 * 60 * 1000).unref();
 
     await appDb.query("SELECT 1 FROM app.users LIMIT 1");
     const { rows } = await domainDb.query("SELECT count(*)::int AS n FROM orders");

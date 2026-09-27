@@ -405,6 +405,8 @@ export async function migrateAppTables(pool: Pool): Promise<void> {
       PRIMARY KEY (version_hash, blob_address)
     );
     CREATE INDEX IF NOT EXISTS idx_experience_refs_blob ON app.experience_refs (blob_address);
+    -- When a version's references were recorded (NULL: not yet — the boot backfill visits it once).
+    ALTER TABLE app.experience_versions ADD COLUMN IF NOT EXISTS refs_recorded_at timestamptz;
     -- The editor-only detail behind a checkpoint's neutral label (the generate prompt): shown to
     -- the owner and editors, never to a viewer (user ruling, provider privacy). NULL on rows
     -- written before it existed — those labels are redacted on the way out instead.

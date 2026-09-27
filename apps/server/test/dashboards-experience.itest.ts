@@ -6,6 +6,7 @@ import type {
   PublicLayoutSchema,
 } from "@genui/shared";
 import type { Experience } from "@loom-ui/core";
+import { putExperience } from "@loom-ui/core/log";
 import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { PrivateExecutionManifest } from "../app/compose/manifest";
@@ -17,7 +18,13 @@ import {
   getHead,
   saveCheckpoint,
 } from "../app/store/dashboards";
-import { backfillExperienceRefs, experienceBlobs, getVersion } from "../app/store/experiences";
+import {
+  backfillExperienceRefs,
+  experienceBlobs,
+  getVersion,
+  putVersion,
+  sweepOrphanVersions,
+} from "../app/store/experiences";
 import { migrateLoomDb } from "./db";
 import { type ApiClient, apiClient, login, startTestServer } from "./server";
 
@@ -589,6 +596,10 @@ describe("deleting a dashboard deletes what only it referenced", () => {
       ])
     ).rowCount;
     await pool.query("DELETE FROM app.experience_refs WHERE version_hash = $1", [hash]);
+    await pool.query(
+      "UPDATE app.experience_versions SET refs_recorded_at = NULL WHERE version_hash = $1",
+      [hash]
+    ); // as a row written before refs existed
     expect(await backfillExperienceRefs()).toBeGreaterThan(0);
     const after = (
       await pool.query("SELECT blob_address FROM app.experience_refs WHERE version_hash = $1", [
@@ -596,6 +607,111 @@ describe("deleting a dashboard deletes what only it referenced", () => {
       ])
     ).rowCount;
     expect(after).toBe(before);
+  });
+
+  it("a checkpoint write racing its dashboard's deletion answers 404 and leaves no version or prompt behind", async () => {
+    const marker = `racing write ${Date.now()}`;
+    const gen = await alice.json<GenerateResponse>("POST", "/api/generate", {
+      prompt: "a racing write",
+      requestId: `dx-race-${Date.now()}`,
+    });
+    const head = await headOf(gen.dashboardId);
+    const exp = await getVersion(head.versionHash as string);
+    expect((await alice("DELETE", `/api/dashboards/${gen.dashboardId}`)).status).toBe(200);
+    // The writer put its version, then found the dashboard gone.
+    await expect(
+      saveCheckpoint({
+        dashboardId: gen.dashboardId,
+        kind: "prompt",
+        label: "late",
+        layout: head.layout,
+        manifest: head.manifest,
+        experience: {
+          ...exp,
+          versionHash: "",
+          parents: [],
+          intent: { objective: marker, source: "user" },
+        },
+        fields: head.fields,
+        expectedHeadId: head.id,
+      })
+    ).rejects.toMatchObject({ status: 404 });
+    expect(await blobsContaining(marker)).toBe(0);
+    expect(
+      (
+        await pool.query("SELECT 1 FROM app.experience_versions WHERE dashboard_id = $1", [
+          gen.dashboardId,
+        ])
+      ).rowCount
+    ).toBe(0);
+  });
+
+  it("a pre-existing orphan (a version of a deleted dashboard, no checkpoint) is swept", async () => {
+    const marker = `swept orphan ${Date.now()}`;
+    const gen = await alice.json<GenerateResponse>("POST", "/api/generate", {
+      prompt: "an orphan's source",
+      requestId: `dx-orphan-${Date.now()}`,
+    });
+    const exp = await getVersion((await headOf(gen.dashboardId)).versionHash as string);
+    // As if a crash hit between putting the version and committing its checkpoint, for a
+    // dashboard that has since been deleted.
+    const orphan = await putVersion(`dash_gone_${Date.now()}`, {
+      ...exp,
+      versionHash: "",
+      parents: [],
+      intent: { objective: marker, source: "user" },
+    });
+    expect(await blobsContaining(marker)).toBeGreaterThan(0);
+    await sweepOrphanVersions();
+    expect(await versionsOf([orphan.versionHash])).toBe(0);
+    expect(await blobsContaining(marker)).toBe(0);
+    // A live dashboard's versions are untouched.
+    expect(await versionsOf([exp.versionHash])).toBe(1);
+  });
+
+  it("the backfill records refs per blob (a missing script is skipped), once per version", async () => {
+    const gen = await alice.json<GenerateResponse>("POST", "/api/generate", {
+      prompt: "backfill per ref",
+      requestId: `dx-backfill-per-ref-${Date.now()}`,
+    });
+    const exp = await getVersion((await headOf(gen.dashboardId)).versionHash as string);
+    const [handle, spec] = Object.entries(exp.providers)[0] as [
+      string,
+      Experience["providers"][string],
+    ];
+    const missing = `sha256:${"0".repeat(56)}${Date.now().toString(16).padStart(8, "0").slice(-8)}`;
+    const put = await putExperience(experienceBlobs, {
+      ...exp,
+      versionHash: "",
+      parents: [],
+      providers: {
+        ...exp.providers,
+        [handle]: { ...spec, reshaping: { engine: "QuickJS", scriptRef: missing } },
+      },
+    });
+    if (!put.ok) throw new Error(put.finding.message);
+    const hash = put.experience.versionHash;
+    await pool.query(
+      "INSERT INTO app.experience_versions (version_hash, dashboard_id, content_ref) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
+      [hash, gen.dashboardId, put.ref.__loomContent]
+    );
+    await backfillExperienceRefs();
+    const refs = (
+      await pool.query<{ blob_address: string }>(
+        "SELECT blob_address FROM app.experience_refs WHERE version_hash = $1",
+        [hash]
+      )
+    ).rows.map((r) => r.blob_address);
+    expect(refs).toContain(put.ref.__loomContent); // its own bytes are protected
+    expect(refs).not.toContain(missing); // the missing script is skipped, not fatal
+    expect(
+      (
+        await pool.query(
+          "SELECT 1 FROM app.experience_versions WHERE version_hash = $1 AND refs_recorded_at IS NOT NULL",
+          [hash]
+        )
+      ).rowCount
+    ).toBe(1); // visited once: the next boot does not read it again
   });
 
   it("every version records its references: its own blob and each script it names", async () => {
@@ -699,6 +815,46 @@ describe("repair single flight", () => {
       expect(res.results.find((r) => r.opaqueHandle === pair.handle)?.status).toBe("REPAIRED");
     expect(await repairsOf(pair.ckpt.id)).toBe(1);
     expect(await repairsOf(solo.ckpt.id)).toBe(1);
+  });
+
+  it("split per-widget loads: a follower whose handle the leader did not cover still gets its own repair", async () => {
+    const head0 = await headOf(dashboardId);
+    const exp = await getVersion(head0.versionHash as string);
+    const entries = Object.entries(exp.providers).slice(0, 2) as [
+      string,
+      Experience["providers"][string],
+    ][];
+    const providers = { ...exp.providers };
+    for (const [h, spec] of entries) {
+      const bytes = new TextEncoder().encode(
+        `(() => { throw new Error("drift ${h} ${Date.now()} ${Math.random()}"); })()`
+      );
+      const scriptRef = (await new PgContentStore(pool).put(bytes)).__loomContent;
+      providers[h] = { ...spec, reshaping: { engine: "QuickJS", scriptRef } };
+    }
+    await saveCheckpoint({
+      dashboardId,
+      kind: "visual",
+      label: "two drifting reshapes",
+      layout: head0.layout,
+      manifest: head0.manifest,
+      experience: { ...exp, versionHash: "", parents: [exp.versionHash], providers },
+      fields: head0.fields,
+      parentCheckpointId: head0.id,
+      expectedHeadId: head0.id,
+    });
+    const layout = (await headOf(dashboardId)).layout;
+    const only = (handle: string) => ({
+      ...layout,
+      components: layout.components.filter((c) => c.opaqueHandle === handle),
+    });
+    const [h1, h2] = entries.map(([h]) => h);
+    const [a, b] = await Promise.all([
+      hydrate(dashboardId, only(h1 as string)),
+      hydrate(dashboardId, only(h2 as string)),
+    ]);
+    expect(a.results.find((r) => r.opaqueHandle === h1)?.status).toBe("REPAIRED");
+    expect(b.results.find((r) => r.opaqueHandle === h2)?.status).toBe("REPAIRED");
   });
 });
 

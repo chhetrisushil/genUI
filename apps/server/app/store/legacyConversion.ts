@@ -143,7 +143,7 @@ export async function persistConversion(
   const put = await putExperience(store, c.experience);
   if (!put.ok) throw new Error(`${row.id}: ${put.finding.message}`);
   await db.query(
-    "INSERT INTO app.experience_versions (version_hash, dashboard_id, content_ref) VALUES ($1, $2, $3) ON CONFLICT (version_hash) DO NOTHING",
+    "INSERT INTO app.experience_versions (version_hash, dashboard_id, content_ref, refs_recorded_at) VALUES ($1, $2, $3, now()) ON CONFLICT (version_hash) DO NOTHING",
     [put.experience.versionHash, row.dashboard_id, put.ref.__loomContent]
   );
   // Its references (its own blob, each script it names), for retention — same transaction.
