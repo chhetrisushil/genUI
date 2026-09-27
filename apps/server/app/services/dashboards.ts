@@ -51,6 +51,7 @@ import { trackExecution, untrackExecution } from "../http/progress";
 import { waitForExecutionChange } from "../http/settle";
 import { pushEvent, pushEventExcept } from "../http/sse";
 import { GATE_SIGNAL } from "../human/effects";
+import { FindingLog } from "../hydrate/findingLog";
 import {
   type ServedDashboard,
   genuiArgumentHook,
@@ -68,7 +69,7 @@ import { recordGenerationOutcome } from "../store/generationOutcomes";
 import { intentForDashboard } from "../store/legacyConversion";
 import { addNotification } from "../store/notifications";
 import { ensurePublishedLink, revokePublishedLink } from "../store/published-links";
-import { createShare, getShare } from "../store/shares";
+import { createShare } from "../store/shares";
 import { getUser } from "../store/users";
 import { activeModelLabel, listToolInfo, llm, llmFallbackCount } from "../wiring";
 import {
@@ -76,13 +77,16 @@ import {
   LegacyProjectionBlocked,
   applyOperations,
   ensureExperience,
+  experienceForCopy,
   experienceOf,
   experienceWire,
   layoutOpsToOperations,
   loadScriptSources,
+  prunedFields,
   reviseFromArtifacts,
   writeCheckpoint,
 } from "./experience";
+import { hydrateTarget } from "./hydrateTarget";
 
 export { UserFacingError };
 
@@ -1079,29 +1083,7 @@ export async function hydrate(
   /** The viewer's locale: tools that declared a locale context receive it (`__locale`, …). */
   locale?: string
 ): Promise<HydrationResponse> {
-  let checkpoint: store.CheckpointRecord | undefined;
-  let dashboardOwner: string | undefined;
-  // Repairs only ever advance the LIVE head, never a historical preview.
-  let isHead = false;
-
-  if (req.shareToken !== undefined) {
-    const share = await getShare(req.shareToken);
-    if (!share || share.mode !== "live") throw new UserFacingError("share link not found", 404);
-    checkpoint = await store.getCheckpoint(share.checkpointId);
-  } else if (req.checkpointId !== undefined) {
-    // Historical checkpoint preview from the history scrubber.
-    checkpoint = await store.getCheckpoint(req.checkpointId);
-    if (checkpoint && checkpoint.dashboardId !== req.dashboardId) checkpoint = undefined;
-    const dash = await store.getDashboard(req.dashboardId);
-    dashboardOwner = dash?.ownerId;
-    isHead = dash?.currentCheckpointId === req.checkpointId;
-  } else {
-    checkpoint = await store.getHead(req.dashboardId);
-    const dash = await store.getDashboard(req.dashboardId);
-    dashboardOwner = dash?.ownerId;
-    isHead = true;
-  }
-  if (!checkpoint) throw new UserFacingError("dashboard not found", 404);
+  const { checkpoint, dashboardOwner, isHead } = await hydrateTarget(req);
 
   // Reads never convert: a legacy row is served by the legacy path until a writer converts it.
   const ce = await experienceOf(checkpoint);
@@ -1119,10 +1101,8 @@ export async function hydrate(
     invoker: requireEffectRuntime(),
     now: new Date(),
     toolContext: await toolContextResolver(),
-    onFinding: (handle: string, f: Finding) => {
-      if (f.severity === "error")
-        console.warn(`[hydrate] ${checkpoint.dashboardId} ${handle}: ${f.code}: ${f.message}`);
-    },
+    onFinding: (handle: string, f: Finding) =>
+      hydrateFindings.report(checkpoint.dashboardId, handle, f),
   };
   const served = await serveDashboard({ ...same, experience: ce.experience, body: req });
   const repaired = new Set<string>();
@@ -1175,6 +1155,9 @@ export async function hydrate(
 }
 
 // ── Hydration on the Experience path: runtime, tool context, repair ─────────
+
+/** Hydration findings in the server log: one line per (dashboard, handle, code) per 5 min. */
+const hydrateFindings = new FindingLog();
 
 function requireEffectRuntime(): NonNullable<typeof effectRuntime> {
   if (effectRuntime === undefined) throw new Error("effect runtime not initialized");
@@ -1676,7 +1659,7 @@ export async function applyLayoutOps(
     kind,
     label,
     experience: applied.experience,
-    fields: ce.fields,
+    fields: prunedFields(ce.fields, applied.experience),
     parentCheckpointId: head.id,
     expectedHeadId: head.id,
   });
@@ -1809,7 +1792,8 @@ export async function forkDashboard(input: {
   });
   const label = `Forked from ${src.dashboardId} v${src.seq}`;
   const layout = { ...src.layout, blueprintId: newDashboardId, title };
-  const ce = await ensureExperience(src);
+  // Converted in memory when the source is legacy: forking never rewrites the SOURCE's rows.
+  const ce = await experienceForCopy(src);
   if (ce !== undefined)
     await writeCheckpoint({
       dashboardId: newDashboardId,
@@ -1824,6 +1808,7 @@ export async function forkDashboard(input: {
         parents: [],
       },
       fields: { ...ce.fields, title },
+      ...(ce.scripts !== undefined && { scripts: ce.scripts }),
       legacy: { layout, manifest: src.manifest },
     });
   else

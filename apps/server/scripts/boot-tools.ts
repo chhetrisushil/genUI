@@ -40,6 +40,11 @@ async function toolsAnswer(): Promise<boolean> {
  */
 export async function openToolSession(): Promise<ToolSession> {
   const { mcpClient } = await import("../app/wiring");
+  // Checkpoints are sealed Experiences whose bytes (and reshape scripts) live in Postgres, as
+  // the server attaches them at boot: without this a script reading or hydrating a checkpoint
+  // sees an empty memory tier and every Experience checkpoint is "refused (artifact-missing)".
+  const { attachDurableContent } = await import("../app/store/durableContent");
+  attachDurableContent();
 
   // Someone else's server (a dev process, usually). Connect and use it.
   try {

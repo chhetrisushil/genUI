@@ -1007,8 +1007,9 @@ export function artifactsToExperience(
 // Refused (an `error` finding — callers gate on errors, as for the forward direction): a binding
 // with no provider, a QuickJS script the store cannot supply, a reshaper legacy cannot run
 // (JSONPath, or a Named ref other than legacy's own `<tool>|<componentType>` built-in), and a
-// dependency step with no manifest node of its own to run as (legacy's `selectWaves` resolves
-// dependencies by node id; the forward converter inlines such a step without a finding).
+// dependency step with no node of its own whose arguments legacy cannot express. Any other
+// dependency step with no node of its own is written as a component-less node — legacy's
+// `stillNeeded` shape (legacy's `selectWaves` resolves dependencies by node id).
 // Never throws: anything unforeseen is one `convert-failed` error.
 
 /** Experience prop → stored `config` key, where the names differ (the inverse of `CONFIG_TO_PROP`). */
@@ -1323,19 +1324,51 @@ function projectCore(
     }
   }
 
-  // Every inlined dependency must be some handle's own node: legacy runs dependencies by node id.
+  // Every inlined dependency must be some manifest node: legacy runs dependencies by node id. A
+  // step no bound node owns (its widget was removed, or a legacy row kept it that way) is written
+  // as a COMPONENT-LESS node — legacy's own `stillNeeded` shape (applyOpsToArtifacts keeps a
+  // removed widget's node while a dependent reads it): the id, tool, arguments, pin and
+  // dependencies legacy runs it by. Its handle is its own (`dep:<id>`, never a bound one — no
+  // component requests it), and it has no widget of its own: `componentType` and `reshape` are
+  // read only for a node some component requests, which this one never is. The forward converter
+  // reads such a node back as the same inlined step. Only a step legacy cannot express — an
+  // argument that is a step reference with no path — stays an error.
+  const handlesInUse = new Set(nodes.map((n) => n.outputHandle));
   const reported = new Set<string>();
   for (const { step, handle } of inlined) {
     if (reported.has(step.stepId)) continue;
     const own = ownStep.get(step.stepId);
     if (own === undefined) {
       reported.add(step.stepId);
-      findings.push(
-        err(
-          "dependency-not-projected",
-          `provider ${handle} depends on step "${step.stepId}", which no bound node owns; the legacy manifest would dangle`
-        )
-      );
+      const bad: string[] = [];
+      unprojectableRefs(step.arguments, "", bad);
+      if (bad.length > 0) {
+        findings.push(
+          err(
+            "dependency-not-projected",
+            `provider ${handle} depends on step "${step.stepId}", which no bound node owns, and its argument "${bad[0]}" is a step reference legacy cannot express; the legacy manifest would dangle`
+          )
+        );
+        continue;
+      }
+      let depHandle = `dep:${step.stepId}`;
+      while (handlesInUse.has(depHandle)) depHandle = `${depHandle}_`;
+      handlesInUse.add(depHandle);
+      ownStep.set(step.stepId, step);
+      nodes.push({
+        id: step.stepId,
+        componentId: step.stepId,
+        componentType: "",
+        outputHandle: depHandle,
+        tool: step.toolName,
+        params: unrewriteTemplates(step.arguments) as Record<string, unknown>,
+        dependsOn: [...step.dependsOn],
+        expectedSchemaHash: step.toolSchemaHash,
+        reshape: {},
+        priority: "P2",
+        ...(step.overridable !== undefined &&
+          step.overridable.length > 0 && { filterable: [...step.overridable] }),
+      });
     } else if (canonicalJson(own) !== canonicalJson(step)) {
       reported.add(step.stepId);
       findings.push(

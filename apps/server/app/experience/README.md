@@ -214,7 +214,7 @@ consistently going forward).
 | `unprojectable-reshaper` | reverse | A reshaper legacy cannot run: a non-`<tool>|<componentType>` `Named` ref, or any non-`QuickJS`/`Named` engine (e.g. JSONPath). |
 | `unprojectable-template` | reverse | A step argument is a `{{steps.…` reference legacy's `DEP_TEMPLATE` cannot express (e.g. a bare `{{steps.a.output}}`, no path — a planner can write one); legacy would pass it to the tool literally, so the node is not written. Names the node and the argument. |
 | `duplicate-step-id` | reverse | Two providers' own steps would collide on the same manifest node id. |
-| `dependency-not-projected` | reverse | See [the known non-reversible case](#the-known-non-reversible-case-dependency-not-projected) below. |
+| `dependency-not-projected` | reverse | An inlined step no bound node owns whose arguments legacy cannot express (a `{{steps.…` reference with no path). Every other such step is written as a component-less node — see [inlined steps with no widget of their own](#inlined-steps-with-no-widget-of-their-own-legacys-stillneeded-shape). |
 
 #### Warning codes (forward + reverse)
 
@@ -289,24 +289,29 @@ These are round-tripped exactly (asserted by `roundTrip.test.ts`), not bugs:
   that normalised value**, never as the originally-stored one — there is no
   "original" left in the Experience to recover.
 
-### The known non-reversible case: `dependency-not-projected`
+### Inlined steps with no widget of their own (legacy's `stillNeeded` shape)
 
 A manifest node that no component binds, but that survives because another
 provider's closure **inlines** it, converts cleanly in the forward direction
 (no finding at all — see [Providers](#manifest-node--provider-inlined-dependency-closure)).
-Going back, that inlined step has no bound node of its own to become a manifest
-row: legacy's `selectWaves` resolves dependencies **by manifest node id**, and
-the forward converter never wrote one for a step it only inlined. The reverse
-therefore refuses with `dependency-not-projected` — an **error**, not a warning,
-because writing the row without it would leave the legacy manifest dangling a
-reference to a node that isn't there.
+It is what legacy's own edit leaves behind: `applyOpsToArtifacts` removes a
+widget but keeps its node while a dependent still reads it (`stillNeeded`), and
+removing that widget on the Experience path (`removeNode`, then the orphaned
+provider retired) leaves the same thing — a step only a dependent inlines.
 
-In practice `planToArtifacts` never produces such a row (every manifest node
-belongs to its own component), so only a hand-edited or malformed legacy row
-hits this. It's a real edge of the mapping, not a defect: **the migration
-(Part G) needs to know this combination — inlined-but-unbound — cannot be
-dual-written**, and should either avoid producing it or accept that such a row
-degrades to forward-only until 6.3.
+Going back, legacy's `selectWaves` resolves dependencies **by manifest node
+id**, so the step is written as a **component-less node**: the id, tool,
+arguments, schema pin, dependencies and filterable names legacy runs it by. What
+the Experience no longer has is written neutrally — a handle of its own
+(`dep:<stepId>`, which no component binds), `componentType: ""`, `reshape: {}`,
+priority `P2` — because legacy reads those only for a node some component
+requests, which this node never is. The forward converter reads the row back as
+the same inlined step (asserted by `roundTrip.test.ts`).
+
+The one case still refused, with `dependency-not-projected` (an **error**), is
+such a step whose arguments legacy cannot express — a `{{steps.…` reference with
+no output path — since writing the node would pass that string to the tool
+literally.
 
 ## How to add a widget type
 

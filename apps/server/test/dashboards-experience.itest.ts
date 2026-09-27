@@ -127,20 +127,35 @@ describe("an Experience dashboard: every writer dual-writes", () => {
     expect(after.layout.components.find((c) => c.id === target?.id)?.title).toBe("Renamed");
   });
 
-  it("an edit whose legacy projection is blocked is a 422 with a user-facing message; nothing commits", async () => {
+  it("removing a widget another widget reads from succeeds; the legacy manifest keeps its node component-less, as legacy did", async () => {
     const head = await headOf(dashboardId);
-    // A widget another widget's provider reads from: removing it orphans its node, which the
-    // dependent still inlines — the legacy manifest cannot express that (dependency-not-projected).
     const dependent = head.manifest.nodes.find((n) => n.dependsOn.length > 0);
     if (dependent === undefined) throw new Error("the offline plan has no dependent node");
+    const upstream = dependent.dependsOn[0] as string;
+    const upstreamNode = head.manifest.nodes.find((n) => n.id === upstream);
     const res = await alice("PATCH", `/api/dashboards/${dashboardId}/layout`, {
-      ops: [{ op: "remove", componentId: dependent.dependsOn[0] }],
+      ops: [{ op: "remove", componentId: upstream }],
       label: "remove a dependency",
     });
-    expect(res.status).toBe(422);
-    const body = (await res.json()) as { error: string };
-    expect(body.error).toBe("this change can't be saved to the legacy view yet");
-    expect((await headOf(dashboardId)).id).toBe(head.id);
+    expect(res.status).toBe(200);
+    const after = await headOf(dashboardId);
+    expect(after.id).not.toBe(head.id);
+    expect((await getVersion(after.versionHash as string)).parents).toEqual([head.versionHash]);
+    // The widget is gone; its node stays for the dependent (legacy's stillNeeded shape).
+    expect(after.layout.components.some((c) => c.id === upstream)).toBe(false);
+    const kept = after.manifest.nodes.find((n) => n.id === upstream);
+    expect(kept).toMatchObject({
+      tool: upstreamNode?.tool,
+      expectedSchemaHash: upstreamNode?.expectedSchemaHash,
+      dependsOn: upstreamNode?.dependsOn,
+    });
+    expect(after.layout.components.some((c) => c.opaqueHandle === kept?.outputHandle)).toBe(false);
+    // The filter catalogue no longer indexes the removed widget.
+    expect(after.layout.filters?.byComponent ?? {}).not.toHaveProperty(upstream);
+    // And the dependent still loads.
+    const loaded = await hydrate(dashboardId, after.layout);
+    const dep = loaded.results.find((r) => r.componentId === dependent.componentId);
+    expect(dep?.status, dep?.error).toBe("SUCCESS");
   });
 
   it("restore: a new version whose parent is the previous head", async () => {
@@ -353,8 +368,7 @@ describe("legacy rows (pre-flight P16): converted on their first write, never re
     expect((await headOf(id)).id).toBe(next.id);
   });
 
-  it("a head whose Experience has no faithful legacy projection stays legacy, and legacy edits still apply", async () => {
-    // A pre-6.1 row that removed a widget another one reads from: the node stays for its dependent.
+  it("a legacy row that kept a removed widget's node converts on its first write, and the node survives", async () => {
     const id = await legacyDashboard(
       "kept dependency",
       {
@@ -407,11 +421,92 @@ describe("legacy rows (pre-flight P16): converted on their first write, never re
       label: "moved",
     });
     expect(res.status).toBe(200);
+    expect(await versionHashOf(head.id)).toMatch(/^sha256:/);
+    const next = await headOf(id);
+    expect(next.versionHash).toMatch(/^sha256:/);
+    expect(next.manifest.nodes.map((n) => n.id).sort()).toEqual(["a", "c"]);
+    expect(next.layout.components.map((c) => c.id)).toEqual(["c"]);
+  });
+
+  it("a head whose Experience has no faithful legacy projection stays legacy, and legacy edits still apply", async () => {
+    // Two widgets of different types on one handle: legacy's one manifest node reshapes for the
+    // first only, so the Experience cannot be written back (shared-handle-type-mismatch).
+    const id = await legacyDashboard(
+      "shared handle",
+      {
+        blueprintId: "x",
+        title: "Shared",
+        components: [
+          {
+            id: "a",
+            type: "data_table",
+            title: "A",
+            position: { x: 0, y: 0, w: 6, h: 3 },
+            priority: "P1",
+            opaqueHandle: "OPQ_001",
+            config: {},
+          },
+          {
+            id: "b",
+            type: "metric_card",
+            title: "B",
+            position: { x: 6, y: 0, w: 3, h: 2 },
+            priority: "P1",
+            opaqueHandle: "OPQ_001",
+            config: {},
+          },
+        ],
+      },
+      {
+        nodes: [
+          {
+            id: "a",
+            componentId: "a",
+            componentType: "data_table",
+            outputHandle: "OPQ_001",
+            tool: "sales.top_products",
+            params: {},
+            dependsOn: [],
+            expectedSchemaHash: "h",
+            reshape: {},
+            priority: "P1",
+          },
+        ],
+      }
+    );
+    const head = await headOf(id);
+    const res = await alice("PATCH", `/api/dashboards/${id}/layout`, {
+      ops: [{ op: "move", componentId: "b", x: 6, y: 3 }],
+      label: "moved",
+    });
+    expect(res.status).toBe(200);
     expect(await versionHashOf(head.id)).toBeNull();
     const next = await headOf(id);
     expect(await versionHashOf(next.id)).toBeNull();
-    expect(next.manifest.nodes.map((n) => n.id).sort()).toEqual(["a", "c"]);
+    expect(next.layout.components.find((c) => c.id === "b")?.position).toMatchObject({ y: 3 });
     expect((await getDashboard(id))?.currentCheckpointId).toBe(next.id);
     expect(await getCheckpoint(head.id)).toBeDefined();
+  });
+
+  it("forking a legacy checkpoint converts it for the COPY only: the source row stays legacy", async () => {
+    const gen = await alice.json<GenerateResponse>("POST", "/api/generate", {
+      prompt: "a source to fork",
+      requestId: "dx-fork-src",
+    });
+    const src = await headOf(gen.dashboardId);
+    const id = await legacyDashboard("fork me", src.layout, src.manifest);
+    const head = await headOf(id);
+    const { dashboardId: forked } = await alice.json<{ dashboardId: string }>(
+      "POST",
+      `/api/dashboards/${id}/checkpoints/${head.id}/fork`
+    );
+    expect(await versionHashOf(head.id)).toBeNull();
+    const fh = await headOf(forked);
+    expect(fh.versionHash).toMatch(/^sha256:/);
+    const exp = await getVersion(fh.versionHash as string);
+    expect(exp.experienceId).toBe(forked);
+    expect(exp.parents).toEqual([]);
+    const res = await hydrate(forked, fh.layout);
+    for (const r of res.results) expect(r.status, r.componentId).toBe("SUCCESS");
   });
 });

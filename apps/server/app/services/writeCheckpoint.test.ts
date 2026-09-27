@@ -6,58 +6,20 @@ vi.mock("../store/dashboards", () => ({ saveCheckpoint: vi.fn(), getCheckpoint: 
 vi.mock("../store/experiences", () => ({ getVersion: vi.fn(), putVersion: vi.fn() }));
 
 import { artifactsToExperience } from "../experience/convert";
+import { legacyFixtures } from "../experience/fixtures.test-support";
 import { saveCheckpoint } from "../store/dashboards";
 import { LEGACY_PROJECTION_BLOCKED, LegacyProjectionBlocked, writeCheckpoint } from "./experience";
 
 describe("writeCheckpoint — the dual-write gate", () => {
   it("refuses (422, user-facing) an Experience the legacy columns cannot carry, and writes nothing", async () => {
-    // A legacy row that kept a removed widget's node for its dependent converts forward (the
-    // step is inlined), but the dependency has no node of its own to project back to.
+    // A QuickJS provider whose script the store cannot supply (nothing was put in this test):
+    // the legacy manifest cannot carry the reshaping (`script-missing`).
+    const fx = (await legacyFixtures()).find((f) => f.name === "offline-plan")!;
     const fwd = artifactsToExperience({
       dashboardId: "d",
       ownerId: "alice",
-      layout: {
-        blueprintId: "d",
-        title: "t",
-        components: [
-          {
-            id: "c",
-            type: "metric_card",
-            position: { x: 0, y: 0, w: 4, h: 2 },
-            priority: "P1",
-            opaqueHandle: "OPQ_002",
-            config: {},
-          },
-        ],
-      },
-      manifest: {
-        nodes: [
-          {
-            id: "a",
-            componentId: "a",
-            componentType: "data_table",
-            outputHandle: "OPQ_001",
-            tool: "sales.top_products",
-            params: {},
-            dependsOn: [],
-            expectedSchemaHash: "h",
-            reshape: {},
-            priority: "P1",
-          },
-          {
-            id: "c",
-            componentId: "c",
-            componentType: "metric_card",
-            outputHandle: "OPQ_002",
-            tool: "sales.summary",
-            params: { sku: "{{nodes.a.output.rows[0].sku}}" },
-            dependsOn: ["a"],
-            expectedSchemaHash: "h",
-            reshape: {},
-            priority: "P1",
-          },
-        ],
-      },
+      layout: fx.layout,
+      manifest: fx.manifest,
       intent: { objective: "x", source: "user" },
       meta: { author: "alice", createdAt: "2026-09-23T00:00:00Z", sourceKind: "t" },
     });
@@ -74,8 +36,8 @@ describe("writeCheckpoint — the dual-write gate", () => {
     await expect(write).rejects.toBeInstanceOf(LegacyProjectionBlocked);
     await expect(write).rejects.toMatchObject({ status: 422, message: LEGACY_PROJECTION_BLOCKED });
     // The message is for the user; the finding (which names steps) is for the server log.
-    expect(LEGACY_PROJECTION_BLOCKED).not.toMatch(/dependency|step|OPQ_/);
-    expect(String(warn.mock.calls[0]?.[0])).toContain("dependency-not-projected");
+    expect(LEGACY_PROJECTION_BLOCKED).not.toMatch(/script|step|OPQ_|sha256/);
+    expect(String(warn.mock.calls[0]?.[0])).toContain("script-missing");
     expect(saveCheckpoint).not.toHaveBeenCalled();
     warn.mockRestore();
   });
