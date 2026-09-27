@@ -22,3 +22,77 @@ pnpm start   # run the flow once
 pnpm test    # run the eval
 pnpm gen     # regenerate app/loom.gen.ts after adding flows
 ```
+
+## Dashboard storage (6.1)
+
+A dashboard checkpoint is a sealed loom-ui **Experience**. Through 6.1 it is written in **both formats**. The legacy `public_layout` / `private_manifest` columns are still written beside the Experience, projected from it by `experienceToArtifacts`, because MCP Apps, the A2UI egress, codegen, Slack and the i18n content extractor still read them. Those readers are ported in 6.2 and 6.3.
+
+### Tables (`app/store/migrate.ts`, additive, run at boot)
+
+| Table / column | What it holds |
+|---|---|
+| `app.content_blobs(address PK, bytes, size)` | Content-addressed bytes: sealed Experiences and QuickJS reshape scripts. |
+| `app.experience_versions(version_hash PK, dashboard_id, content_ref → content_blobs)` | Maps a version to its blob. `dashboard_id` is advisory (first writer wins); authorise through the checkpoint's dashboard, never this column. |
+| `app.checkpoints.version_hash` → `experience_versions` | The version this checkpoint is. **`NULL` marks a legacy row.** |
+| `app.checkpoints.fields` | The dashboard fields beside the Experience: `title`, `timeRange`, the filter catalogue, and the view kinds. |
+| `app.checkpoints.editor_label` | The editor-only words behind a neutral `label` (a generate prompt or a refine instruction). See *Provider privacy*. |
+| `app.share_recipients(dashboard_id, user_id, token)` | Who opened the dashboard through which share link. This is the live-event audience. |
+| `app.schema_migrations` | Runs of one-off data migrations (Part G). |
+
+### Content store
+`TieredContentStore` is memory in front of Postgres (`PgContentStore`). A put writes the durable tier first; a get fills memory on a miss. Two stores exist: `experienceBlobs` (Experiences) and `wiring.scripts` (the sandbox reads a provider's `scriptRef` from here, so a repaired script survives a restart).
+
+Every process that reads or writes checkpoints calls `attachDurableContent()` once, after the migration. That includes `main.ts`, `scripts/boot-tools.ts` and the in-process test harnesses. Without it, a version written elsewhere is unreadable, and one written here cannot be recorded (`experience_versions` FK-references the blob).
+
+### Legacy rows (`version_hash IS NULL`)
+- **Reads** (GET, hydrate) of a legacy row take the pre-6.1 code path, unchanged. A read never converts.
+- **The first write** to a legacy head converts it first (`ensureExperience`). It uses the same `convertLegacyRow` and `persistConversion` that Part G's migration runs, and the conversion is idempotent. The write then advances from the converted version.
+- **A row the converter refuses** stays legacy and keeps the pre-6.1 write path. The same happens to a row without a faithful reverse projection. The old web is never answered "not migrated".
+- **Copies** (restore, fork) convert a legacy source in memory and never rewrite the source row.
+- **After deploy**, Part G's migration converts the remaining rows. The web and TUI (Parts E/F) merge only once no `NULL` rows remain.
+
+### Lineage
+- A writer with new artifacts (generate, refine, remap, variant) diffs them against the head's Experience, so the new version's `parents` is the head.
+- Edits are loom-ui Operations admitted through `interpretAction`. `PATCH /layout` accepts both `Operation`s and legacy `LayoutOp`s.
+- A retitle stores `{key: text, fallback: text}`, so it re-keys its translations.
+- restore re-seals the source with `parents: [head]`; publish shares the head's version; a fork starts a new lineage.
+
+### What the GET wire carries (`GET /api/dashboards/:id`, `?checkpointId=`)
+- **Carried:** `layout` (the head's legacy layout, for the old web), `meta` and `access`. For an Experience checkpoint it adds:
+  - `blueprint`: compiled for the viewer's locale and titled with the dashboard's own title, never the generate prompt;
+  - `inventory`: the keyed handle inventory;
+  - `dashboard`: the dashboard fields.
+- **Other routes:** `?checkpointId=` previews a checkpoint of THIS dashboard (404 otherwise). The shared, public-page and experiment-serve responses carry the same three fields.
+- **Never leaves the server:** providers, tool names, arguments, schema pins, scripts or their refs, the `executionGraph`, the generate prompt on the wire, and a stored filter whose value is a node template.
+
+### Provider privacy (user rulings)
+- **The one provider-bearing exemption** is the developer view (`GET /authoring`) and its remap (`POST /components/:id/remap`). Both need edit rights (`canEdit`: the owner or a live edit share). A viewer (a review or snapshot share) or a stranger gets 403, no session gets 401, and the public plane has no such route.
+- **Fork needs edit rights.**
+- **Generic text for viewers.**
+  - Stored neutrally: checkpoint labels, chat lines, notifications and live SSE frames name no tool.
+  - Owner and editors only: the generate prompt, a refine instruction, and the agent's reply to either.
+  - A viewer reads neutral text instead ("Generated dashboard", "Refined dashboard", "Updated the dashboard"). These are catalogue strings from `@genui/shared` `neutral-text`.
+  - Rows written before the ruling are redacted on the way out (`services/viewerText.ts`).
+- **Live SSE frames** reach only the dashboard's audience: the owner, plus each user who opened it through a still-live share link, at that user's most privileged link. A region-refused snapshot token grants nothing.
+- **Known limits, by ruling:**
+  - Tool-catalogue notifications name tools; they describe the catalogue every signed-in user can list.
+  - An analyst answer is model prose over the viewer's own question.
+- `test/provider-privacy.itest.ts` scans every viewer-facing response for provider content.
+
+### `/api/hydrate` → `serveHandles` (`app/hydrate/split.ts`)
+The request body is unchanged. `requestsOf` maps the wire onto handle requests, and genUI's argument hook injects `__user` and the tool's declared locale context:
+- **Decision 8:** one batch is one pass, capped at `CALLS_PER_BATCH = 4` concurrent calls; an upstream step shared by two providers is called once per pass (memo).
+- **Decision 19:** a picked window maps onto every overridable argument whose DECLARED value is a relative-time token, whatever it is called; granularity adapts from the window's span. A blank widget filter drops that param for the widget, so the baked default applies. A same-named dashboard or widget param beats the window.
+- **Decision 18:** a widget whose template reads an absent upstream row is `EMPTY` on the wire and draws "No data". It is never an error and never repaired. A wrong template path stays an error.
+- **Result mapping:** `ready` → `SUCCESS` (`REPAIRED` when repaired in this pass), `empty` → `EMPTY`, `stale`/`error` → `ERROR` with the public finding only. Full findings go to the server log, deduped.
+
+### Repair (Decision 12)
+Only a hydrate of the **head** repairs (`services/hydrateTarget.ts`). That covers a plain `/api/hydrate` of the dashboard, and a `checkpointId` that IS the current head: a public page whose published checkpoint is the head, or an experiment variant that is the head.
+
+Those providers run with `inputDrift: "report"` and `captureSample: true`. Everything else proceeds read-only (`report-and-proceed`) and writes nothing: a hydrate carrying a live share token, a historical preview, or a snapshot (which never hydrates live).
+
+On the head:
+- **Input drift** is repaired with `remapOperation`.
+- **`output-contract-drift`, and `reshape-*` failures other than the output ceiling,** go to the `repair-manifest` flow, which authors a QuickJS script from the (tainted) sample.
+
+The resulting ops fold into a `repair` checkpoint whose parent is the stale version. The handles are served again and answered `REPAIRED`. The owner gets a `drift_repaired` notification and chat line, both with no tool names. A concurrent write (409) or a blocked projection (422) serves what the load already has.
