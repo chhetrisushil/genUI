@@ -81,3 +81,47 @@ describe("deleteDashboard racing a fork's reference", () => {
     expect(collectUnreferenced).toHaveBeenCalledTimes(2);
   });
 });
+
+describe("saveCheckpoint whose version row vanished before its checkpoint insert", () => {
+  // Writer B shares hash H with a deleted dashboard A (fork/restore): B's putVersion was a no-op
+  // (H existed), then A's retention removed H before B's INSERT — a 23503 on the checkpoint's
+  // version FK. B still holds the Experience: it re-puts it and retries once.
+  const txn = (insertFailures: number) => {
+    let inserts = 0;
+    client.query.mockImplementation(async (sql: string) => {
+      if (/FOR UPDATE/.test(sql)) return { rows: [{ current_checkpoint_id: "ck_0" }] };
+      if (/max\(seq\)/.test(sql)) return { rows: [{ seq: 1 }] };
+      if (/INSERT INTO app\.checkpoints/.test(sql)) {
+        inserts += 1;
+        if (inserts <= insertFailures) throw fk();
+        return { rows: [{ created_at: new Date().toISOString() }] };
+      }
+      return { rows: [] };
+    });
+  };
+
+  it("re-puts the version and succeeds on the retry", async () => {
+    vi.mocked(putVersion).mockResolvedValue({
+      versionHash: "sha256:h",
+      ref: { __loomContent: "a" },
+    } as never);
+    txn(1);
+    await expect(write()).resolves.toMatchObject({ id: "id_1", seq: 1 });
+    expect(putVersion).toHaveBeenCalledTimes(2);
+    expect(collectIfOrphan).not.toHaveBeenCalled();
+  });
+
+  it("losing the retry too: 409 while the dashboard exists, 404 once it is gone — never a 500", async () => {
+    vi.mocked(putVersion).mockResolvedValue({
+      versionHash: "sha256:h",
+      ref: { __loomContent: "a" },
+    } as never);
+    txn(2);
+    q.mockResolvedValue({ rows: [{}], rowCount: 1 });
+    await expect(write()).rejects.toMatchObject({ status: 409 });
+    txn(2);
+    q.mockResolvedValue({ rows: [], rowCount: 0 });
+    await expect(write()).rejects.toMatchObject({ status: 404 });
+    expect(collectIfOrphan).toHaveBeenCalledWith("sha256:h");
+  });
+});

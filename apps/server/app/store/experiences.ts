@@ -127,14 +127,20 @@ export async function backfillExperienceRefs(): Promise<number> {
  * once the dashboard is deleted. Reference-aware (`collectUnreferenced`). Run at boot and
  * periodically. Returns the deleted blob addresses.
  */
-export async function sweepOrphanVersions(): Promise<string[]> {
+export async function sweepOrphanVersions(
+  /** Versions younger than this are left alone: an in-flight writer (a fork/restore sharing the
+   * hash, between putting it and inserting its checkpoint) is never raced in practice. */
+  graceSeconds = 3600
+): Promise<string[]> {
   const client = await appDb.connect();
   try {
     await client.query("BEGIN");
     const { rows } = await client.query<{ version_hash: string }>(
       `SELECT v.version_hash FROM app.experience_versions v
         WHERE NOT EXISTS (SELECT 1 FROM app.checkpoints c WHERE c.version_hash = v.version_hash)
-          AND NOT EXISTS (SELECT 1 FROM app.dashboards d WHERE d.id = v.dashboard_id)`
+          AND NOT EXISTS (SELECT 1 FROM app.dashboards d WHERE d.id = v.dashboard_id)
+          AND v.created_at < now() - make_interval(secs => $1)`,
+      [graceSeconds]
     );
     const gone = await collectUnreferenced(
       client,
