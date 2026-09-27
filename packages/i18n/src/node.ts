@@ -146,6 +146,15 @@ export function createCliI18n(options: Options & { locale?: string } = {}): Tran
   return { locale, t: i18n.forLocale(locale) };
 }
 
+/**
+ * A catalogue with no prototype. Its keys are source strings — some model-written — so a key
+ * naming an Object.prototype member is a key like any other: on a plain `{}`, `"__proto__"`
+ * would hit the prototype setter and vanish, and `"constructor" in {}` is already true.
+ */
+function emptyCatalog(): Catalog {
+  return Object.create(null) as Catalog;
+}
+
 export function createServerI18n(options: Options = {}): ServerI18n {
   const dir = options.dir ?? defaultLocalesDir();
   const rescanMs = options.rescanMs ?? 30_000;
@@ -208,7 +217,7 @@ export function createServerI18n(options: Options = {}): ServerI18n {
   function readNamespace(locale: string, namespace: string): Catalog {
     // Reject anything that is not a bare tag / plain name before touching the
     // filesystem: both reach us from a URL, so neither may form `../../etc/passwd`.
-    if (!isLocaleTag(locale) || !/^[A-Za-z0-9_-]{1,64}$/.test(namespace)) return {};
+    if (!isLocaleTag(locale) || !/^[A-Za-z0-9_-]{1,64}$/.test(namespace)) return emptyCatalog();
 
     const id = `${locale}/${namespace}`;
     const now = Date.now();
@@ -238,7 +247,7 @@ export function createServerI18n(options: Options = {}): ServerI18n {
       return cached.catalog;
     }
 
-    let parsed: Catalog = {};
+    let parsed: Catalog = emptyCatalog();
     if (mtimeMs !== 0) {
       try {
         const raw = JSON.parse(fs.readFileSync(chosen, "utf8"));
@@ -259,7 +268,7 @@ export function createServerI18n(options: Options = {}): ServerI18n {
           // back empty, and the page rendered English with nothing reporting a
           // problem. Anything that is neither is skipped, because a nested
           // object reaching t() renders as "[object Object]".
-          parsed = {};
+          parsed = emptyCatalog();
           for (const [key, value] of Object.entries(source)) {
             if (typeof value === "string") {
               parsed[key] = value;
@@ -270,7 +279,7 @@ export function createServerI18n(options: Options = {}): ServerI18n {
           }
         }
       } catch {
-        parsed = {}; // malformed → English
+        parsed = emptyCatalog(); // malformed → English
       }
     }
     catalogs.set(id, { catalog: parsed, mtimeMs, checkedAt: now });
@@ -300,10 +309,10 @@ export function createServerI18n(options: Options = {}): ServerI18n {
     // Merged in name order so the result is deterministic. Namespaces are not
     // expected to collide; if they do, the first name wins rather than the
     // last-read, so adding a namespace cannot change an existing string.
-    const merged: Catalog = {};
+    const merged: Catalog = emptyCatalog();
     for (const name of names) {
       for (const [k, v] of Object.entries(readNamespace(locale, name))) {
-        if (!(k in merged)) merged[k] = v;
+        if (!Object.hasOwn(merged, k)) merged[k] = v;
       }
     }
     return merged;
