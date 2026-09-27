@@ -1482,7 +1482,16 @@ export function createApiRouter(
           json(
             res,
             200,
-            localizeGenerated({ checkpoints: await store.listCheckpoints(dashboardId) }, locale)
+            localizeGenerated(
+              {
+                // `fields` is server-side state (untranslated MessageLike values, not part of
+                // CheckpointDetail) — the history drawer renders from the layout alone.
+                checkpoints: (await store.listCheckpoints(dashboardId)).map(
+                  ({ fields: _fields, ...detail }) => detail
+                ),
+              },
+              locale
+            )
           );
         });
       }

@@ -1,5 +1,6 @@
 import type { DashboardSummary, GenerateResponse, PublicLayoutSchema } from "@genui/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { getHead, saveCheckpoint } from "../app/store/dashboards";
 import { type ApiClient, apiClient, login, startTestServer } from "./server";
 
 // HTTP/API integration: the REAL server booted against the test DB in offline
@@ -90,6 +91,28 @@ describe("generate + dashboards + RBAC", () => {
       `/api/dashboards/${dashboardId}/checkpoints`
     );
     expect(checkpoints.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("serves the history drawer without a checkpoint's dashboard fields", async () => {
+    // `fields` holds untranslated MessageLike values (localizeGenerated rewrites only the
+    // layout) and is not part of CheckpointDetail: the route must strip it.
+    const head = await getHead(dashboardId);
+    if (!head) throw new Error("no head checkpoint");
+    const detached = await saveCheckpoint({
+      dashboardId,
+      kind: "prompt",
+      label: "with fields",
+      layout: head.layout,
+      manifest: head.manifest,
+      fields: { title: "Untranslated" },
+      advanceHead: false,
+    });
+    const { checkpoints } = await alice.json<{ checkpoints: Record<string, unknown>[] }>(
+      "GET",
+      `/api/dashboards/${dashboardId}/checkpoints`
+    );
+    expect(checkpoints.some((c) => c.id === detached.id)).toBe(true);
+    for (const c of checkpoints) expect(c).not.toHaveProperty("fields");
   });
 
   it("stamps each agent reply with its server response time", async () => {
