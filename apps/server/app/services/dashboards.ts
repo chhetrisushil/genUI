@@ -87,7 +87,14 @@ import {
   writeCheckpoint,
 } from "./experience";
 import { hydrateTarget } from "./hydrateTarget";
-import { GENERATED_LABEL, REMAP_LABEL, REPAIR_CHAT, REPAIR_LABEL } from "./viewerText";
+import {
+  GENERATED_LABEL,
+  PRD_CHAT,
+  REFINED_LABEL,
+  REMAP_LABEL,
+  REPAIR_CHAT,
+  REPAIR_LABEL,
+} from "./viewerText";
 
 export { UserFacingError };
 
@@ -601,9 +608,7 @@ export async function generateDashboard(
     // Record the opening conversation on the durable A2UI chat surface.
     await appendChatMessage(dashboardId, {
       author: "user",
-      ...(document
-        ? { text: "📄 Generated from a PRD" }
-        : { text: GENERATED_LABEL, editorText: prompt }),
+      ...(document ? { text: PRD_CHAT } : { text: GENERATED_LABEL, editorText: prompt }),
     });
     await appendChatMessage(dashboardId, {
       author: "agent",
@@ -955,7 +960,9 @@ export async function refineDashboard(
   // the refine resolves.
   await appendChatMessage(dashboardId, {
     author: "user",
-    text: instruction,
+    // The instruction reaches the owner and editors; a viewer reads "Refined dashboard".
+    text: REFINED_LABEL,
+    editorText: instruction,
     ...(contextTitle && { context: contextTitle }),
   });
   const recordAgent = (agentText: string): Promise<ChatMessage> =>
@@ -1024,14 +1031,16 @@ export async function refineDashboard(
       ownerId,
       base: ce,
       kind: "prompt",
-      label: instruction,
+      // The instruction is the refiner's own words: editor-only (user ruling).
+      label: REFINED_LABEL,
+      editorLabel: instruction,
       layout: refined,
       manifest: out.manifest,
       intent: await intentOf(ce, head),
       parentCheckpointId: head.id,
       expectedHeadId: head.id,
     });
-    notifyCheckpoint(userId, dashboardId, ckpt);
+    notifyCheckpoint(userId, dashboardId, ckpt, instruction);
     const tokens = out.tokens ?? { input: 0, output: 0 };
     const totalTokens = await store.addTokenUsage(dashboardId, tokens);
     await recordAgent(out.summary ?? "Updated.");
@@ -1659,20 +1668,33 @@ export async function applyLayoutOps(
   }
   const applied = applyOperations(ce.experience, mapped);
   if (!applied.ok) throw new UserFacingError(applied.finding.message, 400);
+  const stored = storedLabel(kind, label);
   const written = await writeCheckpoint({
     dashboardId,
     ownerId,
     kind,
-    label,
+    ...stored,
     experience: applied.experience,
     fields: prunedFields(ce.fields, applied.experience),
     parentCheckpointId: head.id,
     expectedHeadId: head.id,
   });
-  notifyCheckpoint(userId, dashboardId, written.info);
+  notifyCheckpoint(userId, dashboardId, written.info, stored.editorLabel);
   const next = await store.getCheckpoint(written.info.id);
   const wire = next ? await experienceWire(next, ownerId, locale) : undefined;
   return { layout: written.layout, checkpointId: written.info.id, ...wire };
+}
+
+/**
+ * A layout edit's stored label: a refine's (`prompt`) is the owner's or an editor's instruction,
+ * so it is stored as the neutral "Refined dashboard" with the instruction editor-only (user
+ * ruling); a visual edit's label is the UI's own wording.
+ */
+function storedLabel(
+  kind: "visual" | "prompt",
+  label: string
+): { label: string; editorLabel?: string } {
+  return kind === "prompt" ? { label: REFINED_LABEL, editorLabel: label } : { label };
 }
 
 /** The pre-6.1 edit, verbatim, for a head the converter refuses. */
@@ -1685,16 +1707,17 @@ async function applyLayoutOpsLegacy(
   kind: "visual" | "prompt"
 ): Promise<{ layout: PublicLayoutSchema; checkpointId: string }> {
   const next = applyOpsToArtifacts(head.layout, head.manifest, ops);
+  const stored = storedLabel(kind, label);
   const ckpt = await store.saveCheckpoint({
     dashboardId,
     kind,
-    label,
+    ...stored,
     layout: next.layout,
     manifest: next.manifest,
     parentCheckpointId: head.id,
     expectedHeadId: head.id,
   });
-  notifyCheckpoint(userId, dashboardId, ckpt);
+  notifyCheckpoint(userId, dashboardId, ckpt, stored.editorLabel);
   return { layout: next.layout, checkpointId: ckpt.id };
 }
 
@@ -1728,7 +1751,11 @@ export async function applyDeterministicEdit(
       throw new UserFacingError(`config "${key}" must be a string array`, 400);
   }
 
-  await appendChatMessage(dashboardId, { author: "user", text: instruction });
+  await appendChatMessage(dashboardId, {
+    author: "user",
+    text: REFINED_LABEL,
+    editorText: instruction,
+  });
   const applied = await applyLayoutOps(dashboardId, userId, [op], summary, "prompt");
   await appendChatMessage(dashboardId, { author: "agent", text: summary });
   return applied;
