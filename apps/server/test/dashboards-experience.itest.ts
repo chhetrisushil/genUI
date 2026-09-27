@@ -1,0 +1,417 @@
+import type { GenerateResponse, HydrationResponse, PublicLayoutSchema } from "@genui/shared";
+import type { Experience } from "@loom-ui/core";
+import type { Pool } from "pg";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { PrivateExecutionManifest } from "../app/compose/manifest";
+import { PgContentStore } from "../app/store/content";
+import {
+  createDashboard,
+  getCheckpoint,
+  getDashboard,
+  getHead,
+  saveCheckpoint,
+} from "../app/store/dashboards";
+import { experienceBlobs, getVersion } from "../app/store/experiences";
+import { migrateLoomDb } from "./db";
+import { type ApiClient, apiClient, login, startTestServer } from "./server";
+
+// Slice 6.1, Part D5, end to end against Postgres (offline effects): every writer dual-writes a
+// sealed Experience, a legacy head converts on its first write (never 409), `hydrate` serves an
+// Experience checkpoint through serveHandles, and only the head repairs.
+
+let close: () => Promise<void>;
+let alice: ApiClient;
+let pool: Pool;
+
+beforeAll(async () => {
+  const server = await startTestServer();
+  close = server.close;
+  alice = apiClient(server.baseUrl, await login(server.baseUrl, "alice"));
+  pool = await migrateLoomDb();
+  experienceBlobs.attach(new PgContentStore(pool));
+}, 90_000);
+
+afterAll(async () => {
+  await close?.();
+  await pool?.end();
+});
+
+const versionHashOf = async (checkpointId: string): Promise<string | null> =>
+  (
+    await pool.query<{ version_hash: string | null }>(
+      "SELECT version_hash FROM app.checkpoints WHERE id = $1",
+      [checkpointId]
+    )
+  ).rows[0]?.version_hash ?? null;
+
+async function headOf(dashboardId: string) {
+  const head = await getHead(dashboardId);
+  if (head === undefined) throw new Error(`no head for ${dashboardId}`);
+  return head;
+}
+
+const requestsOf = (layout: PublicLayoutSchema) =>
+  layout.components
+    .filter((c) => c.opaqueHandle !== undefined)
+    .map((c) => ({
+      componentId: c.id,
+      opaqueHandle: c.opaqueHandle as string,
+      priority: c.priority,
+    }));
+
+const hydrate = (dashboardId: string, layout: PublicLayoutSchema, extra: object = {}) =>
+  alice.json<HydrationResponse>("POST", "/api/hydrate", {
+    batchId: `x-${Math.random().toString(36).slice(2)}`,
+    dashboardId,
+    requests: requestsOf(layout),
+    ...extra,
+  });
+
+describe("an Experience dashboard: every writer dual-writes", () => {
+  let dashboardId: string;
+  let gen: GenerateResponse;
+
+  beforeAll(async () => {
+    gen = await alice.json<GenerateResponse>("POST", "/api/generate", {
+      prompt: "sales overview",
+      requestId: "dx-gen",
+    });
+    dashboardId = gen.dashboardId;
+  }, 60_000);
+
+  it("generate: the head is a sealed version that round-trips, and the response carries the wire", async () => {
+    const head = await headOf(dashboardId);
+    expect(head.versionHash).toMatch(/^sha256:/);
+    const exp = await getVersion(head.versionHash as string);
+    expect(exp.versionHash).toBe(head.versionHash);
+    expect(exp.parents).toEqual([]);
+    expect(exp.intent.objective).toBe("sales overview");
+    expect(gen.blueprint).toBeDefined();
+    expect(gen.inventory?.versionHash).toBe(head.versionHash);
+    expect(JSON.stringify(gen.blueprint)).not.toMatch(/executionGraph|scriptRef|toolSchemaHash/);
+  });
+
+  it("a loom-ui setPlacement advances the head: parents = the old head, legacy columns reflect the move", async () => {
+    const before = await headOf(dashboardId);
+    const target = before.layout.components.find((c) => c.opaqueHandle !== undefined);
+    if (target === undefined) throw new Error("no data widget");
+    const res = await alice.json<{ checkpointId: string; layout: PublicLayoutSchema }>(
+      "PATCH",
+      `/api/dashboards/${dashboardId}/layout`,
+      {
+        ops: [{ type: "setPlacement", nodeId: target.id, row: 41, column: 1 }],
+        label: "moved",
+      }
+    );
+    const after = await headOf(dashboardId);
+    expect(after.id).toBe(res.checkpointId);
+    expect(after.versionHash).not.toBe(before.versionHash);
+    expect((await getVersion(after.versionHash as string)).parents).toEqual([before.versionHash]);
+    const moved = after.layout.components.find((c) => c.id === target.id);
+    expect(moved?.position).toMatchObject({ x: 0, y: 40 });
+    expect(res.layout.components.find((c) => c.id === target.id)?.position).toMatchObject({
+      y: 40,
+    });
+  });
+
+  it("a legacy LayoutOp is an operation too: parents = the old head", async () => {
+    const before = await headOf(dashboardId);
+    const target = before.layout.components.find((c) => c.opaqueHandle !== undefined);
+    const res = await alice("PATCH", `/api/dashboards/${dashboardId}/layout`, {
+      ops: [{ op: "configure", componentId: target?.id, config: {}, title: "Renamed" }],
+      label: "retitle",
+    });
+    expect(res.status).toBe(200);
+    const after = await headOf(dashboardId);
+    expect((await getVersion(after.versionHash as string)).parents).toEqual([before.versionHash]);
+    expect(after.layout.components.find((c) => c.id === target?.id)?.title).toBe("Renamed");
+  });
+
+  it("an edit whose legacy projection is blocked is a 422 with a user-facing message; nothing commits", async () => {
+    const head = await headOf(dashboardId);
+    // A widget another widget's provider reads from: removing it orphans its node, which the
+    // dependent still inlines — the legacy manifest cannot express that (dependency-not-projected).
+    const dependent = head.manifest.nodes.find((n) => n.dependsOn.length > 0);
+    if (dependent === undefined) throw new Error("the offline plan has no dependent node");
+    const res = await alice("PATCH", `/api/dashboards/${dashboardId}/layout`, {
+      ops: [{ op: "remove", componentId: dependent.dependsOn[0] }],
+      label: "remove a dependency",
+    });
+    expect(res.status).toBe(422);
+    const body = (await res.json()) as { error: string };
+    expect(body.error).toBe("this change can't be saved to the legacy view yet");
+    expect((await headOf(dashboardId)).id).toBe(head.id);
+  });
+
+  it("restore: a new version whose parent is the previous head", async () => {
+    const { checkpoints } = await alice.json<{ checkpoints: { id: string; seq: number }[] }>(
+      "GET",
+      `/api/dashboards/${dashboardId}/checkpoints`
+    );
+    const first = checkpoints[0];
+    const before = await headOf(dashboardId);
+    await alice.json("POST", `/api/dashboards/${dashboardId}/checkpoints/${first?.id}/restore`);
+    const after = await headOf(dashboardId);
+    expect(after.kind).toBe("restore");
+    expect(after.versionHash).not.toBe(before.versionHash);
+    const exp = await getVersion(after.versionHash as string);
+    expect(exp.parents).toEqual([before.versionHash]);
+    // The restored content is the first version's: the same tree and providers.
+    const firstExp = await getVersion((await versionHashOf(first?.id as string)) as string);
+    expect(exp.root).toEqual(firstExp.root);
+    expect(exp.providers).toEqual(firstExp.providers);
+  });
+
+  it("fork: a fresh lineage on the new dashboard", async () => {
+    const head = await headOf(dashboardId);
+    const { dashboardId: forked } = await alice.json<{ dashboardId: string }>(
+      "POST",
+      `/api/dashboards/${dashboardId}/checkpoints/${head.id}/fork`
+    );
+    const fh = await headOf(forked);
+    const exp = await getVersion(fh.versionHash as string);
+    expect(exp.parents).toEqual([]);
+    expect(exp.experienceId).toBe(forked);
+    expect(fh.layout.blueprintId).toBe(forked);
+  });
+
+  it("publish: a checkpoint of the same version", async () => {
+    const head = await headOf(dashboardId);
+    await alice.json("POST", `/api/dashboards/${dashboardId}/publish`);
+    const after = await headOf(dashboardId);
+    expect(after.kind).toBe("publish");
+    expect(after.versionHash).toBe(head.versionHash);
+  });
+
+  it("hydrate on the head answers SUCCESS for every handle with type-bearing values", async () => {
+    const head = await headOf(dashboardId);
+    const res = await hydrate(dashboardId, head.layout);
+    expect(res.results.length).toBeGreaterThan(0);
+    for (const r of res.results) {
+      expect(r.status, `${r.componentId}: ${r.error ?? ""}`).toBe("SUCCESS");
+      expect((r.data as { type?: unknown }).type).toEqual(expect.any(String));
+    }
+  });
+
+  it("repairs only the head: a stale pin proceeds read-only for a share, and is re-pinned by the owner's load", async () => {
+    const head = await headOf(dashboardId);
+    const exp = await getVersion(head.versionHash as string);
+    // Stale one provider's tool pin, as a backend deploy would.
+    const [handle, spec] = Object.entries(exp.providers)[0] as [
+      string,
+      Experience["providers"][string],
+    ];
+    const graph = spec.executionGraph.map((s, i, all) =>
+      i === all.length - 1 ? { ...s, toolSchemaHash: "sha256:stale-pin" } : s
+    );
+    const stale: Experience = {
+      ...exp,
+      versionHash: "",
+      parents: [exp.versionHash],
+      providers: { ...exp.providers, [handle]: { ...spec, executionGraph: graph } },
+    };
+    const staleCkpt = await saveCheckpoint({
+      dashboardId,
+      kind: "visual",
+      label: "stale pin",
+      layout: head.layout,
+      manifest: head.manifest,
+      experience: stale,
+      fields: head.fields,
+      parentCheckpointId: head.id,
+      expectedHeadId: head.id,
+    });
+    const staleHash = await versionHashOf(staleCkpt.id);
+
+    // A live share is read-only: report-and-proceed, nothing written.
+    const { token } = await alice.json<{ token: string }>(
+      "POST",
+      `/api/dashboards/${dashboardId}/share`,
+      { mode: "live" }
+    );
+    const shared = await hydrate(dashboardId, head.layout, { shareToken: token });
+    const sharedResult = shared.results.find((r) => r.opaqueHandle === handle);
+    expect(sharedResult?.status).toBe("SUCCESS");
+    expect((await headOf(dashboardId)).id).toBe(staleCkpt.id);
+
+    // The owner's load on the head repairs: a `repair` checkpoint re-pins the provider.
+    const owned = await hydrate(dashboardId, head.layout);
+    expect(owned.results.find((r) => r.opaqueHandle === handle)?.status).toBe("REPAIRED");
+    const repaired = await headOf(dashboardId);
+    expect(repaired.kind).toBe("repair");
+    const rexp = await getVersion(repaired.versionHash as string);
+    expect(rexp.parents).toEqual([staleHash]);
+    expect(rexp.providers[handle]?.executionGraph.at(-1)?.toolSchemaHash).toBe(
+      spec.executionGraph.at(-1)?.toolSchemaHash
+    );
+  });
+});
+
+describe("legacy rows (pre-flight P16): converted on their first write, never refused", () => {
+  /** A row as a pre-6.1 server wrote it: legacy columns only, `version_hash` NULL. */
+  async function legacyDashboard(
+    label: string,
+    layout: PublicLayoutSchema,
+    manifest: PrivateExecutionManifest
+  ): Promise<string> {
+    const id = await createDashboard({ ownerId: "alice", title: "Legacy" });
+    await saveCheckpoint({
+      dashboardId: id,
+      kind: "generate",
+      label,
+      layout: { ...layout, blueprintId: id },
+      manifest,
+      expectedHeadId: null,
+    });
+    return id;
+  }
+
+  it("hydrate serves a legacy head through the legacy path and never converts it", async () => {
+    const gen = await alice.json<GenerateResponse>("POST", "/api/generate", {
+      prompt: "a source for a legacy copy",
+      requestId: "dx-legacy-src",
+    });
+    const src = await headOf(gen.dashboardId);
+    const id = await legacyDashboard("legacy prompt", src.layout, src.manifest);
+    const head = await headOf(id);
+    expect(head.versionHash).toBeUndefined();
+    const res = await hydrate(id, head.layout);
+    for (const r of res.results) expect(r.status, r.componentId).toBe("SUCCESS");
+    expect(await versionHashOf(head.id)).toBeNull();
+
+    // The first write converts the head (the migration's own conversion), then advances it.
+    const target = head.layout.components.find((c) => c.opaqueHandle !== undefined);
+    const patched = await alice("PATCH", `/api/dashboards/${id}/layout`, {
+      ops: [{ op: "move", componentId: target?.id, x: 0, y: 40 }],
+      label: "moved",
+    });
+    expect(patched.status).toBe(200);
+    const converted = await versionHashOf(head.id);
+    expect(converted).toMatch(/^sha256:/);
+    expect((await getVersion(converted as string)).intent.objective).toBe("legacy prompt");
+    const next = await headOf(id);
+    expect(next.id).not.toBe(head.id);
+    expect((await getVersion(next.versionHash as string)).parents).toEqual([converted]);
+    expect(next.layout.components.find((c) => c.id === target?.id)?.position).toMatchObject({
+      y: 40,
+    });
+  });
+
+  it("a head the converter refuses keeps the legacy write path; a loom-ui Operation is 409 not-migrated", async () => {
+    const id = await legacyDashboard(
+      "unpinned",
+      {
+        blueprintId: "x",
+        title: "Unpinned",
+        components: [
+          {
+            id: "rev",
+            type: "metric_card",
+            title: "Revenue",
+            position: { x: 0, y: 0, w: 4, h: 2 },
+            priority: "P0",
+            opaqueHandle: "OPQ_001",
+            config: {},
+          },
+        ],
+      },
+      {
+        nodes: [
+          {
+            id: "rev",
+            componentId: "rev",
+            componentType: "metric_card",
+            outputHandle: "OPQ_001",
+            tool: "sales.summary",
+            params: { from: "$now-30d", to: "$now" },
+            dependsOn: [],
+            expectedSchemaHash: "",
+            reshape: {},
+            priority: "P0",
+          },
+        ],
+      }
+    );
+    const head = await headOf(id);
+    const legacy = await alice("PATCH", `/api/dashboards/${id}/layout`, {
+      ops: [{ op: "move", componentId: "rev", x: 4, y: 0 }],
+      label: "moved",
+    });
+    expect(legacy.status).toBe(200);
+    const next = await headOf(id);
+    expect(next.id).not.toBe(head.id);
+    expect(await versionHashOf(head.id)).toBeNull();
+    expect(await versionHashOf(next.id)).toBeNull();
+    expect(next.layout.components[0]?.position).toMatchObject({ x: 4, y: 0 });
+
+    const op = await alice("PATCH", `/api/dashboards/${id}/layout`, {
+      ops: [{ type: "setPlacement", nodeId: "rev", row: 2, column: 1 }],
+      label: "op",
+    });
+    expect(op.status).toBe(409);
+    expect(((await op.json()) as { error: string }).error).toBe("not-migrated");
+    expect((await headOf(id)).id).toBe(next.id);
+  });
+
+  it("a head whose Experience has no faithful legacy projection stays legacy, and legacy edits still apply", async () => {
+    // A pre-6.1 row that removed a widget another one reads from: the node stays for its dependent.
+    const id = await legacyDashboard(
+      "kept dependency",
+      {
+        blueprintId: "x",
+        title: "Kept",
+        components: [
+          {
+            id: "c",
+            type: "metric_card",
+            title: "C",
+            position: { x: 0, y: 0, w: 4, h: 2 },
+            priority: "P1",
+            opaqueHandle: "OPQ_002",
+            config: {},
+          },
+        ],
+      },
+      {
+        nodes: [
+          {
+            id: "a",
+            componentId: "a",
+            componentType: "data_table",
+            outputHandle: "OPQ_001",
+            tool: "sales.top_products",
+            params: {},
+            dependsOn: [],
+            expectedSchemaHash: "h",
+            reshape: {},
+            priority: "P1",
+          },
+          {
+            id: "c",
+            componentId: "c",
+            componentType: "metric_card",
+            outputHandle: "OPQ_002",
+            tool: "sales.summary",
+            params: { sku: "{{nodes.a.output.rows[0].sku}}" },
+            dependsOn: ["a"],
+            expectedSchemaHash: "h",
+            reshape: {},
+            priority: "P1",
+          },
+        ],
+      }
+    );
+    const head = await headOf(id);
+    const res = await alice("PATCH", `/api/dashboards/${id}/layout`, {
+      ops: [{ op: "move", componentId: "c", x: 4, y: 0 }],
+      label: "moved",
+    });
+    expect(res.status).toBe(200);
+    expect(await versionHashOf(head.id)).toBeNull();
+    const next = await headOf(id);
+    expect(await versionHashOf(next.id)).toBeNull();
+    expect(next.manifest.nodes.map((n) => n.id).sort()).toEqual(["a", "c"]);
+    expect((await getDashboard(id))?.currentCheckpointId).toBe(next.id);
+    expect(await getCheckpoint(head.id)).toBeDefined();
+  });
+});

@@ -115,17 +115,25 @@ describe("generate + dashboards + RBAC", () => {
     for (const c of checkpoints) expect(c).not.toHaveProperty("fields");
   });
 
-  it("refuses a loom-ui Operation on the layout PATCH (409 not-migrated) and writes nothing", async () => {
+  it("refuses a loom-ui Operation a widget may not apply (400) on the layout PATCH and writes nothing", async () => {
     const before = await alice.json<{ checkpoints: unknown[] }>(
       "GET",
       `/api/dashboards/${dashboardId}/checkpoints`
     );
-    const res = await alice("PATCH", `/api/dashboards/${dashboardId}/layout`, {
-      ops: [{ type: "removeNode", nodeId: "x" }],
-      label: "op",
-    });
-    expect(res.status).toBe(409);
-    expect(((await res.json()) as { error: string }).error).toBe("not-migrated");
+    // The head is an Experience (generated in 6.1), so an Operation is folded — and refused
+    // here: it names a node that does not exist. (A head that stayed legacy answers 409
+    // not-migrated instead: dashboards-experience.itest.ts.)
+    for (const ops of [
+      [{ type: "removeNode", nodeId: "x" }],
+      [{ type: "removeProvider", handle: "x" }],
+      [{ type: "nonsense" }],
+    ]) {
+      const res = await alice("PATCH", `/api/dashboards/${dashboardId}/layout`, {
+        ops,
+        label: "op",
+      });
+      expect(res.status).toBe(400);
+    }
     // A malformed op (null, a primitive) or a non-array `ops` is the client's error: 400, never 500.
     for (const ops of [[null], [42], ["op"], { op: "remove" }]) {
       const bad = await alice("PATCH", `/api/dashboards/${dashboardId}/layout`, {

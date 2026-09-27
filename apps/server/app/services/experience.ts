@@ -1,15 +1,22 @@
 import { createHmac } from "node:crypto";
-import type { ExperienceWire, TranslatableText } from "@genui/shared";
+import type { ExperienceWire, LayoutOp, PublicLayoutSchema, TranslatableText } from "@genui/shared";
 import {
   type CompileResult,
   type Experience,
+  type Finding,
+  type Intent,
   type LocalizedText,
+  type Operation,
   type Surface,
+  apply,
   compile,
+  findNode,
   isContainer,
   rebuild,
+  replay,
   walk,
 } from "@loom-ui/core";
+import { seal } from "@loom-ui/core/log";
 import {
   HYDRATION_PROJECTION_ID,
   HYDRATION_PROJECTION_VERSION,
@@ -17,13 +24,32 @@ import {
   type RevisionFn,
   handleInventory,
 } from "@loom-ui/hydration";
+import { EXPERIENCE_OP_ACTION, interpretAction, orphanedProviders } from "@loom-ui/planner";
 import { widgetEntryFor } from "../compose/catalogue";
+import type { PrivateExecutionManifest } from "../compose/manifest";
+import { UserFacingError } from "../errors";
 import { catalogFor } from "../experience/catalog";
-import type { DashboardFields } from "../experience/convert";
+import {
+  type DashboardFields,
+  artifactsToExperience,
+  blockingFindings,
+  diffArtifacts,
+  experienceToArtifacts,
+  fieldsOf,
+} from "../experience/convert";
 import { toLocalizedText } from "../experience/text";
 import { hydrationRevisionKey } from "../http/auth";
+import * as store from "../store/dashboards";
 import type { CheckpointRecord } from "../store/dashboards";
+import { appDb } from "../store/db";
 import { getVersion } from "../store/experiences";
+import {
+  LEGACY_ROW_COLUMNS,
+  type LegacyRow,
+  convertLegacyRow,
+  intentForDashboard,
+  persistConversion,
+} from "../store/legacyConversion";
 import { scripts } from "../wiring";
 import { resolveTranslations, translationOf } from "./translate";
 
@@ -169,10 +195,313 @@ export async function experienceWire(
   const titleText = toLocalizedText(title);
   // ONE translation batch serves the compile and the title.
   const resolve = labelResolver(ce.experience, locale, [titleText]);
-  const { blueprint } = compileWith(ce.experience, ownerId, "web", resolve);
+  const { blueprint, findings } = compileWith(ce.experience, ownerId, "web", resolve);
+  // A compile error degrades the Blueprint (the offending node is dropped or drawn as a
+  // placeholder) — serve it, and keep the findings in the server log: they name node ids,
+  // kinds and catalogue versions, never for the client. The one refusal is a tree past the depth
+  // cap, whose Blueprint is empty — there is nothing to degrade to.
+  const errors = findings.filter((f) => f.severity === "error");
+  if (errors.length > 0)
+    console.warn(
+      `[experience] ${ckpt.dashboardId}@${ce.versionHash} compiled with errors: ${errors.map((f) => `${f.code}${f.nodeId !== undefined ? `(${f.nodeId})` : ""}`).join(", ")}`
+    );
+  if (errors.some((f) => f.code === "tree-too-deep"))
+    throw new UserFacingError("this dashboard cannot be displayed", 500);
   return {
     blueprint,
     inventory: inventoryOf(ce.experience),
     dashboard: { title: resolve(titleText), ...rest },
+  };
+}
+
+// ── Writing an Experience (D5): edits are operations; every write dual-writes ──
+
+/**
+ * Legacy `LayoutOp`s (the old web's and the deterministic refine's) as loom-ui operations on
+ * `exp`. Grid geometry is 0-based x/y/w/h in legacy and 1-based lines in loom-ui. A component
+ * that is not a semantic node of `exp` is a `missing-node` finding, never an op.
+ */
+export function layoutOpsToOperations(
+  exp: Experience,
+  ops: LayoutOp[]
+): { ops: Operation[]; findings: Finding[] } {
+  const out: Operation[] = [];
+  const findings: Finding[] = [];
+  for (const op of ops) {
+    const node = findNode(exp.root, op.componentId);
+    if (node === undefined || node.kind !== "semantic") {
+      findings.push({
+        code: "missing-node",
+        severity: "error",
+        message: `component "${op.componentId}" not found`,
+      });
+      continue;
+    }
+    if (op.op === "move")
+      out.push({ type: "setPlacement", nodeId: op.componentId, row: op.y + 1, column: op.x + 1 });
+    else if (op.op === "resize")
+      out.push({
+        type: "setPlacement",
+        nodeId: op.componentId,
+        span: Math.min(op.w, 12 - op.x),
+        row: op.y + 1,
+        rowSpan: op.h,
+        column: op.x + 1,
+      });
+    else if (op.op === "remove") out.push({ type: "removeNode", nodeId: op.componentId });
+    else if (op.op === "configure") {
+      // A wire body: `config` is checked before it is read, never a TypeError's 500.
+      if (op.config !== null && typeof op.config === "object" && Object.keys(op.config).length > 0)
+        out.push({ type: "setProps", nodeId: op.componentId, patch: op.config });
+      // A retitle is the user's own text: a bare string, keyed by itself (spec §4.4, Decision
+      // 10) — the same op the new web sends. The old key's translations described the OLD
+      // title, so they go.
+      if (op.title !== undefined)
+        out.push({ type: "setLabel", nodeId: op.componentId, label: toLocalizedText(op.title) });
+      if (op.priority !== undefined && node.binding !== undefined)
+        out.push({
+          type: "bindProvider",
+          nodeId: op.componentId,
+          handle: node.binding.handle,
+          priority: op.priority,
+        });
+    } else
+      findings.push({
+        code: "not-an-operation",
+        severity: "error",
+        message: `unknown layout op "${String((op as { op?: unknown }).op)}"`,
+      });
+  }
+  return { ops: out, findings };
+}
+
+/** Admit each op as a widget may (interpretAction), fold with `apply`, retire what nothing binds. */
+export function applyOperations(
+  exp: Experience,
+  ops: Operation[]
+): { ok: true; experience: Experience } | { ok: false; finding: Finding } {
+  let cur = exp;
+  for (const op of ops) {
+    const verdict = interpretAction(cur, {
+      type: EXPERIENCE_OP_ACTION,
+      payload: op,
+      widgetId: "nodeId" in op ? op.nodeId : "",
+    });
+    if (verdict.kind === "refused") return { ok: false, finding: verdict.finding };
+    if (verdict.kind !== "experience")
+      return {
+        ok: false,
+        finding: {
+          code: "not-an-operation",
+          severity: "error",
+          message: "not an experience operation",
+        },
+      };
+    const r = apply(cur, verdict.op);
+    if (!r.ok) return r;
+    cur = r.value;
+  }
+  for (const op of orphanedProviders(exp, ops)) {
+    const r = apply(cur, op);
+    if (!r.ok) return r;
+    cur = r.value;
+  }
+  return { ok: true, experience: cur };
+}
+
+/** What a user sees when an edit's Experience cannot be written back to the legacy columns. */
+export const LEGACY_PROJECTION_BLOCKED = "this change can't be saved to the legacy view yet";
+
+/** The reverse projection refused: a 422 the user sees; nothing was written. */
+export class LegacyProjectionBlocked extends UserFacingError {
+  constructor(readonly findings: readonly Finding[]) {
+    super(LEGACY_PROJECTION_BLOCKED, 422);
+    this.name = "LegacyProjectionBlocked";
+  }
+}
+
+/**
+ * One checkpoint that IS `experience`, with its legacy `layout`/`manifest` columns projected from
+ * it (the 6.1 dual-write bridge). The reverse projection is gated by `blockingFindings`: when it
+ * cannot faithfully carry the Experience (e.g. `dependency-not-projected`), writing the columns
+ * would corrupt what the old web/TUI still reads, so the write is REFUSED — 422 with a
+ * user-facing message, the findings in the server log — and nothing commits; the checkpoint
+ * stays exactly as it was. (Pre-flight P16's "never refuse" is about the FORWARD direction.)
+ */
+export async function writeCheckpoint(input: {
+  dashboardId: string;
+  ownerId: string;
+  kind: store.CheckpointRecord["kind"];
+  label: string;
+  experience: Experience;
+  fields: DashboardFields;
+  scripts?: Map<string, string>;
+  parentCheckpointId?: string;
+  expectedHeadId?: string | null;
+  advanceHead?: boolean;
+  /**
+   * An exact COPY of a checkpoint (publish / restore / fork) passes that checkpoint's own legacy
+   * columns: they already represent this Experience (it was projected from them or they from
+   * it), and a copy must never be refused for a projection the source never needed.
+   */
+  legacy?: { layout: PublicLayoutSchema; manifest: PrivateExecutionManifest };
+}): Promise<{
+  info: Awaited<ReturnType<typeof store.saveCheckpoint>>;
+  experience: Experience;
+  layout: PublicLayoutSchema;
+}> {
+  const experience = seal(input.experience);
+  // The scripts go in first: the projection reads them back, and the version must never be
+  // written before a script its providers run.
+  for (const [, src] of input.scripts ?? []) await scripts.put(new TextEncoder().encode(src));
+  let legacy = input.legacy;
+  if (legacy === undefined) {
+    const sources = new Map([...(input.scripts ?? []), ...(await loadScriptSources(experience))]);
+    const projected = experienceToArtifacts(experience, input.fields, (ref) => sources.get(ref));
+    const blocking = blockingFindings(projected.findings);
+    if (blocking.length > 0) {
+      console.warn(
+        `[experience] ${input.dashboardId}: ${input.kind} refused, the legacy columns cannot carry it: ${blocking.map((f) => `${f.code}: ${f.message}`).join("; ")}`
+      );
+      throw new LegacyProjectionBlocked(blocking);
+    }
+    legacy = { layout: projected.layout, manifest: projected.manifest };
+  }
+  const info = await store.saveCheckpoint({
+    dashboardId: input.dashboardId,
+    kind: input.kind,
+    label: input.label,
+    layout: legacy.layout,
+    manifest: legacy.manifest,
+    experience,
+    fields: input.fields,
+    ...(input.parentCheckpointId !== undefined && { parentCheckpointId: input.parentCheckpointId }),
+    ...(input.expectedHeadId !== undefined && { expectedHeadId: input.expectedHeadId }),
+    ...(input.advanceHead !== undefined && { advanceHead: input.advanceHead }),
+  });
+  return { info, experience, layout: legacy.layout };
+}
+
+// ── Legacy heads (pre-flight P16): converted on their first write, never refused ────────
+
+/**
+ * The checkpoint's Experience, converting a legacy row on the spot when it can be converted —
+ * persisted exactly as the migration would (Part G runs the same `convertLegacyRow` +
+ * `persistConversion`, idempotent), inside one transaction. Undefined only for a row the
+ * converter refuses (its findings are logged): the caller keeps the pre-6.1 legacy path for that
+ * row, so nothing the old web can do is refused. Reads never call this — only writers.
+ */
+export async function ensureExperience(
+  ckpt: CheckpointRecord
+): Promise<CheckpointExperience | undefined> {
+  const have = await experienceOf(ckpt);
+  if (have !== undefined) return have;
+  const { rows } = await appDb.query<LegacyRow>(
+    `SELECT ${LEGACY_ROW_COLUMNS} FROM app.checkpoints c JOIN app.dashboards d ON d.id = c.dashboard_id WHERE c.id = $1`,
+    [ckpt.id]
+  );
+  const row = rows[0];
+  if (row === undefined) return undefined;
+  const parent =
+    row.parent_checkpoint_id === null
+      ? undefined
+      : ((
+          await appDb.query<{ version_hash: string | null }>(
+            "SELECT version_hash FROM app.checkpoints WHERE id = $1",
+            [row.parent_checkpoint_id]
+          )
+        ).rows[0]?.version_hash ?? undefined);
+  const c = convertLegacyRow(
+    row,
+    await intentForDashboard(appDb, row.dashboard_id, row.public_layout.title),
+    parent
+  );
+  if (!c.ok) {
+    console.warn(
+      `[experience] checkpoint ${row.id} stays legacy: ${c.findings.map((f) => f.code).join(", ")}`
+    );
+    return undefined;
+  }
+  // During 6.1 every write dual-writes, so a head whose Experience cannot project BACK (e.g. a
+  // legacy row keeping a removed widget's node for a dependent: `dependency-not-projected`)
+  // would refuse every later edit with 422. Such a row stays legacy here, where the legacy
+  // write path serves it unchanged; the batch migration (Part G) decides for itself.
+  const back = experienceToArtifacts(c.experience, c.fields, (ref) => c.scripts.get(ref));
+  const blocked = blockingFindings(back.findings);
+  if (blocked.length > 0) {
+    console.warn(
+      `[experience] checkpoint ${row.id} stays legacy (no faithful legacy projection): ${blocked.map((f) => f.code).join(", ")}`
+    );
+    return undefined;
+  }
+  const client = await appDb.connect();
+  try {
+    await client.query("BEGIN");
+    await persistConversion(client, row, c);
+    await client.query("COMMIT");
+  } catch (e) {
+    await client.query("ROLLBACK");
+    throw e;
+  } finally {
+    client.release();
+  }
+  // A concurrent writer may have converted the row first: what the row points at now wins
+  // (identical by construction — the conversion is deterministic — but never assume it).
+  const fresh = await store.getCheckpoint(row.id);
+  return fresh !== undefined ? experienceOf(fresh) : undefined;
+}
+
+/**
+ * A writer's NEW legacy artifacts (refine / remap / variant produce layout + manifest) as the next
+ * version: diffed against the head's Experience and replayed on it, so the result's `parents` is
+ * the head (lineage, pre-flight P17); from genesis when there is no base (a legacy head the
+ * converter refused, or a brand-new dashboard). `ok: false` ⇒ the artifacts do not convert; the
+ * caller writes legacy-only.
+ */
+export function reviseFromArtifacts(
+  base: CheckpointExperience | undefined,
+  input: {
+    dashboardId: string;
+    ownerId: string;
+    layout: PublicLayoutSchema;
+    manifest: PrivateExecutionManifest;
+    intent: Intent;
+    meta: Experience["meta"];
+  }
+):
+  | { ok: true; experience: Experience; fields: DashboardFields; scripts: Map<string, string> }
+  | { ok: false; findings: Finding[] } {
+  // THE gate (never a hand-rolled filter): every error blocks except the spec §3.8.6 exemption.
+  if (base === undefined) {
+    const r = artifactsToExperience(input);
+    const errors = blockingFindings(r.findings);
+    // `experience` is undefined iff the ops didn't replay or conversion failed outright — both
+    // blocking errors — but never trust that invariant blindly: fall back to the raw findings
+    // rather than hand an undefined experience on.
+    if (errors.length > 0 || r.experience === undefined)
+      return { ok: false, findings: errors.length > 0 ? errors : r.findings };
+    return { ok: true, experience: r.experience, fields: r.fields, scripts: r.scripts };
+  }
+  const d = diffArtifacts(base.experience, input);
+  const errors = blockingFindings(d.findings);
+  if (errors.length > 0) return { ok: false, findings: errors };
+  const r = replay(base.experience, d.ops);
+  if (!r.ok) return { ok: false, findings: [r.finding] };
+  let experience: Experience;
+  try {
+    experience = seal(r.value);
+  } catch (e) {
+    return {
+      ok: false,
+      findings: [{ code: "artifact-unhashable", severity: "error", message: String(e) }],
+    };
+  }
+  return {
+    ok: true,
+    experience,
+    // Every field is the layout's own: a spread over the base would keep a filter catalogue the
+    // new layout pruned away.
+    fields: fieldsOf(input.layout),
+    scripts: d.scripts,
   };
 }
