@@ -87,12 +87,12 @@ The request body is unchanged. `requestsOf` maps the wire onto handle requests, 
 - **Result mapping:** `ready` → `SUCCESS` (`REPAIRED` when repaired in this pass), `empty` → `EMPTY`, `stale`/`error` → `ERROR` with the public finding only. Full findings go to the server log, deduped.
 
 ### Repair (Decision 12)
-Only a hydrate of the **head** repairs (`services/hydrateTarget.ts`). That covers a plain `/api/hydrate` of the dashboard, and a `checkpointId` that IS the current head: a public page whose published checkpoint is the head, or an experiment variant that is the head.
+A load repairs durably only when the **head** is loaded by the **owner or an editor** (the owner, or a live edit share). The decision is made in one place, `repairsOnLoad(access, isHead)` in `services/hydrateTarget.ts`. It uses the caller's resolved access, never which field carried a share token. Such a load runs with `inputDrift: "report"` and `captureSample: true`.
 
-Those providers run with `inputDrift: "report"` and `captureSample: true`. Everything else proceeds read-only (`report-and-proceed`) and writes nothing: a hydrate carrying a live share token, a historical preview, or a snapshot (which never hydrates live).
+Every other load runs with `report-and-proceed` and writes nothing: no repair checkpoint and no `drift_repaired` notification. That covers a checkpoint preview, any review or snapshot share (token in the body or the header), a public page (even when its published checkpoint is the head), and any other viewer.
 
 On the head:
 - **Input drift** is repaired with `remapOperation`.
 - **`output-contract-drift`, and `reshape-*` failures other than the output ceiling,** go to the `repair-manifest` flow, which authors a QuickJS script from the (tainted) sample.
 
-The resulting ops fold into a `repair` checkpoint whose parent is the stale version. The handles are served again and answered `REPAIRED`. The owner gets a `drift_repaired` notification and chat line, both with no tool names. A concurrent write (409) or a blocked projection (422) serves what the load already has.
+The resulting ops fold into a `repair` checkpoint whose parent is the stale version. The handles are served again and answered `REPAIRED`. The owner gets a `drift_repaired` notification and chat line, both with no tool names. A concurrent write (409) or a blocked projection (422) serves what the load already has. A legacy row (`version_hash IS NULL`) takes the pre-6.1 hydrate, which still computes a repair in memory for any load. Only a `repairsOnLoad` caller persists it.

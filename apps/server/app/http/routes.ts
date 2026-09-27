@@ -399,7 +399,9 @@ export function createApiRouter(
                   requests: body.requests ?? [],
                 },
                 viewerId,
-                locale
+                locale,
+                // A public page is a viewer, even of the head: report-and-proceed, never a repair.
+                "none"
               ),
               locale
             )
@@ -1164,7 +1166,9 @@ export function createApiRouter(
           body.shareToken ?? shareToken
         );
         access.requireAccess(access.canView(level), "dashboard not found");
-        json(res, 200, localizeHydration(await svc.hydrate(body, userId, locale), locale));
+        // The caller's resolved access decides whether this load may repair (Decision 12):
+        // the owner or an editor on the head — never a viewer, however its token arrived.
+        json(res, 200, localizeHydration(await svc.hydrate(body, userId, locale, level), locale));
       });
     }
 

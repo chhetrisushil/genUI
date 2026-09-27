@@ -26,11 +26,13 @@ import { type ApiClient, apiClient, login, startTestServer } from "./server";
 // Experience checkpoint through serveHandles, and only the head repairs.
 
 let close: () => Promise<void>;
+let serverUrl: string;
 let alice: ApiClient;
 let pool: Pool;
 
 beforeAll(async () => {
   const server = await startTestServer();
+  serverUrl = server.baseUrl;
   close = server.close;
   alice = apiClient(server.baseUrl, await login(server.baseUrl, "alice"));
   pool = await migrateLoomDb();
@@ -288,13 +290,27 @@ describe("an Experience dashboard: every writer dual-writes", () => {
     });
     const staleHash = await versionHashOf(staleCkpt.id);
 
-    // A live share is read-only: report-and-proceed, nothing written.
+    // A VIEWER on a live (review) share is read-only: report-and-proceed, nothing written.
     const { token } = await alice.json<{ token: string }>(
       "POST",
       `/api/dashboards/${dashboardId}/share`,
       { mode: "live" }
     );
-    const shared = await hydrate(dashboardId, head.layout, { shareToken: token });
+    const shared = (await (
+      await fetch(`${serverUrl}/api/hydrate`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${await login(serverUrl, "bob")}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          batchId: "x-viewer",
+          dashboardId,
+          shareToken: token,
+          requests: requestsOf(head.layout),
+        }),
+      })
+    ).json()) as HydrationResponse;
     const sharedResult = shared.results.find((r) => r.opaqueHandle === handle);
     expect(sharedResult?.status).toBe("SUCCESS");
     expect((await headOf(dashboardId)).id).toBe(staleCkpt.id);
@@ -309,6 +325,140 @@ describe("an Experience dashboard: every writer dual-writes", () => {
     expect(rexp.providers[handle]?.executionGraph.at(-1)?.toolSchemaHash).toBe(
       spec.executionGraph.at(-1)?.toolSchemaHash
     );
+  });
+});
+
+// Decision 12 (binding ruling): only the head loaded by the OWNER or an EDITOR repairs. Any review or
+// snapshot share (however its token arrives), a public page (even of the head), a preview — none
+// writes a repair checkpoint or notifies; each proceeds past the drift.
+describe("who may repair the head", () => {
+  let baseUrl: string;
+  let bobToken: string;
+  let dashboardId: string;
+
+  beforeAll(async () => {
+    baseUrl = serverUrl;
+    bobToken = await login(baseUrl, "bob");
+    dashboardId = (
+      await alice.json<GenerateResponse>("POST", "/api/generate", {
+        prompt: "who may repair",
+        requestId: "dx-who-repairs",
+      })
+    ).dashboardId;
+  }, 60_000);
+
+  /** Stale one provider's tool pin on a new head, as a backend deploy would. */
+  async function stalePin(): Promise<{ handle: string; staleId: string }> {
+    const head = await headOf(dashboardId);
+    const exp = await getVersion(head.versionHash as string);
+    const [handle, spec] = Object.entries(exp.providers)[0] as [
+      string,
+      Experience["providers"][string],
+    ];
+    const graph = spec.executionGraph.map((s, i, all) =>
+      i === all.length - 1 ? { ...s, toolSchemaHash: "sha256:stale-pin" } : s
+    );
+    const stale = await saveCheckpoint({
+      dashboardId,
+      kind: "visual",
+      label: "stale pin",
+      layout: head.layout,
+      manifest: head.manifest,
+      experience: {
+        ...exp,
+        versionHash: "",
+        parents: [exp.versionHash],
+        providers: { ...exp.providers, [handle]: { ...spec, executionGraph: graph } },
+      },
+      fields: head.fields,
+      parentCheckpointId: head.id,
+      expectedHeadId: head.id,
+    });
+    return { handle, staleId: stale.id };
+  }
+  const repairNotices = async (): Promise<number> =>
+    (
+      await alice.json<{ notifications: { type: string; payload: { dashboardId?: string } }[] }>(
+        "GET",
+        "/api/notifications"
+      )
+    ).notifications.filter(
+      (n) => n.type === "drift_repaired" && n.payload.dashboardId === dashboardId
+    ).length;
+  const hydrateAs = (token: string, share: string, body: object = {}) =>
+    fetch(`${baseUrl}/api/hydrate`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${token}`,
+        "x-share-token": share,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(body),
+    });
+  const share = async (req: object) =>
+    (await alice.json<{ token: string }>("POST", `/api/dashboards/${dashboardId}/share`, req))
+      .token;
+
+  it("a REVIEW share with its token only in the header proceeds and writes nothing", async () => {
+    const { handle, staleId } = await stalePin();
+    const notices = await repairNotices();
+    const token = await share({ mode: "live", access: "review" });
+    const head = await headOf(dashboardId);
+    const res = await hydrateAs(bobToken, token, {
+      batchId: "x-review",
+      dashboardId,
+      requests: requestsOf(head.layout),
+    });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as HydrationResponse;
+    expect(body.results.find((r) => r.opaqueHandle === handle)?.status).toBe("SUCCESS");
+    expect((await headOf(dashboardId)).id).toBe(staleId); // no repair checkpoint
+    expect(await repairNotices()).toBe(notices); // no drift_repaired notification
+  });
+
+  it("a public page of the head proceeds and writes nothing", async () => {
+    const { handle } = await stalePin();
+    const pub = await alice.json<{ publicToken: string }>(
+      "POST",
+      `/api/dashboards/${dashboardId}/publish`
+    );
+    const head = await headOf(dashboardId); // the publish checkpoint: the head, stale pin
+    expect(head.kind).toBe("publish");
+    const notices = await repairNotices();
+    const res = await fetch(`${baseUrl}/api/public/pages/${pub.publicToken}/hydrate`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ requests: requestsOf(head.layout) }),
+    });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as HydrationResponse;
+    expect(body.results.find((r) => r.opaqueHandle === handle)?.status).toBe("SUCCESS");
+    expect((await headOf(dashboardId)).id).toBe(head.id);
+    expect(await repairNotices()).toBe(notices);
+  });
+
+  it("an EDIT share on the head repairs, as the owner does", async () => {
+    const { handle, staleId } = await stalePin();
+    const token = await share({ mode: "live", access: "edit" });
+    const head = await headOf(dashboardId);
+    const res = await hydrateAs(bobToken, token, {
+      batchId: "x-edit",
+      dashboardId,
+      requests: requestsOf(head.layout),
+    });
+    const body = (await res.json()) as HydrationResponse;
+    expect(body.results.find((r) => r.opaqueHandle === handle)?.status).toBe("REPAIRED");
+    const repaired = await headOf(dashboardId);
+    expect(repaired.kind).toBe("repair");
+    expect(repaired.id).not.toBe(staleId);
+  });
+
+  it("the owner on the head repairs", async () => {
+    const { handle } = await stalePin();
+    const head = await headOf(dashboardId);
+    const owned = await hydrate(dashboardId, head.layout);
+    expect(owned.results.find((r) => r.opaqueHandle === handle)?.status).toBe("REPAIRED");
+    expect((await headOf(dashboardId)).kind).toBe("repair");
   });
 });
 

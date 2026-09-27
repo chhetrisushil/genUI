@@ -17,7 +17,7 @@ import type {
   WizardResponse,
   WizardStepView,
 } from "@genui/shared";
-import type { Translate } from "@genui/shared";
+import type { AccessLevel, Translate } from "@genui/shared";
 import { DISPLAY_CONFIG_KEYS, pruneFilterCatalogue, validateForm } from "@genui/shared";
 import { type Experience, type Finding, type Operation, apply, walk } from "@loom-ui/core";
 import { executeProvider, remapOperation } from "@loom-ui/hydration";
@@ -86,7 +86,7 @@ import {
   reviseFromArtifacts,
   writeCheckpoint,
 } from "./experience";
-import { hydrateTarget } from "./hydrateTarget";
+import { hydrateTarget, repairsOnLoad } from "./hydrateTarget";
 import {
   GENERATED_LABEL,
   PRD_CHAT,
@@ -1115,17 +1115,21 @@ export async function hydrate(
   req: HydrateRequest,
   viewerId: string,
   /** The viewer's locale: tools that declared a locale context receive it (`__locale`, …). */
-  locale?: string
+  locale: string | undefined,
+  /** The caller's RESOLVED access to the dashboard — the only input to "may this load repair"
+   * (`repairsOnLoad`, Decision 12). Omitted = a viewer: report-and-proceed, nothing written. */
+  access: AccessLevel = "none"
 ): Promise<HydrationResponse> {
   const { checkpoint, dashboardOwner, isHead } = await hydrateTarget(req);
+  const repairs = repairsOnLoad(access, isHead);
 
   // Reads never convert: a legacy row is served by the legacy path until a writer converts it.
   const ce = await experienceOf(checkpoint);
-  if (ce === undefined) return legacyHydrate(req, viewerId, checkpoint, dashboardOwner, isHead);
+  if (ce === undefined) return legacyHydrate(req, viewerId, checkpoint, dashboardOwner, repairs);
 
-  // Only the live head repairs; every other view (a share, a historical preview, the published
-  // checkpoint behind the head) is read-only and proceeds past an input pin move.
-  const readOnly = req.shareToken !== undefined || !isHead;
+  // Only the head, loaded by the owner or an editor, repairs; every other load (any review or
+  // snapshot share, a public page, a historical preview) proceeds past drift and writes nothing.
+  const readOnly = !repairs;
   const ownerId = dashboardOwner ?? viewerId;
   const same = {
     ownerId,
@@ -1386,7 +1390,8 @@ async function legacyHydrate(
   viewerId: string,
   checkpoint: store.CheckpointRecord,
   dashboardOwner: string | undefined,
-  isHead: boolean
+  /** `repairsOnLoad(access, isHead)`: persist a repair only for the owner/an editor on the head. */
+  persistRepair: boolean
 ): Promise<HydrationResponse> {
   const wanted = new Set(req.requests.map((r) => r.opaqueHandle));
   const nodes = checkpoint.manifest.nodes.filter((n) => wanted.has(n.outputHandle));
@@ -1506,10 +1511,10 @@ async function legacyHydrate(
     }),
   });
 
-  // Persist repairs as a checkpoint on the OWNER's dashboard (live-share
-  // viewers heal the blueprint for everyone) + notify. Never when previewing a
-  // historical checkpoint — that would fork history from a read-only view.
-  if (repaired && req.shareToken === undefined && isHead) {
+  // Persist repairs as a checkpoint on the OWNER's dashboard + notify — only when the owner or
+  // an editor loaded the head (Decision 12): a viewer's load, a public page and a historical
+  // preview never write.
+  if (repaired && persistRepair) {
     let ckpt: CheckpointInfo;
     try {
       ckpt = await store.saveCheckpoint({

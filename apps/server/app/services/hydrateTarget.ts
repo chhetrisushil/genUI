@@ -1,4 +1,4 @@
-import type { HydrateRequest } from "@genui/shared";
+import type { AccessLevel, HydrateRequest } from "@genui/shared";
 import { UserFacingError } from "../errors";
 import * as store from "../store/dashboards";
 import { getShare } from "../store/shares";
@@ -22,8 +22,13 @@ export async function hydrateTarget(
     const share = await getShare(req.shareToken);
     if (!share || share.mode !== "live") throw new UserFacingError("share link not found", 404);
     checkpoint = await store.getCheckpoint(share.checkpointId);
-    // A share is read-only (never the head, whatever it points at); its owner is its dashboard's.
-    if (checkpoint) dashboardOwner = (await store.getDashboard(checkpoint.dashboardId))?.ownerId;
+    // Its owner is its dashboard's (never the untrusted body's dashboardId). Whether it is the
+    // head is a fact; whether this load may REPAIR is `repairsOnLoad`'s, from the caller's access.
+    if (checkpoint) {
+      const dash = await store.getDashboard(checkpoint.dashboardId);
+      dashboardOwner = dash?.ownerId;
+      isHead = dash?.currentCheckpointId === checkpoint.id;
+    }
   } else if (req.checkpointId !== undefined) {
     // Historical checkpoint preview from the history scrubber.
     checkpoint = await store.getCheckpoint(req.checkpointId);
@@ -38,4 +43,15 @@ export async function hydrateTarget(
   }
   if (!checkpoint) throw new UserFacingError("dashboard not found", 404);
   return { checkpoint, dashboardOwner, isHead };
+}
+
+/**
+ * Whether a hydrate may REPAIR durably (Decision 12, binding ruling): only a load of the head
+ * by a caller who may edit it — the owner, or a live edit share. The ONE place this is decided,
+ * from the caller's RESOLVED access (never from which field carried a share token). Every other
+ * load — a checkpoint preview, any review or snapshot share, a public page (even of the head),
+ * any other viewer — reports drift and proceeds, and writes nothing.
+ */
+export function repairsOnLoad(level: AccessLevel, isHead: boolean): boolean {
+  return isHead && (level === "owner" || level === "edit");
 }
