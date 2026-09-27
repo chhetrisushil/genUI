@@ -143,21 +143,13 @@ export function withUserRender(exp: Experience, ownerId: string): Experience {
   return touched ? { ...exp, root } : exp;
 }
 
-export function compileForViewer(
-  exp: Experience,
-  ownerId: string,
-  locale: string,
-  surface: Surface
-): CompileResult {
-  return compileWith(exp, ownerId, surface, labelResolver(exp, locale));
-}
-
 function compileWith(
   exp: Experience,
   ownerId: string,
   surface: Surface,
   resolveLabel: (l: LocalizedText) => string,
-  title?: LocalizedText
+  /** The dashboard's own title — required: absent, compile would title the Blueprint with the intent (the generate prompt). */
+  title: LocalizedText
 ): CompileResult {
   return compile(withUserRender(exp, ownerId), {
     surface,
@@ -165,7 +157,7 @@ function compileWith(
     hydrationProjectionId: HYDRATION_PROJECTION_ID,
     hydrationProjectionVersion: HYDRATION_PROJECTION_VERSION,
     resolveLabel,
-    ...(title !== undefined && { title }),
+    title,
   });
 }
 

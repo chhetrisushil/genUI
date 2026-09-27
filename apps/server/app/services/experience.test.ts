@@ -13,7 +13,6 @@ import type { CheckpointRecord } from "../store/dashboards";
 import { getVersion } from "../store/experiences";
 import {
   collectLocalized,
-  compileForViewer,
   experienceWire,
   inventoryOf,
   labelResolver,
@@ -33,6 +32,33 @@ function mustConvert(r: { experience: Experience | undefined; findings: Finding[
   return r.experience;
 }
 
+/** The production path: what GET serves (`experienceWire`), and whether it compiled cleanly. */
+async function serveWire(exp: Experience, ownerId: string) {
+  vi.mocked(getVersion).mockResolvedValue(exp);
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    const wire = await experienceWire(
+      {
+        id: "ck",
+        dashboardId: exp.experienceId,
+        seq: 1,
+        kind: "generate",
+        label: "l",
+        layout: { blueprintId: exp.experienceId, title: "t", components: [] },
+        manifest: { nodes: [] },
+        versionHash: exp.versionHash,
+        fields: { title: "t" },
+      },
+      ownerId,
+      "en"
+    );
+    if (wire === undefined) throw new Error("no wire");
+    return { blueprint: wire.blueprint, clean: warn.mock.calls.length === 0 };
+  } finally {
+    warn.mockRestore();
+  }
+}
+
 describe("serving an Experience", () => {
   it("compiles for the web with placement and the frame props, and the inventory names no provider", async () => {
     const fx = (await legacyFixtures()).find((f) => f.name === "offline-plan")!;
@@ -46,8 +72,8 @@ describe("serving an Experience", () => {
         meta: META,
       })
     );
-    const c = compileForViewer(exp, "alice", "en", "web");
-    expect(c.ok).toBe(true);
+    const c = await serveWire(exp, "alice");
+    expect(c.clean).toBe(true);
     const text = JSON.stringify(c.blueprint);
     expect(text).toContain('"kind":"TimeSeries"');
     expect(text).toContain('"role":"what"');
@@ -155,8 +181,8 @@ describe("serving an Experience", () => {
       expect(
         (findNode(exp.root, "g1") as { props: Record<string, unknown> }).props.view
       ).toBeUndefined();
-      const c = compileForViewer(exp, "dave", "en", "web");
-      expect(c.ok).toBe(true);
+      const c = await serveWire(exp, "dave");
+      expect(c.clean).toBe(true);
       expect(JSON.stringify(c.blueprint)).toContain('"kind":"A2UIView"');
       // Another owner's catalogue has no gauge: nothing is injected.
       expect(withUserRender(exp, "erin")).toBe(exp);

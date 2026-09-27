@@ -1,6 +1,12 @@
 // apps/server/app/experience/roundTrip.test.ts
 import type { PublicLayoutSchema, UIComponent } from "@genui/shared";
-import { type Experience, type SemanticNode, findNode, isContainer } from "@loom-ui/core";
+import {
+  type ContainerNode,
+  type Experience,
+  type SemanticNode,
+  findNode,
+  isContainer,
+} from "@loom-ui/core";
 import { describe, expect, it } from "vitest";
 import type { ManifestNode, PrivateExecutionManifest } from "../compose/manifest";
 import {
@@ -540,7 +546,8 @@ describe("experienceToArtifacts — what the bridge refuses or reports", () => {
     // What legacy runs a dependency by: its id, tool, arguments and pin.
     expect(kept).toMatchObject({
       id: "a",
-      componentId: "a",
+      // Reserved: `:` is outside the component-id alphabet, so no live widget can share it.
+      componentId: "dep:a",
       tool: "sales.top_products",
       params: { limit: 5 },
       dependsOn: [],
@@ -560,6 +567,42 @@ describe("experienceToArtifacts — what the bridge refuses or reports", () => {
     expect(back.findings).toEqual([]);
     expect(must(back.experience).root).toEqual(must(fwd.experience).root);
     expect(must(back.experience).providers).toEqual(must(fwd.experience).providers);
+  });
+
+  it("a kept node never shadows a live widget whose id equals its step id (readers index nodes by componentId)", () => {
+    const exp = must(artifactsToExperience(keptDependency()).experience);
+    // A live widget "a" whose own step is "s_a" — a planner's step ids need not be node ids.
+    const c = exp.providers.OPQ_002 as Experience["providers"][string];
+    const own = c.executionGraph.at(-1) as (typeof c.executionGraph)[number];
+    const live: Experience = {
+      ...exp,
+      root: {
+        ...(exp.root as ContainerNode),
+        children: [
+          ...(exp.root as ContainerNode).children,
+          {
+            ...((exp.root as ContainerNode).children[0] as SemanticNode),
+            id: "a",
+            order: "z",
+            column: 5,
+            binding: { handle: "OPQ_009", priority: "P1" },
+          },
+        ],
+      },
+      providers: {
+        ...exp.providers,
+        OPQ_009: {
+          ...c,
+          handle: "OPQ_009",
+          executionGraph: [{ ...own, stepId: "s_a", dependsOn: [], arguments: {} }],
+        },
+      },
+    };
+    const r = experienceToArtifacts(live, { title: "t" }, () => undefined);
+    expect(codes(r)).toEqual([]);
+    const byComponent = new Map(r.manifest.nodes.map((n) => [n.componentId, n]));
+    expect(byComponent.get("a")?.id).toBe("s_a");
+    expect(byComponent.get("dep:a")?.id).toBe("a");
   });
 
   it("an inlined step with no node of its own whose arguments legacy cannot express is still an error", () => {
