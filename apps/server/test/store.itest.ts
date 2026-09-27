@@ -1,7 +1,10 @@
 import type { PublicLayoutSchema } from "@genui/shared";
+import { genesis } from "@loom-ui/core";
+import { seal } from "@loom-ui/core/log";
 import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { PrivateExecutionManifest } from "../app/compose/manifest";
+import { PgContentStore } from "../app/store/content";
 import {
   addTokenUsage,
   createDashboard,
@@ -15,6 +18,7 @@ import {
   saveCheckpoint,
   setPublished,
 } from "../app/store/dashboards";
+import { experienceBlobs, getVersion, putVersion } from "../app/store/experiences";
 import { createShare, getShare, revokeShare } from "../app/store/shares";
 import {
   bumpMiss,
@@ -155,5 +159,76 @@ describe("toolBaselines store (tool-watch persistence)", () => {
 
     await removeBaseline(name);
     expect((await listBaselines()).some((b) => b.toolName === name)).toBe(false);
+  });
+});
+
+describe("checkpoints carry a sealed Experience", () => {
+  it("round-trips a version through the content store with loom-ui's tamper check", async () => {
+    experienceBlobs.attach(new PgContentStore(pool));
+    const id = await createDashboard({ ownerId: "alice", title: "Exp board" });
+    const exp = seal(
+      genesis({
+        experienceId: id,
+        intent: { objective: "p", source: "user" },
+        meta: {
+          author: "alice",
+          createdAt: "2026-09-23T00:00:00Z",
+          sourceKind: "genui.dashboard",
+        },
+      })
+    );
+    expect(exp.versionHash).not.toBe("");
+    const ckpt = await saveCheckpoint({
+      dashboardId: id,
+      kind: "generate",
+      label: "p",
+      layout,
+      manifest,
+      experience: exp,
+      fields: { title: "Exp board" },
+      expectedHeadId: null,
+    });
+    const head = await getHead(id);
+    expect(head?.versionHash).toBe(exp.versionHash);
+    expect(head?.fields).toEqual({ title: "Exp board" });
+    expect((await getCheckpoint(ckpt.id))?.versionHash).toBe(exp.versionHash);
+    const listed = await listCheckpoints(id);
+    expect(listed[0]?.versionHash).toBe(exp.versionHash);
+    expect(listed[0]?.fields).toEqual({ title: "Exp board" });
+    expect(await getVersion(exp.versionHash)).toEqual(exp);
+
+    // Idempotent: putting the same version again is a no-op that yields the same hash.
+    expect((await putVersion(id, exp)).versionHash).toBe(exp.versionHash);
+    // An unsealed experience is sealed on the way in.
+    expect((await putVersion(id, { ...exp, versionHash: "" })).versionHash).toBe(exp.versionHash);
+
+    // A legacy write (no experience) leaves the unmigrated marker: version_hash IS NULL.
+    const legacy = await saveCheckpoint({
+      dashboardId: id,
+      kind: "prompt",
+      label: "legacy",
+      layout,
+      manifest,
+      expectedHeadId: ckpt.id,
+    });
+    const legacyRow = await getCheckpoint(legacy.id);
+    expect(legacyRow?.versionHash).toBeUndefined();
+    expect(legacyRow?.fields).toBeUndefined();
+
+    await expect(getVersion("sha256:nope")).rejects.toMatchObject({ status: 404 });
+
+    // Tamper: flip a byte in the blob → the read is refused, never served.
+    const { rows } = await pool.query(
+      "SELECT content_ref FROM app.experience_versions WHERE version_hash = $1",
+      [exp.versionHash]
+    );
+    await pool.query(
+      `UPDATE app.content_blobs SET bytes = convert_to(replace(convert_from(bytes,'UTF8'), '"objective":"p"', '"objective":"q"'),'UTF8') WHERE address = $1`,
+      [rows[0].content_ref]
+    );
+    experienceBlobs.clearMemory(); // drop the memory tier's copy: the read must reach Postgres
+    const err = await getVersion(exp.versionHash).catch((e: unknown) => e);
+    expect(err).toMatchObject({ status: 500 });
+    expect((err as Error).message).toMatch(/tampered|not an Experience/);
   });
 });
