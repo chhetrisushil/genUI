@@ -666,6 +666,8 @@
   "that slug is already taken": "that slug is already taken",
   "that version is already in production": "that version is already in production",
   "the deterministic graph that hydrates this dashboard — no LLM": "the deterministic graph that hydrates this dashboard — no LLM",
+  "this change can't be saved to the legacy view yet": "this change can't be saved to the legacy view yet",
+  "this dashboard cannot be displayed": "this dashboard cannot be displayed",
   "this dashboard was modified concurrently — please reload and retry": "this dashboard was modified concurrently — please reload and retry",
   "this genUI MCP server has no principal configured — set GENUI_MCP_APPS_PRINCIPAL to a genUI user id": "this genUI MCP server has no principal configured — set GENUI_MCP_APPS_PRINCIPAL to a genUI user id",
   "this page requires a viewer token (set the viewer-token attribute)": "this page requires a viewer token (set the viewer-token attribute)",

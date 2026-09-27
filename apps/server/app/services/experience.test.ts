@@ -1,4 +1,4 @@
-import { type Experience, type Finding, findNode } from "@loom-ui/core";
+import { type ContainerNode, type Experience, type Finding, findNode } from "@loom-ui/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 // DB-free: `experienceWire` reads the sealed version through `getVersion`, stubbed here.
@@ -257,6 +257,63 @@ describe("serving an Experience", () => {
       vi.mocked(getVersion).mockClear();
       expect(await experienceWire(ckptOf({}, fx.layout), "alice", "en")).toBeUndefined();
       expect(getVersion).not.toHaveBeenCalled();
+    });
+
+    it("a compile error serves the degraded blueprint; the findings go to the server log only", async () => {
+      const { fx, exp, fields } = await offlinePlan();
+      // A node whose kind no catalogue knows: compile drops it with an error finding.
+      const root = exp.root as ContainerNode;
+      const broken: Experience = {
+        ...exp,
+        root: {
+          ...root,
+          children: root.children.map((c, i) =>
+            i === 0 && c.kind === "semantic" ? { ...c, type: "no_such_widget_kind" } : c
+          ),
+        },
+      };
+      vi.mocked(getVersion).mockResolvedValue(broken);
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const wire = await experienceWire(
+        ckptOf({ versionHash: exp.versionHash, fields }, fx.layout),
+        "alice",
+        "en"
+      );
+      expect(wire?.blueprint).toBeDefined();
+      expect(warn).toHaveBeenCalled();
+      const logged = warn.mock.calls.map((c) => String(c[0])).join("\n");
+      const code = /compiled with errors: ([a-z-]+)/.exec(logged)?.[1];
+      expect(code).toBeDefined();
+      expect(JSON.stringify(wire)).not.toContain(code as string);
+    });
+
+    it("refuses only a tree past the depth cap (nothing to degrade to)", async () => {
+      const { fx, exp, fields } = await offlinePlan();
+      let deep: ContainerNode = {
+        id: "leaf",
+        order: "a0",
+        kind: "container",
+        direction: "column",
+        span: 12,
+        children: [],
+      };
+      for (let i = 0; i < 300; i++)
+        deep = {
+          id: `c${i}`,
+          order: "a0",
+          kind: "container",
+          direction: "column",
+          span: 12,
+          children: [deep],
+        };
+      vi.mocked(getVersion).mockResolvedValue({
+        ...exp,
+        root: { ...(exp.root as ContainerNode), children: [deep] },
+      });
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      await expect(
+        experienceWire(ckptOf({ versionHash: exp.versionHash, fields }, fx.layout), "alice", "en")
+      ).rejects.toMatchObject({ status: 500, message: "this dashboard cannot be displayed" });
     });
 
     it("revisions are keyed: not the unkeyed hash a client could recompute from a guessed provider", () => {

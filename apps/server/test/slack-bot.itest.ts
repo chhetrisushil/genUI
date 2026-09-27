@@ -119,6 +119,16 @@ beforeAll(async () => {
   }
   await mcpClient.connect();
 
+  // Content-addressed blobs (sealed Experiences, reshape scripts) live in Postgres behind a
+  // memory tier; main.ts attaches it at boot, and this file boots no server, so it does it here —
+  // `app.experience_versions` references `app.content_blobs`, so a memory-only blob cannot be versioned.
+  const { PgContentStore } = await import("../app/store/content");
+  const { appDb } = await import("../app/store/db");
+  const { experienceBlobs } = await import("../app/store/experiences");
+  const { scripts } = await import("../app/wiring");
+  scripts.attach(new PgContentStore(appDb));
+  experienceBlobs.attach(new PgContentStore(appDb));
+
   const { bindApp } = await import("../app/services/dashboards");
   const { app } = await import("../app/config");
   bindApp(app);

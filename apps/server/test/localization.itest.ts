@@ -182,7 +182,7 @@ describe("a locale reaches every response that carries generated content", () =>
     const res = await de.json<{ layout: PublicLayoutSchema }>(
       "PATCH",
       `/api/dashboards/${dashboardId}/layout`,
-      { ops: [{ op: "move", componentId: layout.components[0].id, position: { x: 0, y: 0 } }] }
+      { ops: [{ op: "move", componentId: layout.components[0].id, x: 0, y: 0 }] }
     );
     expect(allLocalized(titles(res.layout))).toBe(true);
   });

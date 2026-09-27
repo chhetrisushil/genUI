@@ -391,7 +391,8 @@ export function createApiRouter(
                   ...(body.params !== undefined && { params: body.params }),
                   requests: body.requests ?? [],
                 },
-                viewerId
+                viewerId,
+                locale
               ),
               locale
             )
@@ -1059,7 +1060,8 @@ export function createApiRouter(
           prompt.length > 0 ? prompt : "Build a dashboard from the attached requirements document.",
           body.requestId ?? newId("req"),
           document,
-          applicationId
+          applicationId,
+          locale
         );
         // The client renders from THIS response rather than re-reading, so the
         // localization has to happen here too — not only on the read path.
@@ -1146,7 +1148,7 @@ export function createApiRouter(
           body.shareToken ?? shareToken
         );
         access.requireAccess(access.canView(level), "dashboard not found");
-        json(res, 200, localizeHydration(await svc.hydrate(body, userId), locale));
+        json(res, 200, localizeHydration(await svc.hydrate(body, userId, locale), locale));
       });
     }
 
@@ -1397,16 +1399,20 @@ export function createApiRouter(
           if (!Array.isArray(ops) || !ops.every((o) => o !== null && typeof o === "object")) {
             throw new UserFacingError("invalid layout ops", 400);
           }
-          // loom-ui `Operation`s (no `op` key) apply to an Experience head; until the patch
-          // path folds them (D5) they are refused, as a head that is not an Experience will be.
-          if (!ops.every((o): o is LayoutOp => "op" in o)) {
-            throw new UserFacingError("not-migrated", 409);
-          }
+          // Legacy `LayoutOp`s and loom-ui `Operation`s both fold into the head's Experience;
+          // an op the service cannot admit is its 400 (never a TypeError's 500).
           json(
             res,
             200,
             localizeGenerated(
-              await svc.applyLayoutOps(dashboardId, userId, ops, body?.label ?? "Layout edited"),
+              await svc.applyLayoutOps(
+                dashboardId,
+                userId,
+                ops as svc.EditOp[],
+                body?.label ?? "Layout edited",
+                "visual",
+                locale
+              ),
               locale
             )
           );
