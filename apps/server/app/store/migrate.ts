@@ -375,5 +375,31 @@ export async function migrateAppTables(pool: Pool): Promise<void> {
       revoked_at   timestamptz
     );
 
+    -- ── loom-ui dashboard path (slice 6.1) ────────────────────────────────────
+    -- Content-addressed bytes: sealed Experiences and QuickJS reshape scripts.
+    CREATE TABLE IF NOT EXISTS app.content_blobs (
+      address    text PRIMARY KEY,
+      bytes      bytea NOT NULL,
+      size       int NOT NULL,
+      created_at timestamptz NOT NULL DEFAULT now()
+    );
+    -- A sealed Experience by its versionHash; the blob is the bytes putExperience wrote.
+    CREATE TABLE IF NOT EXISTS app.experience_versions (
+      version_hash text PRIMARY KEY,
+      dashboard_id text NOT NULL,
+      content_ref  text NOT NULL REFERENCES app.content_blobs(address),
+      created_at   timestamptz NOT NULL DEFAULT now()
+    );
+    CREATE INDEX IF NOT EXISTS idx_experience_versions_dash ON app.experience_versions (dashboard_id);
+    -- A checkpoint points at a version; NULL = a legacy row the dashboards migration has not
+    -- converted yet (the legacy columns stay populated for every row through 6.1).
+    ALTER TABLE app.checkpoints ADD COLUMN IF NOT EXISTS version_hash text REFERENCES app.experience_versions(version_hash);
+    ALTER TABLE app.checkpoints ADD COLUMN IF NOT EXISTS fields jsonb;
+    -- One-off data migrations (scripts under apps/server/scripts) record their run here.
+    CREATE TABLE IF NOT EXISTS app.schema_migrations (
+      id         text PRIMARY KEY,
+      applied_at timestamptz NOT NULL DEFAULT now(),
+      report     jsonb
+    );
   `);
 }
