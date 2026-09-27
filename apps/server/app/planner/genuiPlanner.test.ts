@@ -1,0 +1,286 @@
+import * as path from "node:path";
+import { genesis, replay, validateExperience } from "@loom-ui/core";
+import type { TransientInvoker } from "@loom-ui/hydration";
+import type { TransientInvokeOptions } from "@loom/effect-runtime";
+import type { LlmRequest, LlmResponse } from "@loom/llm";
+import { describe, expect, it } from "vitest";
+import { offlineTools } from "../../test/fixtures";
+import { catalogFor } from "../experience/catalog";
+import { CorpusLlmProvider } from "../llm/corpus";
+import { OfflineLlmProvider } from "../llm/offline";
+import { scripts } from "../wiring";
+import { capabilitiesFromTools } from "./context";
+import { GenuiPlanner } from "./genuiPlanner";
+import { transientModel } from "./model";
+import { offlinePlanner, recordingContext } from "./testing.test-support";
+
+const INTENT = { objective: "sales & inventory overview", source: "user" as const };
+const META = { author: "alice", createdAt: "2026-09-23T00:00:00Z", sourceKind: "genui.dashboard" };
+const CONTEXT = { dashboardId: "dash_1", ownerId: "alice", nowIso: "2026-01-15T00:00:00.000Z" };
+const CORPUS_DIR = path.resolve(__dirname, "../../test/corpus/plans");
+
+describe("GenuiPlanner.compose", () => {
+  it("composes the offline plan as ops that replay to a valid Experience, in one decision", async () => {
+    const { planner, provider } = offlinePlanner();
+    const ctx = recordingContext();
+    const input = {
+      intent: INTENT,
+      catalog: catalogFor("alice"),
+      capabilities: capabilitiesFromTools(offlineTools()),
+      context: CONTEXT,
+    };
+    const plan = await planner.composeDashboard(input, ctx);
+    expect(plan.findings.filter((f) => f.severity === "error")).toEqual([]);
+    expect(ctx.decisions.size).toBe(1);
+    const exp = replay(genesis({ experienceId: "dash_1", intent: INTENT, meta: META }), plan.ops);
+    expect(exp.ok).toBe(true);
+    if (!exp.ok) return;
+    expect(validateExperience(exp.value, catalogFor("alice"), "web").ok).toBe(true);
+    expect(Object.keys(exp.value.providers)).toHaveLength(6);
+    expect(Object.keys(plan.data)).toHaveLength(6); // the sample pass doubles as first paint
+    expect(plan.title).toBe("Sales & Inventory Overview");
+    expect(plan.fields.timeRange).toEqual({ preset: "30d" });
+    expect(plan.outcome.result).toBe("clean");
+    expect(plan.report.modelId).toBe("offline");
+    expect(plan.report.firstAttemptValid).toBe(true);
+    expect(plan.report.usage).toEqual({ inputTokens: 100, outputTokens: 20 });
+    expect(Object.keys(plan.scripts)).toHaveLength(1); // stock_status's script, content-addressed
+    expect(provider.calls).toBe(1);
+  });
+
+  it("replays from the decision without calling the model or the tools again", async () => {
+    const { provider, fx } = offlinePlanner();
+    let mcpCalls = 0;
+    const counting: TransientInvoker = {
+      invokeTransient<TIn = unknown, TOut = unknown>(
+        id: string,
+        input: TIn,
+        o?: TransientInvokeOptions
+      ): Promise<TOut> {
+        if (id === "mcp.invoke") mcpCalls += 1;
+        return fx.invokeTransient<TIn, TOut>(id, input, o);
+      },
+    };
+    const p = new GenuiPlanner({
+      model: transientModel(fx),
+      invoker: counting,
+      scripts,
+      modelId: "offline",
+    });
+    const ctx = recordingContext();
+    const input = {
+      intent: INTENT,
+      catalog: catalogFor("alice"),
+      capabilities: capabilitiesFromTools(offlineTools()),
+      context: CONTEXT,
+    };
+    const first = await p.compose(input, ctx);
+    const calls = { model: provider.calls, mcp: mcpCalls };
+    expect(calls.mcp).toBeGreaterThan(0); // sampling happened INSIDE the decision
+    const second = await p.compose(input, ctx);
+    expect(second.ops).toEqual(first.ops);
+    expect(second.report.usage).toEqual(first.report.usage);
+    expect(provider.calls).toBe(calls.model);
+    expect(mcpCalls).toBe(calls.mcp);
+  });
+
+  it("re-keys the decision when the owner's catalogue or the offered tools change", async () => {
+    const { planner } = offlinePlanner();
+    const ctx = recordingContext();
+    const caps = capabilitiesFromTools(offlineTools());
+    await planner.compose(
+      { intent: INTENT, catalog: catalogFor("alice"), capabilities: caps, context: CONTEXT },
+      ctx
+    );
+    await planner.compose(
+      {
+        intent: INTENT,
+        catalog: catalogFor("alice"),
+        capabilities: caps.slice(1),
+        context: CONTEXT,
+      },
+      ctx
+    );
+    expect(ctx.decisions.size).toBe(2);
+  });
+
+  it("keeps what validated when a widget's wiring fails on the final attempt (partial success stays genUI policy)", async () => {
+    // corpus `partial-drop`: `headline`'s script returns "bars" for a metric_card on EVERY attempt,
+    // past the static gate (a per-component failure — an unknown tool would abort the whole plan).
+    const { planner, provider } = offlinePlanner(CorpusLlmProvider.fromDir(CORPUS_DIR));
+    const plan = await planner.composeDashboard(
+      {
+        intent: { objective: "corpus:partial-drop", source: "user" },
+        catalog: catalogFor("alice"),
+        capabilities: capabilitiesFromTools(offlineTools()),
+        context: CONTEXT,
+      },
+      recordingContext()
+    );
+    expect(plan.outcome.result).toBe("partial");
+    const inserted = plan.ops.flatMap((o) => (o.type === "insertNode" ? [o.node.id] : []));
+    expect(inserted).not.toContain("headline");
+    expect(inserted).toEqual(expect.arrayContaining(["revenue_trend", "by_region", "caveat"]));
+    expect(plan.summary).toMatch(/dropped 1 widget/);
+    expect(provider.calls).toBe(2);
+    expect(plan.report.attempts).toHaveLength(2);
+    expect(plan.report.firstAttemptValid).toBe(false);
+    expect(plan.report.attempts[0].findings.some((f) => f.nodeId === "headline")).toBe(true);
+  });
+
+  it("a parse retry is its own attempt: firstAttemptValid is false even when the retry parses", async () => {
+    const { planner } = offlinePlanner(new ParseFailsOnce());
+    const plan = await planner.composeDashboard(
+      {
+        intent: INTENT,
+        catalog: catalogFor("alice"),
+        capabilities: capabilitiesFromTools(offlineTools()),
+        context: CONTEXT,
+      },
+      recordingContext()
+    );
+    expect(plan.ops.length).toBeGreaterThan(0);
+    expect(plan.report.attempts.map((a) => a.parsed)).toEqual([false, true]);
+    expect(plan.report.firstAttemptValid).toBe(false);
+    expect(plan.outcome.parseRetries).toBe(1);
+  });
+
+  it("a provider's hostile usage never reaches the report: refused with a warning, never summed", async () => {
+    for (const bad of [
+      { inputTokens: Number.NaN, outputTokens: 20 },
+      { inputTokens: -1, outputTokens: 20 },
+      { inputTokens: 1.5, outputTokens: 20 },
+      { inputTokens: "100", outputTokens: 20 },
+      {
+        get inputTokens(): number {
+          throw new Error("boom");
+        },
+        outputTokens: 20,
+      },
+      42,
+    ]) {
+      const { fx } = offlinePlanner();
+      const inner = transientModel(fx);
+      const model = {
+        ...inner,
+        generate: async (i: Parameters<typeof inner.generate>[0]) => ({
+          ...(await inner.generate(i)),
+          usage: bad as never,
+        }),
+      };
+      const p = new GenuiPlanner({ model, invoker: fx, scripts, modelId: "offline" });
+      const plan = await p.composeDashboard(
+        {
+          intent: INTENT,
+          catalog: catalogFor("alice"),
+          capabilities: capabilitiesFromTools(offlineTools()),
+          context: CONTEXT,
+        },
+        recordingContext()
+      );
+      expect(plan.ops.length).toBeGreaterThan(0);
+      expect(plan.report.usage).toBeUndefined();
+      expect(plan.report.attempts[0].usage).toBeUndefined();
+      expect(plan.report.attempts[0].findings.map((f) => [f.code, f.severity])).toEqual([
+        ["usage-invalid", "warn"],
+      ]);
+      expect(plan.outcome.result).toBe("clean");
+    }
+  });
+
+  it("usage that would overflow the plan total is refused, so the total stays the exact sum of what was recorded", async () => {
+    const { fx } = offlinePlanner(new ParseFailsOnce());
+    const inner = transientModel(fx);
+    let n = 0;
+    const model = {
+      ...inner,
+      generate: async (i: Parameters<typeof inner.generate>[0]) => {
+        n += 1;
+        return {
+          ...(await inner.generate(i)),
+          usage: { inputTokens: n === 1 ? Number.MAX_SAFE_INTEGER : 5, outputTokens: 1 },
+        };
+      },
+    };
+    const p = new GenuiPlanner({ model, invoker: fx, scripts, modelId: "offline" });
+    const plan = await p.composeDashboard(
+      {
+        intent: INTENT,
+        catalog: catalogFor("alice"),
+        capabilities: capabilitiesFromTools(offlineTools()),
+        context: CONTEXT,
+      },
+      recordingContext()
+    );
+    expect(plan.report.attempts.map((a) => a.usage)).toEqual([
+      { inputTokens: Number.MAX_SAFE_INTEGER, outputTokens: 1 },
+      undefined,
+    ]);
+    expect(plan.report.attempts[1].findings.some((f) => f.code === "usage-invalid")).toBe(true);
+    expect(plan.report.usage).toEqual({ inputTokens: Number.MAX_SAFE_INTEGER, outputTokens: 1 });
+  });
+
+  it("ops that do not validate against the caller's catalogue are never shipped (the blockingFindings gate)", async () => {
+    const { planner } = offlinePlanner();
+    const full = catalogFor("alice");
+    const catalog = { ...full, entries: full.entries.filter((e) => e.name === "note") };
+    const plan = await planner.composeDashboard(
+      {
+        intent: INTENT,
+        catalog,
+        capabilities: capabilitiesFromTools(offlineTools()),
+        context: CONTEXT,
+      },
+      recordingContext()
+    );
+    expect(plan.ops).toEqual([]);
+    expect(plan.findings.some((f) => f.severity === "error")).toBe(true);
+    expect(plan.outcome.result).toBe("failed");
+    expect(plan.report.attempts).toHaveLength(1);
+    expect(plan.report.attempts[0].findings.some((f) => f.severity === "error")).toBe(true);
+  });
+
+  it("with no context (the conformance kit's call) the defaults apply and the plan still composes", async () => {
+    const { planner } = offlinePlanner();
+    const plan = await planner.compose(
+      {
+        intent: INTENT,
+        catalog: catalogFor("builtins"),
+        capabilities: capabilitiesFromTools(offlineTools()),
+      },
+      recordingContext()
+    );
+    expect(plan.ops.length).toBeGreaterThan(0);
+    expect(plan.report.attempts).toHaveLength(1);
+  });
+
+  it("a context that does not parse is a failed plan with its attempt recorded, never a model call", async () => {
+    const { planner, provider } = offlinePlanner();
+    const plan = await planner.compose(
+      {
+        intent: INTENT,
+        catalog: catalogFor("alice"),
+        capabilities: capabilitiesFromTools(offlineTools()),
+        context: { ownerId: "" },
+      },
+      recordingContext()
+    );
+    expect(plan.ops).toEqual([]);
+    expect(plan.findings.map((f) => f.code)).toEqual(["context-invalid"]);
+    expect(plan.report.attempts).toHaveLength(1);
+    expect(plan.report.firstAttemptValid).toBe(false);
+    expect(provider.calls).toBe(0);
+  });
+});
+
+/** The offline provider, but its FIRST answer is not JSON (the parse-retry path). */
+class ParseFailsOnce extends OfflineLlmProvider {
+  private first = true;
+  override async complete(req: LlmRequest): Promise<LlmResponse> {
+    if (this.first) {
+      this.first = false;
+      return { content: "not json", stopReason: "end_turn" };
+    }
+    return super.complete(req);
+  }
+}
