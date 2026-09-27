@@ -5,6 +5,7 @@ import type { TransientInvokeOptions } from "@loom/effect-runtime";
 import type { LlmRequest, LlmResponse } from "@loom/llm";
 import { describe, expect, it } from "vitest";
 import { offlineTools } from "../../test/fixtures";
+import { registerUserWidget, unregisterUserWidget } from "../compose/catalogue";
 import { catalogFor } from "../experience/catalog";
 import { CorpusLlmProvider } from "../llm/corpus";
 import { OfflineLlmProvider } from "../llm/offline";
@@ -84,7 +85,97 @@ describe("GenuiPlanner.compose", () => {
     expect(mcpCalls).toBe(calls.mcp);
   });
 
-  it("re-keys the decision when the owner's catalogue or the offered tools change", async () => {
+  it("a thrown model call rejects compose and records nothing (a transient outage is never a replayed plan)", async () => {
+    const { fx } = offlinePlanner();
+    const inner = transientModel(fx);
+    const model = {
+      ...inner,
+      generate: async (): Promise<never> => {
+        throw new Error("provider down");
+      },
+    };
+    const p = new GenuiPlanner({ model, invoker: fx, scripts, modelId: "offline" });
+    const ctx = recordingContext();
+    const input = {
+      intent: INTENT,
+      catalog: catalogFor("alice"),
+      capabilities: capabilitiesFromTools(offlineTools()),
+      context: CONTEXT,
+    };
+    await expect(p.compose(input, ctx)).rejects.toThrow("provider down");
+    expect(ctx.decisions.size).toBe(0);
+  });
+
+  it("is per owner: alice's user component reaches alice's prompt and ops, never bob's", async () => {
+    registerUserWidget("alice", {
+      type: "alice_banner",
+      canonicalShape: "",
+      shape: "",
+      goodFor: "alice's own banner",
+      defaultSize: { w: 12, h: 2 },
+      static: true,
+      render: { kind: "declarative", view: { nodes: [] } } as never,
+    });
+    try {
+      const run = async (ownerId: string) => {
+        const { fx } = offlinePlanner();
+        const inner = transientModel(fx);
+        const prompts: string[] = [];
+        // A model that uses what it is offered: it places the banner iff the catalogue names it.
+        const model = {
+          ...inner,
+          generate: async (i: Parameters<typeof inner.generate>[0]) => {
+            prompts.push(i.catalogue);
+            const r = await inner.generate(i);
+            if (!r.ok || !i.catalogue.includes("alice_banner")) return r;
+            const banner = {
+              id: "banner",
+              type: "alice_banner",
+              title: "Banner",
+              role: "what",
+              position: { x: 0, y: 40, w: 12, h: 2 },
+              priority: "P2",
+              config: {},
+            };
+            return {
+              ...r,
+              value: {
+                ...r.value,
+                components: [...r.value.components, banner as (typeof r.value.components)[number]],
+              },
+            };
+          },
+        };
+        const p = new GenuiPlanner({ model, invoker: fx, scripts, modelId: "offline" });
+        const plan = await p.composeDashboard(
+          {
+            intent: INTENT,
+            catalog: catalogFor(ownerId),
+            capabilities: capabilitiesFromTools(offlineTools()),
+            context: { ...CONTEXT, ownerId },
+          },
+          recordingContext()
+        );
+        const kinds = plan.ops.flatMap((o) =>
+          o.type === "insertNode" && o.node.kind === "semantic" ? [o.node.type] : []
+        );
+        return { prompts, kinds, plan };
+      };
+      const alice = await run("alice");
+      expect(alice.prompts.every((t) => t.includes("alice_banner"))).toBe(true);
+      expect(alice.plan.findings.filter((f) => f.severity === "error")).toEqual([]);
+      expect(alice.kinds).toContain("alice_banner");
+      const bob = await run("bob");
+      expect(bob.prompts.length).toBeGreaterThan(0);
+      expect(bob.prompts.some((t) => t.includes("alice_banner"))).toBe(false);
+      expect(bob.kinds.length).toBeGreaterThan(0);
+      expect(bob.kinds).not.toContain("alice_banner");
+    } finally {
+      unregisterUserWidget("alice", "alice_banner");
+    }
+  });
+
+  it("re-keys the decision when the offered tools change", async () => {
     const { planner } = offlinePlanner();
     const ctx = recordingContext();
     const caps = capabilitiesFromTools(offlineTools());

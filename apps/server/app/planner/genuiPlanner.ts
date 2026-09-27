@@ -62,6 +62,16 @@ import type { GenuiModel } from "./model";
 export const GENUI_PLANNER_SOURCE = "genui.planner";
 export const GENUI_PLANNER_POLICY = { id: "genui.generate", version: "1.0.0" } as const;
 
+/**
+ * CALLER PRECONDITIONS (C4/C5/H callers):
+ * - `input.catalog` MUST be `catalogFor(ownerId)` for the SAME `ownerId` the context carries. The
+ *   model is prompted from `catalogueDocFor(ownerId)` but the ops are validated against
+ *   `input.catalog`; if the two differ, a kind the model was validly offered can be refused by
+ *   validation, and that refusal is NOT retried (it is not a model mistake), so the plan fails.
+ * - Gate a returned plan with `blockingFindings(plan.findings)`, NEVER on `severity`: a shipped
+ *   plan's findings may carry error-severity findings the conversion rule treats as
+ *   non-blocking (e.g. `unresolved-template`, reported per load by hydration).
+ */
 export interface GenuiPlannerOptions {
   model: GenuiModel;
   /** Samples tools and proves scripts (mcp.invoke / sandbox.eval), transiently. */
@@ -73,6 +83,12 @@ export interface GenuiPlannerOptions {
   maxAttempts?: number;
 }
 
+/**
+ * `findings` is the converter's and `validateExperience`'s output for the shipped ops. It can
+ * contain error-severity findings that are NOT blocking — callers gate with
+ * `blockingFindings(findings)`, never with a severity filter. An empty `ops` with findings is a
+ * failed plan.
+ */
 export interface DashboardPlan extends PlanResult {
   title: string;
   summary: string;
@@ -227,7 +243,9 @@ export class GenuiPlanner {
     const failed = (findings: Finding[], outcome?: GenerationOutcome): DashboardPlan => ({
       ops: [],
       findings,
-      // A refusal before any model call is still recorded as the (failed) attempt it was.
+      // `attempts` holds one trace per MODEL CALL — with one exception: a refusal before any
+      // model call (an invalid context) records ONE synthetic failed attempt carrying the
+      // refusal's findings, so the report is never attempt-less (loom-ui's kit requires one).
       report: this.report(
         decisionId,
         attempts.length > 0 ? attempts : [{ parsed: false, findings }]
@@ -328,7 +346,9 @@ export class GenuiPlanner {
       // Materialise from genesis (same root as any base, so the ops apply to the dashboard's
       // lineage too) and prove the ops replay AND validate against the caller's catalogue and
       // surface before shipping them — the conversion gate is `blockingFindings`, never a
-      // hand-rolled severity filter.
+      // hand-rolled severity filter. PRECONDITION: `input.catalog` is `catalogFor(c.ownerId)`
+      // (see GenuiPlannerOptions); otherwise a kind the prompt validly offered can be blocked
+      // here, and this gate does not retry.
       const conv = artifactsToExperience({
         dashboardId: c.dashboardId,
         ownerId: c.ownerId,
@@ -371,6 +391,7 @@ export class GenuiPlanner {
       });
       return {
         ops: conv.ops,
+        // May include NON-blocking error-severity findings: callers gate with blockingFindings.
         findings,
         report: this.report(decisionId, attempts),
         title: plan.title,
