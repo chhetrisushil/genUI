@@ -283,73 +283,100 @@ export async function saveCheckpoint(input: {
       throw new UserFacingError("dashboard not found", 404);
     throw err;
   }
-  const client = await appDb.connect();
-  try {
-    await client.query("BEGIN");
-    // Lock the dashboard row: serializes concurrent checkpoint writers so seq
-    // allocation is race-free, and lets us compare-and-set the head atomically.
-    const { rows: dashRows } = await client.query(
-      "SELECT current_checkpoint_id FROM app.dashboards WHERE id = $1 FOR UPDATE",
-      [input.dashboardId]
-    );
-    if (dashRows.length === 0) {
-      throw new UserFacingError("dashboard not found", 404);
+  // One attempt at the checkpoint transaction.
+  const commit = async (): Promise<CheckpointInfo> => {
+    const client = await appDb.connect();
+    try {
+      await client.query("BEGIN");
+      // Lock the dashboard row: serializes concurrent checkpoint writers so seq
+      // allocation is race-free, and lets us compare-and-set the head atomically.
+      const { rows: dashRows } = await client.query(
+        "SELECT current_checkpoint_id FROM app.dashboards WHERE id = $1 FOR UPDATE",
+        [input.dashboardId]
+      );
+      if (dashRows.length === 0) {
+        throw new UserFacingError("dashboard not found", 404);
+      }
+      if (input.advanceHead !== false) {
+        const current = (dashRows[0].current_checkpoint_id as string | null) ?? null;
+        const expected = input.expectedHeadId ?? null;
+        if (current !== expected) {
+          throw new UserFacingError(
+            "this dashboard was modified concurrently — please reload and retry",
+            409
+          );
+        }
+      }
+      const { rows } = await client.query(
+        "SELECT coalesce(max(seq), -1) + 1 AS seq FROM app.checkpoints WHERE dashboard_id = $1",
+        [input.dashboardId]
+      );
+      const seq = Number(rows[0].seq);
+      const { rows: created } = await client.query(
+        `INSERT INTO app.checkpoints (id, dashboard_id, seq, kind, label, public_layout, private_manifest, parent_checkpoint_id, version_hash, fields, editor_label)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING created_at`,
+        [
+          id,
+          input.dashboardId,
+          seq,
+          input.kind,
+          input.label,
+          JSON.stringify(input.layout),
+          JSON.stringify(input.manifest),
+          input.parentCheckpointId ?? null,
+          version?.versionHash ?? null,
+          input.fields === undefined ? null : JSON.stringify(input.fields),
+          input.editorLabel ?? null,
+        ]
+      );
+      if (input.advanceHead !== false) {
+        await client.query(
+          `UPDATE app.dashboards SET current_checkpoint_id = $2, status = 'saved', updated_at = now() WHERE id = $1`,
+          [input.dashboardId, id]
+        );
+      }
+      await client.query("COMMIT");
+      return {
+        id,
+        seq,
+        kind: input.kind,
+        label: input.label,
+        createdAt: new Date(created[0].created_at).toISOString(),
+      };
+    } catch (err) {
+      await client.query("ROLLBACK");
+      throw err;
+    } finally {
+      client.release();
     }
-    if (input.advanceHead !== false) {
-      const current = (dashRows[0].current_checkpoint_id as string | null) ?? null;
-      const expected = input.expectedHeadId ?? null;
-      if (current !== expected) {
+  };
+  try {
+    try {
+      return await commit();
+    } catch (err) {
+      // The version row vanished between putting it and inserting the checkpoint: a retention
+      // sweep or a deleted dashboard that shared this hash (fork/restore) collected it. This
+      // writer still holds the Experience, so it re-puts it (row, refs, bytes) and retries once.
+      if (!isForeignKeyViolation(err) || input.experience === undefined) throw err;
+      version = await putVersion(input.dashboardId, input.experience);
+      try {
+        return await commit();
+      } catch (again) {
+        if (!isForeignKeyViolation(again)) throw again;
+        if (!(await dashboardExists(input.dashboardId)))
+          throw new UserFacingError("dashboard not found", 404);
         throw new UserFacingError(
           "this dashboard was modified concurrently — please reload and retry",
           409
         );
       }
     }
-    const { rows } = await client.query(
-      "SELECT coalesce(max(seq), -1) + 1 AS seq FROM app.checkpoints WHERE dashboard_id = $1",
-      [input.dashboardId]
-    );
-    const seq = Number(rows[0].seq);
-    const { rows: created } = await client.query(
-      `INSERT INTO app.checkpoints (id, dashboard_id, seq, kind, label, public_layout, private_manifest, parent_checkpoint_id, version_hash, fields, editor_label)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING created_at`,
-      [
-        id,
-        input.dashboardId,
-        seq,
-        input.kind,
-        input.label,
-        JSON.stringify(input.layout),
-        JSON.stringify(input.manifest),
-        input.parentCheckpointId ?? null,
-        version?.versionHash ?? null,
-        input.fields === undefined ? null : JSON.stringify(input.fields),
-        input.editorLabel ?? null,
-      ]
-    );
-    if (input.advanceHead !== false) {
-      await client.query(
-        `UPDATE app.dashboards SET current_checkpoint_id = $2, status = 'saved', updated_at = now() WHERE id = $1`,
-        [input.dashboardId, id]
-      );
-    }
-    await client.query("COMMIT");
-    return {
-      id,
-      seq,
-      kind: input.kind,
-      label: input.label,
-      createdAt: new Date(created[0].created_at).toISOString(),
-    };
   } catch (err) {
-    await client.query("ROLLBACK");
-    // The version was put BEFORE this transaction; a checkpoint that did not commit (the
+    // The version was put BEFORE the transaction; a checkpoint that did not commit (the
     // dashboard deleted meanwhile, a concurrent writer, anything) must not leave it — and the
     // prompt its bytes carry — behind. Reference-aware: kept if a checkpoint does reference it.
     if (version !== undefined) await collectIfOrphan(version.versionHash);
     throw err;
-  } finally {
-    client.release();
   }
 }
 

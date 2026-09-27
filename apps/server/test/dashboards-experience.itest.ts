@@ -662,11 +662,83 @@ describe("deleting a dashboard deletes what only it referenced", () => {
       intent: { objective: marker, source: "user" },
     });
     expect(await blobsContaining(marker)).toBeGreaterThan(0);
+    // Younger than the grace period: an in-flight writer may still commit it — left alone.
+    await sweepOrphanVersions();
+    expect(await versionsOf([orphan.versionHash])).toBe(1);
+    // Past the grace period: collected.
+    await pool.query(
+      "UPDATE app.experience_versions SET created_at = now() - interval '2 hours' WHERE version_hash = $1",
+      [orphan.versionHash]
+    );
     await sweepOrphanVersions();
     expect(await versionsOf([orphan.versionHash])).toBe(0);
     expect(await blobsContaining(marker)).toBe(0);
     // A live dashboard's versions are untouched.
     expect(await versionsOf([exp.versionHash])).toBe(1);
+  });
+
+  it("a writer whose shared version row vanishes between its put and its checkpoint insert re-puts it and commits", async () => {
+    // B (a fork/restore sharing hash H with a deleted dashboard) put H as a no-op; then A's
+    // retention collected H before B's INSERT. Simulated in Postgres: a one-shot trigger deletes
+    // the version (refs, row, bytes) inside B's transaction just before its checkpoint insert.
+    const gen = await alice.json<GenerateResponse>("POST", "/api/generate", {
+      prompt: "interleaved writer",
+      requestId: `dx-interleave-${Date.now()}`,
+    });
+    const head = await headOf(gen.dashboardId);
+    const exp = await getVersion(head.versionHash as string);
+    const label = `interleave-${Date.now()}`;
+    await pool.query(`
+      -- One-shot across B's rolled-back attempt: a sequence is not transactional.
+      DROP SEQUENCE IF EXISTS app.itest_interleave_shots;
+      CREATE SEQUENCE app.itest_interleave_shots;
+      CREATE OR REPLACE FUNCTION app.itest_interleave() RETURNS trigger AS $$
+      DECLARE ref text;
+      BEGIN
+        IF NEW.label LIKE 'interleave-%' AND NEW.version_hash IS NOT NULL
+           AND nextval('app.itest_interleave_shots') = 1 THEN
+          SELECT content_ref INTO ref FROM app.experience_versions WHERE version_hash = NEW.version_hash;
+          DELETE FROM app.experience_versions WHERE version_hash = NEW.version_hash;
+          DELETE FROM app.content_blobs b WHERE b.address = ref
+            AND NOT EXISTS (SELECT 1 FROM app.experience_refs r WHERE r.blob_address = b.address)
+            AND NOT EXISTS (SELECT 1 FROM app.experience_versions v WHERE v.content_ref = b.address);
+        END IF;
+        RETURN NEW;
+      END $$ LANGUAGE plpgsql;
+      DROP TRIGGER IF EXISTS itest_interleave ON app.checkpoints;
+      CREATE TRIGGER itest_interleave BEFORE INSERT ON app.checkpoints
+        FOR EACH ROW EXECUTE FUNCTION app.itest_interleave();
+    `);
+    try {
+      const saved = await saveCheckpoint({
+        dashboardId: gen.dashboardId,
+        kind: "visual",
+        label,
+        layout: head.layout,
+        manifest: head.manifest,
+        experience: {
+          ...exp,
+          versionHash: "",
+          parents: [exp.versionHash],
+          intent: { objective: label, source: "user" },
+        },
+        fields: head.fields,
+        parentCheckpointId: head.id,
+        expectedHeadId: head.id,
+      });
+      const hash = (await versionHashOf(saved.id)) as string;
+      expect(hash).toMatch(/^sha256:/);
+      expect((await getVersion(hash)).intent.objective).toBe(label); // row, refs and bytes are back
+      // The interleave really happened: the trigger fired on the first attempt AND the retry.
+      const shots = await pool.query<{ n: string }>(
+        "SELECT last_value AS n FROM app.itest_interleave_shots"
+      );
+      expect(Number(shots.rows[0].n)).toBe(2);
+    } finally {
+      await pool.query(
+        "DROP TRIGGER IF EXISTS itest_interleave ON app.checkpoints; DROP FUNCTION IF EXISTS app.itest_interleave(); DROP SEQUENCE IF EXISTS app.itest_interleave_shots; DROP TABLE IF EXISTS app.itest_interleave_done;"
+      );
+    }
   });
 
   it("the backfill records refs per blob (a missing script is skipped), once per version", async () => {
