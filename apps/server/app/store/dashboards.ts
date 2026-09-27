@@ -11,7 +11,7 @@ import type { PrivateExecutionManifest } from "../compose/manifest";
 import { UserFacingError } from "../errors";
 import type { DashboardFields } from "../experience/convert";
 import { appDb, newId } from "./db";
-import { collectUnreferenced, experienceBlobs, putVersion } from "./experiences";
+import { collectIfOrphan, collectUnreferenced, experienceBlobs, putVersion } from "./experiences";
 
 export interface CheckpointRecord {
   id: string;
@@ -189,6 +189,26 @@ export async function setPublished(
  * dashboard that shares a hash or a script keeps it.
  */
 export async function deleteDashboard(id: string): Promise<void> {
+  // A fork committing a reference to one of this dashboard's blobs while the delete waits makes
+  // the blob delete fail its foreign key: retry ONCE (re-evaluating what is still referenced),
+  // then answer 409 — never a 500.
+  try {
+    await deleteDashboardOnce(id);
+  } catch (err) {
+    if (!isForeignKeyViolation(err)) throw err;
+    try {
+      await deleteDashboardOnce(id);
+    } catch (again) {
+      if (!isForeignKeyViolation(again)) throw again;
+      throw new UserFacingError(
+        "this dashboard was modified concurrently — please reload and retry",
+        409
+      );
+    }
+  }
+}
+
+async function deleteDashboardOnce(id: string): Promise<void> {
   const client = await appDb.connect();
   let deletedBlobs: string[] = [];
   try {
@@ -249,10 +269,20 @@ export async function saveCheckpoint(input: {
   editorLabel?: string;
 }): Promise<CheckpointInfo> {
   const id = newId("ckpt");
-  const version =
-    input.experience !== undefined
-      ? await putVersion(input.dashboardId, input.experience)
-      : undefined;
+  let version: Awaited<ReturnType<typeof putVersion>> | undefined;
+  try {
+    version =
+      input.experience !== undefined
+        ? await putVersion(input.dashboardId, input.experience)
+        : undefined;
+  } catch (err) {
+    // A reference to a blob a racing deletion of THIS dashboard just removed: the dashboard is
+    // gone — answered as such, never a 500. (Any other failure, or the dashboard still there,
+    // surfaces unchanged.)
+    if (isForeignKeyViolation(err) && !(await dashboardExists(input.dashboardId)))
+      throw new UserFacingError("dashboard not found", 404);
+    throw err;
+  }
   const client = await appDb.connect();
   try {
     await client.query("BEGIN");
@@ -313,10 +343,25 @@ export async function saveCheckpoint(input: {
     };
   } catch (err) {
     await client.query("ROLLBACK");
+    // The version was put BEFORE this transaction; a checkpoint that did not commit (the
+    // dashboard deleted meanwhile, a concurrent writer, anything) must not leave it — and the
+    // prompt its bytes carry — behind. Reference-aware: kept if a checkpoint does reference it.
+    if (version !== undefined) await collectIfOrphan(version.versionHash);
     throw err;
   } finally {
     client.release();
   }
+}
+
+/** Postgres SQLSTATE 23503 — a foreign-key violation. */
+export function isForeignKeyViolation(err: unknown): boolean {
+  return (err as { code?: unknown } | null)?.code === "23503";
+}
+
+/** Whether the dashboard row still exists (a race's tie-breaker, read fresh). */
+export async function dashboardExists(id: string): Promise<boolean> {
+  const { rowCount } = await appDb.query("SELECT 1 FROM app.dashboards WHERE id = $1", [id]);
+  return (rowCount ?? 0) > 0;
 }
 
 export async function getCheckpoint(id: string): Promise<CheckpointRecord | undefined> {

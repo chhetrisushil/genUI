@@ -1172,7 +1172,9 @@ export async function hydrate(
   locale: string | undefined,
   /** The caller's RESOLVED access to the dashboard — the only input to "may this load repair"
    * (`repairsOnLoad`, Decision 12). Omitted = a viewer: report-and-proceed, nothing written. */
-  access: AccessLevel = "none"
+  access: AccessLevel = "none",
+  /** Internal: a follower re-running once against the leader's repaired head. */
+  followUp = false
 ): Promise<HydrationResponse> {
   const { checkpoint, dashboardOwner, isHead } = await hydrateTarget(req);
   const repairs = repairsOnLoad(access, isHead);
@@ -1204,6 +1206,7 @@ export async function hydrate(
     // outcome and is served the repaired handles too, instead of paying again and losing 409.
     const key = `${checkpoint.dashboardId}\u0000${checkpoint.id}`;
     let flight = repairFlights.get(key);
+    const leader = flight === undefined;
     if (flight === undefined) {
       flight = repairHead(ce, served, checkpoint, ownerId, dashboardOwner);
       repairFlights.set(key, flight);
@@ -1215,6 +1218,16 @@ export async function hydrate(
         });
     }
     const outcome = await flight;
+    // A follower whose OWN drifted handles the leader did not cover (split per-widget loads ask
+    // for different handles) re-runs once against the repaired head: its handles get their own
+    // repair (a new flight on the new head) instead of being left broken.
+    const mine = new Set([
+      ...served.drifts.map((d) => d.handle),
+      ...served.reshapeFailures.map((f) => f.handle),
+    ]);
+    const covered = outcome?.handles ?? new Set<string>();
+    if (!leader && outcome !== undefined && !followUp && [...mine].some((h) => !covered.has(h)))
+      return hydrate(req, viewerId, locale, access, true);
     if (outcome !== undefined) {
       // Serve the repaired handles again, against the NEW artifact.
       const again = req.requests.filter((r) => outcome.handles.has(r.opaqueHandle));
@@ -1951,7 +1964,8 @@ export async function forkDashboard(input: {
         });
       return newDashboardId;
     },
-    () => store.deleteDashboard(newDashboardId)
+    () => store.deleteDashboard(newDashboardId),
+    () => store.dashboardExists(src.dashboardId)
   );
 }
 

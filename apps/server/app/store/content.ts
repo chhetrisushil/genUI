@@ -56,6 +56,12 @@ export interface MemoryTierBounds {
 }
 
 const DEFAULT_MAX_ENTRIES = 10_000;
+
+function positiveInteger(name: string, value: number): number {
+  if (!Number.isSafeInteger(value) || value < 1)
+    throw new RangeError(`TieredContentStore: ${name} must be a positive integer (got ${value})`);
+  return value;
+}
 const DEFAULT_MAX_BYTES = 64 * 1024 * 1024;
 
 /**
@@ -77,8 +83,8 @@ export class TieredContentStore implements ContentStore {
   private readonly maxBytes: number;
 
   constructor(bounds: MemoryTierBounds = {}) {
-    this.maxEntries = bounds.maxEntries ?? DEFAULT_MAX_ENTRIES;
-    this.maxBytes = bounds.maxBytes ?? DEFAULT_MAX_BYTES;
+    this.maxEntries = positiveInteger("maxEntries", bounds.maxEntries ?? DEFAULT_MAX_ENTRIES);
+    this.maxBytes = positiveInteger("maxBytes", bounds.maxBytes ?? DEFAULT_MAX_BYTES);
   }
 
   attach(durable: ContentStore): void {

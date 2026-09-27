@@ -61,7 +61,17 @@ Deleting a dashboard runs as one transaction:
 
 Forks and restores on other dashboards that share a hash or a script keep them. So a deleted dashboard's private generate prompt (inside `intent.objective`) leaves the store.
 
-The references are recorded on every version write, including the migration's `persistConversion`. They are backfilled at boot for older rows. `PgContentStore.delete` keeps any blob that is still referenced.
+The references are recorded on every version write, including the migration's `persistConversion`. A version row and its references commit together.
+
+**Backfill.** Older rows get their references at boot, visited once each (`refs_recorded_at`). A missing script is skipped; the version's other blobs stay protected.
+
+**Races.**
+- A checkpoint write that fails after putting its version (the dashboard deleted meanwhile, a concurrent writer) collects that version again, reference-aware. A write whose script reference a racing deletion removed answers 404 "dashboard not found".
+- A boot and hourly sweep collects the versions of deleted dashboards that no checkpoint references (left by a crash between the two steps).
+- A delete that loses a foreign-key race to a fork retries once, then answers 409.
+- A fork whose source was deleted underneath it answers 404, but only once a fresh read confirms the source is gone.
+
+`PgContentStore.delete` keeps any blob that is still referenced.
 
 ### Lineage
 - A writer with new artifacts (generate, refine, remap, variant) diffs them against the head's Experience, so the new version's `parents` is the head.
@@ -107,4 +117,4 @@ On the head:
 - **Input drift** is repaired with `remapOperation`.
 - **`output-contract-drift`, and `reshape-*` failures other than the output ceiling,** go to the `repair-manifest` flow, which authors a QuickJS script from the (tainted) sample.
 
-The resulting ops fold into a `repair` checkpoint whose parent is the stale version. The handles are served again and answered `REPAIRED`. The owner gets a `drift_repaired` notification and chat line, both with no tool names. Concurrent loads of the same drifting head share one repair (a single flight per dashboard and head): one model spend and one repair checkpoint, and every waiting load is served the repaired handles. A write that still loses to another writer (409), or a blocked projection (422), serves what the load already has. A legacy row (`version_hash IS NULL`) takes the pre-6.1 hydrate under the same rule. For a viewer it runs no repair flow at all (no model spend) and answers a drifted widget `ERROR` while it waits for a repair. It repairs, and persists the repair, only for a `repairsOnLoad` caller.
+The resulting ops fold into a `repair` checkpoint whose parent is the stale version. The handles are served again and answered `REPAIRED`. The owner gets a `drift_repaired` notification and chat line, both with no tool names. Concurrent loads of the same drifting head share one repair (a single flight per dashboard and head): one model spend and one repair checkpoint, and every waiting load is served the repaired handles. A waiting load whose own drifted handles the leader did not cover (split per-widget loads) re-runs once against the repaired head, so its handles get their own repair. A write that still loses to another writer (409), or a blocked projection (422), serves what the load already has. A legacy row (`version_hash IS NULL`) takes the pre-6.1 hydrate under the same rule. For a viewer it runs no repair flow at all (no model spend) and answers a drifted widget `ERROR` while it waits for a repair. It repairs, and persists the repair, only for a `repairsOnLoad` caller.

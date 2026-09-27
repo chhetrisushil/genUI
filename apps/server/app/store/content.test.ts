@@ -88,4 +88,12 @@ describe("TieredContentStore", () => {
       expect(await tier.get(b)).toEqual(bytes("bbbb"));
     });
   });
+
+  it("refuses bounds that are not positive integers", () => {
+    for (const bad of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(() => new TieredContentStore({ maxEntries: bad })).toThrow(/maxEntries/);
+      expect(() => new TieredContentStore({ maxBytes: bad })).toThrow(/maxBytes/);
+    }
+    expect(() => new TieredContentStore({ maxEntries: 1, maxBytes: 1 })).not.toThrow();
+  });
 });
