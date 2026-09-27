@@ -9,7 +9,7 @@ vi.mock("../store/shares", () => ({ getShare: vi.fn() }));
 
 import * as store from "../store/dashboards";
 import { getShare } from "../store/shares";
-import { hydrateTarget } from "./hydrateTarget";
+import { hydrateTarget, repairsOnLoad } from "./hydrateTarget";
 
 const ckpt = { id: "ck_1", dashboardId: "dash_1" } as store.CheckpointRecord;
 const dash = { ownerId: "carol", currentCheckpointId: "ck_1" } as Awaited<
@@ -23,13 +23,14 @@ describe("hydrateTarget — which checkpoint a hydrate reads, whose it is, and w
     vi.mocked(store.getDashboard).mockResolvedValue(dash);
   });
 
-  it("a share-token viewer reads the OWNER's dashboard (whose catalogue checks the contracts), read-only", async () => {
+  it("a share-token viewer reads the OWNER's dashboard (whose catalogue checks the contracts); whether it is the head is a FACT, not a rights decision", async () => {
     vi.mocked(getShare).mockResolvedValue({
       mode: "live",
       checkpointId: "ck_1",
     } as Awaited<ReturnType<typeof getShare>>);
     const t = await hydrateTarget({ dashboardId: "ignored", shareToken: "tok" });
-    expect(t).toEqual({ checkpoint: ckpt, dashboardOwner: "carol", isHead: false });
+    // ck_1 is the current head; whether this load may REPAIR is repairsOnLoad's call.
+    expect(t).toEqual({ checkpoint: ckpt, dashboardOwner: "carol", isHead: true });
     // The owner is the checkpoint's dashboard's, never the (untrusted) body's dashboardId.
     expect(store.getDashboard).toHaveBeenCalledWith("dash_1");
   });
@@ -50,5 +51,22 @@ describe("hydrateTarget — which checkpoint a hydrate reads, whose it is, and w
     await expect(
       hydrateTarget({ dashboardId: "other", checkpointId: "ck_1" })
     ).rejects.toMatchObject({ status: 404 });
+  });
+});
+
+// Decision 12 (binding ruling): a load repairs durably ONLY when it reads the head AND the
+// caller may edit (the owner, or a live edit share) — decided from the RESOLVED access, never
+// from which field carried a share token. Everything else is report-and-proceed.
+describe("repairsOnLoad", () => {
+  it("repairs the head for the owner and an editor", () => {
+    expect(repairsOnLoad("owner", true)).toBe(true);
+    expect(repairsOnLoad("edit", true)).toBe(true);
+  });
+  it("never repairs for a viewer (review/snapshot share, public page) or a stranger", () => {
+    for (const level of ["review", "none"] as const) expect(repairsOnLoad(level, true)).toBe(false);
+  });
+  it("never repairs a checkpoint that is not the head, whoever asks", () => {
+    for (const level of ["owner", "edit", "review", "none"] as const)
+      expect(repairsOnLoad(level, false)).toBe(false);
   });
 });
