@@ -2,7 +2,7 @@
 import { type Experience, replay, validateExperience } from "@loom-ui/core";
 import type { DriftRecord } from "@loom-ui/hydration";
 import { terminalSteps } from "@loom-ui/hydration";
-import { driftCapabilities, driftContext, driftRequest } from "@loom-ui/planner";
+import { driftCapabilities, driftContext, driftRequest, observedSamples } from "@loom-ui/planner";
 import { tainted, unwrapTainted } from "@loom/classify";
 import type { LlmRequest, LlmResponse } from "@loom/llm";
 import { InMemoryContentStore } from "@loom/plugin-content";
@@ -108,19 +108,10 @@ function repairInput(exp: Experience, fields: unknown, drift: DriftRecord[]) {
     capabilities: driftCapabilities(caps, exp, drift),
     context: {
       drift: driftContext(drift),
-      // Interim per-handle sample channel (until loom-ui G8): each handle's OWN record's sample.
-      caller: {
-        dashboardId: "dash_1",
-        ownerId: "alice",
-        nowIso: NOW,
-        fields,
-        observedSamples: Object.fromEntries(
-          drift
-            .filter((d) => d.observedSample !== undefined)
-            .map((d) => [d.handle, d.observedSample])
-        ),
-      },
+      caller: { dashboardId: "dash_1", ownerId: "alice", nowIso: NOW, fields },
     },
+    // loom-ui G8's per-handle channel: each handle's OWN record's raw sample, as reviseForDrift passes it.
+    observed: observedSamples(drift),
   };
 }
 
@@ -475,6 +466,80 @@ describe("GenuiPlanner.revise — drift repair", () => {
     expect(provider.tools).toEqual([]);
     expect(res.ops).toEqual([]);
     expect(res.findings.map((f) => f.code)).toContain("script-missing");
+  });
+
+  it("a sample passed in the caller's context (the retired interim channel) is not a sample", async () => {
+    const provider = scriptedRepair(() => STATUS_SCRIPT);
+    const { fx } = offlinePlanner(provider);
+    const planner = new GenuiPlanner({
+      model: transientModel(fx),
+      invoker: fx,
+      scripts: wiringScripts,
+      modelId: "offline",
+    });
+    const { exp, fields } = await head();
+    const handle = handleOf(exp, "stock_status");
+    const d = outputDrift(exp, handle, DOMAIN_TOOL_RAW["inventory.levels"]);
+    const { observed: _o, ...input } = repairInput(exp, fields, [d]);
+    const res = await planner.reviseDashboard(
+      {
+        ...input,
+        context: {
+          ...input.context,
+          caller: { ...input.context.caller, observedSamples: { [handle]: d.observedSample } },
+        },
+      },
+      recordingContext()
+    );
+    expect(provider.tools).toEqual([]);
+    expect(res.ops).toEqual([]);
+    expect(res.findings.map((f) => f.code)).toContain("repair-unsampled");
+  });
+
+  it("the drift record's stepId names the drifted step: one absent from the graph is reported, not recomputed", async () => {
+    const provider = scriptedRepair(() => STATUS_SCRIPT);
+    const { fx } = offlinePlanner(provider);
+    const planner = new GenuiPlanner({
+      model: transientModel(fx),
+      invoker: fx,
+      scripts: wiringScripts,
+      modelId: "offline",
+    });
+    const { exp, fields } = await head();
+    const handle = handleOf(exp, "stock_status");
+    const d = {
+      ...outputDrift(exp, handle, DOMAIN_TOOL_RAW["inventory.levels"]),
+      stepId: "no-such-step",
+    };
+    const res = await planner.reviseDashboard(repairInput(exp, fields, [d]), recordingContext());
+    expect(provider.tools).toEqual([]);
+    expect(res.ops).toEqual([]);
+    expect(res.findings.map((f) => f.code)).toContain("repair-unsampled");
+  });
+
+  it("a record without a stepId falls back to the provider's single terminal step", async () => {
+    const provider = scriptedRepair(() => STATUS_SCRIPT);
+    const { fx } = offlinePlanner(provider);
+    const planner = new GenuiPlanner({
+      model: transientModel(fx),
+      invoker: fx,
+      scripts: wiringScripts,
+      modelId: "offline",
+    });
+    const { exp, fields } = await head();
+    const handle = handleOf(exp, "stock_status");
+    const { stepId: _id, ...noStep } = outputDrift(
+      exp,
+      handle,
+      DOMAIN_TOOL_RAW["inventory.levels"]
+    );
+    const res = await planner.reviseDashboard(
+      repairInput(exp, fields, [noStep]),
+      recordingContext()
+    );
+    expect(provider.tools).toEqual(["inventory.levels"]);
+    expect(blockingFindings(res.findings)).toEqual([]);
+    expect(res.ops).toHaveLength(1);
   });
 
   it("a drifted handle with no raw sample is reported without a model call", async () => {

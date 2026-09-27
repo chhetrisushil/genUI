@@ -69,11 +69,8 @@ describe("output drift on the head repairs through GenuiPlanner.revise", () => {
           nowIso: "2026-01-15T00:00:00.000Z",
           fields: conv.fields,
           scripts: Object.fromEntries(conv.scripts),
-          // Interim per-handle sample channel (until loom-ui G8): each handle's OWN record's sample —
-          // `driftCapabilities` sets `sampleOutput` per TOOL, which cannot say whose output it is.
-          observedSamples: Object.fromEntries(
-            outcome.drift.map((d) => [d.handle, d.observedSample])
-          ),
+          // No sample here: reviseForDrift hands each handle's OWN record's sample to the planner
+          // as `ReviseInput.observed` (loom-ui G8, `observedSamples(drift)`).
         },
       },
       recordingContext()
