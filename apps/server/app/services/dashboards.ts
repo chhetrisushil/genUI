@@ -91,6 +91,7 @@ import {
   reviseFromArtifacts,
   writeCheckpoint,
 } from "./experience";
+import { forkOrGone } from "./forkGuard";
 import { hydrateTarget, repairsOnLoad } from "./hydrateTarget";
 import {
   GENERATED_LABEL,
@@ -1918,34 +1919,40 @@ export async function forkDashboard(input: {
   });
   const label = `Forked from ${src.dashboardId} v${src.seq}`;
   const layout = { ...src.layout, blueprintId: newDashboardId, title };
-  // Converted in memory when the source is legacy: forking never rewrites the SOURCE's rows.
-  const ce = await experienceForCopy(src);
-  if (ce !== undefined)
-    await writeCheckpoint({
-      dashboardId: newDashboardId,
-      ownerId: input.newOwner,
-      kind: "fork",
-      label,
-      // A fork is a fresh lineage of its own experience.
-      experience: {
-        ...ce.experience,
-        experienceId: newDashboardId,
-        versionHash: "",
-        parents: [],
-      },
-      fields: { ...ce.fields, title },
-      ...(ce.scripts !== undefined && { scripts: ce.scripts }),
-      legacy: { layout, manifest: src.manifest },
-    });
-  else
-    await store.saveCheckpoint({
-      dashboardId: newDashboardId,
-      kind: "fork",
-      label,
-      layout,
-      manifest: src.manifest,
-    });
-  return newDashboardId;
+  // A source deleted mid-fork is 404, never a 500; the half-made copy is rolled back (forkGuard).
+  return forkOrGone(
+    async () => {
+      // Converted in memory when the source is legacy: forking never rewrites the SOURCE's rows.
+      const ce = await experienceForCopy(src);
+      if (ce !== undefined)
+        await writeCheckpoint({
+          dashboardId: newDashboardId,
+          ownerId: input.newOwner,
+          kind: "fork",
+          label,
+          // A fork is a fresh lineage of its own experience.
+          experience: {
+            ...ce.experience,
+            experienceId: newDashboardId,
+            versionHash: "",
+            parents: [],
+          },
+          fields: { ...ce.fields, title },
+          ...(ce.scripts !== undefined && { scripts: ce.scripts }),
+          legacy: { layout, manifest: src.manifest },
+        });
+      else
+        await store.saveCheckpoint({
+          dashboardId: newDashboardId,
+          kind: "fork",
+          label,
+          layout,
+          manifest: src.manifest,
+        });
+      return newDashboardId;
+    },
+    () => store.deleteDashboard(newDashboardId)
+  );
 }
 
 // ── Sharing ──────────────────────────────────────────────────────────────────
