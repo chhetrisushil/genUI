@@ -1,11 +1,11 @@
 import { cpus } from "node:os";
 import { TypedFailure } from "@loom/core";
 import type { LlmProvider } from "@loom/llm";
-import { InMemoryContentStore } from "@loom/plugin-content";
 import { McpClient } from "@loom/plugin-mcp";
 import { CorpusLlmProvider, corpusDirFromEnv } from "./llm/corpus";
 import { FallbackProvider, OfflineLlmProvider } from "./llm/offline";
 import { GeminiJsonProvider } from "./llm/provider";
+import { TieredContentStore } from "./store/content";
 import { env } from "./store/db";
 
 // Shared singletons wired across config.ts (effect registration), flows, and
@@ -47,11 +47,13 @@ export const PUBLIC_ORIGIN = process.env.GENUI_PUBLIC_ORIGIN || undefined;
 export const mcpClient = new McpClient({ transport: "http", url: MCP_URL });
 
 /**
- * Reshape scripts live inline in each PrivateExecutionManifest (source of
- * truth: Postgres). This in-memory store is the sandbox's content-addressed
- * execution cache; ensureScript() re-puts idempotently before every eval.
+ * The sandbox's content-addressed script store. Legacy manifests carry scripts
+ * inline and ensureScript() re-puts them idempotently before every eval; a
+ * loom-ui provider's QuickJS `scriptRef` is a content address that must survive
+ * a restart, so main.ts attaches Postgres (app.content_blobs) behind the memory
+ * tier at boot. Unit tests run memory-only (nothing attached).
  */
-export const scripts = new InMemoryContentStore();
+export const scripts = new TieredContentStore();
 
 // Two provider instances so the agent and the single-shot effects get different
 // thinking budgets. Single-shot compose/refine/intent are largely mechanical JSON

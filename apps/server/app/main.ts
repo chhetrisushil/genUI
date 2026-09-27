@@ -132,6 +132,12 @@ async function main(): Promise<void> {
     await migrateAppTables(migrationPool);
     await migrationPool.end();
 
+    // Durable content behind the tiered stores: reshape scripts (the sandbox resolves a
+    // provider's scriptRef here) and, from Task D2, sealed Experiences.
+    const { PgContentStore } = await import("./store/content");
+    const { scripts } = await import("./wiring");
+    scripts.attach(new PgContentStore(appDb));
+
     await appDb.query("SELECT 1 FROM app.users LIMIT 1");
     const { rows } = await domainDb.query("SELECT count(*)::int AS n FROM orders");
     console.log(
