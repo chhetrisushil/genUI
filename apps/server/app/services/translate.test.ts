@@ -190,6 +190,39 @@ describe("structured messages never reach the wire", () => {
   });
 });
 
+describe("a stored filter fed by another node never reaches the wire (spec §3.3)", () => {
+  const leaked = {
+    name: "skus",
+    label: "Skus",
+    kind: "text" as const,
+    control: "param" as const,
+    multi: true,
+    required: false,
+    appliesTo: ["c1"],
+    scope: "widget" as const,
+    value: ["{{nodes.top_products.output.rows[0].sku}}"],
+  };
+  const stored: PublicLayoutSchema = {
+    blueprintId: "bp",
+    title: "Stock",
+    components: [
+      { id: "c1", type: "data_table", position: { x: 0, y: 0, w: 4, h: 2 }, priority: "P0" },
+    ],
+    filters: { dashboard: [], byComponent: { c1: [leaked] } },
+  };
+
+  it("localizeLayout and localizeGenerated drop it, in every locale", () => {
+    for (const locale of ["en", "de"]) {
+      expect(JSON.stringify(localizeLayout(stored, locale))).not.toContain("{{nodes.");
+      const body = localizeGenerated(
+        { layout: stored, checkpoints: [{ id: "ck", layout: stored }] },
+        locale
+      );
+      expect(JSON.stringify(body)).not.toContain("{{nodes.");
+    }
+  });
+});
+
 describe("localizeGenerated — the write paths return the artifact they just made", () => {
   const layout: PublicLayoutSchema = {
     blueprintId: "bp",

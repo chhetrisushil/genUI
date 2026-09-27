@@ -16,6 +16,7 @@ import {
   collectLayoutText,
   flattenLayoutMessages,
   mergeTranslatable,
+  withoutDependentFilters,
 } from "@genui/shared";
 import { serverI18n } from "../i18n";
 import { recordLocalizationDemand, recordLocalizationEvent } from "../observability/localization";
@@ -161,10 +162,22 @@ export function resolveTranslations(
  * a raw key would reach a reader.
  */
 export function localizeLayout<T extends PublicLayoutSchema>(layout: T, locale: string): T {
-  if (isSourceLocale(locale)) return flattenLayoutMessages(layout);
+  if (isSourceLocale(locale)) return outbound(layout);
   const map = resolveTranslations(collectLayoutText(layout), locale);
   const translated = Object.keys(map).length === 0 ? layout : (applyLayoutText(layout, map) as T);
-  return flattenLayoutMessages(translated);
+  return outbound(translated);
+}
+
+/**
+ * A layout as it leaves the server: structured messages flattened, and any stored filter whose
+ * value is a node template dropped (a catalogue captured before `filterableParams` recognised a
+ * template inside a list — its text names a node and a field path, spec §3.3). The SAME object
+ * when there is nothing to change.
+ */
+function outbound<T extends PublicLayoutSchema>(layout: T): T {
+  const flat = flattenLayoutMessages(layout);
+  const filters = withoutDependentFilters(flat.filters);
+  return filters === flat.filters ? flat : { ...flat, filters };
 }
 
 /** A hydration payload with its measure names rendered in `locale`. */
@@ -296,14 +309,12 @@ export function localizeGenerated<T>(body: T, locale: string): T {
   const translate = Object.keys(map).length > 0;
 
   const nextLayout =
-    layout === undefined
-      ? undefined
-      : flattenLayoutMessages(translate ? applyLayoutText(layout, map) : layout);
+    layout === undefined ? undefined : outbound(translate ? applyLayoutText(layout, map) : layout);
   const nextCheckpoints = checkpoints?.map((c) =>
     hasLayout(c)
       ? {
           ...c,
-          layout: flattenLayoutMessages(translate ? applyLayoutText(c.layout, map) : c.layout),
+          layout: outbound(translate ? applyLayoutText(c.layout, map) : c.layout),
         }
       : c
   );

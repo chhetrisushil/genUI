@@ -1,4 +1,10 @@
-import type { GenerateResponse, HydrationResponse, PublicLayoutSchema } from "@genui/shared";
+import type {
+  CheckpointDetail,
+  DashboardDetail,
+  GenerateResponse,
+  HydrationResponse,
+  PublicLayoutSchema,
+} from "@genui/shared";
 import type { Experience } from "@loom-ui/core";
 import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -198,6 +204,42 @@ describe("an Experience dashboard: every writer dual-writes", () => {
     expect(fh.layout.blueprintId).toBe(forked);
   });
 
+  it("GET serves the head's wire; `?checkpointId=` previews a history entry of THIS dashboard only", async () => {
+    const head = await headOf(dashboardId);
+    const detail = await alice.json<DashboardDetail>("GET", `/api/dashboards/${dashboardId}`);
+    expect(detail.blueprint?._tag).toBe("Blueprint");
+    expect(detail.blueprint?.title).toBe(detail.dashboard?.title);
+    expect(detail.inventory?.versionHash).toBe(head.versionHash);
+    expect(detail.dashboard?.title).toEqual(expect.any(String));
+    expect(detail.dashboard?.title).not.toContain(PROMPT);
+    expect(detail.layout.components.length).toBeGreaterThan(0); // the old web still reads it
+
+    const { checkpoints } = await alice.json<{ checkpoints: CheckpointDetail[] }>(
+      "GET",
+      `/api/dashboards/${dashboardId}/checkpoints`
+    );
+    const first = checkpoints.find((c) => c.kind === "generate") as CheckpointDetail;
+    expect(first.versionHash).toMatch(/^sha256:/);
+    expect(first.versionHash).not.toBe(head.versionHash);
+    const preview = await alice.json<DashboardDetail>(
+      "GET",
+      `/api/dashboards/${dashboardId}?checkpointId=${first.id}`
+    );
+    expect(preview.inventory?.versionHash).toBe(first.versionHash);
+    expect(preview.layout).toEqual(detail.layout); // `layout` stays the head's
+
+    const other = await alice.json<GenerateResponse>("POST", "/api/generate", {
+      prompt: "another dashboard entirely",
+      requestId: "dx-other",
+    });
+    const foreign = (await headOf(other.dashboardId)).id;
+    for (const id of [foreign, "ckpt_nope"]) {
+      const res = await alice("GET", `/api/dashboards/${dashboardId}?checkpointId=${id}`);
+      expect(res.status, id).toBe(404);
+      expect(await res.text()).not.toContain('"blueprint"');
+    }
+  });
+
   it("publish: a checkpoint of the same version", async () => {
     const head = await headOf(dashboardId);
     await alice.json("POST", `/api/dashboards/${dashboardId}/publish`);
@@ -298,6 +340,10 @@ describe("legacy rows (pre-flight P16): converted on their first write, never re
     const id = await legacyDashboard("legacy prompt", src.layout, src.manifest);
     const head = await headOf(id);
     expect(head.versionHash).toBeUndefined();
+    // GET answers a legacy row exactly as before: the layout, and no wire.
+    const detail = await alice.json<DashboardDetail>("GET", `/api/dashboards/${id}`);
+    expect(detail.layout.components.length).toBe(head.layout.components.length);
+    for (const k of ["blueprint", "inventory", "dashboard"]) expect(detail).not.toHaveProperty(k);
     const res = await hydrate(id, head.layout);
     for (const r of res.results) expect(r.status, r.componentId).toBe("SUCCESS");
     expect(await versionHashOf(head.id)).toBeNull();

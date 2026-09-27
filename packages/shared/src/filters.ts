@@ -89,6 +89,18 @@ const RESERVED = new Set(["__user"]);
 /** The window anchors; they are the dashboard's time range, not two free params. */
 const TIME_ANCHORS = new Set(["from", "to"]);
 const DEPENDENCY_TEMPLATE = /^\{\{nodes\./;
+
+/**
+ * A baked argument fed from another node: a `{{nodes.…}}` template, alone or anywhere inside a
+ * list or object. Overriding one breaks the graph, and its text names a node and a field path —
+ * provider content that never belongs in a viewer's filter bar (spec §3.3).
+ */
+function isDependent(value: unknown): boolean {
+  if (typeof value === "string") return DEPENDENCY_TEMPLATE.test(value);
+  if (Array.isArray(value)) return value.some(isDependent);
+  if (value !== null && typeof value === "object") return Object.values(value).some(isDependent);
+  return false;
+}
 const TIME_TOKEN = /^\$now(-\d+[hdw])?$/;
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
@@ -126,7 +138,8 @@ function literalValue(value: unknown): FilterSpec["value"] | undefined {
     return DEPENDENCY_TEMPLATE.test(value) || TIME_TOKEN.test(value) ? undefined : value;
   }
   if (typeof value === "number" || typeof value === "boolean") return value;
-  if (Array.isArray(value) && value.every((v) => typeof v === "string")) return value as string[];
+  if (Array.isArray(value) && value.every((v) => typeof v === "string") && !isDependent(value))
+    return value as string[];
   return undefined;
 }
 
@@ -153,8 +166,7 @@ export function filterableParams(source: FilterSource): string[] {
   const properties = asRecord(asRecord(source.inputSchema)?.properties) ?? {};
   return Object.keys(properties).filter((name) => {
     if (RESERVED.has(name) || TIME_ANCHORS.has(name)) return false;
-    const baked = source.params[name];
-    return !(typeof baked === "string" && DEPENDENCY_TEMPLATE.test(baked));
+    return !isDependent(source.params[name]);
   });
 }
 
@@ -322,6 +334,33 @@ export function pruneFilterCatalogue(
     specs,
     componentIds.filter((id) => id in catalogue.byComponent)
   );
+}
+
+/**
+ * A captured catalogue without any filter whose shown value is a node template.
+ *
+ * `filterableParams` once only recognised a template as a bare string, so a catalogue captured
+ * before that was fixed can hold a list-valued filter (`skus: ["{{nodes.top.output.rows[0].sku}}"]`)
+ * whose value names a node and a field path. Such a filter was never a real control — the
+ * argument is a graph edge — so it is dropped on the way out rather than shown. Returns the SAME
+ * catalogue when nothing is dependent.
+ */
+export function withoutDependentFilters(
+  catalogue: FilterCatalogue | undefined
+): FilterCatalogue | undefined {
+  if (catalogue === undefined) return undefined;
+  const keep = (s: FilterSpec): boolean => !isDependent(s.value);
+  const all = [...catalogue.dashboard, ...Object.values(catalogue.byComponent).flat()];
+  if (all.every(keep)) return catalogue;
+  const byComponent: Record<string, FilterSpec[]> = {};
+  for (const [id, specs] of Object.entries(catalogue.byComponent))
+    Object.defineProperty(byComponent, id, {
+      value: specs.filter(keep),
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  return { dashboard: catalogue.dashboard.filter(keep), byComponent };
 }
 
 // ── Rendering the catalogue ──────────────────────────────────────────────────

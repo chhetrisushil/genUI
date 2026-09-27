@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { FormField } from "./api.js";
 import {
+  type FilterCatalogue,
   type FilterSource,
   type FilterSpec,
   deriveFilterCatalogue,
@@ -11,6 +12,7 @@ import {
   paramFilters,
   pruneFilterCatalogue,
   timeRangeFilter,
+  withoutDependentFilters,
 } from "./filters.js";
 
 // The tool schemas below mirror the shipped domain tools (region enums, an
@@ -81,6 +83,65 @@ describe("filterableParams", () => {
     };
     expect(filterableParams(chained)).not.toContain("category");
     expect(filterableParams(chained)).toContain("region");
+  });
+
+  it("excludes a list whose items are fed by another node, and never shows the templates as a value", () => {
+    // The offline plan's `skus: ["{{nodes.top_products.output.rows[0].sku}}", …]`: a template
+    // inside a list is still a graph edge, and its text names a node and a field path — provider
+    // content a viewer's filter bar must never carry (spec §3.3).
+    const chained: FilterSource = {
+      ...TABLE,
+      params: {
+        region: "EMEA",
+        warehouses: ["{{nodes.top.output.rows[0].wh}}", "{{nodes.top.output.rows[1].wh}}"],
+      },
+    };
+    expect(filterableParams(chained)).not.toContain("warehouses");
+    expect(filterableParams(chained)).toContain("region");
+    const catalogue = deriveFilterCatalogue([chained]);
+    expect(JSON.stringify(catalogue)).not.toContain("{{nodes.");
+    expect(catalogue.byComponent.stock.map((f) => f.name)).not.toContain("warehouses");
+  });
+});
+
+describe("withoutDependentFilters", () => {
+  const stored = (): FilterCatalogue => {
+    const leaked: FilterSpec = {
+      name: "skus",
+      label: "Skus",
+      kind: "text",
+      control: "param",
+      multi: true,
+      required: false,
+      appliesTo: ["stock", "low"],
+      scope: "dashboard",
+      value: ["{{nodes.top_products.output.rows[0].sku}}"],
+    };
+    const region: FilterSpec = {
+      name: "region",
+      label: "Region",
+      kind: "enum",
+      control: "param",
+      required: false,
+      appliesTo: ["stock"],
+      scope: "widget",
+      value: "EMEA",
+    };
+    return { dashboard: [leaked], byComponent: { stock: [leaked, region], low: [leaked] } };
+  };
+
+  it("drops a stored filter whose value is a node template (a catalogue captured before the fix)", () => {
+    const out = withoutDependentFilters(stored());
+    expect(JSON.stringify(out)).not.toContain("{{nodes.");
+    expect(out?.dashboard).toEqual([]);
+    expect(out?.byComponent.stock.map((f) => f.name)).toEqual(["region"]);
+    expect(out?.byComponent.low).toEqual([]);
+  });
+
+  it("returns the same catalogue when nothing is dependent", () => {
+    const clean = deriveFilterCatalogue([CHART, TABLE]);
+    expect(withoutDependentFilters(clean)).toBe(clean);
+    expect(withoutDependentFilters(undefined)).toBeUndefined();
   });
 });
 

@@ -267,8 +267,42 @@ describe("serving an Experience", () => {
         // inside its content hash — private to whoever composed it, never a viewer's business.
         // A viewer's own dashboard title (below) is what leaves the server instead.
         INTENT.objective,
+        // A node template in a filter's value names a node and a field path (spec §3.3).
+        "{{nodes.",
       ])
         expect(text).not.toContain(forbidden);
+    });
+
+    it("drops a stored filter whose value is a node template from the served dashboard fields", async () => {
+      const { fx, exp, fields } = await offlinePlan();
+      vi.mocked(getVersion).mockResolvedValue(exp);
+      const leaked = {
+        name: "skus",
+        label: "Skus",
+        kind: "text" as const,
+        control: "param" as const,
+        multi: true,
+        required: false,
+        appliesTo: ["stock_status"],
+        scope: "widget" as const,
+        value: ["{{nodes.top_products.output.rows[0].sku}}"],
+      };
+      const wire = (await experienceWire(
+        ckptOf(
+          {
+            versionHash: exp.versionHash,
+            fields: {
+              ...fields,
+              filters: { dashboard: [], byComponent: { stock_status: [leaked] } },
+            },
+          },
+          fx.layout
+        ),
+        "alice",
+        "en"
+      ))!;
+      expect(JSON.stringify(wire)).not.toContain("{{nodes.");
+      expect(wire.dashboard.filters?.byComponent.stock_status).toEqual([]);
     });
 
     it("the served Blueprint.title is the dashboard's own title, localized — never the generate prompt", async () => {
