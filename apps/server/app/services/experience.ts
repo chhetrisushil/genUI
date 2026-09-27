@@ -25,7 +25,7 @@ import { hydrationRevisionKey } from "../http/auth";
 import type { CheckpointRecord } from "../store/dashboards";
 import { getVersion } from "../store/experiences";
 import { scripts } from "../wiring";
-import { resolveTranslations } from "./translate";
+import { resolveTranslations, translationOf } from "./translate";
 
 // ── Serving an Experience (spec §3.3, §3.6) ──────────────────────────────────
 // What leaves the server for a dashboard: its Blueprint compiled for the viewer's locale, the
@@ -85,7 +85,7 @@ export function labelResolver(
     ...(l.key !== l.fallback && { key: l.key }),
   }));
   const map = resolveTranslations(items, locale);
-  return (l) => map[l.key] ?? map[l.fallback] ?? l.fallback;
+  return (l) => translationOf(map, l.key) ?? translationOf(map, l.fallback) ?? l.fallback;
 }
 
 /**
