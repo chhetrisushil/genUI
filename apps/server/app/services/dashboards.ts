@@ -422,7 +422,8 @@ export async function askDashboard(
   // The gate is first, so a fresh ask always parks here.
   if (result.status === "gate") return surfaceGate(dashboardId, executionId, result);
   const answer = agentAnswer(result.output);
-  await appendChatMessage(dashboardId, { author: "agent", text: answer });
+  // The answer to the asker's own question: marked, so a viewer reads it as written.
+  await appendChatMessage(dashboardId, { author: "agent", text: answer, analyst: true });
   return { status: "answered", answer };
 }
 
@@ -455,6 +456,8 @@ export async function respondAsk(
   await appendChatMessage(dashboardId, {
     author: "agent",
     text: answer,
+    // The answer to the asker's own question: marked, so a viewer reads it as written.
+    analyst: true,
     durationMs: Date.now() - startedAt,
   });
   return { status: "answered", answer };

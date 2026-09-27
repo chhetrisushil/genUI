@@ -23,7 +23,7 @@ const MAX_PAYLOAD = 7000;
 export type BusPayload =
   | { t: "sse"; mode: "user" | "broadcast" | "except"; target: string | null; event: ServerEvent }
   /** A dashboard's event: each replica delivers it to that dashboard's audience, per level. */
-  | { t: "sse-dashboard"; dashboardId: string; editor: ServerEvent; viewer: ServerEvent }
+  | { t: "sse-dashboard"; dashboardId: string; editor: ServerEvent; viewer?: ServerEvent }
   | { t: "revoke"; jti: string; exp: number };
 
 /** A payload tagged with its originating instance (added at publish time). */

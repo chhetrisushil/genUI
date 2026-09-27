@@ -157,11 +157,14 @@ export function planToArtifacts(
 
 /** Rebuild the composer-contract plan from a stored checkpoint (for refine). */
 export function planFromCheckpoint(
-  ckpt: Pick<CheckpointRecord, "label" | "layout" | "manifest">
+  ckpt: Pick<CheckpointRecord, "label" | "layout" | "manifest"> &
+    Partial<Pick<CheckpointRecord, "editorLabel">>
 ): ComposePlan {
   const nodeByComponent = new Map(ckpt.manifest.nodes.map((n) => [n.componentId, n]));
   return {
-    summary: ckpt.label,
+    // The instruction/prompt that made this checkpoint (editor-only since the privacy rulings;
+    // the stored `label` is then the neutral one) — the model's context, never a viewer's.
+    summary: ckpt.editorLabel ?? ckpt.label,
     ...(ckpt.layout.views !== undefined && {
       // Destructured, not spread-then-overridden: a spread keeps `title` in the
       // inferred type as MessageLike, and the plan's views are plain strings.

@@ -348,6 +348,16 @@ export async function saveSnapshot(input: {
   return id;
 }
 
+/** A snapshot's region scope alone (no payload): null = unrestricted (a legacy snapshot), and
+ * undefined when there is no such snapshot. */
+export async function getSnapshotScope(id: string): Promise<string[] | null | undefined> {
+  const { rows } = await appDb.query<{ scope_regions: string[] | null }>(
+    "SELECT scope_regions FROM app.snapshots WHERE id = $1",
+    [id]
+  );
+  return rows.length === 0 ? undefined : rows[0].scope_regions;
+}
+
 export async function getSnapshot(
   id: string
 ): Promise<

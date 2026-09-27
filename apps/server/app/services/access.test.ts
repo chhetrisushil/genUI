@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("../store/dashboards");
 vi.mock("../store/shares");
 vi.mock("../store/shareVisits");
+vi.mock("../store/users");
 vi.mock("./dashboards", () => ({
   UserFacingError: class UserFacingError extends Error {
     constructor(
@@ -16,9 +17,10 @@ vi.mock("./dashboards", () => ({
   },
 }));
 
-import { getDashboard } from "../store/dashboards";
+import { getDashboard, getSnapshotScope } from "../store/dashboards";
 import { recordShareVisit } from "../store/shareVisits";
 import { getShare } from "../store/shares";
+import { getUser } from "../store/users";
 import { canComment, canEdit, canManage, canView, requireAccess, resolveAccess } from "./access";
 
 const asDash = (over: Record<string, unknown>) =>
@@ -99,5 +101,37 @@ describe("resolveAccess", () => {
       asShare({ dashboardId: "dash_OTHER", mode: "live", access: "edit" })
     );
     expect(await resolveAccess("bob", "dash_1", "tok")).toBe("none");
+  });
+
+  // A snapshot carries its sharer's region scope; /api/shared/:token refuses a recipient whose
+  // regions do not cover it. The token must grant nothing else either — no route, and no seat in
+  // the dashboard's live audience (whose agent panels carry live data).
+  it("a snapshot share whose region scope the recipient does not cover grants nothing and records no visit", async () => {
+    vi.mocked(recordShareVisit).mockClear();
+    vi.mocked(getDashboard).mockResolvedValue(asDash({ ownerId: "alice" }));
+    vi.mocked(getShare).mockResolvedValue(
+      asShare({ dashboardId: "dash_1", mode: "snapshot", access: "review", snapshotId: "snap_1" })
+    );
+    vi.mocked(getSnapshotScope).mockResolvedValue(["NA", "EMEA"]);
+    vi.mocked(getUser).mockResolvedValue({ id: "bob", name: "Bob", allowedRegions: ["EMEA"] });
+    expect(await resolveAccess("bob", "dash_1", "tok")).toBe("none");
+    expect(recordShareVisit).not.toHaveBeenCalled();
+
+    vi.mocked(getUser).mockResolvedValue({
+      id: "bob",
+      name: "Bob",
+      allowedRegions: ["NA", "EMEA"],
+    });
+    expect(await resolveAccess("bob", "dash_1", "tok")).toBe("review");
+    expect(recordShareVisit).toHaveBeenCalledWith("dash_1", "bob", "tok");
+  });
+
+  it("a snapshot without a recorded scope (legacy) stays unrestricted", async () => {
+    vi.mocked(getDashboard).mockResolvedValue(asDash({ ownerId: "alice" }));
+    vi.mocked(getShare).mockResolvedValue(
+      asShare({ dashboardId: "dash_1", mode: "snapshot", access: "review", snapshotId: "snap_1" })
+    );
+    vi.mocked(getSnapshotScope).mockResolvedValue(null);
+    expect(await resolveAccess("bob", "dash_1", "tok")).toBe("review");
   });
 });

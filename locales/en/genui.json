@@ -772,6 +772,7 @@
   "← back to head": "← back to head",
   "← workspaces": "← workspaces",
   "↑↓ choose · ⏎ sign in · q quit": "↑↓ choose · ⏎ sign in · q quit",
+  "↑↓ select · ⏎ preview · Esc latest": "↑↓ select · ⏎ preview · Esc latest",
   "↑↓ select · ⏎ preview · R restore · F fork · Esc latest": "↑↓ select · ⏎ preview · R restore · F fork · Esc latest",
   "↔ report {hash} · {approves} of {quorum} approvals": "↔ report {hash} · {approves} of {quorum} approvals",
   "⏎ refine · 🔎 ask the analyst · click a widget to reference it": "⏎ refine · 🔎 ask the analyst · click a widget to reference it",

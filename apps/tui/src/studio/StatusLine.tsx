@@ -9,14 +9,20 @@ export function StatusLine({
   pane,
   mode,
   viewing,
+  canEdit = true,
 }: {
   pane: Pane;
   mode: Mode;
   viewing: boolean;
+  /** Restore and fork are offered only with edit rights. */
+  canEdit?: boolean;
 }): React.ReactElement {
   let hint: string;
   if (pane === "chat") hint = t("type + ⏎ send · Esc back to canvas");
-  else if (pane === "history") hint = t("↑↓ select · ⏎ preview · R restore · F fork · Esc latest");
+  else if (pane === "history")
+    hint = canEdit
+      ? t("↑↓ select · ⏎ preview · R restore · F fork · Esc latest")
+      : t("↑↓ select · ⏎ preview · Esc latest");
   else if (viewing) hint = t("viewing history — Esc back to latest");
   else if (mode === "edit")
     hint = t("arrows move · ⇧arrows resize · x remove · p priority · e exit edit");

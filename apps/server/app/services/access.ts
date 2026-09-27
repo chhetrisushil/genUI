@@ -1,7 +1,8 @@
 import type { AccessLevel } from "@genui/shared";
-import { getDashboard } from "../store/dashboards";
+import { getDashboard, getSnapshotScope } from "../store/dashboards";
 import { recordShareVisit } from "../store/shareVisits";
 import { getShare } from "../store/shares";
+import { getUser } from "../store/users";
 import { UserFacingError } from "./dashboards";
 
 // Flow 2 access control. Before Flow 2, any logged-in user could reach any
@@ -24,12 +25,27 @@ export async function resolveAccess(
   if (shareToken !== undefined) {
     const share = await getShare(shareToken);
     if (share && share.dashboardId === dashboardId) {
+      // A snapshot carries its sharer's region scope, and /api/shared/:token refuses a recipient
+      // whose regions do not cover it. The token then grants NOTHING — no route, and no seat in
+      // the live audience (whose agent panels carry live data). A legacy snapshot without a
+      // recorded scope stays unrestricted, as /api/shared treats it.
+      if (share.mode === "snapshot" && !(await coversSnapshot(userId, share.snapshotId)))
+        return "none";
       // The recipient becomes part of this dashboard's live-event audience, at this link's level.
       await recordShareVisit(dashboardId, userId, shareToken);
       return share.mode === "snapshot" ? "review" : share.access;
     }
   }
   return "none";
+}
+
+/** Whether `userId`'s regions cover a snapshot's recorded scope (none recorded: yes). */
+async function coversSnapshot(userId: string, snapshotId: string | undefined): Promise<boolean> {
+  if (snapshotId === undefined) return true;
+  const scope = await getSnapshotScope(snapshotId);
+  if (scope === null || scope === undefined) return true;
+  const mine = new Set((await getUser(userId))?.allowedRegions ?? []);
+  return scope.every((r) => mine.has(r));
 }
 
 const RANK: Record<AccessLevel, number> = { none: 0, review: 1, edit: 2, owner: 3 };
