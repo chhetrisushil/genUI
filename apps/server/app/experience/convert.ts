@@ -1014,13 +1014,31 @@ export function artifactsToExperience(
 /** Experience prop → stored `config` key, where the names differ (the inverse of `CONFIG_TO_PROP`). */
 const PROP_TO_CONFIG: Readonly<Record<string, string>> = { data: "a2uiData" };
 
-const STEP_TEMPLATE = /^\{\{steps\.([^.}]+)\.output(\.[^}]*)?\}\}$/;
+/**
+ * A step reference legacy's `DEP_TEMPLATE` can express: the path after `.output` is required.
+ * A `{{steps.…` string that is NOT this (e.g. a bare `{{steps.a.output}}`, which a planner can
+ * write) has no legacy form — legacy would pass `{{nodes.a.output}}` to the tool literally — so
+ * the node carrying it is refused (`unprojectable-template`), never written.
+ */
+const STEP_TEMPLATE = /^\{\{steps\.([^.}]+)\.output\.(.+)\}\}$/;
+const LOOKS_LIKE_STEP_TEMPLATE = /^\{\{steps\./;
+
+/** The argument paths (dotted, `[i]` for arrays) whose value is a step reference legacy cannot resolve. */
+function unprojectableRefs(value: unknown, at: string, out: string[]): void {
+  if (typeof value === "string") {
+    if (LOOKS_LIKE_STEP_TEMPLATE.test(value) && !STEP_TEMPLATE.test(value)) out.push(at);
+  } else if (Array.isArray(value))
+    value.forEach((v, i) => unprojectableRefs(v, `${at}[${i}]`, out));
+  else if (value !== null && typeof value === "object")
+    for (const [k, v] of Object.entries(value))
+      unprojectableRefs(v, at === "" ? k : `${at}.${k}`, out);
+}
 
 /** `{{steps.<id>.output.<path>}}` → `{{nodes.<id>.output.<path>}}` at every string leaf (the inverse of `rewriteTemplates`). */
 export function unrewriteTemplates(value: unknown): unknown {
   if (typeof value === "string") {
     const m = STEP_TEMPLATE.exec(value);
-    return m ? `{{nodes.${m[1]}.output${m[2] ?? ""}}}` : value;
+    return m ? `{{nodes.${m[1]}.output.${m[2]}}}` : value;
   }
   if (Array.isArray(value)) return value.map(unrewriteTemplates);
   if (value !== null && typeof value === "object")
@@ -1128,7 +1146,17 @@ function projectCore(
           n.id
         )
       );
-    if (reshape === undefined) return;
+    const bad: string[] = [];
+    unprojectableRefs(own.arguments, "", bad);
+    for (const arg of bad)
+      findings.push(
+        err(
+          "unprojectable-template",
+          `node "${own.stepId}": argument "${arg}" is a step reference with no output path, which legacy cannot resolve (it would pass it to the tool literally); the node is not written`,
+          n.id
+        )
+      );
+    if (reshape === undefined || bad.length > 0) return;
     if (ownStep.has(own.stepId)) {
       findings.push(
         err(

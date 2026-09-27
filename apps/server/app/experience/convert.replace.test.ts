@@ -402,3 +402,38 @@ describe("text on every kind legacy draws it for (a handle-less component's conf
       expect(back.layout.components.find((c) => c.id === id)?.config?.text).toBe(text);
   });
 });
+
+describe("experienceToArtifacts — a step reference legacy cannot resolve is never written", () => {
+  it("a bare {{steps.a.output}} argument (no path; what a planner can write) is an unprojectable-template error naming the node and argument, and the node is not written", async () => {
+    const { fx, exp } = await offline();
+    const depNode = must(fx.manifest.nodes.find((n) => n.dependsOn.length > 0));
+    const up = depNode.dependsOn[0] as string;
+    const spec = must(exp.providers[depNode.outputHandle]);
+    const graph = spec.executionGraph.map((s) =>
+      s.stepId === depNode.id
+        ? { ...s, arguments: { ...s.arguments, whole: `{{steps.${up}.output}}` } }
+        : s
+    );
+    const edited = {
+      ...exp,
+      providers: { ...exp.providers, [depNode.outputHandle]: { ...spec, executionGraph: graph } },
+    };
+    const back = experienceToArtifacts(edited, fieldsOf(fx.layout), () => "(() => ({}))()");
+    const f = back.findings.filter((x) => x.code === "unprojectable-template");
+    expect(f).toHaveLength(1);
+    expect(f[0].severity).toBe("error");
+    expect(f[0].message).toContain(`"${depNode.id}"`);
+    expect(f[0].message).toContain('"whole"');
+    expect(blockingFindings(back.findings).map((x) => x.code)).toContain("unprojectable-template");
+    expect(back.manifest.nodes.find((n) => n.id === depNode.id)).toBeUndefined();
+    expect(JSON.stringify(back.manifest)).not.toContain(`{{nodes.${up}.output}}`);
+  });
+
+  it("a full-path step reference still projects to legacy's node template", async () => {
+    const { fx, exp, r } = await offline();
+    const back = experienceToArtifacts(exp, fieldsOf(fx.layout), (ref) => r.scripts.get(ref));
+    expect(back.findings.filter((x) => x.code === "unprojectable-template")).toEqual([]);
+    const dep = must(back.manifest.nodes.find((n) => n.dependsOn.length > 0));
+    expect(JSON.stringify(dep.params)).toMatch(/\{\{nodes\.[^.}]+\.output\.[^}]+\}\}/);
+  });
+});
