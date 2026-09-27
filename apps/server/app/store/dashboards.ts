@@ -11,7 +11,7 @@ import type { PrivateExecutionManifest } from "../compose/manifest";
 import { UserFacingError } from "../errors";
 import type { DashboardFields } from "../experience/convert";
 import { appDb, newId } from "./db";
-import { putVersion } from "./experiences";
+import { collectUnreferenced, experienceBlobs, putVersion } from "./experiences";
 
 export interface CheckpointRecord {
   id: string;
@@ -181,8 +181,43 @@ export async function setPublished(
   return at != null ? { publishedAt: new Date(at).toISOString() } : {};
 }
 
+/**
+ * Delete a dashboard and everything only it referenced (retention): its checkpoints, shares and
+ * snapshots go by cascade; then, in the same transaction, its Experience versions that no
+ * remaining checkpoint references and the blobs (the version bytes — which carry the private
+ * generate prompt — and scripts) that nothing references any more. A fork or restore on another
+ * dashboard that shares a hash or a script keeps it.
+ */
 export async function deleteDashboard(id: string): Promise<void> {
-  await appDb.query("DELETE FROM app.dashboards WHERE id = $1", [id]);
+  const client = await appDb.connect();
+  let deletedBlobs: string[] = [];
+  try {
+    await client.query("BEGIN");
+    const { rows } = await client.query<{ version_hash: string }>(
+      `SELECT DISTINCT version_hash FROM app.checkpoints WHERE dashboard_id = $1 AND version_hash IS NOT NULL
+       UNION SELECT version_hash FROM app.experience_versions WHERE dashboard_id = $1`,
+      [id]
+    );
+    await client.query("DELETE FROM app.dashboards WHERE id = $1", [id]);
+    deletedBlobs = await collectUnreferenced(
+      client,
+      rows.map((r) => r.version_hash)
+    );
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK");
+    throw err;
+  } finally {
+    client.release();
+  }
+  // This process's cached copies go too (another replica's cache ages out by its LRU bound).
+  if (deletedBlobs.length > 0) {
+    const { scripts } = await import("../wiring"); // lazily: wiring is the app's composition root
+    for (const address of deletedBlobs) {
+      experienceBlobs.forgetCached(address);
+      scripts.forgetCached(address);
+    }
+  }
 }
 
 /** Append a checkpoint. Advances the dashboard head unless advanceHead=false

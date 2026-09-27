@@ -395,6 +395,16 @@ export async function migrateAppTables(pool: Pool): Promise<void> {
     -- converted yet (the legacy columns stay populated for every row through 6.1).
     ALTER TABLE app.checkpoints ADD COLUMN IF NOT EXISTS version_hash text REFERENCES app.experience_versions(version_hash);
     ALTER TABLE app.checkpoints ADD COLUMN IF NOT EXISTS fields jsonb;
+    CREATE INDEX IF NOT EXISTS idx_checkpoints_version_hash ON app.checkpoints (version_hash);
+    -- Retention: every blob a version needs — its own bytes and each QuickJS script its
+    -- providers name — so deleting a dashboard deletes exactly what nothing else references.
+    -- The blob FK makes a write that races a deletion fail loudly, never dangle.
+    CREATE TABLE IF NOT EXISTS app.experience_refs (
+      version_hash text NOT NULL REFERENCES app.experience_versions(version_hash) ON DELETE CASCADE,
+      blob_address text NOT NULL REFERENCES app.content_blobs(address),
+      PRIMARY KEY (version_hash, blob_address)
+    );
+    CREATE INDEX IF NOT EXISTS idx_experience_refs_blob ON app.experience_refs (blob_address);
     -- The editor-only detail behind a checkpoint's neutral label (the generate prompt): shown to
     -- the owner and editors, never to a viewer (user ruling, provider privacy). NULL on rows
     -- written before it existed — those labels are redacted on the way out instead.
@@ -403,8 +413,7 @@ export async function migrateAppTables(pool: Pool): Promise<void> {
     -- reach, beside the owner, at the MOST privileged of that user's live links (a co-author
     -- revisiting an old review link stays a co-author; revoking one link leaves the others).
     -- A row goes with its link, its user and its dashboard; an expired link drops out through
-    -- the join. (Replaces the unreleased one-row-per-user share_visits of this branch.)
-    DROP TABLE IF EXISTS app.share_visits;
+    -- the join.
     CREATE TABLE IF NOT EXISTS app.share_recipients (
       dashboard_id text NOT NULL REFERENCES app.dashboards(id) ON DELETE CASCADE,
       user_id      text NOT NULL REFERENCES app.users(id) ON DELETE CASCADE,

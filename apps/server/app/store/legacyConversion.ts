@@ -11,6 +11,7 @@ import {
   blockingFindings,
 } from "../experience/convert";
 import { PgContentStore, type Queryable } from "./content";
+import { recordRefs, refsOf } from "./experiences";
 
 // ── One legacy checkpoint → its sealed Experience ───────────────────────────
 // The ONE conversion a legacy row gets, whoever triggers it: the dashboard path converting a
@@ -141,6 +142,8 @@ export async function persistConversion(
     "INSERT INTO app.experience_versions (version_hash, dashboard_id, content_ref) VALUES ($1, $2, $3) ON CONFLICT (version_hash) DO NOTHING",
     [put.experience.versionHash, row.dashboard_id, put.ref.__loomContent]
   );
+  // Its references (its own blob, each script it names), for retention — same transaction.
+  await recordRefs(db, put.experience.versionHash, refsOf(put.experience, put.ref.__loomContent));
   const res = await db.query(
     "UPDATE app.checkpoints SET version_hash = $2, fields = $3 WHERE id = $1 AND version_hash IS NULL",
     [row.id, put.experience.versionHash, JSON.stringify(c.fields)]
