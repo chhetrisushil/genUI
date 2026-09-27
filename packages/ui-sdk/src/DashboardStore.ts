@@ -199,7 +199,8 @@ export class DashboardStore {
       this.addChat({
         author: "system",
         kind: "drift_repaired",
-        text: `🔧 A backend data source changed shape — I repaired the mapping automatically (${String((p.tools as string[] | undefined)?.join(", ") ?? "")}).`,
+        // No tool names (provider privacy): the developer view has which source it was.
+        text: "🔧 A backend data source changed shape — I repaired the mapping automatically.",
       });
     }
   }

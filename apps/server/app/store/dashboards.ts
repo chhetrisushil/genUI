@@ -26,6 +26,8 @@ export interface CheckpointRecord {
   versionHash?: string;
   /** The dashboard fields beside the Experience (title, time range, filters, view kinds). */
   fields?: DashboardFields;
+  /** The editor-only detail behind the neutral `label` (the generate prompt) — never a viewer's. */
+  editorLabel?: string;
 }
 
 /** A checkpoint row → its record; `version_hash`/`fields` only when the row has them. */
@@ -40,6 +42,7 @@ function toCheckpointRecord(r: Record<string, unknown>): CheckpointRecord {
     manifest: r.private_manifest as PrivateExecutionManifest,
     ...(r.version_hash != null && { versionHash: r.version_hash as string }),
     ...(r.fields != null && { fields: r.fields as DashboardFields }),
+    ...(r.editor_label != null && { editorLabel: r.editor_label as string }),
   };
 }
 
@@ -207,6 +210,8 @@ export async function saveCheckpoint(input: {
    * leaves at most an unreferenced version row, never a checkpoint without its blob. */
   experience?: Experience;
   fields?: DashboardFields;
+  /** The editor-only detail behind `label` (see CheckpointRecord.editorLabel). */
+  editorLabel?: string;
 }): Promise<CheckpointInfo> {
   const id = newId("ckpt");
   const version =
@@ -241,8 +246,8 @@ export async function saveCheckpoint(input: {
     );
     const seq = Number(rows[0].seq);
     const { rows: created } = await client.query(
-      `INSERT INTO app.checkpoints (id, dashboard_id, seq, kind, label, public_layout, private_manifest, parent_checkpoint_id, version_hash, fields)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING created_at`,
+      `INSERT INTO app.checkpoints (id, dashboard_id, seq, kind, label, public_layout, private_manifest, parent_checkpoint_id, version_hash, fields, editor_label)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING created_at`,
       [
         id,
         input.dashboardId,
@@ -254,6 +259,7 @@ export async function saveCheckpoint(input: {
         input.parentCheckpointId ?? null,
         version?.versionHash ?? null,
         input.fields === undefined ? null : JSON.stringify(input.fields),
+        input.editorLabel ?? null,
       ]
     );
     if (input.advanceHead !== false) {
@@ -297,9 +303,9 @@ export async function getHead(dashboardId: string): Promise<CheckpointRecord | u
 
 export async function listCheckpoints(
   dashboardId: string
-): Promise<(CheckpointDetail & { fields?: DashboardFields })[]> {
+): Promise<(CheckpointDetail & { fields?: DashboardFields; editorLabel?: string })[]> {
   const { rows } = await appDb.query(
-    `SELECT id, seq, kind, label, public_layout, created_at, version_hash, fields
+    `SELECT id, seq, kind, label, public_layout, created_at, version_hash, fields, editor_label
        FROM app.checkpoints WHERE dashboard_id = $1 AND kind <> 'variant' ORDER BY seq`,
     [dashboardId]
   );
@@ -312,7 +318,19 @@ export async function listCheckpoints(
     createdAt: new Date(r.created_at).toISOString(),
     ...(r.version_hash != null && { versionHash: r.version_hash as string }),
     ...(r.fields != null && { fields: r.fields as DashboardFields }),
+    ...(r.editor_label != null && { editorLabel: r.editor_label as string }),
   }));
+}
+
+/** The labels of a dashboard's generate checkpoints written before the editor-only
+ * `editor_label` existed — each IS that generation's prompt (see services/viewerText). */
+export async function legacyGeneratePrompts(dashboardId: string): Promise<Set<string>> {
+  const { rows } = await appDb.query<{ label: string }>(
+    `SELECT label FROM app.checkpoints
+      WHERE dashboard_id = $1 AND kind = 'generate' AND editor_label IS NULL`,
+    [dashboardId]
+  );
+  return new Set(rows.map((r) => r.label));
 }
 
 export async function saveSnapshot(input: {

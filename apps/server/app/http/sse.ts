@@ -1,5 +1,6 @@
 import type * as http from "node:http";
-import type { ServerEvent } from "@genui/shared";
+import type { AccessLevel, ServerEvent } from "@genui/shared";
+import { audienceOf } from "../store/shareVisits";
 import { type BusEnvelope, publish } from "./bus";
 
 // Per-user SSE fan-out. Flows and the tool watcher push ServerEvents here;
@@ -95,8 +96,65 @@ export function pushEventExcept(exceptUserId: string, event: ServerEvent): void 
   void publish({ t: "sse", mode: "except", target: exceptUserId, event });
 }
 
+/** One dashboard's event, in the two readings its audience may receive. */
+export interface DashboardEvent {
+  dashboardId: string;
+  /** For the owner and editors. */
+  editor: ServerEvent;
+  /** For a viewer (a review or snapshot share): no editor-only detail. */
+  viewer: ServerEvent;
+}
+
+/** Deliveries run one after another, so a dashboard's frames arrive in the order they were
+ * pushed (a chat's question before its answer) although each resolves its audience first. */
+let deliveries: Promise<void> = Promise.resolve();
+
+async function deliverDashboard(e: DashboardEvent): Promise<void> {
+  const users = [...clientsByUser.keys()];
+  if (users.length === 0) return;
+  let audience: Map<string, AccessLevel>;
+  try {
+    audience = await audienceOf(e.dashboardId, users);
+  } catch (err) {
+    console.error("[sse] audience lookup failed:", err);
+    return;
+  }
+  const editorLine = `data: ${JSON.stringify(e.editor)}\n\n`;
+  const viewerLine = e.viewer === e.editor ? editorLine : `data: ${JSON.stringify(e.viewer)}\n\n`;
+  for (const [uid, level] of audience) {
+    // Edit rights (services/access `canEdit`, not imported: access → dashboards → sse).
+    const line = level === "owner" || level === "edit" ? editorLine : viewerLine;
+    for (const res of [...(clientsByUser.get(uid) ?? [])]) writeTo(uid, res, line);
+  }
+}
+
+function enqueueDashboard(e: DashboardEvent): void {
+  deliveries = deliveries.then(() => deliverDashboard(e));
+}
+
+/**
+ * Push a dashboard's event to ITS audience only — the owner and the users who opened it through
+ * a live share link, each at that link's level (editors get `editor`, viewers `viewer`) — never
+ * to another user. Delivered locally and (when clustered) on every other replica.
+ */
+export function pushDashboardEvent(e: DashboardEvent): void {
+  enqueueDashboard(e);
+  void publish({
+    t: "sse-dashboard",
+    dashboardId: e.dashboardId,
+    editor: e.editor,
+    viewer: e.viewer,
+  });
+}
+
 /** Deliver an SSE event that arrived from another replica over the bus. */
-export function applyRemoteSse(env: Extract<BusEnvelope, { t: "sse" }>): void {
+export function applyRemoteSse(
+  env: Extract<BusEnvelope, { t: "sse" }> | Extract<BusEnvelope, { t: "sse-dashboard" }>
+): void {
+  if (env.t === "sse-dashboard") {
+    enqueueDashboard({ dashboardId: env.dashboardId, editor: env.editor, viewer: env.viewer });
+    return;
+  }
   deliverLocal(env.mode, env.target, env.event);
 }
 

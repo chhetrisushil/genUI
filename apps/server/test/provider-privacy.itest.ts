@@ -6,7 +6,15 @@ import type {
   PublishResponse,
   ShareResponse,
 } from "@genui/shared";
+import type { Experience } from "@loom-ui/core";
+import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { appendChatMessage } from "../app/chat/surface";
+import { PgContentStore } from "../app/store/content";
+import { getHead, saveCheckpoint } from "../app/store/dashboards";
+import { experienceBlobs, getVersion } from "../app/store/experiences";
+import { addNotification } from "../app/store/notifications";
+import { migrateLoomDb } from "./db";
 import { type ApiClient, apiClient, login, startTestServer } from "./server";
 
 // Spec §3.3 + user ruling P8: providers — tool names, arguments, scripts, schema pins — never
@@ -267,5 +275,355 @@ describe("the owner-and-editor authoring exemption (user ruling P8)", () => {
     );
     expect(onPublic.status).toBe(401); // the public plane matches no authoring route; it falls to the user gate
     assertPrivate("GET /api/public/pages/:token/authoring", await onPublic.text());
+  });
+});
+
+// ── Fix round 1: EVERY route a viewer can reach, read AS a viewer ────────────────────────────
+// Bob holds a REVIEW share. Before he reads anything, the dashboard gains the labels a viewer
+// must never see the detail of: a remap (a tool was named) and a drift repair (tools were named),
+// beside the generate prompt. User rulings: labels / chat / SSE / notifications carry no tool
+// names, the generate prompt only for the owner and editors; a fork needs edit rights; remap is
+// the developer view's sibling exemption (edit rights).
+
+/** A viewer's live stream: every SSE frame bob receives while the scenario runs. */
+function openStream(token: string): { text: () => string; close: () => void } {
+  const ctrl = new AbortController();
+  let buf = "";
+  void (async () => {
+    try {
+      const res = await fetch(`${baseUrl}/api/events?token=${token}`, { signal: ctrl.signal });
+      const reader = (res.body as ReadableStream<Uint8Array>).getReader();
+      const dec = new TextDecoder();
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+      }
+    } catch {
+      // aborted
+    }
+  })();
+  return { text: () => buf, close: () => ctrl.abort() };
+}
+
+const until = async (cond: () => boolean, ms = 10_000): Promise<void> => {
+  const deadline = Date.now() + ms;
+  while (!cond() && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100));
+};
+
+describe("every viewer-reachable route, as a viewer (fix round 1)", () => {
+  let bobToken: string;
+  let review: string;
+  let stream: { text: () => string; close: () => void };
+  let strangerDash: string;
+  let pool: Pool;
+
+  const asBob = (method: string, path: string, body?: unknown): Promise<Response> =>
+    fetch(`${baseUrl}${path}`, {
+      method,
+      headers: {
+        authorization: `Bearer ${bobToken}`,
+        "x-share-token": review,
+        "content-type": "application/json",
+      },
+      ...(body !== undefined && { body: JSON.stringify(body) }),
+    });
+
+  beforeAll(async () => {
+    bobToken = await login(baseUrl, "bob");
+    pool = await migrateLoomDb();
+    experienceBlobs.attach(new PgContentStore(pool));
+    // Bob's stream opens BEFORE he holds any share: a dashboard he cannot see never reaches it.
+    stream = openStream(bobToken);
+    await until(() => stream.text().includes('"hello"'));
+    const other = await alice.json<GenerateResponse>("POST", "/api/generate", {
+      prompt: "a dashboard bob was never shown",
+      requestId: "privacy-stranger",
+    });
+    strangerDash = other.dashboardId;
+
+    review = (
+      await alice.json<ShareResponse>("POST", `/api/dashboards/${dashboardId}/share`, {
+        mode: "live",
+        access: "review",
+      })
+    ).token;
+    expect((await asBob("GET", `/api/dashboards/${dashboardId}`)).status).toBe(200);
+
+    // A remap: the owner repoints a widget (the label used to name the tool).
+    const view = await alice.json<AuthoringView>("GET", `/api/dashboards/${dashboardId}/authoring`);
+    const target = view.components.find(
+      (c) => c.tool === "sales.summary"
+    ) as AuthoringView["components"][number];
+    const remap = await alice(
+      "POST",
+      `/api/dashboards/${dashboardId}/components/${target.componentId}/remap`,
+      {
+        tool: target.tool,
+        params: Object.fromEntries(Object.entries(target.params).filter(([k]) => k !== "__user")),
+      }
+    );
+    expect(remap.status, await remap.clone().text()).toBe(200);
+
+    // A drift repair: stale one provider's pin, as a backend deploy would; the owner's load repairs.
+    const head = (await getHead(dashboardId)) as NonNullable<Awaited<ReturnType<typeof getHead>>>;
+    const exp = await getVersion(head.versionHash as string);
+    const [handle, spec] = Object.entries(exp.providers)[0] as [
+      string,
+      Experience["providers"][string],
+    ];
+    const graph = spec.executionGraph.map((s, i, all) =>
+      i === all.length - 1 ? { ...s, toolSchemaHash: "sha256:stale-pin" } : s
+    );
+    await saveCheckpoint({
+      dashboardId,
+      kind: "visual",
+      label: "stale pin",
+      layout: head.layout,
+      manifest: head.manifest,
+      experience: {
+        ...exp,
+        versionHash: "",
+        parents: [exp.versionHash],
+        providers: { ...exp.providers, [handle]: { ...spec, executionGraph: graph } },
+      },
+      ...(head.fields !== undefined && { fields: head.fields }),
+      parentCheckpointId: head.id,
+      expectedHeadId: head.id,
+    });
+    const repaired = await alice.json<{ results: { status: string }[] }>(
+      "POST",
+      "/api/hydrate",
+      hydrateBody({ batchId: "privacy-repair" })
+    );
+    expect(repaired.results.some((r) => r.status === "REPAIRED")).toBe(true);
+
+    // An analyst question and its answer, asked BY the viewer (canView).
+    const ask = (await (
+      await asBob("POST", `/api/dashboards/${dashboardId}/ask`, {
+        question: "why did revenue dip?",
+      })
+    ).json()) as { executionId: string };
+    const respond = await asBob("POST", `/api/dashboards/${dashboardId}/respond`, {
+      executionId: ask.executionId,
+      values: { timeframe: "last 30 days", focus: "EMEA" },
+    });
+    expect(respond.status).toBe(200);
+    (globalThis as { __respondText?: string }).__respondText = await respond.text();
+    expect((globalThis as { __respondText?: string }).__respondText).toContain('"answered"');
+    // Rows written before the ruling, which named tools: a remap label (off the mainline), a repair
+    // note in the chat, and the owner's repair notification. Redacted on the way out.
+    const headNow = (await getHead(dashboardId)) as NonNullable<
+      Awaited<ReturnType<typeof getHead>>
+    >;
+    await saveCheckpoint({
+      dashboardId,
+      kind: "remap",
+      label: 'Repointed "Revenue" to sales.revenue_timeseries',
+      layout: headNow.layout,
+      manifest: headNow.manifest,
+      advanceHead: false,
+    });
+    await appendChatMessage(dashboardId, {
+      author: "system",
+      kind: "drift_repaired",
+      text: "🔧 A backend data source changed shape — I repaired the mapping automatically (sales.summary).",
+    });
+    await addNotification({
+      userId: "alice",
+      type: "drift_repaired",
+      payload: { dashboardId, tools: ["sales.summary"], checkpointId: headNow.id },
+    });
+    // A comment (review can comment).
+    expect(
+      (await asBob("POST", `/api/dashboards/${dashboardId}/comments`, { body: "looks right" }))
+        .status
+    ).toBe(200);
+
+    await until(
+      () => stream.text().includes('"drift_repaired"') || stream.text().includes('"repair"')
+    );
+    await new Promise((r) => setTimeout(r, 500));
+    stream.close();
+  }, 120_000);
+
+  afterAll(async () => {
+    stream?.close();
+    await pool?.end();
+  });
+
+  it("the SSE stream: this dashboard's frames reach the viewer, neutral; another dashboard's never", () => {
+    const frames = stream.text();
+    expect(frames).toContain(`"dashboardId":"${dashboardId}"`); // not vacuous
+    expect(frames).toContain('"checkpoint_created"');
+    expect(frames).not.toContain(strangerDash);
+    assertPrivate("SSE /api/events (viewer)", frames);
+  });
+
+  it("history and chat: neutral labels for the viewer, the prompt only for the owner, no tool names for anyone", async () => {
+    const viewerList = await (
+      await asBob("GET", `/api/dashboards/${dashboardId}/checkpoints`)
+    ).text();
+    assertPrivate("GET /checkpoints (viewer)", viewerList);
+    for (const label of [
+      "Generated dashboard",
+      "Repointed a widget's data source",
+      "Auto-repaired a data mapping",
+    ])
+      expect(viewerList, label).toContain(label);
+    const ownerList = await (
+      await alice("GET", `/api/dashboards/${dashboardId}/checkpoints`)
+    ).text();
+    expect(ownerList).toMatch(PROMPT_TEXT); // the owner keeps the prompt…
+    assertPrivate("GET /checkpoints (owner)", ownerList, { promptAllowed: true }); // …and no tool names
+
+    const viewerChat = await (await asBob("GET", `/api/dashboards/${dashboardId}/chat`)).text();
+    expect(viewerChat).toContain("Generated dashboard");
+    expect(viewerChat).not.toContain("editorText");
+    assertPrivate("GET /chat (viewer)", viewerChat);
+    const ownerChat = await (await alice("GET", `/api/dashboards/${dashboardId}/chat`)).text();
+    expect(ownerChat).toMatch(PROMPT_TEXT);
+    assertPrivate("GET /chat (owner)", ownerChat, { promptAllowed: true });
+  });
+
+  it("the rest of the dashboard's viewer routes", async () => {
+    const reads = [
+      `/api/dashboards/${dashboardId}`,
+      `/api/dashboards/${dashboardId}/agent-surface`,
+      `/api/dashboards/${dashboardId}/comments`,
+      `/api/dashboards/${dashboardId}/experiments`,
+      `/api/a2ui/dashboards/${dashboardId}`,
+    ];
+    for (const path of reads) {
+      const res = await asBob("GET", path);
+      expect(res.status, path).toBe(200);
+      assertPrivate(`GET ${path} (viewer)`, await res.text());
+    }
+    const { experiments } = (await (
+      await asBob("GET", `/api/dashboards/${dashboardId}/experiments`)
+    ).json()) as { experiments: ExperimentSummary[] };
+    expect(experiments.length).toBeGreaterThan(0);
+    const results = await asBob("GET", `/api/experiments/${experiments[0].id}/results`);
+    expect(results.status).toBe(200);
+    assertPrivate("GET /api/experiments/:id/results (viewer)", await results.text());
+    assertPrivate(
+      "POST /respond (viewer)",
+      (globalThis as { __respondText?: string }).__respondText ?? ""
+    );
+    const action = await asBob("POST", `/api/a2ui/dashboards/${dashboardId}/action`, {
+      version: "v1.0",
+      action: {
+        name: "refresh",
+        surfaceId: `dashboard-${dashboardId}`,
+        sourceComponentId: "x",
+        context: {},
+      },
+    });
+    assertPrivate("POST /api/a2ui/dashboards/:id/action (viewer)", await action.text());
+    const notes = await (await asBob("GET", "/api/notifications")).text();
+    assertPrivate("GET /api/notifications (viewer)", notes);
+    const ownerNotes = await (await alice("GET", "/api/notifications")).text();
+    expect(ownerNotes).toContain('"drift_repaired"'); // not vacuous
+    assertPrivate("GET /api/notifications (owner)", ownerNotes);
+  });
+
+  it("a fork needs edit rights: a review share, a snapshot share and a stranger get 403 with no provider bytes", async () => {
+    const snapshot = (
+      await alice.json<ShareResponse>("POST", `/api/dashboards/${dashboardId}/share`, {
+        mode: "snapshot",
+      })
+    ).token;
+    const refused = [
+      await asBob("POST", `/api/dashboards/${dashboardId}/checkpoints/${genCheckpoint}/fork`),
+      await asBob("POST", `/api/shared/${review}/fork`),
+      await bob("POST", `/api/shared/${snapshot}/fork`),
+      await bob("POST", `/api/dashboards/${dashboardId}/checkpoints/${genCheckpoint}/fork`),
+    ];
+    for (const res of refused) {
+      expect(res.status).toBe(403);
+      assertPrivate("POST fork (viewer)", await res.text());
+    }
+    const edit = (
+      await alice.json<ShareResponse>("POST", `/api/dashboards/${dashboardId}/share`, {
+        mode: "live",
+        access: "edit",
+      })
+    ).token;
+    expect((await bob("POST", `/api/shared/${edit}/fork`)).status).toBe(200);
+  });
+
+  it("remap is the developer view's sibling exemption: a viewer gets 403 and no provider bytes", async () => {
+    const res = await asBob(
+      "POST",
+      `/api/dashboards/${dashboardId}/components/revenue_summary/remap`,
+      {
+        tool: "sales.summary",
+        params: {},
+      }
+    );
+    expect(res.status).toBe(403);
+    assertPrivate("POST /remap (viewer)", await res.text());
+  });
+
+  it("the public plane: an application's nav and an authoring blueprint's public page", async () => {
+    const slug = `privacy-${Date.now()}`;
+    const app = await alice.json<{ id: string }>("POST", "/api/applications", {
+      name: "Privacy",
+      slug,
+    });
+    await alice.json("PATCH", `/api/dashboards/${dashboardId}/application`, {
+      applicationId: app.id,
+    });
+    await alice.json("POST", `/api/applications/${app.id}/nav`, {
+      nav: [{ dashboardId, label: "Overview" }],
+    });
+    await alice.json("POST", `/api/dashboards/${dashboardId}/publish`);
+    const nav = await fetch(`${baseUrl}/api/public/apps/${slug}/nav`);
+    expect(nav.status).toBe(200);
+    const navText = await nav.text();
+    expect(navText).toContain('"token"');
+    assertPrivate("GET /api/public/apps/:slug/nav", navText);
+
+    // An authoring blueprint bound to a real tool, approved, promoted and published.
+    const bp = await alice.json<{ lineage: { id: string } }>("POST", "/api/authoring/blueprints", {
+      title: "Privacy page",
+    });
+    const id = bp.lineage.id;
+    await alice.json("POST", `/api/authoring/blueprints/${id}/op`, {
+      op: {
+        type: "insertNode",
+        parentId: "root",
+        node: {
+          id: "w1",
+          order: "a0",
+          kind: "widget",
+          span: 12,
+          component: { name: "metric_card", version: "1.0.0" },
+          props: { title: "Revenue" },
+        },
+      },
+    });
+    await alice.json("POST", `/api/authoring/blueprints/${id}/bind-tool`, {
+      nodeId: "w1",
+      toolName: "sales.summary",
+    });
+    const approval = await alice.json<{ approval?: { id: string } }>(
+      "POST",
+      `/api/authoring/blueprints/${id}/approvals`,
+      { quorum: 1, approvers: ["bob"] }
+    );
+    await bob.json("POST", `/api/authoring/approvals/${approval.approval?.id as string}/vote`, {
+      decision: "approve",
+    });
+    await alice.json("POST", `/api/authoring/blueprints/${id}/promote`, {});
+    const { token } = await alice.json<{ token: string }>(
+      "POST",
+      `/api/authoring/blueprints/${id}/publish`
+    );
+    const page = await fetch(`${baseUrl}/api/authoring/public/${token}`);
+    expect(page.status).toBe(200);
+    const pageText = await page.text();
+    expect(pageText).toContain('"layout"');
+    assertPrivate("GET /api/authoring/public/:token", pageText);
   });
 });

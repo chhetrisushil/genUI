@@ -395,6 +395,20 @@ export async function migrateAppTables(pool: Pool): Promise<void> {
     -- converted yet (the legacy columns stay populated for every row through 6.1).
     ALTER TABLE app.checkpoints ADD COLUMN IF NOT EXISTS version_hash text REFERENCES app.experience_versions(version_hash);
     ALTER TABLE app.checkpoints ADD COLUMN IF NOT EXISTS fields jsonb;
+    -- The editor-only detail behind a checkpoint's neutral label (the generate prompt): shown to
+    -- the owner and editors, never to a viewer (user ruling, provider privacy). NULL on rows
+    -- written before it existed — those labels are redacted on the way out instead.
+    ALTER TABLE app.checkpoints ADD COLUMN IF NOT EXISTS editor_label text;
+    -- Who has opened a dashboard through which share link: the audience its live SSE events
+    -- reach (with that share's level), beside the owner. A revoked or expired link drops out
+    -- through the join; the row itself is only a pointer.
+    CREATE TABLE IF NOT EXISTS app.share_visits (
+      dashboard_id text NOT NULL REFERENCES app.dashboards(id) ON DELETE CASCADE,
+      user_id      text NOT NULL,
+      token        text NOT NULL,
+      seen_at      timestamptz NOT NULL DEFAULT now(),
+      PRIMARY KEY (dashboard_id, user_id)
+    );
     -- One-off data migrations (scripts under apps/server/scripts) record their run here.
     CREATE TABLE IF NOT EXISTS app.schema_migrations (
       id         text PRIMARY KEY,

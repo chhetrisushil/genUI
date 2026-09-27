@@ -1,4 +1,4 @@
-import { formatList, formatRelative, t } from "@genui/i18n/browser";
+import { formatRelative, t } from "@genui/i18n/browser";
 import { localized } from "@genui/i18n/lit";
 import type { NotificationInfo } from "@genui/shared";
 import { LitElement, css, html, nothing } from "lit";
@@ -22,12 +22,8 @@ function describe(n: NotificationInfo): { icon: string; text: string } {
     case "tool_removed":
       return { icon: "⚠️", text: t("{tool} was removed", { tool }) };
     case "drift_repaired":
-      return {
-        icon: "🔧",
-        text: t("Auto-repaired data mapping ({tools})", {
-          tools: formatList((p.tools as string[] | undefined) ?? []),
-        }),
-      };
+      // No tool names (provider privacy): which source was repaired is the developer view's.
+      return { icon: "🔧", text: t("Auto-repaired a data mapping") };
     case "comment_added":
       return {
         icon: "💬",
