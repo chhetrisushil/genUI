@@ -1391,16 +1391,17 @@ export function createApiRouter(
         return handle(async () => {
           access.requireAccess(access.canEdit(level));
           const body = (await parseBody(req)) as PatchLayoutRequest;
+          const ops = body.ops ?? [];
+          // loom-ui `Operation`s (no `op` key) apply to an Experience head; until the patch
+          // path folds them (D5) they are refused, as a head that is not an Experience will be.
+          if (!ops.every((o): o is LayoutOp => "op" in o)) {
+            throw new UserFacingError("not-migrated", 409);
+          }
           json(
             res,
             200,
             localizeGenerated(
-              await svc.applyLayoutOps(
-                dashboardId,
-                userId,
-                body.ops ?? [],
-                body.label ?? "Layout edited"
-              ),
+              await svc.applyLayoutOps(dashboardId, userId, ops, body.label ?? "Layout edited"),
               locale
             )
           );

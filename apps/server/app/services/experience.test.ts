@@ -1,0 +1,241 @@
+import { type Experience, type Finding, findNode } from "@loom-ui/core";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+// DB-free: `experienceWire` reads the sealed version through `getVersion`, stubbed here.
+vi.mock("../store/experiences", () => ({ getVersion: vi.fn() }));
+
+import { createHash } from "node:crypto";
+import { registerUserWidget, unregisterUserWidget } from "../compose/catalogue";
+import { artifactsToExperience, blockingFindings } from "../experience/convert";
+import { legacyFixtures } from "../experience/fixtures.test-support";
+import { serverI18n } from "../i18n";
+import type { CheckpointRecord } from "../store/dashboards";
+import { getVersion } from "../store/experiences";
+import {
+  collectLocalized,
+  compileForViewer,
+  experienceWire,
+  inventoryOf,
+  labelResolver,
+  revisionOf,
+  withUserRender,
+} from "./experience";
+
+const INTENT = { objective: "sales & inventory overview", source: "user" as const };
+const META = { author: "alice", createdAt: "2026-09-23T00:00:00Z", sourceKind: "genui.dashboard" };
+
+// `artifactsToExperience` never throws; `experience` is undefined iff the ops didn't replay or
+// conversion failed outright, and is already sealed when present — never re-seal, and never seal
+// undefined. These fixtures are known-good, so an undefined/blocked result is a regression.
+function mustConvert(r: { experience: Experience | undefined; findings: Finding[] }): Experience {
+  if (r.experience === undefined || blockingFindings(r.findings).length > 0)
+    throw new Error(`fixture did not convert: ${JSON.stringify(r.findings)}`);
+  return r.experience;
+}
+
+describe("serving an Experience", () => {
+  it("compiles for the web with placement and the frame props, and the inventory names no provider", async () => {
+    const fx = (await legacyFixtures()).find((f) => f.name === "offline-plan")!;
+    const exp = mustConvert(
+      artifactsToExperience({
+        dashboardId: "dash_1",
+        ownerId: "alice",
+        layout: fx.layout,
+        manifest: fx.manifest,
+        intent: INTENT,
+        meta: META,
+      })
+    );
+    const c = compileForViewer(exp, "alice", "en", "web");
+    expect(c.ok).toBe(true);
+    const text = JSON.stringify(c.blueprint);
+    expect(text).toContain('"kind":"TimeSeries"');
+    expect(text).toContain('"role":"what"');
+    expect(text).toMatch(/"row":1,"rowSpan":4,"column":1/);
+    const inv = inventoryOf(exp);
+    expect(inv.versionHash).toBe(exp.versionHash);
+    expect(inv.handles.map((h) => h.handle).sort()).toEqual(Object.keys(exp.providers).sort());
+    for (const h of inv.handles) expect(h.revision).toMatch(/^[0-9a-f]{64}$/);
+    const wire = JSON.stringify({ blueprint: c.blueprint, inventory: inv });
+    for (const forbidden of [
+      "executionGraph",
+      "toolName",
+      "scriptRef",
+      "toolSchemaHash",
+      "sales.",
+      "inventory.",
+    ])
+      expect(wire).not.toContain(forbidden);
+  });
+
+  it("resolves labels for the requested locale in one batch", async () => {
+    const fx = (await legacyFixtures()).find((f) => f.name === "offline-plan")!;
+    const exp = mustConvert(
+      artifactsToExperience({
+        dashboardId: "d",
+        ownerId: "alice",
+        layout: fx.layout,
+        manifest: fx.manifest,
+        intent: INTENT,
+        meta: META,
+      })
+    );
+    const en = labelResolver(exp, "en");
+    expect(en({ key: "Revenue (30d)", fallback: "Revenue (30d)" })).toBe("Revenue (30d)");
+  });
+
+  it("injects the owner's render definition into a user component's props without touching the stored tree", async () => {
+    const view = { nodes: [{ id: "t", component: "Text", props: { text: "hi" } }] };
+    registerUserWidget("dave", {
+      type: "gauge",
+      canonicalShape: "",
+      shape: "",
+      goodFor: "",
+      defaultSize: { w: 3, h: 2 },
+      static: true,
+      render: { kind: "declarative", view } as never,
+    });
+    try {
+      const layout = {
+        blueprintId: "d_user",
+        title: "u",
+        components: [
+          {
+            id: "g1",
+            type: "gauge",
+            position: { x: 0, y: 0, w: 3, h: 2 },
+            priority: "P2" as const,
+            config: { a2uiData: { v: 1 } },
+          },
+        ],
+      };
+      const exp = mustConvert(
+        artifactsToExperience({
+          dashboardId: "d_user",
+          ownerId: "dave",
+          layout,
+          manifest: { nodes: [] },
+          intent: INTENT,
+          meta: META,
+        })
+      );
+      const served = withUserRender(exp, "dave");
+      expect(findNode(served.root, "g1")).toMatchObject({ props: { view, data: { v: 1 } } });
+      expect(
+        (findNode(exp.root, "g1") as { props: Record<string, unknown> }).props.view
+      ).toBeUndefined();
+      const c = compileForViewer(exp, "dave", "en", "web");
+      expect(c.ok).toBe(true);
+      expect(JSON.stringify(c.blueprint)).toContain('"kind":"A2UIView"');
+      // Another owner's catalogue has no gauge: nothing is injected.
+      expect(withUserRender(exp, "erin")).toBe(exp);
+    } finally {
+      unregisterUserWidget("dave", "gauge");
+    }
+  });
+
+  describe("the wire", () => {
+    afterEach(() => vi.restoreAllMocks());
+
+    async function offlinePlan() {
+      const fx = (await legacyFixtures()).find((f) => f.name === "offline-plan")!;
+      const r = artifactsToExperience({
+        dashboardId: "dash_w",
+        ownerId: "alice",
+        layout: fx.layout,
+        manifest: fx.manifest,
+        intent: INTENT,
+        meta: META,
+      });
+      return { fx, exp: mustConvert(r), fields: r.fields };
+    }
+    const ckptOf = (
+      over: Partial<CheckpointRecord>,
+      layout: CheckpointRecord["layout"]
+    ): CheckpointRecord => ({
+      id: "ck_1",
+      dashboardId: "dash_w",
+      seq: 1,
+      kind: "generate" as CheckpointRecord["kind"],
+      label: "l",
+      layout,
+      manifest: { nodes: [] },
+      ...over,
+    });
+
+    it("compiles in the viewer's locale: labels and the dashboard title share one translation batch", async () => {
+      const { fx, exp, fields } = await offlinePlan();
+      const catalog = vi.spyOn(serverI18n, "catalog").mockReturnValue({
+        "Revenue (30d)": "Umsatz (30T)",
+        [String(fx.layout.title)]: "Übersicht",
+      });
+      vi.mocked(getVersion).mockResolvedValue(exp);
+      const wire = await experienceWire(
+        ckptOf({ versionHash: exp.versionHash, fields }, fx.layout),
+        "alice",
+        "de"
+      );
+      expect(catalog).toHaveBeenCalledTimes(1);
+      expect(wire?.dashboard.title).toBe("Übersicht");
+      const text = JSON.stringify(wire?.blueprint);
+      expect(text).toContain("Umsatz (30T)");
+      expect(text).not.toContain('"Revenue (30d)"');
+      // The stored Experience is canonically English: the locale is a compile input only.
+      expect(JSON.stringify(exp.root)).toContain("Revenue (30d)");
+      expect(collectLocalized(exp).some((l) => l.fallback === "Revenue (30d)")).toBe(true);
+    });
+
+    it("carries the dashboard fields beside the blueprint and never a provider", async () => {
+      const { fx, exp, fields } = await offlinePlan();
+      vi.mocked(getVersion).mockResolvedValue(exp);
+      const wire = (await experienceWire(
+        ckptOf({ versionHash: exp.versionHash, fields }, fx.layout),
+        "alice",
+        "en"
+      ))!;
+      expect(Object.keys(wire).sort()).toEqual(["blueprint", "dashboard", "inventory"]);
+      const { title: _t, ...rest } = fields;
+      expect(wire.dashboard).toEqual({ title: String(fx.layout.title), ...rest });
+      expect(wire.inventory.versionHash).toBe(exp.versionHash);
+      const text = JSON.stringify(wire);
+      for (const forbidden of [
+        "executionGraph",
+        "toolName",
+        "scriptRef",
+        "toolSchemaHash",
+        "providers",
+        "sales.",
+        "inventory.",
+      ])
+        expect(text).not.toContain(forbidden);
+    });
+
+    it("a row without fields falls back to the layout's title", async () => {
+      const { fx, exp } = await offlinePlan();
+      vi.mocked(getVersion).mockResolvedValue(exp);
+      const wire = await experienceWire(
+        ckptOf({ versionHash: exp.versionHash }, fx.layout),
+        "alice",
+        "en"
+      );
+      expect(wire?.dashboard).toEqual({ title: String(fx.layout.title) });
+    });
+
+    it("a legacy row (no version hash) has no wire and never reads a version", async () => {
+      const { fx } = await offlinePlan();
+      vi.mocked(getVersion).mockClear();
+      expect(await experienceWire(ckptOf({}, fx.layout), "alice", "en")).toBeUndefined();
+      expect(getVersion).not.toHaveBeenCalled();
+    });
+
+    it("revisions are keyed: not the unkeyed hash a client could recompute from a guessed provider", () => {
+      const unkeyed = createHash("sha256").update("h\u0000fp").digest("hex");
+      expect(revisionOf("h", "fp")).toMatch(/^[0-9a-f]{64}$/);
+      expect(revisionOf("h", "fp")).not.toBe(unkeyed);
+      expect(revisionOf("h", "fp")).toBe(revisionOf("h", "fp"));
+      expect(revisionOf("h", "fp2")).not.toBe(revisionOf("h", "fp"));
+      // The handle and fingerprint are delimited: moving a byte across the boundary changes it.
+      expect(revisionOf("ha", "b")).not.toBe(revisionOf("h", "ab"));
+    });
+  });
+});

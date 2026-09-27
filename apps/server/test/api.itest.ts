@@ -115,6 +115,23 @@ describe("generate + dashboards + RBAC", () => {
     for (const c of checkpoints) expect(c).not.toHaveProperty("fields");
   });
 
+  it("refuses a loom-ui Operation on the layout PATCH (409 not-migrated) and writes nothing", async () => {
+    const before = await alice.json<{ checkpoints: unknown[] }>(
+      "GET",
+      `/api/dashboards/${dashboardId}/checkpoints`
+    );
+    const res = await alice("PATCH", `/api/dashboards/${dashboardId}/layout`, {
+      ops: [{ type: "removeNode", nodeId: "x" }],
+      label: "op",
+    });
+    expect(res.status).toBe(409);
+    const after = await alice.json<{ checkpoints: unknown[] }>(
+      "GET",
+      `/api/dashboards/${dashboardId}/checkpoints`
+    );
+    expect(after.checkpoints).toHaveLength(before.checkpoints.length);
+  });
+
   it("stamps each agent reply with its server response time", async () => {
     await alice.json("POST", `/api/dashboards/${dashboardId}/refine`, {
       prompt: "add a note summarizing the dashboard",
