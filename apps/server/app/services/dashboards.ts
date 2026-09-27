@@ -1428,11 +1428,26 @@ async function legacyHydrate(
     repaired = true;
   }
 
-  // OUTPUT drift: awaken the repair agent per broken node. Run the (LLM) repair
-  // flows concurrently — N broken nodes were previously N serial round-trips —
-  // then apply their results deterministically below.
+  // OUTPUT drift: awaken the repair agent per broken node — only for a load that may repair
+  // (`repairsOnLoad`: the owner or an editor on the head). A viewer's load never runs the model
+  // repair flow (spend it could trigger repeatedly, for a result it may not persist): it reports
+  // and proceeds — each drifted widget answers ERROR, waiting for a repair. Run the (LLM) repair
+  // flows concurrently — N broken nodes were previously N serial round-trips — then apply their
+  // results deterministically below.
+  if (!persistRepair) {
+    for (const drift of out.reshapeDrift) {
+      const node = manifest.nodes.find((n) => n.id === drift.nodeId);
+      if (node)
+        results.set(node.outputHandle, {
+          nodeId: drift.nodeId,
+          handle: node.outputHandle,
+          status: "ERROR",
+          error: "this widget's data mapping is waiting for a repair",
+        });
+    }
+  }
   const repairs = await Promise.all(
-    out.reshapeDrift.map(async (drift) => {
+    (persistRepair ? out.reshapeDrift : []).map(async (drift) => {
       const component = checkpoint.layout.components.find((c) => c.id === drift.nodeId);
       // Each repair is its own single-step workflow execution (unique id), so the
       // per-node repairs still run concurrently — the one-child-per-suspend limit
