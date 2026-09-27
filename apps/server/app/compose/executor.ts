@@ -39,29 +39,44 @@ export function durableExecutor(ctx: ExecutionContext): PlanExecutor {
   };
 }
 
-/** Bounded, order-preserving map: at most `limit` calls in flight, results by input index.
- * After the first rejection no further item is started (the wave's result is already lost). */
+/**
+ * Bounded, order-preserving map: at most `limit` calls in flight, results by input index.
+ * Fail-fast like loom's `parallelLimit` (the durable path's `ctx.parallel`): the first
+ * rejection aborts the shared signal every call received, no further item starts, and the
+ * map rejects with that first error only after EVERY started call has settled — nothing is
+ * left running unobserved behind a rejected wave.
+ */
 async function mapLimit<T, R>(
   items: readonly T[],
   limit: number,
-  fn: (item: T) => Promise<R>
+  outer: AbortSignal | undefined,
+  fn: (item: T, signal: AbortSignal) => Promise<R>
 ): Promise<R[]> {
+  const controller = new AbortController();
+  const signal = outer ? AbortSignal.any([outer, controller.signal]) : controller.signal;
   const results = new Array<R>(items.length);
   let cursor = 0;
-  let failed = false;
+  let errored = false;
+  let firstError: unknown;
   const worker = async (): Promise<void> => {
     for (;;) {
+      if (errored) return;
       const i = cursor++;
-      if (failed || i >= items.length) return;
+      if (i >= items.length) return;
       try {
-        results[i] = await fn(items[i] as T);
+        results[i] = await fn(items[i], signal);
       } catch (err) {
-        failed = true;
-        throw err;
+        if (!errored) {
+          errored = true;
+          firstError = err;
+          controller.abort(err);
+        }
+        return;
       }
     }
   };
   await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, worker));
+  if (errored) throw firstError;
   return results;
 }
 
@@ -69,17 +84,18 @@ export function transientExecutor(
   invoker: TransientInvoker,
   opts: { signal?: AbortSignal; label?: string } = {}
 ): PlanExecutor {
-  const call: TransientInvokeOptions = {
-    label: opts.label ?? "genui.planner.sample",
-    ...(opts.signal !== undefined && { signal: opts.signal }),
-  };
-  const mcp = (i: McpInput): Promise<unknown> =>
-    invoker.invokeTransient(MCP_INVOKE_TOOL_ID, i, call);
-  const sandbox = (i: SandboxInput): Promise<unknown> =>
-    invoker.invokeTransient(SANDBOX_TOOL_ID, i, call);
+  const label = opts.label ?? "genui.planner.sample";
+  const call = (signal: AbortSignal | undefined): TransientInvokeOptions => ({
+    label,
+    ...(signal !== undefined && { signal }),
+  });
+  const mcp = (i: McpInput, signal?: AbortSignal): Promise<unknown> =>
+    invoker.invokeTransient(MCP_INVOKE_TOOL_ID, i, call(signal));
+  const sandbox = (i: SandboxInput, signal?: AbortSignal): Promise<unknown> =>
+    invoker.invokeTransient(SANDBOX_TOOL_ID, i, call(signal));
   return {
-    mcpMany: (inputs) => mapLimit(inputs, SAMPLE_FANOUT, mcp),
-    sandboxMany: (inputs) => mapLimit(inputs, SAMPLE_FANOUT, sandbox),
-    sandboxOne: (input) => sandbox(input),
+    mcpMany: (inputs) => mapLimit(inputs, SAMPLE_FANOUT, opts.signal, mcp),
+    sandboxMany: (inputs) => mapLimit(inputs, SAMPLE_FANOUT, opts.signal, sandbox),
+    sandboxOne: (input) => sandbox(input, opts.signal),
   };
 }

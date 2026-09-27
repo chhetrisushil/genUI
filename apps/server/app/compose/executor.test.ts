@@ -1,3 +1,4 @@
+import type { TransientInvoker } from "@loom-ui/hydration";
 import { TypedFailure } from "@loom/core";
 import { EffectRuntime, ToolEffect } from "@loom/effect-runtime";
 import { MCP_INVOKE_TOOL_ID } from "@loom/plugin-mcp";
@@ -45,5 +46,68 @@ describe("transientExecutor", () => {
     await expect(
       transientExecutor(fx).mcpMany([{ toolName: "x", args: {}, expectedSchemaHash: "" }], "w0")
     ).rejects.toBeInstanceOf(TypedFailure);
+  });
+
+  it("on a failure: aborts in-flight calls, starts no more, rejects only after every started call settled", async () => {
+    const started: string[] = [];
+    const settled: string[] = [];
+    const signals: AbortSignal[] = [];
+    const invoker: TransientInvoker = {
+      invokeTransient: async <TIn, TOut>(
+        _id: string,
+        input: TIn,
+        opts?: { signal?: AbortSignal }
+      ): Promise<TOut> => {
+        const name = (input as { toolName: string }).toolName;
+        started.push(name);
+        if (opts?.signal) signals.push(opts.signal);
+        if (name === "t0") {
+          await new Promise((r) => setTimeout(r, 5));
+          settled.push(name);
+          throw new TypedFailure("unknownTool", { name });
+        }
+        // A slow call that ignores its signal: the executor must still wait for it.
+        await new Promise((r) => setTimeout(r, 30));
+        settled.push(name);
+        return { ok: name } as TOut;
+      },
+    };
+    const err = await transientExecutor(invoker)
+      .mcpMany(
+        Array.from({ length: 9 }, (_, i) => ({
+          toolName: `t${i}`,
+          args: {},
+          expectedSchemaHash: "h",
+        })),
+        "w0"
+      )
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(TypedFailure);
+    expect(started).toEqual(["t0", "t1", "t2", "t3"]);
+    expect([...settled].sort()).toEqual(["t0", "t1", "t2", "t3"]);
+    expect(signals).toHaveLength(4);
+    expect(signals.every((s) => s.aborted)).toBe(true);
+  });
+
+  it("forwards the caller's signal: aborting it aborts the calls", async () => {
+    const outer = new AbortController();
+    let seen: AbortSignal | undefined;
+    const invoker: TransientInvoker = {
+      invokeTransient: async <TIn, TOut>(
+        _id: string,
+        _input: TIn,
+        opts?: { signal?: AbortSignal }
+      ): Promise<TOut> => {
+        seen = opts?.signal;
+        return {} as TOut;
+      },
+    };
+    await transientExecutor(invoker, { signal: outer.signal }).mcpMany(
+      [{ toolName: "a", args: {}, expectedSchemaHash: "" }],
+      "w0"
+    );
+    expect(seen?.aborted).toBe(false);
+    outer.abort();
+    expect(seen?.aborted).toBe(true);
   });
 });
