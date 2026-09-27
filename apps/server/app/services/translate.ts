@@ -15,6 +15,7 @@ import {
   collectDataText,
   collectLayoutText,
   flattenLayoutMessages,
+  hydrationErrorFor,
   mergeTranslatable,
   withoutDependentFilters,
 } from "@genui/shared";
@@ -211,7 +212,22 @@ export function localizeBlueprintLayout<T extends LayoutNode>(root: T, locale: s
  * Resolves across the WHOLE batch rather than per widget, so a page whose six
  * widgets all say "Revenue" costs one lookup and one cache entry, not six.
  */
-export function localizeHydration(response: HydrationResponse, locale: string): HydrationResponse {
+export function localizeHydration(
+  input: HydrationResponse,
+  locale: string,
+  /** The request's translator: a failed widget's text is rendered from its PUBLIC code. */
+  t?: (key: string) => string
+): HydrationResponse {
+  const withErrors: HydrationResponse =
+    t === undefined
+      ? input
+      : {
+          ...input,
+          results: input.results.map((r) =>
+            r.errorCode === undefined ? r : { ...r, error: hydrationErrorFor(r, t) }
+          ),
+        };
+  const response = withErrors;
   if (isSourceLocale(locale)) return response;
   const byHandle: Record<string, CanonicalDataShape | undefined> = {};
   for (const r of response.results) byHandle[r.opaqueHandle] = r.data;

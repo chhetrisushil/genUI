@@ -21,7 +21,8 @@ export type HydrationState =
   | { status: "idle" }
   | { status: "loading" }
   | { status: "ready"; data: CanonicalDataShape; repaired?: boolean }
-  | { status: "error"; error: string }
+  /** `errorCode`: the server's PUBLIC finding code — render it with `hydrationErrorFor`. */
+  | { status: "error"; error: string; errorCode?: string }
   /** The server answered EMPTY: the widget's question has no subject — draw "No data", never an error. */
   | { status: "empty" };
 
@@ -204,6 +205,7 @@ export class HydrationController {
         this.projection.set(result.opaqueHandle, {
           status: "error",
           error: result.error ?? "hydration failed",
+          ...(result.errorCode !== undefined && { errorCode: result.errorCode }),
         });
       }
     }
@@ -249,6 +251,7 @@ export class HydrationController {
           this.projection.set(result.opaqueHandle, {
             status: "error",
             error: result.error ?? "hydration failed",
+            ...(result.errorCode !== undefined && { errorCode: result.errorCode }),
           });
         }
       }

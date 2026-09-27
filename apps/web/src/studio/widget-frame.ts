@@ -13,7 +13,7 @@ import type {
   ToolCatalogEntry,
   UIComponent,
 } from "@genui/shared";
-import { filterFields, filterParams, projectCanonicalData } from "@genui/shared";
+import { filterFields, filterParams, hydrationErrorFor, projectCanonicalData } from "@genui/shared";
 import type { HydrationState } from "@genui/ui-sdk";
 import { emptyStateText, errorStateText, loadingStateText } from "@genui/widgets-lit";
 import { rendererTag } from "@genui/widgets-lit";
@@ -593,7 +593,7 @@ export class WidgetFrame extends LitElement {
     if (h.status === "error") {
       return html`<div class="error" role="alert">
         <span aria-hidden="true">⚠</span> ${errorStateText(label)}
-        <span class="detail">${h.error}</span>
+        <span class="detail">${hydrationErrorFor(h, t)}</span>
       </div>`;
     }
     if (h.status === "empty") {

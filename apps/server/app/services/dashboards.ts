@@ -18,7 +18,12 @@ import type {
   WizardStepView,
 } from "@genui/shared";
 import type { AccessLevel, Translate } from "@genui/shared";
-import { DISPLAY_CONFIG_KEYS, pruneFilterCatalogue, validateForm } from "@genui/shared";
+import {
+  DISPLAY_CONFIG_KEYS,
+  hydrationErrorText,
+  pruneFilterCatalogue,
+  validateForm,
+} from "@genui/shared";
 import { type Experience, type Finding, type Operation, apply, walk } from "@loom-ui/core";
 import { executeProvider, remapOperation } from "@loom-ui/hydration";
 import type { LoomApp } from "@loom/app";
@@ -1384,6 +1389,15 @@ async function announceRepair(
   });
 }
 
+/** Legacy (pre-6.1) hydrate errors as public finding codes (the Experience path's vocabulary). */
+const LEGACY_AWAITING_REPAIR = "awaiting-repair";
+const LEGACY_REPAIR_FAILED = "repair-failed";
+function legacyErrorCode(error: string | undefined): string {
+  if (error === LEGACY_AWAITING_REPAIR) return "output-contract-drift";
+  if (error === LEGACY_REPAIR_FAILED) return "reshape-failed";
+  return "load-failed"; // a tool failure or anything else: its text (and payload) stays here
+}
+
 /** The pre-6.1 hydrate, verbatim: a legacy row (`version_hash IS NULL`) is served from its manifest. */
 async function legacyHydrate(
   req: HydrateRequest,
@@ -1442,7 +1456,7 @@ async function legacyHydrate(
           nodeId: drift.nodeId,
           handle: node.outputHandle,
           status: "ERROR",
-          error: "this widget's data mapping is waiting for a repair",
+          error: LEGACY_AWAITING_REPAIR,
         });
     }
   }
@@ -1494,7 +1508,7 @@ async function legacyHydrate(
         nodeId: drift.nodeId,
         handle: node.outputHandle,
         status: "ERROR",
-        error: repair.error ?? "data mapping broken and repair failed",
+        error: LEGACY_REPAIR_FAILED,
       });
     }
   }
@@ -1508,20 +1522,27 @@ async function legacyHydrate(
           componentId: r.componentId,
           opaqueHandle: r.opaqueHandle,
           status: "ERROR" as const,
-          error: "unknown handle",
+          errorCode: "unknown-handle",
+          error: hydrationErrorText("unknown-handle"),
+        };
+      }
+      if (res.status !== "SUCCESS") {
+        // The same public vocabulary as the Experience path: a code the clients render through
+        // their catalogue, and genUI's neutral text — never a tool's error or its payload.
+        const errorCode = legacyErrorCode(res.error);
+        return {
+          componentId: r.componentId,
+          opaqueHandle: r.opaqueHandle,
+          status: "ERROR" as const,
+          errorCode,
+          error: hydrationErrorText(errorCode),
         };
       }
       return {
         componentId: r.componentId,
         opaqueHandle: r.opaqueHandle,
-        status:
-          res.status === "SUCCESS"
-            ? repairedHandles.has(r.opaqueHandle)
-              ? ("REPAIRED" as const)
-              : ("SUCCESS" as const)
-            : ("ERROR" as const),
+        status: repairedHandles.has(r.opaqueHandle) ? ("REPAIRED" as const) : ("SUCCESS" as const),
         ...(res.data !== undefined && { data: res.data }),
-        ...(res.error !== undefined && { error: res.error }),
       };
     }),
   });

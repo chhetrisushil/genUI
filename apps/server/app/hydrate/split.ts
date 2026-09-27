@@ -1,6 +1,7 @@
 // apps/server/app/hydrate/split.ts
 import type { LocaleContext } from "@genui/i18n";
 import type { CanonicalDataShape, HydrateRequest, HydrationResponse } from "@genui/shared";
+import { hydrationErrorText } from "@genui/shared";
 import type { Experience, Finding } from "@loom-ui/core";
 import {
   type ArgumentHook,
@@ -210,12 +211,17 @@ export function toHydrationResponse(
       const base = { componentId: r.componentId, opaqueHandle: r.opaqueHandle };
       // No upstream rows (Decision 18, gap G5): a no-data widget, never an error; nothing else crosses.
       if (res?.state === "empty") return { ...base, status: "EMPTY" as const };
-      if (res === undefined || res.state !== "ready")
+      if (res === undefined || res.state !== "ready") {
+        // The PUBLIC finding code crosses; the text is genUI's catalogue key for it (the route
+        // renders it in the reader's language) — never loom-ui's English with a handle prefix.
+        const errorCode = res?.finding.code ?? "unknown-handle";
         return {
           ...base,
           status: "ERROR" as const,
-          error: res?.finding.message ?? "unknown handle",
+          errorCode,
+          error: hydrationErrorText(errorCode),
         };
+      }
       return {
         ...base,
         status: repaired.has(r.opaqueHandle) ? ("REPAIRED" as const) : ("SUCCESS" as const),

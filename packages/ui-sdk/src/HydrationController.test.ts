@@ -433,3 +433,30 @@ describe("HydrationController EMPTY (the server's no-data answer)", () => {
     expect(hc.stateFor("OPQ_001").get()).toEqual({ status: "empty" });
   });
 });
+
+describe("HydrationController — an ERROR keeps its public code", () => {
+  it("carries errorCode into the error state, so a frame renders it through its catalogue", async () => {
+    vi.useFakeTimers();
+    const hc = new HydrationController(
+      async (req) => ({
+        batchId: req.batchId,
+        results: req.requests.map((r) => ({
+          componentId: r.componentId,
+          opaqueHandle: r.opaqueHandle,
+          status: "ERROR" as const,
+          errorCode: "schema-drift",
+          error: "This widget's data is temporarily unavailable",
+        })),
+      }),
+      "dash1"
+    );
+    hc.request("c1", "OPQ_001", "P0");
+    await vi.advanceTimersByTimeAsync(5);
+    expect(hc.stateFor("OPQ_001").get()).toEqual({
+      status: "error",
+      error: "This widget's data is temporarily unavailable",
+      errorCode: "schema-drift",
+    });
+    vi.useRealTimers();
+  });
+});

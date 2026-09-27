@@ -14,6 +14,7 @@ const DE = {
   // The neutral lines a viewer reads in place of the owner's words (provider-privacy rulings).
   "Generated dashboard": "[de] Dashboard erstellt",
   "Updated the dashboard": "[de] Dashboard aktualisiert",
+  "This widget is not part of this dashboard": "[de] Dieses Widget gehört nicht zum Dashboard",
   "Sales & Inventory Overview": "[de] Verkaufs- und Bestandsübersicht",
   "Revenue & Orders — daily": "[de] Umsatz & Bestellungen",
   "Revenue (30d)": "[de] Umsatz (30T)",
@@ -276,5 +277,27 @@ describe("the neutral lines a viewer reads are catalogue strings, in the viewer'
     expect(texts).toContain("[de] Dashboard erstellt");
     expect(texts).toContain("[de] Dashboard aktualisiert");
     expect(JSON.stringify(texts)).not.toContain("a prompt only the owner reads");
+  });
+});
+
+describe("a widget error is its public code's catalogue text, in the reader's language", () => {
+  it("POST /api/hydrate in German: a handle the dashboard does not bind", async () => {
+    const gen = await alice.json<GenerateResponse>("POST", "/api/generate", {
+      prompt: "error text in German",
+      requestId: "loc-error-code",
+    });
+    const res = await de.json<{
+      results: { status: string; errorCode?: string; error?: string }[];
+    }>("POST", "/api/hydrate", {
+      dashboardId: gen.dashboardId,
+      batchId: "loc-err",
+      requests: [{ componentId: "ghost", opaqueHandle: "OPQ_999", priority: "P0" }],
+    });
+    expect(res.results[0]).toMatchObject({
+      status: "ERROR",
+      errorCode: "unknown-handle",
+      error: "[de] Dieses Widget gehört nicht zum Dashboard",
+    });
+    expect(res.results[0].error).not.toMatch(/handle "/);
   });
 });
