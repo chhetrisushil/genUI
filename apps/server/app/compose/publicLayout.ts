@@ -156,7 +156,9 @@ export function planToArtifacts(
 }
 
 /** Rebuild the composer-contract plan from a stored checkpoint (for refine). */
-export function planFromCheckpoint(ckpt: CheckpointRecord): ComposePlan {
+export function planFromCheckpoint(
+  ckpt: Pick<CheckpointRecord, "label" | "layout" | "manifest">
+): ComposePlan {
   const nodeByComponent = new Map(ckpt.manifest.nodes.map((n) => [n.componentId, n]));
   return {
     summary: ckpt.label,

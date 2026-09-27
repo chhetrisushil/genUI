@@ -1,3 +1,4 @@
+import { messageOf } from "@genui/i18n";
 import {
   type CanonicalDataShape,
   type PublicLayoutSchema,
@@ -7,23 +8,32 @@ import {
   type Experience,
   type Finding,
   type Intent,
+  type Operation,
+  type SemanticNode,
   genesis,
+  replay,
   validateExperience,
+  walk,
 } from "@loom-ui/core";
-import type { TransientInvoker } from "@loom-ui/hydration";
+import { type TransientInvoker, terminalSteps } from "@loom-ui/hydration";
 import {
   type AttemptTrace,
   type ComposeInput,
   type DecideContext,
+  type DriftContextEntry,
   type PlanReport,
   type PlanResult,
+  type Planner,
   type PlannerUsage,
+  type ReviseInput,
   isPlannerUsage,
   planDecisionId,
   totalUsage,
 } from "@loom-ui/planner";
+import { unwrapTainted } from "@loom/classify";
 import type { ContentStore } from "@loom/plugin-content";
-import { catalogueDocFor } from "../compose/catalogue";
+import { z } from "zod";
+import { catalogueDocFor, widgetEntryFor } from "../compose/catalogue";
 import { transientExecutor } from "../compose/executor";
 import type { PrivateExecutionManifest } from "../compose/manifest";
 import {
@@ -32,17 +42,21 @@ import {
   type PlanDiagnostic,
   summarizeGeneration,
 } from "../compose/outcome";
+import { planFromCheckpoint } from "../compose/publicLayout";
 import { deriveDefaultRange } from "../compose/timeRange";
-import type { LlmParsed } from "../compose/validate";
+import { CanonicalDataShapeSchema, type ComposePlan, type LlmParsed } from "../compose/validate";
 import { type PlanValidationResult, validatePlan } from "../compose/validatePlan";
 import {
   type DashboardFields,
   artifactsToExperience,
   blockingFindings,
+  diffArtifacts,
+  experienceToArtifacts,
+  fieldsOf,
 } from "../experience/convert";
-import type { GenerateLlmInput } from "../llm/effects";
+import type { GenerateLlmInput, RefineInput, RepairInput } from "../llm/effects";
 import { formatToolDocs } from "../wiring";
-import { ComposeContext, toolsFromCapabilities } from "./context";
+import { ComposeContext, ReviseContext, toolsFromCapabilities } from "./context";
 import type { GenuiModel } from "./model";
 
 // ── GenuiPlanner ─────────────────────────────────────────────────────────────
@@ -100,6 +114,21 @@ export interface DashboardPlan extends PlanResult {
   outcome: GenerationOutcome;
 }
 
+/**
+ * A revision (refine or drift repair): exactly one `prompt` op on success, whose `materialized`
+ * primitives replay to the revised dashboard. Same gating rule as `DashboardPlan`: an empty
+ * `ops` with findings is a failed revision; otherwise gate with `blockingFindings`.
+ */
+export interface DashboardRevision extends PlanResult {
+  summary: string;
+  /** The dashboard fields beside the revised Experience (title kept; time range re-derived). */
+  fields: DashboardFields;
+  /** handle → value from the sample/proof pass, for the handles the revision changed. */
+  data: Record<string, CanonicalDataShape>;
+  /** QuickJS scriptRef → source for the scripts the revision introduced. */
+  scripts: Record<string, string>;
+}
+
 const err = (code: string, message: string, nodeId?: string): Finding => ({
   code,
   severity: "error",
@@ -144,6 +173,53 @@ function readUsage(reply: LlmParsed<unknown>): { usage?: PlannerUsage; refused?:
   }
 }
 
+/**
+ * One plan's usage accounting: `meter(reply)` reads the reply's usage (`readUsage`) and returns
+ * the attempt-trace builder for that call. A running total guards the plan total against
+ * overflow (loom-ui's rule: refused, never saturated, so the total stays the exact sum).
+ */
+function usageMeter(): (
+  reply: LlmParsed<unknown>
+) => (parsed: boolean, findings: Finding[]) => AttemptTrace {
+  let spent: PlannerUsage = { inputTokens: 0, outputTokens: 0 };
+  return (reply) => {
+    const read = readUsage(reply);
+    const usageFindings: Finding[] = [];
+    let usage: PlannerUsage | undefined;
+    if (read.refused)
+      usageFindings.push(
+        warn(
+          "usage-invalid",
+          "the model reported usage that is not two non-negative integer token counts; it is not recorded"
+        )
+      );
+    else if (read.usage !== undefined) {
+      if (
+        spent.inputTokens + read.usage.inputTokens > Number.MAX_SAFE_INTEGER ||
+        spent.outputTokens + read.usage.outputTokens > Number.MAX_SAFE_INTEGER
+      )
+        usageFindings.push(
+          warn(
+            "usage-invalid",
+            "the model reported usage that would overflow the plan total past Number.MAX_SAFE_INTEGER; it is not recorded"
+          )
+        );
+      else {
+        usage = read.usage;
+        spent = {
+          inputTokens: spent.inputTokens + usage.inputTokens,
+          outputTokens: spent.outputTokens + usage.outputTokens,
+        };
+      }
+    }
+    return (parsed, findings) => ({
+      parsed,
+      findings: [...usageFindings, ...findings],
+      ...(usage !== undefined && { usage }),
+    });
+  };
+}
+
 /** loom-ui's definition (checkPlannerConformance): clean on the FIRST call = one call, and it parsed. */
 const firstValid = (attempts: readonly AttemptTrace[]): boolean =>
   attempts.length === 1 && attempts[0]?.parsed === true;
@@ -159,8 +235,39 @@ export function scratchBase(dashboardId: string, intent: Intent): Experience {
   return genesis({ experienceId: dashboardId, intent, meta: SCRATCH_META });
 }
 
-/** `implements Planner` lands with `revise` (Task C4). */
-export class GenuiPlanner {
+export const GENUI_REVISE_POLICY = { id: "genui.refine", version: "1.0.0" } as const;
+
+/** The `drift` half of what `reviseForDrift` builds (the caller's own context is under `caller`). */
+const DriftEntries = z.array(z.object({ handle: z.string().min(1) }).passthrough());
+
+/** The current dashboard in the composer contract, from the Experience (what the refine prompt shows). */
+export function planFromExperience(
+  exp: Experience,
+  fields: DashboardFields,
+  scriptSource: (ref: string) => string | undefined
+): ComposePlan {
+  return projectPlan(exp, fields, scriptSource).plan;
+}
+
+function projectPlan(
+  exp: Experience,
+  fields: DashboardFields,
+  scriptSource: (ref: string) => string | undefined
+): { plan: ComposePlan; findings: Finding[] } {
+  const { layout, manifest, findings } = experienceToArtifacts(exp, fields, scriptSource);
+  return { plan: planFromCheckpoint({ label: "", layout, manifest }), findings };
+}
+
+/** Every semantic node bound to `handle` (a provider may feed several). */
+function bindersOf(exp: Experience, handle: string): SemanticNode[] {
+  const out: SemanticNode[] = [];
+  walk(exp.root, (n) => {
+    if (n.kind === "semantic" && n.binding?.handle === handle) out.push(n);
+  });
+  return out;
+}
+
+export class GenuiPlanner implements Planner {
   private readonly maxAttempts: number;
   constructor(private readonly opts: GenuiPlannerOptions) {
     this.maxAttempts = Math.max(1, opts.maxAttempts ?? 2);
@@ -199,46 +306,10 @@ export class GenuiPlanner {
   private async generate(decisionId: string, input: ComposeInput): Promise<DashboardPlan> {
     const attempts: AttemptTrace[] = [];
     const genuiTrace: GenuiAttempt[] = [];
-    // Running total of the usage recorded so far; guards the plan total against overflow
-    // (loom-ui's rule: refused, never saturated, so the total stays the exact sum).
-    let spent: PlannerUsage = { inputTokens: 0, outputTokens: 0 };
+    const meter = usageMeter();
     const call = async (genInput: GenerateLlmInput) => {
       const res = await this.opts.model.generate(genInput);
-      const read = readUsage(res);
-      const usageFindings: Finding[] = [];
-      let usage: PlannerUsage | undefined;
-      if (read.refused)
-        usageFindings.push(
-          warn(
-            "usage-invalid",
-            "the model reported usage that is not two non-negative integer token counts; it is not recorded"
-          )
-        );
-      else if (read.usage !== undefined) {
-        if (
-          spent.inputTokens + read.usage.inputTokens > Number.MAX_SAFE_INTEGER ||
-          spent.outputTokens + read.usage.outputTokens > Number.MAX_SAFE_INTEGER
-        )
-          usageFindings.push(
-            warn(
-              "usage-invalid",
-              "the model reported usage that would overflow the plan total past Number.MAX_SAFE_INTEGER; it is not recorded"
-            )
-          );
-        else {
-          usage = read.usage;
-          spent = {
-            inputTokens: spent.inputTokens + usage.inputTokens,
-            outputTokens: spent.outputTokens + usage.outputTokens,
-          };
-        }
-      }
-      const trace = (parsed: boolean, findings: Finding[]): AttemptTrace => ({
-        parsed,
-        findings: [...usageFindings, ...findings],
-        ...(usage !== undefined && { usage }),
-      });
-      return { res, trace };
+      return { res, trace: meter(res) };
     };
     const failed = (findings: Finding[], outcome?: GenerationOutcome): DashboardPlan => ({
       ops: [],
@@ -411,6 +482,426 @@ export class GenuiPlanner {
         `I couldn't build that dashboard. Last problem: ${lastError.slice(0, 400)}`
       ),
     ]);
+  }
+
+  // ── revise ─────────────────────────────────────────────────────────────────
+  // ONE `ctx.decide` per revision, like compose: the model calls, the tool samples, the script
+  // puts and the sandbox proofs all run inside the decider, and the decided value is the whole
+  // `DashboardRevision`. Two paths, one op: a plain refine (the user's instruction), and a drift
+  // repair (`reviseForDrift`'s context: `{ drift, caller }`) — both return exactly one `prompt`
+  // op wrapping the primitives. A model call that THROWS rejects the decider (nothing recorded).
+
+  revise(input: ReviseInput, ctx: DecideContext): Promise<PlanResult> {
+    return this.reviseDashboard(input, ctx).then(({ ops, findings, report }) => ({
+      ops,
+      findings,
+      report,
+    }));
+  }
+
+  reviseDashboard(input: ReviseInput, ctx: DecideContext): Promise<DashboardRevision> {
+    const decisionId = planDecisionId("revise", {
+      versionHash: input.experience.versionHash,
+      request: input.request,
+      catalog: input.catalog,
+      capabilities: input.capabilities,
+      ...(input.context !== undefined && { context: input.context }),
+      ...(input.surface !== undefined && { surface: input.surface }),
+    });
+    if (input.experience.versionHash === "")
+      return Promise.resolve(
+        this.failedRevision(decisionId, [
+          err(
+            "unsealed-base",
+            "revise needs a sealed experience (versionHash is empty); seal it first"
+          ),
+        ])
+      );
+    return ctx.decide(decisionId, () => this.refineOrRepair(decisionId, input), {
+      source: GENUI_PLANNER_SOURCE,
+      policy: GENUI_REVISE_POLICY,
+      context: {
+        kind: "revise",
+        catalogId: input.catalog.id,
+        base: input.experience.versionHash,
+        scope: input.request.scopeNodeIds?.length ?? 0,
+      },
+    });
+  }
+
+  /** A failed revision: no ops. With no model call made, ONE synthetic failed attempt carries the refusal (the report is never attempt-less). */
+  private failedRevision(
+    decisionId: string,
+    findings: Finding[],
+    attempts: AttemptTrace[] = []
+  ): DashboardRevision {
+    return {
+      ops: [],
+      findings,
+      report: this.report(
+        decisionId,
+        attempts.length > 0 ? attempts : [{ parsed: false, findings }]
+      ),
+      summary: "",
+      fields: { title: "" },
+      data: {},
+      scripts: {},
+    };
+  }
+
+  private async refineOrRepair(decisionId: string, input: ReviseInput): Promise<DashboardRevision> {
+    // `reviseForDrift` nests the caller's context under `caller` and adds `drift`; a plain refine
+    // passes the caller's context flat.
+    const raw = input.context as { drift?: unknown; caller?: unknown } | undefined;
+    const isRepair = raw !== null && typeof raw === "object" && "drift" in raw;
+    const parsed = ReviseContext.safeParse((isRepair ? raw.caller : input.context) ?? {});
+    if (!parsed.success)
+      return this.failedRevision(decisionId, [
+        err("context-invalid", `revise context: ${parsed.error.issues[0]?.message ?? "invalid"}`),
+      ]);
+    if (!isRepair) return this.refine(decisionId, input, parsed.data);
+    const drift = DriftEntries.safeParse(raw.drift);
+    if (!drift.success)
+      return this.failedRevision(decisionId, [
+        err(
+          "context-invalid",
+          `revise drift context: ${drift.error.issues[0]?.message ?? "invalid"}`
+        ),
+      ]);
+    return this.repair(
+      decisionId,
+      input,
+      parsed.data,
+      drift.data as unknown as DriftContextEntry[]
+    );
+  }
+
+  private wrap(input: ReviseInput, materialized: Operation[]): Operation {
+    return {
+      type: "prompt",
+      text: input.request.text,
+      ...(input.request.scopeNodeIds !== undefined && {
+        scopeNodeIds: [...input.request.scopeNodeIds],
+      }),
+      materialized,
+    };
+  }
+
+  /**
+   * Replay the prompt op on the base and validate the result against the caller's catalogue
+   * and surface — the same gate compose applies. Returns every finding; the caller gates with
+   * `blockingFindings`.
+   */
+  private prove(input: ReviseInput, op: Operation): Finding[] {
+    const via = replay(input.experience, [op]);
+    if (!via.ok) return [via.finding];
+    return [...validateExperience(via.value, input.catalog, input.surface ?? "web").findings];
+  }
+
+  /** Every QuickJS source the base needs: the caller's map first, then the sandbox's own store (compose's validatePlan already put them there — pre-flight P5). */
+  private async sourcesOf(
+    exp: Experience,
+    given: Record<string, string>
+  ): Promise<Map<string, string>> {
+    const out = new Map(Object.entries(given));
+    const missing = new Set<string>();
+    for (const spec of Object.values(exp.providers)) {
+      const { engine, scriptRef } = spec.reshaping;
+      if (engine === "QuickJS" && !out.has(scriptRef)) missing.add(scriptRef);
+    }
+    const refs = [...missing];
+    const bytes = await Promise.all(
+      refs.map((ref) => this.opts.scripts.get({ __loomContent: ref }))
+    );
+    const decoder = new TextDecoder();
+    refs.forEach((ref, i) => {
+      const b = bytes[i];
+      if (b !== null && b !== undefined) out.set(ref, decoder.decode(b));
+    });
+    return out;
+  }
+
+  private async refine(
+    decisionId: string,
+    input: ReviseInput,
+    c: ReviseContext
+  ): Promise<DashboardRevision> {
+    const tools = toolsFromCapabilities(input.capabilities);
+    const sources = await this.sourcesOf(input.experience, c.scripts);
+    const projected = projectPlan(input.experience, c.fields, (ref) => sources.get(ref));
+    const projectionBlocking = blockingFindings(projected.findings);
+    // A base genUI cannot show the model (e.g. a script neither the caller nor the store has) is
+    // refused before any model call: refining a plan the prompt misrepresents would silently
+    // drop what it could not show.
+    if (projectionBlocking.length > 0) return this.failedRevision(decisionId, projectionBlocking);
+    const current = projected.plan;
+    const scope = input.request.scopeNodeIds ?? [];
+    const instruction =
+      scope.length > 0
+        ? `The user selected the widget(s) with component id(s) ${scope.join(", ")} as the subject. Apply this to them: ${input.request.text}`
+        : input.request.text;
+    const base: RefineInput = {
+      currentPlanJson: JSON.stringify(current),
+      instruction,
+      catalogue: catalogueDocFor(c.ownerId),
+      toolDocs: formatToolDocs(tools),
+      nowIso: c.nowIso,
+      ownerId: c.ownerId,
+      ...(c.brandGuide !== undefined && { brandGuide: c.brandGuide }),
+    };
+    // Components whose data wiring the model did NOT touch: validation failures there are
+    // pre-existing breakage (backend drift) — not blocking; the head's repair path heals them.
+    const currentPlans = new Map(current.components.map((x) => [x.id, JSON.stringify(x.dataPlan)]));
+    const exec = transientExecutor(this.opts.invoker);
+    const meter = usageMeter();
+    const attempts: AttemptTrace[] = [];
+    const title = messageOf(c.fields.title);
+    let lastError = "";
+    for (let attempt = 0; attempt < this.maxAttempts; attempt++) {
+      const llmInput: RefineInput =
+        attempt === 0 ? base : { ...base, previousError: { error: lastError, raw: "" } };
+      let res = await this.opts.model.refine(llmInput);
+      let trace = meter(res);
+      if (!res.ok) {
+        // The parse retry is its OWN model call, so its own attempt.
+        attempts.push(trace(false, [err("model-output-invalid", res.error)]));
+        res = await this.opts.model.refine({
+          ...llmInput,
+          previousError: { error: res.error, raw: res.raw },
+        });
+        trace = meter(res);
+      }
+      if (!res.ok) {
+        lastError = res.error;
+        attempts.push(trace(false, [err("model-output-invalid", res.error)]));
+        continue;
+      }
+      const plan = res.value;
+      const preexisting = new Set(
+        plan.components
+          .filter((x) => currentPlans.get(x.id) === JSON.stringify(x.dataPlan))
+          .map((x) => x.id)
+      );
+      const result = await validatePlan(
+        exec,
+        plan,
+        tools,
+        c.dashboardId,
+        title,
+        c.ownerId,
+        c.nowIso,
+        `@a${attempt}`,
+        preexisting
+      );
+      if (result.failures.length > 0) {
+        attempts.push(trace(true, diagnosticFindings(result)));
+        lastError = `The previous plan failed validation:\n- ${result.failures.join("\n- ")}`;
+        continue;
+      }
+      // Re-derive the default window (a refine may have changed the widgets' spans).
+      const timeRange = deriveDefaultRange(result.artifacts.manifest.nodes);
+      const layout: PublicLayoutSchema = timeRange
+        ? { ...result.artifacts.layout, timeRange }
+        : result.artifacts.layout;
+      const d = diffArtifacts(input.experience, {
+        dashboardId: c.dashboardId,
+        ownerId: c.ownerId,
+        layout,
+        manifest: result.artifacts.manifest,
+      });
+      const op = this.wrap(input, d.ops);
+      const findings: Finding[] = [...d.findings, ...this.prove(input, op)];
+      const blocking = blockingFindings(findings);
+      if (blocking.length > 0) {
+        // A validated plan genUI cannot express as ops on this base: not a model mistake a
+        // retry fixes, so the revision fails here with the converter's findings.
+        attempts.push(trace(true, blocking));
+        return this.failedRevision(decisionId, findings, attempts);
+      }
+      attempts.push(trace(true, []));
+      if (d.ops.length === 0)
+        findings.push(
+          warn(
+            "no-change",
+            "the revision produced no operations; the prompt is recorded with an empty materialisation"
+          )
+        );
+      return {
+        ops: [op],
+        // May include NON-blocking error-severity findings: callers gate with blockingFindings.
+        findings,
+        report: this.report(decisionId, attempts),
+        summary: plan.summary,
+        fields: { ...fieldsOf(layout), title: c.fields.title },
+        data: result.data,
+        scripts: Object.fromEntries(d.scripts),
+      };
+    }
+    return this.failedRevision(
+      decisionId,
+      [
+        err(
+          "plan-failed",
+          `I couldn't apply that change. Last problem: ${lastError.slice(0, 400)}`
+        ),
+      ],
+      attempts
+    );
+  }
+
+  /**
+   * Output drift on the head (spec §3.4): per drifted handle, author a new QuickJS reshape over
+   * the raw sample, PUT it into the sandbox's content store (the sandbox resolves a scriptRef
+   * only through its store — pre-flight P13), prove it there against the widget's canonical
+   * shape, and `remapProvider` the handle to it. The raw sample is the one `driftCapabilities`
+   * attached to the capability of the drifted step — the provider's single TERMINAL step, the
+   * step `executeProvider` reshapes and samples (a dependent widget's first step is its
+   * dependency's tool, never the one to repair from — pre-flight P14 / loom-ui G4). A graph
+   * with several terminals has no single raw output, so it is reported, not guessed.
+   *
+   * A handle that cannot be repaired is reported per handle: as an `error` when nothing was
+   * repaired (a failed revision, no ops), as a `warn` beside the repairs that succeeded — so a
+   * partial repair still ships and the unrepaired handle drifts again on its next load.
+   */
+  private async repair(
+    decisionId: string,
+    input: ReviseInput,
+    c: ReviseContext,
+    drift: readonly DriftContextEntry[]
+  ): Promise<DashboardRevision> {
+    const exec = transientExecutor(this.opts.invoker);
+    const sources = await this.sourcesOf(input.experience, c.scripts);
+    const meter = usageMeter();
+    const attempts: AttemptTrace[] = [];
+    const ops: Operation[] = [];
+    const failures: { code: string; message: string; nodeId?: string }[] = [];
+    const scripts: Record<string, string> = {};
+    const data: Record<string, CanonicalDataShape> = {};
+    const encoder = new TextEncoder();
+    const seen = new Set<string>();
+    for (const d of drift) {
+      if (seen.has(d.handle)) continue;
+      seen.add(d.handle);
+      const spec = Object.prototype.hasOwnProperty.call(input.experience.providers, d.handle)
+        ? input.experience.providers[d.handle]
+        : undefined;
+      const binders = bindersOf(input.experience, d.handle);
+      const terminals = spec === undefined ? [] : terminalSteps(spec.executionGraph);
+      const terminal = terminals.length === 1 ? terminals[0] : undefined;
+      const cap =
+        terminal === undefined
+          ? undefined
+          : input.capabilities.find(
+              (x) => x.toolName === terminal.toolName && x.toolVersion === terminal.toolVersion
+            );
+      if (
+        spec === undefined ||
+        binders.length === 0 ||
+        terminal === undefined ||
+        cap?.sampleOutput === undefined
+      ) {
+        failures.push({
+          code: "repair-unsampled",
+          message: `handle "${d.handle}": no provider, binder, single terminal step or raw sample to repair from`,
+        });
+        continue;
+      }
+      const shapes = new Set(
+        binders.map((n) => widgetEntryFor(c.ownerId, n.type)?.canonicalShape || "")
+      );
+      const node = binders[0] as SemanticNode;
+      const entry = widgetEntryFor(c.ownerId, node.type);
+      const shapeName = entry?.canonicalShape || undefined;
+      if (shapes.size > 1 || shapeName === undefined) {
+        failures.push({
+          code: "repair-unsupported",
+          message: `handle "${d.handle}": its binders do not consume one canonical shape`,
+          nodeId: node.id,
+        });
+        continue;
+      }
+      const sample = unwrapTainted(cap.sampleOutput);
+      const req: RepairInput = {
+        tool: terminal.toolName,
+        oldScript:
+          spec.reshaping.engine === "QuickJS" ? (sources.get(spec.reshaping.scriptRef) ?? "") : "",
+        contract: entry?.shape ?? `a CanonicalDataShape with "type": "${shapeName}"`,
+        rawSampleJson: JSON.stringify(sample).slice(0, 6000),
+      };
+      let lastError = "";
+      let done = false;
+      for (let attempt = 0; attempt < this.maxAttempts && !done; attempt++) {
+        const res = await this.opts.model.repair(
+          attempt === 0 ? req : { ...req, previousError: { error: lastError, raw: "" } }
+        );
+        const trace = meter(res);
+        if (!res.ok) {
+          lastError = res.error;
+          attempts.push(trace(false, [err("model-output-invalid", res.error)]));
+          continue;
+        }
+        const script = res.value.reshapeScript;
+        // The sandbox resolves a scriptRef through ITS content store: put the source first.
+        const scriptRef = (await this.opts.scripts.put(encoder.encode(script))).__loomContent;
+        try {
+          const shaped = await exec.sandboxOne(
+            { scriptRef: { __loomContent: scriptRef }, input: sample },
+            `repair@${d.handle}#${attempt}`
+          );
+          const out = CanonicalDataShapeSchema.safeParse(shaped);
+          if (!out.success || out.data.type !== shapeName) {
+            lastError = out.success
+              ? `script returned shape "${out.data.type}" but the widget needs "${shapeName}"`
+              : `script output failed the canonical gate: ${JSON.stringify(out.error.issues).slice(0, 600)}`;
+            attempts.push(trace(true, [err("genui:invalidCanonicalShape", lastError, node.id)]));
+            continue;
+          }
+          scripts[scriptRef] = script;
+          data[d.handle] = out.data;
+          ops.push({
+            type: "remapProvider",
+            handle: d.handle,
+            spec: { ...spec, reshaping: { engine: "QuickJS", scriptRef } },
+          });
+          attempts.push(trace(true, []));
+          done = true;
+        } catch (e) {
+          lastError = `script crashed in the sandbox: ${e instanceof Error ? e.message : String(e)}`;
+          attempts.push(trace(true, [err("genui:reshapeCrashed", lastError, node.id)]));
+        }
+      }
+      if (!done)
+        failures.push({
+          code: "repair-failed",
+          message: `handle "${d.handle}": ${lastError.slice(0, 400)}`,
+          nodeId: node.id,
+        });
+    }
+    if (ops.length === 0)
+      return this.failedRevision(
+        decisionId,
+        failures.map((f) => err(f.code, f.message, f.nodeId)),
+        attempts
+      );
+    const op = this.wrap(input, ops);
+    const proven = this.prove(input, op);
+    if (blockingFindings(proven).length > 0)
+      return this.failedRevision(decisionId, proven, attempts);
+    return {
+      ops: [op],
+      findings: [
+        ...failures.map((f) => ({
+          ...err(f.code, f.message, f.nodeId),
+          severity: "warn" as const,
+        })),
+        ...proven,
+      ],
+      report: this.report(decisionId, attempts),
+      summary: `Repaired ${ops.length} data mapping(s).`,
+      fields: c.fields,
+      data,
+      scripts,
+    };
   }
 }
 

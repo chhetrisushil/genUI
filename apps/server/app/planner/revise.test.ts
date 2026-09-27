@@ -1,0 +1,389 @@
+// apps/server/app/planner/revise.test.ts
+import { type Experience, replay, validateExperience } from "@loom-ui/core";
+import type { DriftRecord } from "@loom-ui/hydration";
+import { terminalSteps } from "@loom-ui/hydration";
+import { driftCapabilities, driftContext, driftRequest } from "@loom-ui/planner";
+import { tainted } from "@loom/classify";
+import type { LlmRequest, LlmResponse } from "@loom/llm";
+import { InMemoryContentStore } from "@loom/plugin-content";
+import { describe, expect, it } from "vitest";
+import { DOMAIN_TOOL_RAW, offlineTools } from "../../test/fixtures";
+import { catalogFor } from "../experience/catalog";
+import { artifactsToExperience, blockingFindings } from "../experience/convert";
+import { legacyFixtures } from "../experience/fixtures.test-support";
+import { OfflineLlmProvider } from "../llm/offline";
+import { ensureScript, scripts as wiringScripts } from "../wiring";
+import { capabilitiesFromTools } from "./context";
+import { GenuiPlanner } from "./genuiPlanner";
+import { transientModel } from "./model";
+import { offlinePlanner, recordingContext } from "./testing.test-support";
+
+const INTENT = { objective: "sales & inventory overview", source: "user" as const };
+const META = { author: "alice", createdAt: "2026-09-23T00:00:00Z", sourceKind: "genui.dashboard" };
+const NOW = "2026-01-15T00:00:00.000Z";
+
+// `artifactsToExperience` never throws; `experience` is undefined iff the ops didn't replay or
+// conversion failed outright. The fixture is known-good, so an undefined experience here is a
+// fixture regression, not a case to branch around — fail loudly rather than seal(undefined).
+async function head() {
+  const fx = (await legacyFixtures()).find((f) => f.name === "offline-plan")!;
+  const r = artifactsToExperience({
+    dashboardId: "dash_1",
+    ownerId: "alice",
+    layout: fx.layout,
+    manifest: fx.manifest,
+    intent: INTENT,
+    meta: META,
+  });
+  if (r.experience === undefined || blockingFindings(r.findings).length > 0)
+    throw new Error(`fixture "offline-plan" did not convert: ${JSON.stringify(r.findings)}`);
+  return { exp: r.experience, fields: r.fields, scripts: Object.fromEntries(r.scripts) };
+}
+
+/** The handle bound by the node with `nodeId`. */
+function handleOf(exp: Experience, nodeId: string): string {
+  let h: string | undefined;
+  const visit = (n: {
+    id: string;
+    kind: string;
+    binding?: { handle: string };
+    children?: unknown[];
+  }) => {
+    if (n.id === nodeId && n.binding) h = n.binding.handle;
+    for (const c of (n.children ?? []) as (typeof n)[]) visit(c);
+  };
+  visit(exp.root as never);
+  if (h === undefined) throw new Error(`no binding on ${nodeId}`);
+  return h;
+}
+
+/** The offline model, with the drift-repair reply scripted and every request recorded. */
+function scriptedRepair(reply: (tool: string) => string) {
+  const inner = new OfflineLlmProvider();
+  const requests: LlmRequest[] = [];
+  const tools: string[] = [];
+  return {
+    requests,
+    tools,
+    complete: async (req: LlmRequest): Promise<LlmResponse> => {
+      requests.push(req);
+      if (/schema-drift repair agent/.test(req.system ?? "")) {
+        const user = req.messages
+          .map((m) => (typeof m.content === "string" ? m.content : ""))
+          .join("\n");
+        const tool = /(?:TARGET )?TOOL:\s*([^\n]+)/.exec(user)?.[1]?.trim() ?? "";
+        tools.push(tool);
+        return {
+          content: JSON.stringify({ reshapeScript: reply(tool) }),
+          stopReason: "end_turn",
+        } as LlmResponse;
+      }
+      return inner.complete(req);
+    },
+  };
+}
+
+const STATUS_SCRIPT =
+  '(() => ({ type: "status", level: input.items.length > 0 ? "ok" : "warning", headline: input.items.length + " position(s)" }))()';
+
+/** A drift record the way hydration writes one: keyed on the TERMINAL step, the raw sample tainted. */
+function outputDrift(exp: Experience, handle: string, raw: unknown): DriftRecord {
+  const graph = exp.providers[handle]!.executionGraph;
+  const [terminal] = terminalSteps(graph);
+  return {
+    kind: "output",
+    handle,
+    stepId: terminal!.stepId,
+    toolName: terminal!.toolName,
+    expected: "contract:status",
+    observed: "sh-observed",
+    observedSample: tainted(raw, "mcp:test"),
+  };
+}
+
+function repairInput(exp: Experience, fields: unknown, drift: DriftRecord[]) {
+  const caps = capabilitiesFromTools(offlineTools());
+  return {
+    experience: exp,
+    request: driftRequest(exp, drift),
+    catalog: catalogFor("alice"),
+    capabilities: driftCapabilities(caps, exp, drift),
+    context: {
+      drift: driftContext(drift),
+      caller: { dashboardId: "dash_1", ownerId: "alice", nowIso: NOW, fields },
+    },
+  };
+}
+
+describe("GenuiPlanner.revise — refine", () => {
+  it("returns ONE prompt op whose primitives replay to the revised artifact, ids preserved", async () => {
+    const { planner } = offlinePlanner();
+    const { exp, fields, scripts } = await head();
+    const res = await planner.reviseDashboard(
+      {
+        experience: exp,
+        request: { text: "filter everything to EMEA" }, // the offline refiner sets params.region on 5 tools
+        catalog: catalogFor("alice"),
+        capabilities: capabilitiesFromTools(offlineTools()),
+        context: { dashboardId: "dash_1", ownerId: "alice", nowIso: NOW, fields, scripts },
+      },
+      recordingContext()
+    );
+    expect(blockingFindings(res.findings)).toEqual([]);
+    expect(res.ops).toHaveLength(1);
+    expect(res.ops[0].type).toBe("prompt");
+    const prompt = res.ops[0] as { type: "prompt"; materialized: unknown[] };
+    expect(prompt.materialized.every((o) => (o as { type: string }).type === "remapProvider")).toBe(
+      true
+    );
+    expect(prompt.materialized.length).toBeGreaterThan(0);
+    const via = replay(exp, res.ops);
+    expect(via.ok).toBe(true);
+    if (!via.ok) return;
+    expect(validateExperience(via.value, catalogFor("alice"), "web").ok).toBe(true);
+    expect(Object.keys(via.value.providers).sort()).toEqual(Object.keys(exp.providers).sort());
+    expect(JSON.stringify(via.value.providers)).toContain('"region":"EMEA"');
+    expect(res.summary).toMatch(/EMEA/);
+    expect(res.data.OPQ_001).toBeDefined(); // the sample pass re-hydrated the changed handles
+    expect(res.report.attempts).toHaveLength(1);
+    expect(res.report.usage).toEqual({ inputTokens: 100, outputTokens: 20 });
+  });
+
+  it("refuses an unsealed base with a finding, not a throw", async () => {
+    const { planner } = offlinePlanner();
+    const { exp, fields } = await head();
+    const res = await planner.revise(
+      {
+        experience: { ...exp, versionHash: "" },
+        request: { text: "x" },
+        catalog: catalogFor("alice"),
+        capabilities: [],
+        context: { dashboardId: "d", ownerId: "alice", nowIso: NOW, fields, scripts: {} },
+      },
+      recordingContext()
+    );
+    expect(res.ops).toEqual([]);
+    expect(res.findings.map((f) => f.code)).toContain("unsealed-base");
+  });
+
+  it("is ONE decision: a replay serves the same revision without a model or tool call", async () => {
+    const { planner, provider } = offlinePlanner();
+    const { exp, fields, scripts } = await head();
+    const ctx = recordingContext();
+    const input = {
+      experience: exp,
+      request: { text: "filter everything to EMEA" },
+      catalog: catalogFor("alice"),
+      capabilities: capabilitiesFromTools(offlineTools()),
+      context: { dashboardId: "dash_1", ownerId: "alice", nowIso: NOW, fields, scripts },
+    };
+    const first = await planner.reviseDashboard(input, ctx);
+    const calls = provider.calls;
+    const second = await planner.reviseDashboard(input, ctx);
+    expect(provider.calls).toBe(calls);
+    expect(ctx.decisions.size).toBe(1);
+    expect(second).toEqual(JSON.parse(JSON.stringify(first)));
+  });
+
+  it("reads a QuickJS source the caller did not pass from opts.scripts (the sandbox's store)", async () => {
+    const { planner } = offlinePlanner();
+    const { exp, fields, scripts } = await head();
+    for (const src of Object.values(scripts)) await ensureScript(src);
+    const res = await planner.reviseDashboard(
+      {
+        experience: exp,
+        request: { text: "filter everything to EMEA" },
+        catalog: catalogFor("alice"),
+        capabilities: capabilitiesFromTools(offlineTools()),
+        context: { dashboardId: "dash_1", ownerId: "alice", nowIso: NOW, fields, scripts: {} },
+      },
+      recordingContext()
+    );
+    expect(blockingFindings(res.findings)).toEqual([]);
+    expect(res.ops).toHaveLength(1);
+  });
+
+  it("a source neither the caller nor the store has is a finding, and no model is called", async () => {
+    const empty = new InMemoryContentStore();
+    const { fx, provider } = offlinePlanner();
+    const planner = new GenuiPlanner({
+      model: transientModel(fx),
+      invoker: fx,
+      scripts: empty,
+      modelId: "offline",
+    });
+    const { exp, fields } = await head();
+    const res = await planner.reviseDashboard(
+      {
+        experience: exp,
+        request: { text: "filter everything to EMEA" },
+        catalog: catalogFor("alice"),
+        capabilities: capabilitiesFromTools(offlineTools()),
+        context: { dashboardId: "dash_1", ownerId: "alice", nowIso: NOW, fields, scripts: {} },
+      },
+      recordingContext()
+    );
+    expect(res.ops).toEqual([]);
+    expect(res.findings.map((f) => f.code)).toContain("script-missing");
+    expect(provider.calls).toBe(0);
+  });
+
+  it("an instruction the model leaves unchanged is one prompt op with nothing materialised, and a warning", async () => {
+    const { planner } = offlinePlanner();
+    const { exp, fields, scripts } = await head();
+    const res = await planner.reviseDashboard(
+      {
+        experience: exp,
+        request: { text: "make it nicer" },
+        catalog: catalogFor("alice"),
+        capabilities: capabilitiesFromTools(offlineTools()),
+        context: { dashboardId: "dash_1", ownerId: "alice", nowIso: NOW, fields, scripts },
+      },
+      recordingContext()
+    );
+    expect(res.ops).toHaveLength(1);
+    expect((res.ops[0] as { materialized: unknown[] }).materialized).toEqual([]);
+    expect(res.findings.map((f) => f.code)).toContain("no-change");
+    expect(blockingFindings(res.findings)).toEqual([]);
+  });
+
+  it("an invalid context is a finding, not a throw", async () => {
+    const { planner } = offlinePlanner();
+    const { exp } = await head();
+    const res = await planner.revise(
+      {
+        experience: exp,
+        request: { text: "x" },
+        catalog: catalogFor("alice"),
+        capabilities: [],
+        context: { dashboardId: "" },
+      },
+      recordingContext()
+    );
+    expect(res.ops).toEqual([]);
+    expect(res.findings.map((f) => f.code)).toContain("context-invalid");
+    expect(res.report.attempts.length).toBeGreaterThan(0);
+  });
+});
+
+describe("GenuiPlanner.revise — drift repair", () => {
+  it("repairs a DEPENDENT widget from the sample of its TERMINAL step, the script put before it is proved", async () => {
+    const provider = scriptedRepair(() => STATUS_SCRIPT);
+    const { fx } = offlinePlanner(provider);
+    const planner = new GenuiPlanner({
+      model: transientModel(fx),
+      invoker: fx,
+      scripts: wiringScripts,
+      modelId: "offline",
+    });
+    const { exp, fields } = await head();
+    const handle = handleOf(exp, "stock_status");
+    // stock_status depends on top_products: two steps, sales.top_products first.
+    expect(exp.providers[handle]!.executionGraph.length).toBeGreaterThan(1);
+    const raw = DOMAIN_TOOL_RAW["inventory.levels"];
+    const res = await planner.reviseDashboard(
+      repairInput(exp, fields, [outputDrift(exp, handle, raw)]),
+      recordingContext()
+    );
+    expect(provider.tools).toEqual(["inventory.levels"]); // never the first step's tool
+    expect(blockingFindings(res.findings)).toEqual([]);
+    expect(res.ops).toHaveLength(1);
+    const prompt = res.ops[0] as {
+      type: string;
+      scopeNodeIds?: string[];
+      materialized: {
+        type: string;
+        handle: string;
+        spec: { reshaping: { engine: string; scriptRef: string } };
+      }[];
+    };
+    expect(prompt.type).toBe("prompt");
+    expect(prompt.scopeNodeIds).toContain("stock_status");
+    expect(prompt.materialized).toHaveLength(1);
+    const [remap] = prompt.materialized;
+    expect(remap.type).toBe("remapProvider");
+    expect(remap.handle).toBe(handle);
+    expect(remap.spec.reshaping.engine).toBe("QuickJS");
+    expect(res.scripts[remap.spec.reshaping.scriptRef]).toBe(STATUS_SCRIPT);
+    const stored = await wiringScripts.get({ __loomContent: remap.spec.reshaping.scriptRef });
+    expect(new TextDecoder().decode(stored!)).toBe(STATUS_SCRIPT);
+    expect(res.data[handle]).toMatchObject({ type: "status", level: "ok" });
+    const via = replay(exp, res.ops);
+    expect(via.ok).toBe(true);
+    if (!via.ok) return;
+    expect(validateExperience(via.value, catalogFor("alice"), "web").ok).toBe(true);
+    expect(via.value.providers[handle]!.executionGraph).toEqual(
+      exp.providers[handle]!.executionGraph
+    );
+  });
+
+  it("a script whose output misses the widget's shape is retried, then reported; nothing is materialised", async () => {
+    const provider = scriptedRepair(() => '(() => ({ type: "metric", value: 1 }))()');
+    const { fx } = offlinePlanner(provider);
+    const planner = new GenuiPlanner({
+      model: transientModel(fx),
+      invoker: fx,
+      scripts: wiringScripts,
+      modelId: "offline",
+    });
+    const { exp, fields } = await head();
+    const handle = handleOf(exp, "stock_status");
+    const res = await planner.reviseDashboard(
+      repairInput(exp, fields, [outputDrift(exp, handle, DOMAIN_TOOL_RAW["inventory.levels"])]),
+      recordingContext()
+    );
+    expect(provider.tools).toHaveLength(2);
+    expect(res.ops).toEqual([]);
+    expect(res.findings.map((f) => f.code)).toContain("repair-failed");
+    expect(res.report.attempts).toHaveLength(2);
+  });
+
+  it("a partial repair ships the repaired handle; the unrepaired one is a warning, not a block", async () => {
+    // Both drifted handles end in inventory.levels; the scripted model answers a status script
+    // for both — right for stock_status (status), wrong for low_stock (a table).
+    const provider = scriptedRepair(() => STATUS_SCRIPT);
+    const { fx } = offlinePlanner(provider);
+    const planner = new GenuiPlanner({
+      model: transientModel(fx),
+      invoker: fx,
+      scripts: wiringScripts,
+      modelId: "offline",
+    });
+    const { exp, fields } = await head();
+    const good = handleOf(exp, "stock_status");
+    const bad = handleOf(exp, "low_stock");
+    const raw = DOMAIN_TOOL_RAW["inventory.levels"];
+    const res = await planner.reviseDashboard(
+      repairInput(exp, fields, [outputDrift(exp, good, raw), outputDrift(exp, bad, raw)]),
+      recordingContext()
+    );
+    expect(blockingFindings(res.findings)).toEqual([]);
+    const prompt = res.ops[0] as { materialized: { handle: string }[] };
+    expect(prompt.materialized.map((o) => o.handle)).toEqual([good]);
+    expect(res.findings).toContainEqual(
+      expect.objectContaining({ code: "repair-failed", severity: "warn", nodeId: "low_stock" })
+    );
+    expect(replay(exp, res.ops).ok).toBe(true);
+  });
+
+  it("a drifted handle with no raw sample is reported without a model call", async () => {
+    const provider = scriptedRepair(() => STATUS_SCRIPT);
+    const { fx } = offlinePlanner(provider);
+    const planner = new GenuiPlanner({
+      model: transientModel(fx),
+      invoker: fx,
+      scripts: wiringScripts,
+      modelId: "offline",
+    });
+    const { exp, fields } = await head();
+    const handle = handleOf(exp, "stock_status");
+    const { observedSample: _s, ...unsampled } = outputDrift(exp, handle, null);
+    const res = await planner.reviseDashboard(
+      repairInput(exp, fields, [unsampled]),
+      recordingContext()
+    );
+    expect(provider.tools).toEqual([]);
+    expect(res.ops).toEqual([]);
+    expect(res.findings.map((f) => f.code)).toContain("repair-unsampled");
+  });
+});
