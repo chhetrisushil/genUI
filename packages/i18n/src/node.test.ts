@@ -319,3 +319,46 @@ describe("files in locales/ that are not catalogues", () => {
     expect(createServerI18n({ dir }).available()).toEqual(["en", "de"]);
   });
 });
+
+// A catalogue's keys are source strings, some model-written: a key that names an
+// Object.prototype member is a key like any other. A plain `{}` swallowed "__proto__" at load
+// (its setter) and the merge's `k in merged` dropped "constructor"/"toString" as present.
+describe("keys that name Object.prototype members", () => {
+  const RAW = '{"__proto__":"Prototyp","constructor":"Konstruktor","toString":"zuText"}';
+
+  function expectLoaded(catalog: Record<string, string>): void {
+    for (const [k, v] of Object.entries(JSON.parse(RAW) as Record<string, string>)) {
+      expect(Object.hasOwn(catalog, k)).toBe(true);
+      expect(catalog[k]).toBe(v);
+    }
+  }
+
+  it("load and translate from a flat file", () => {
+    fs.mkdirSync(path.join(dir, "de"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "de", "genui.json"), RAW, "utf8");
+    const i18n = createServerI18n({ dir });
+    expectLoaded(i18n.catalog("de"));
+    const t = i18n.forLocale("de");
+    for (const k of ["__proto__", "constructor", "toString"]) {
+      expect(t(k)).toBe(JSON.parse(RAW)[k]);
+    }
+  });
+
+  it("load from the §48.3 envelope and survive the multi-namespace merge", () => {
+    fs.mkdirSync(path.join(dir, "de"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "de", "a.json"), `{"messages":${RAW}}`, "utf8");
+    fs.writeFileSync(path.join(dir, "de", "b.json"), '{"Generate":"Erzeugen"}', "utf8");
+    const i18n = createServerI18n({ dir });
+    expectLoaded(i18n.namespaceCatalog("de", "a"));
+    const merged = i18n.catalog("de");
+    expectLoaded(merged);
+    expect(merged.Generate).toBe("Erzeugen");
+    expect(i18n.forLocale("de")("constructor")).toBe("Konstruktor");
+  });
+
+  it("an absent prototype-named key still falls back to the key", () => {
+    writeLocale("de", { Generate: "Erzeugen" });
+    const t = createServerI18n({ dir }).forLocale("de");
+    for (const k of ["__proto__", "constructor", "toString"]) expect(t(k)).toBe(k);
+  });
+});
