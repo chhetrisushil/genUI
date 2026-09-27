@@ -517,6 +517,29 @@ describe("GenuiPlanner.revise — drift repair", () => {
     expect(res.findings.map((f) => f.code)).toContain("repair-unsampled");
   });
 
+  it("one handle whose drift records name DIFFERENT stepIds is reported as repair-unsampled, no model call", async () => {
+    const provider = scriptedRepair(() => STATUS_SCRIPT);
+    const { fx } = offlinePlanner(provider);
+    const planner = new GenuiPlanner({
+      model: transientModel(fx),
+      invoker: fx,
+      scripts: wiringScripts,
+      modelId: "offline",
+    });
+    const { exp, fields } = await head();
+    const handle = handleOf(exp, "stock_status");
+    const raw = DOMAIN_TOOL_RAW["inventory.levels"];
+    // Same handle, same (agreeing) sample, but the two records name DIFFERENT steps — an
+    // impossible drift-report, so the terminal step cannot be resolved even though a sample
+    // exists: not guessed, reported.
+    const a = outputDrift(exp, handle, raw);
+    const b = { ...outputDrift(exp, handle, raw), stepId: "some-other-step" };
+    const res = await planner.reviseDashboard(repairInput(exp, fields, [a, b]), recordingContext());
+    expect(provider.tools).toEqual([]);
+    expect(res.ops).toEqual([]);
+    expect(res.findings.map((f) => f.code)).toContain("repair-unsampled");
+  });
+
   it("a record without a stepId falls back to the provider's single terminal step", async () => {
     const provider = scriptedRepair(() => STATUS_SCRIPT);
     const { fx } = offlinePlanner(provider);
