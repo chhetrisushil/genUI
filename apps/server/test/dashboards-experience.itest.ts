@@ -545,6 +545,64 @@ describe("legacy rows (pre-flight P16): converted on their first write, never re
     );
   });
 
+  it("a VIEWER's load of a legacy head with output drift runs no repair flow (no model spend); the owner's does", async () => {
+    const gen = await alice.json<GenerateResponse>("POST", "/api/generate", {
+      prompt: "a source for a drifting legacy copy",
+      requestId: "dx-legacy-drift",
+    });
+    const src = await headOf(gen.dashboardId);
+    // One node's reshape script now throws: output drift, which legacy repairs with the model.
+    const target = src.manifest.nodes.find((n) => n.componentId !== "" && n.outputHandle !== "");
+    const manifest = {
+      nodes: src.manifest.nodes.map((n) =>
+        n.id === target?.id
+          ? { ...n, reshape: { script: "(() => { throw new Error('drifted'); })()" } }
+          : n
+      ),
+    };
+    const id = await legacyDashboard("drifting legacy", src.layout, manifest);
+    const head = await headOf(id);
+    const repairRuns = async (): Promise<number> =>
+      Number(
+        (
+          await pool.query<{ n: string }>(
+            "SELECT count(DISTINCT execution_id) AS n FROM public.events WHERE execution_id LIKE 'rep-%'"
+          )
+        ).rows[0].n
+      );
+    const { token } = await alice.json<{ token: string }>("POST", `/api/dashboards/${id}/share`, {
+      mode: "live",
+      access: "review",
+    });
+    const before = await repairRuns();
+    const viewer = (await (
+      await fetch(`${serverUrl}/api/hydrate`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${await login(serverUrl, "bob")}`,
+          "x-share-token": token,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          batchId: "x-legacy-viewer",
+          dashboardId: id,
+          requests: requestsOf(head.layout),
+        }),
+      })
+    ).json()) as HydrationResponse;
+    expect(await repairRuns()).toBe(before); // zero repair-flow (model) runs for a viewer
+    const drifted = viewer.results.find((r) => r.opaqueHandle === target?.outputHandle);
+    expect(drifted?.status).toBe("ERROR"); // report-and-proceed: the widget waits for a repair
+    expect((await headOf(id)).id).toBe(head.id);
+
+    // The owner's load of the same head does run it (the counter is live) and repairs.
+    const owned = await hydrate(id, head.layout);
+    expect(await repairRuns()).toBeGreaterThan(before);
+    expect(owned.results.find((r) => r.opaqueHandle === target?.outputHandle)?.status).toBe(
+      "REPAIRED"
+    );
+  });
+
   it("a head the converter refuses keeps the legacy write path; a loom-ui Operation is 409 not-migrated", async () => {
     const id = await legacyDashboard(
       "unpinned",
