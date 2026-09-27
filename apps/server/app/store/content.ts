@@ -32,31 +32,18 @@ export class PgContentStore implements ContentStore {
     return buf === undefined ? null : new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
   }
 
+  /**
+   * Reference-aware: a blob that a version still needs (its own bytes, or a script one of its
+   * providers names — `app.experience_refs`) is KEPT; anything else is deleted. Dashboard
+   * retention (`deleteDashboard` → `collectUnreferenced`) is the path that erases content.
+   */
   async delete(ref: ContentRef): Promise<void> {
-    try {
-      await this.pool.query("DELETE FROM app.content_blobs WHERE address = $1", [
-        ref.__loomContent,
-      ]);
-    } catch (err) {
-      if ((err as { code?: string }).code === FOREIGN_KEY_VIOLATION) {
-        throw new ContentStillReferencedError(ref.__loomContent, err);
-      }
-      throw err;
-    }
-  }
-}
-
-/** Postgres SQLSTATE for a foreign-key violation. */
-const FOREIGN_KEY_VIOLATION = "23503";
-
-/** A blob cannot be erased while a row (e.g. `app.experience_versions`) still references it. */
-export class ContentStillReferencedError extends Error {
-  constructor(
-    readonly address: string,
-    cause?: unknown
-  ) {
-    super(`content still referenced: ${address}`, { cause });
-    this.name = "ContentStillReferencedError";
+    await this.pool.query(
+      `DELETE FROM app.content_blobs b WHERE b.address = $1
+         AND NOT EXISTS (SELECT 1 FROM app.experience_refs r WHERE r.blob_address = b.address)
+         AND NOT EXISTS (SELECT 1 FROM app.experience_versions v WHERE v.content_ref = b.address)`,
+      [ref.__loomContent]
+    );
   }
 }
 
@@ -158,6 +145,11 @@ export class TieredContentStore implements ContentStore {
     this.memory.set(address, bytes);
     this.bytes += bytes.length;
     this.evict();
+  }
+
+  /** Drop a cached copy (the durable tier deleted it elsewhere, e.g. dashboard retention). */
+  forgetCached(address: string): void {
+    this.forget(address);
   }
 
   private forget(address: string): void {

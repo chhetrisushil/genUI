@@ -17,7 +17,7 @@ import {
   getHead,
   saveCheckpoint,
 } from "../app/store/dashboards";
-import { experienceBlobs, getVersion } from "../app/store/experiences";
+import { backfillExperienceRefs, experienceBlobs, getVersion } from "../app/store/experiences";
 import { migrateLoomDb } from "./db";
 import { type ApiClient, apiClient, login, startTestServer } from "./server";
 
@@ -490,6 +490,133 @@ describe("who may repair the head", () => {
     const owned = await hydrate(dashboardId, head.layout);
     expect(owned.results.find((r) => r.opaqueHandle === handle)?.status).toBe("REPAIRED");
     expect((await headOf(dashboardId)).kind).toBe("repair");
+  });
+});
+
+// Retention (final review I2): a deleted dashboard's versions and blobs go with it — including the
+// private generate prompt inside `intent.objective` — unless another dashboard still references
+// them (a fork shares its source's reshape scripts).
+describe("deleting a dashboard deletes what only it referenced", () => {
+  // Unique per run: content-addressed blobs outlive a test database's app-table reset.
+  const PRIVATE = `a private prompt about the retention okapi ${Date.now()}`;
+  const blobsContaining = async (text: string): Promise<number> =>
+    Number(
+      (
+        await pool.query<{ n: string }>(
+          "SELECT count(*) AS n FROM app.content_blobs WHERE position(convert_to($1, 'UTF8') in bytes) > 0",
+          [text]
+        )
+      ).rows[0].n
+    );
+  const versionsOf = async (hashes: string[]): Promise<number> =>
+    Number(
+      (
+        await pool.query<{ n: string }>(
+          "SELECT count(*) AS n FROM app.experience_versions WHERE version_hash = ANY($1)",
+          [hashes]
+        )
+      ).rows[0].n
+    );
+  const scriptRefsOf = async (hash: string): Promise<string[]> =>
+    Object.values((await getVersion(hash)).providers)
+      .filter((p) => p.reshaping.engine === "QuickJS")
+      .map((p) => p.reshaping.scriptRef);
+  const blobExists = async (address: string): Promise<boolean> =>
+    (await pool.query("SELECT 1 FROM app.content_blobs WHERE address = $1", [address])).rowCount ===
+    1;
+
+  it("delete A alone: A's versions and blobs are gone, and the prompt is nowhere in the store", async () => {
+    const gen = await alice.json<GenerateResponse>("POST", "/api/generate", {
+      prompt: PRIVATE,
+      requestId: "dx-retention-alone",
+    });
+    const moved = await alice.json<{ checkpointId: string }>(
+      "PATCH",
+      `/api/dashboards/${gen.dashboardId}/layout`,
+      { ops: [{ op: "move", componentId: "revenue_summary", x: 0, y: 30 }], label: "move" }
+    );
+    const hashes = [
+      (await headOf(gen.dashboardId)).versionHash as string,
+      (await versionHashOf(moved.checkpointId)) as string,
+    ];
+    const scripts = await scriptRefsOf(hashes[0]);
+    expect(await blobsContaining(PRIVATE)).toBeGreaterThan(0); // not vacuous
+    expect((await alice("DELETE", `/api/dashboards/${gen.dashboardId}`)).status).toBe(200);
+    expect(await versionsOf(hashes)).toBe(0);
+    expect(await blobsContaining(PRIVATE)).toBe(0);
+    // Its scripts too, unless another version still names them.
+    for (const ref of scripts) {
+      const others = await pool.query(
+        "SELECT 1 FROM app.experience_refs WHERE blob_address = $1 LIMIT 1",
+        [ref]
+      );
+      expect(await blobExists(ref)).toBe(others.rowCount === 1);
+    }
+  });
+
+  it("delete A where B forked from A: B is intact (its versions, its blobs, the scripts it shares)", async () => {
+    const gen = await alice.json<GenerateResponse>("POST", "/api/generate", {
+      prompt: `forked source ${Date.now()}`,
+      requestId: "dx-retention-fork",
+    });
+    const a = gen.dashboardId;
+    const aHead = await headOf(a);
+    const { dashboardId: b } = await alice.json<{ dashboardId: string }>(
+      "POST",
+      `/api/dashboards/${a}/checkpoints/${aHead.id}/fork`
+    );
+    const bHash = (await headOf(b)).versionHash as string;
+    const bScripts = await scriptRefsOf(bHash);
+    expect((await alice("DELETE", `/api/dashboards/${a}`)).status).toBe(200);
+    expect(await versionsOf([aHead.versionHash as string])).toBe(0);
+    expect(await versionsOf([bHash])).toBe(1);
+    experienceBlobs.clearMemory(); // B's version must still read from Postgres
+    expect((await getVersion(bHash)).versionHash).toBe(bHash);
+    for (const ref of bScripts) expect(await blobExists(ref)).toBe(true);
+    const hydrated = await hydrate(b, (await headOf(b)).layout);
+    for (const r of hydrated.results) expect(r.status, r.componentId).toBe("SUCCESS");
+  });
+
+  it("a version written before refs existed gets them from the boot backfill", async () => {
+    const gen = await alice.json<GenerateResponse>("POST", "/api/generate", {
+      prompt: "refs backfilled",
+      requestId: "dx-retention-backfill",
+    });
+    const hash = (await headOf(gen.dashboardId)).versionHash as string;
+    const before = (
+      await pool.query("SELECT blob_address FROM app.experience_refs WHERE version_hash = $1", [
+        hash,
+      ])
+    ).rowCount;
+    await pool.query("DELETE FROM app.experience_refs WHERE version_hash = $1", [hash]);
+    expect(await backfillExperienceRefs()).toBeGreaterThan(0);
+    const after = (
+      await pool.query("SELECT blob_address FROM app.experience_refs WHERE version_hash = $1", [
+        hash,
+      ])
+    ).rowCount;
+    expect(after).toBe(before);
+  });
+
+  it("every version records its references: its own blob and each script it names", async () => {
+    const gen = await alice.json<GenerateResponse>("POST", "/api/generate", {
+      prompt: "refs recorded",
+      requestId: "dx-retention-refs",
+    });
+    const hash = (await headOf(gen.dashboardId)).versionHash as string;
+    const { rows } = await pool.query<{ blob_address: string }>(
+      "SELECT blob_address FROM app.experience_refs WHERE version_hash = $1",
+      [hash]
+    );
+    const content = (
+      await pool.query<{ content_ref: string }>(
+        "SELECT content_ref FROM app.experience_versions WHERE version_hash = $1",
+        [hash]
+      )
+    ).rows[0].content_ref;
+    expect(rows.map((r) => r.blob_address).sort()).toEqual(
+      [content, ...(await scriptRefsOf(hash))].sort()
+    );
   });
 });
 

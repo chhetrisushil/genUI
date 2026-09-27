@@ -136,6 +136,10 @@ async function main(): Promise<void> {
     // provider's scriptRef here) and sealed Experiences (checkpoint versions).
     const { attachDurableContent } = await import("./store/durableContent");
     attachDurableContent(appDb);
+    // Retention: record the references of versions written before app.experience_refs existed.
+    const { backfillExperienceRefs } = await import("./store/experiences");
+    const backfilled = await backfillExperienceRefs();
+    if (backfilled > 0) console.log(`[genui] retention: recorded refs of ${backfilled} version(s)`);
 
     await appDb.query("SELECT 1 FROM app.users LIMIT 1");
     const { rows } = await domainDb.query("SELECT count(*)::int AS n FROM orders");

@@ -1,7 +1,7 @@
 import { contentAddress } from "@loom/plugin-content";
 import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { ContentStillReferencedError, PgContentStore } from "../app/store/content";
+import { PgContentStore } from "../app/store/content";
 import { migrateLoomDb } from "./db";
 
 let pool: Pool;
@@ -24,7 +24,7 @@ describe("PgContentStore", () => {
     expect(await store.get(ref)).toBeNull();
   });
 
-  it("refuses to delete a blob an experience version still references, with a domain error", async () => {
+  it("keeps a blob an experience version still references (reference-aware delete)", async () => {
     const store = new PgContentStore(pool);
     const bytes = new TextEncoder().encode(`referenced-${Date.now()}`);
     const ref = await store.put(bytes);
@@ -34,7 +34,7 @@ describe("PgContentStore", () => {
       [versionHash, "dash-content-itest", ref.__loomContent]
     );
     try {
-      await expect(store.delete(ref)).rejects.toBeInstanceOf(ContentStillReferencedError);
+      await store.delete(ref); // a referenced blob is kept, never an error mid-delete
       expect(await store.get(ref)).toEqual(bytes);
     } finally {
       await pool.query("DELETE FROM app.experience_versions WHERE version_hash = $1", [
