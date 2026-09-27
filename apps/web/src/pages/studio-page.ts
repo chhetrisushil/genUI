@@ -630,7 +630,13 @@ export class StudioPage extends LitElement {
                   total: checkpoints.length - 1,
                 })}
                 ${this.canEdit ? html`<button @click=${() => this.restore(viewing)}>${t("Restore this version")}</button>` : nothing}
-                <button @click=${() => this.fork(viewing)}>${t("Fork from here")}</button>
+                ${
+                  // A fork copies the providers into a dashboard you own: edit rights only
+                  // (the server answers a viewer's fork with 403).
+                  this.canEdit
+                    ? html`<button @click=${() => this.fork(viewing)}>${t("Fork from here")}</button>`
+                    : nothing
+                }
                 <button @click=${() => this.viewCheckpoint(null)}>${t("Back to latest")}</button>
               </div>`
               : nothing

@@ -2,6 +2,8 @@ import type { ChatMessage } from "@genui/shared";
 import { describe, expect, it } from "vitest";
 import {
   GENERATED_LABEL,
+  PRD_CHAT,
+  REFINED_LABEL,
   REMAP_LABEL,
   REPAIR_CHAT,
   REPAIR_LABEL,
@@ -44,11 +46,20 @@ describe("checkpointLabel", () => {
     }
   });
 
+  it("a refine is the instruction for an editor and 'Refined dashboard' for a viewer, stored or legacy", () => {
+    const stored = { kind: "prompt" as const, label: REFINED_LABEL, editorLabel: "make it blue" };
+    expect(checkpointLabel(stored, true)).toBe("make it blue");
+    expect(checkpointLabel(stored, false)).toBe(REFINED_LABEL);
+    const legacy = { kind: "prompt" as const, label: "make it blue" };
+    expect(checkpointLabel(legacy, true)).toBe("make it blue");
+    expect(checkpointLabel(legacy, false)).toBe(REFINED_LABEL);
+  });
+
   it("leaves every other label as written", () => {
     expect(checkpointLabel({ kind: "visual", label: "Layout edited" }, false)).toBe(
       "Layout edited"
     );
-    expect(checkpointLabel({ kind: "prompt", label: "make it blue" }, false)).toBe("make it blue");
+    expect(checkpointLabel({ kind: "restore", label: "Restored v2" }, false)).toBe("Restored v2");
   });
 });
 
@@ -81,7 +92,7 @@ describe("chat", () => {
     expect(viewer.map((m) => m.text)).toEqual([
       GENERATED_LABEL,
       "Dashboard generated.",
-      "make it blue",
+      REFINED_LABEL, // a legacy refine instruction is the owner's words too
       REPAIR_CHAT,
     ]);
     const editor = chatFor(log, true, prompts);
@@ -92,5 +103,9 @@ describe("chat", () => {
       REPAIR_CHAT,
     ]);
     for (const m of [...viewer, ...editor]) expect(m).not.toHaveProperty("editorText");
+  });
+
+  it("the PRD marker (no prompt text in it) stays as written for a viewer", () => {
+    expect(chatFor([msg({ text: PRD_CHAT })], false, new Set())[0].text).toBe(PRD_CHAT);
   });
 });

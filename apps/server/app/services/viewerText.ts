@@ -5,14 +5,26 @@ import type { ChatMessage, CheckpointKind } from "@genui/shared";
 // Provider details — tool names, arguments, schema pins, scripts — never reach a viewer, and
 // the words written beside a dashboard are read by its viewers too: a checkpoint label, a chat
 // message, a live SSE frame, a notification. So those carry NO tool name for anyone (the owner
-// and editors keep the detail in the developer view), and the generate prompt — the owner's
-// own words — only for the owner and editors: a viewer sees "Generated dashboard".
+// and editors keep the detail in the developer view), and the owner's own words — the generate
+// prompt and every refine instruction — only for the owner and editors: a viewer sees
+// "Generated dashboard" / "Refined dashboard".
+//
+// Exemptions and known limits (user rulings):
+// - `GET /authoring` and `POST /components/:id/remap` (the developer view and its remap) name
+//   providers — edit rights only (`canEdit`); a viewer gets 403.
+// - Tool-CATALOGUE notifications (tool_discovered / tool_changed / tool_removed) name tools: they
+//   describe the catalogue every signed-in user can list, not any dashboard's providers.
+// - An analyst answer (`/ask` → `/respond`) is model prose over the viewer's own question; no
+//   redaction can cover free text, so a model that names a tool in its answer is a known limit.
 //
 // New writes store the neutral text and keep the editor-only detail beside it (the checkpoint's
 // `editor_label`, a chat message's `editorText`); rows written before the ruling are redacted
 // on the way out, by the shapes those writers used.
 
 export const GENERATED_LABEL = msg("Generated dashboard");
+export const REFINED_LABEL = msg("Refined dashboard");
+/** The chat line of a generation from a PRD: it carries no prompt text, so it is anyone's. */
+export const PRD_CHAT = "📄 Generated from a PRD";
 export const REMAP_LABEL = msg("Repointed a widget's data source");
 export const REPAIR_LABEL = msg("Auto-repaired a data mapping");
 export const REPAIR_CHAT = msg(
@@ -34,8 +46,11 @@ export function checkpointLabel(
   if (canEdit && c.editorLabel !== undefined) return c.editorLabel;
   if (LEGACY_REMAP.test(c.label)) return REMAP_LABEL;
   if (LEGACY_REPAIR.test(c.label)) return REPAIR_LABEL;
-  // A generate row written before the ruling: its label IS the prompt.
-  if (!canEdit && c.kind === "generate" && c.editorLabel === undefined) return GENERATED_LABEL;
+  if (!canEdit) {
+    // A generate / refine row: its label is (or, before the ruling, WAS) the owner's words.
+    if (c.kind === "generate") return GENERATED_LABEL;
+    if (c.kind === "prompt") return REFINED_LABEL;
+  }
   return c.label;
 }
 
@@ -51,9 +66,11 @@ export function chatVariants(m: StoredChatMessage): { editor: ChatMessage; viewe
 }
 
 /**
- * The chat log as `canEdit` may read it. `legacyPrompts` are the labels of this dashboard's
- * pre-ruling generate checkpoints — the prompts their user messages repeat, redacted for a
- * viewer. A pre-ruling repair note named its tools: neutral for everyone.
+ * The chat log as `canEdit` may read it. Every user-authored line is the owner's or an editor's
+ * words — a generate prompt or a refine instruction — so a pre-ruling one (no `editorText`) is
+ * redacted for a viewer: "Generated dashboard" when it repeats one of `legacyPrompts` (the labels
+ * of this dashboard's pre-ruling generate checkpoints), "Refined dashboard" otherwise. A
+ * pre-ruling repair note named its tools: neutral for everyone.
  */
 export function chatFor(
   log: readonly StoredChatMessage[],
@@ -64,8 +81,8 @@ export function chatFor(
     if (m.kind === "drift_repaired") return wire(m, REPAIR_CHAT);
     const { editor, viewer } = chatVariants(m);
     if (canEdit) return editor;
-    if (m.editorText === undefined && m.author === "user" && legacyPrompts.has(m.text))
-      return wire(m, GENERATED_LABEL);
+    if (m.editorText === undefined && m.author === "user" && m.text !== PRD_CHAT)
+      return wire(m, legacyPrompts.has(m.text) ? GENERATED_LABEL : REFINED_LABEL);
     return viewer;
   });
 }

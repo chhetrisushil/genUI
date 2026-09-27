@@ -22,10 +22,13 @@ import { type ApiClient, apiClient, login, startTestServer } from "./server";
 // for provider CONTENT: the offline tools' ids, the Named reshaper keys, a reshape script's source,
 // the reserved `__user` argument, the generate prompt, and — read back from the owner's own
 // developer view — every schema pin, reshape script body and distinctive argument value this
-// dashboard's providers actually carry. The developer view (`/authoring`) is the one explicit
-// exemption: the OWNER and its EDITORS (genUI's `canEdit` — owner, or a live edit share) see it;
-// a viewer (a review share, any snapshot share) or a stranger gets 403 and no provider bytes; no
-// session is 401; the public plane has no route to it.
+// dashboard's providers actually carry. The developer view (`/authoring`, and its remap) is the
+// explicit exemption: the OWNER and its EDITORS (genUI's `canEdit` — owner, or a live edit share)
+// see it; a viewer (a review share, any snapshot share) or a stranger gets 403 and no provider
+// bytes; no session is 401; the public plane has no route to it.
+// Not covered here, by ruling (see app/services/viewerText.ts): tool-CATALOGUE notifications
+// (tool_discovered/changed/removed) name tools — the catalogue, not a dashboard's providers; and
+// an analyst answer is model prose over the viewer's own question, which no redaction can cover.
 
 /** Distinctive, so its absence from every response means something. */
 const PROMPT = "sales & inventory overview for the privacy walrus audit";
@@ -54,7 +57,10 @@ const FORBIDDEN = [...FIELD_NAMES, ...CONTENT];
  * (The history drawer's checkpoint label and the chat transcript show the owner's prompt by
  * product design — they are not provider bytes, and are scanned for everything else.)
  */
-const PROMPT_TEXT = /privacy walrus audit/;
+const PROMPT_TEXT = /privacy walrus audit|walrusrefine|walrusedit/;
+/** The owner's refine instructions (an LLM refine and a deterministic edit): editor-only too. */
+const REFINE_INSTRUCTION = "focus on the EMEA region walrusrefine";
+const EDIT_INSTRUCTION = "hide that column walrusedit";
 /** Provider content read from the owner's developer view (filled in `beforeAll`). */
 const providerStrings = new Set<string>();
 
@@ -411,6 +417,19 @@ describe("every viewer-reachable route, as a viewer (fix round 1)", () => {
     expect(respond.status).toBe(200);
     (globalThis as { __respondText?: string }).__respondText = await respond.text();
     expect((globalThis as { __respondText?: string }).__respondText).toContain('"answered"');
+    // The owner refines — an LLM refine and a deterministic sub-widget edit, each with a marker
+    // instruction that must reach Bob nowhere (label, chat, SSE).
+    const refined = await alice("POST", `/api/dashboards/${dashboardId}/refine`, {
+      prompt: REFINE_INSTRUCTION,
+      requestId: "privacy-refine",
+    });
+    expect(refined.status, await refined.clone().text()).toBe(200);
+    const edited = await alice("POST", `/api/dashboards/${dashboardId}/edit`, {
+      instruction: EDIT_INSTRUCTION,
+      op: { op: "configure", componentId: "revenue_summary", config: { hiddenColumns: ["x"] } },
+      summary: "Hid a column",
+    });
+    expect(edited.status, await edited.clone().text()).toBe(200);
     // Rows written before the ruling, which named tools: a remap label (off the mainline), a repair
     // note in the chat, and the owner's repair notification. Redacted on the way out.
     const headNow = (await getHead(dashboardId)) as NonNullable<
@@ -467,6 +486,7 @@ describe("every viewer-reachable route, as a viewer (fix round 1)", () => {
     assertPrivate("GET /checkpoints (viewer)", viewerList);
     for (const label of [
       "Generated dashboard",
+      "Refined dashboard",
       "Repointed a widget's data source",
       "Auto-repaired a data mapping",
     ])
@@ -474,15 +494,19 @@ describe("every viewer-reachable route, as a viewer (fix round 1)", () => {
     const ownerList = await (
       await alice("GET", `/api/dashboards/${dashboardId}/checkpoints`)
     ).text();
-    expect(ownerList).toMatch(PROMPT_TEXT); // the owner keeps the prompt…
+    // The owner keeps the prompt and both instructions…
+    for (const own of [/privacy walrus audit/, /walrusrefine/, /Hid a column/])
+      expect(ownerList).toMatch(own);
     assertPrivate("GET /checkpoints (owner)", ownerList, { promptAllowed: true }); // …and no tool names
 
     const viewerChat = await (await asBob("GET", `/api/dashboards/${dashboardId}/chat`)).text();
     expect(viewerChat).toContain("Generated dashboard");
+    expect(viewerChat).toContain("Refined dashboard");
     expect(viewerChat).not.toContain("editorText");
     assertPrivate("GET /chat (viewer)", viewerChat);
     const ownerChat = await (await alice("GET", `/api/dashboards/${dashboardId}/chat`)).text();
-    expect(ownerChat).toMatch(PROMPT_TEXT);
+    for (const own of [/privacy walrus audit/, /walrusrefine/, /walrusedit/])
+      expect(ownerChat).toMatch(own);
     assertPrivate("GET /chat (owner)", ownerChat, { promptAllowed: true });
   });
 
