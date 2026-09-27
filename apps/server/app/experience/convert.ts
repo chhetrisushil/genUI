@@ -50,7 +50,8 @@ import { isLocalizedText, toLocalizedText, toMessageLike } from "./text";
 // ERROR FINDINGS: a result with any `error` is not converted, whether or not `experience` is
 // present (an `experience` is still returned when the ops replay, so a dry run can inspect it).
 // `experience` is absent iff the ops did not replay or the conversion failed outright.
-// A result with ANY error finding (incl. `unresolved-template`/`dangling-dependency`) may still carry an experience; callers must not run it without gating.
+// A result with ANY error finding (incl. `unresolved-template`) may still carry an experience;
+// callers must not run it without gating. The gate is ONE rule, `blockingFindings` below.
 //
 // Dropped on purpose: `UIComponent.actions` (no genUI surface reads it; nothing to carry).
 
@@ -68,6 +69,20 @@ export function fieldsOf(layout: PublicLayoutSchema): DashboardFields {
     ...(layout.filters !== undefined && { filters: layout.filters }),
     ...(layout.views !== undefined && layout.views.length > 0 && { views: layout.views }),
   };
+}
+
+/** The error codes that do NOT block a conversion (spec §3.8.6). */
+const NON_BLOCKING_ERRORS: ReadonlySet<string> = new Set(["unresolved-template"]);
+
+/**
+ * THE gate — the single rule every caller (the dual-write bridge D5, the migration G) applies to
+ * a conversion's findings: the result is usable iff this returns `[]`. It is every `error`
+ * except the spec §3.8.6 exemption `unresolved-template` — a latent template bug the legacy row
+ * already has (legacy resolved it to `undefined`); the row converts and hydration reports it
+ * per load. Warnings never block. Never re-derive this rule at a call site.
+ */
+export function blockingFindings(findings: readonly Finding[]): Finding[] {
+  return findings.filter((f) => f.severity === "error" && !NON_BLOCKING_ERRORS.has(f.code));
 }
 
 export interface ConvertInput {
@@ -95,18 +110,35 @@ export function viewContainerId(viewId: string): string {
  */
 export const WIZARD_ROLE = "wizard";
 
-const NODE_TEMPLATE = /^\{\{nodes\.([^.}]+)\.output(\.[^}]*)?\}\}$/;
+/**
+ * Legacy's dependency template, EXACTLY (`compose/manifest.ts` `DEP_TEMPLATE`): a path after
+ * `.output` is required. Anything else — including a bare `{{nodes.<id>.output}}` — legacy
+ * passes to the tool as a literal string, and so does the converter (`bare-node-template` warn).
+ */
+const NODE_TEMPLATE = /^\{\{nodes\.([^.}]+)\.output\.(.+)\}\}$/;
+/** A string that LOOKS like a node template but is not one legacy resolves. */
+const LOOKS_LIKE_NODE_TEMPLATE = /^\{\{nodes\./;
 
 /** `{{nodes.<id>.output.<path>}}` → `{{steps.<id>.output.<path>}}` at every string leaf. */
 export function rewriteTemplates(value: unknown): unknown {
   if (typeof value === "string") {
     const m = NODE_TEMPLATE.exec(value);
-    return m ? `{{steps.${m[1]}.output${m[2] ?? ""}}}` : value;
+    return m ? `{{steps.${m[1]}.output.${m[2]}}}` : value;
   }
   if (Array.isArray(value)) return value.map(rewriteTemplates);
   if (value !== null && typeof value === "object")
     return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, rewriteTemplates(v)]));
   return value;
+}
+
+/** Whether any string leaf looks like a node template legacy would NOT resolve (passed literally). */
+function hasBareTemplate(value: unknown): boolean {
+  if (typeof value === "string")
+    return LOOKS_LIKE_NODE_TEMPLATE.test(value) && !NODE_TEMPLATE.test(value);
+  if (Array.isArray(value)) return value.some(hasBareTemplate);
+  if (value !== null && typeof value === "object")
+    return Object.values(value).some(hasBareTemplate);
+  return false;
 }
 
 function templateTargets(value: unknown, out: Set<string>): void {
@@ -271,20 +303,43 @@ export function providerFor(
         )
       );
     }
+    if (hasBareTemplate(n.params))
+      report(
+        `bare-node-template|${n.id}`,
+        warn(
+          "bare-node-template",
+          `node "${n.id}": a "{{nodes.…}}" argument without an output path is not a template legacy resolves; it is passed to the tool literally, as legacy did`,
+          n.componentId
+        )
+      );
     const deps: string[] = [];
-    const wanted = new Set(n.dependsOn);
-    templateTargets(n.params, wanted);
+    const templated = new Set<string>();
+    templateTargets(n.params, templated);
+    const wanted = new Set([...n.dependsOn, ...templated]);
     for (const dep of [...wanted].sort()) {
       const d = byId.get(dep);
       if (d === undefined) {
-        report(
-          `unresolved-template|${n.id}|${dep}`,
-          err(
-            "unresolved-template",
-            `node "${n.id}" depends on "${dep}", which is not a data node of this dashboard; its template cannot resolve`,
-            n.componentId
-          )
-        );
+        if (templated.has(dep))
+          // A template that can never resolve: hydration reports it per load (a BAD path).
+          report(
+            `unresolved-template|${n.id}|${dep}`,
+            err(
+              "unresolved-template",
+              `node "${n.id}": a template reads "${dep}", which is not a data node of this dashboard; it cannot resolve`,
+              n.componentId
+            )
+          );
+        // Only `dependsOn` names it: legacy's selectWaves skips a missing dependency, and
+        // nothing reads its output, so the node runs exactly as it did.
+        else
+          report(
+            `dangling-depends-on|${n.id}|${dep}`,
+            warn(
+              "dangling-depends-on",
+              `node "${n.id}" lists "${dep}" in dependsOn, which is not a data node of this dashboard and no template reads; ignored, as legacy did`,
+              n.componentId
+            )
+          );
         continue;
       }
       deps.push(dep);
@@ -748,7 +803,21 @@ function diffCore(base: Experience, input: ConvertInput): ConvertResult & { afte
     baseNode.set(n.id, n);
     if (p) parentOf.set(n.id, p.id);
   });
-  const rootOrders: { order: string }[] = isContainer(base.root) ? [...base.root.children] : [];
+  // Each base container's sibling orders as the ops leave them (lazily, from the base), so a
+  // node placed into an existing container mints a key AFTER every sibling — never one a base
+  // sibling already holds.
+  const childOrders = new Map<string, { order: string }[]>();
+  const mint = (parentId: string): string => {
+    let list = childOrders.get(parentId);
+    if (list === undefined) {
+      const b = baseNode.get(parentId);
+      list = b !== undefined && isContainer(b) ? b.children.map((c) => ({ order: c.order })) : [];
+      childOrders.set(parentId, list);
+    }
+    const order = orderKeyAfterAll(list);
+    list.push({ order });
+    return order;
+  };
   const targetDirection = new Map<string, ContainerNode["direction"]>();
   walk(target, (n) => {
     if (isContainer(n)) targetDirection.set(n.id, n.direction);
@@ -758,11 +827,15 @@ function diffCore(base: Experience, input: ConvertInput): ConvertResult & { afte
     if (parent === null) return;
     seen.add(n.id);
     const cur = baseNode.get(n.id);
+    // Order is meaningful in a flow container (document order); in a grid, placement is.
+    const intoFlow = targetDirection.get(parent.id) !== "grid";
     if (cur === undefined) {
       ops.push({
         type: "insertNode",
         parentId: parent.id,
-        node: isContainer(n) ? { ...n, children: [] } : n,
+        node: isContainer(n)
+          ? { ...n, children: [] }
+          : { ...n, order: intoFlow ? n.order : mint(parent.id) },
       });
       return;
     }
@@ -777,13 +850,11 @@ function diffCore(base: Experience, input: ConvertInput): ConvertResult & { afte
         // A container's direction is fixed at insert (a view changed kind, e.g. grid ↔ wizard):
         // park its children on the root, re-create it, and let the walk move them back.
         for (const child of cur.children) {
-          const order = orderKeyAfterAll(rootOrders);
-          rootOrders.push({ order });
           ops.push({
             type: "moveNode",
             nodeId: child.id,
             newParentId: base.root.id,
-            newOrder: order,
+            newOrder: mint(base.root.id),
           });
           parentOf.set(child.id, base.root.id);
         }
@@ -800,58 +871,48 @@ function diffCore(base: Experience, input: ConvertInput): ConvertResult & { afte
       return;
     }
     if (n.kind !== "semantic" || cur.kind !== "semantic") return;
-    // Order is meaningful in a flow container (document order), not in a grid (placement is).
-    const intoFlow = targetDirection.get(parent.id) !== "grid";
-    const moves = parentOf.get(n.id) !== parent.id || (intoFlow && cur.order !== n.order);
+    const sameParent = parentOf.get(n.id) === parent.id;
+    // REPLACE, under the same id, what no in-place op can express: a new type or type version (a
+    // variant checkpoint), or anything that must be CLEARED — loom-ui's setProps merges, setLabel
+    // has no clear, and there is no unbind. The replacement keeps its id, parent, sibling order
+    // (in a grid) and the target's placement, so pins/variants/share links keyed on it hold.
+    const replace =
+      cur.type !== n.type ||
+      cur.typeVersion !== n.typeVersion ||
+      (cur.label !== undefined && n.label === undefined) ||
+      Object.keys(cur.props).some((k) => !Object.hasOwn(n.props, k)) ||
+      (cur.binding !== undefined && n.binding === undefined);
+    if (replace) {
+      const order = intoFlow ? n.order : sameParent ? cur.order : mint(parent.id);
+      ops.push({ type: "removeNode", nodeId: n.id });
+      ops.push({ type: "insertNode", parentId: parent.id, node: { ...n, order } });
+      parentOf.set(n.id, parent.id);
+      return;
+    }
+    const moves = !sameParent || (intoFlow && cur.order !== n.order);
     const placement = placementOp(cur, n);
     // A placed node cannot enter a flow container: clear its placement BEFORE the move; a node
     // entering a grid is placed AFTER it.
     if (placement !== undefined && moves && intoFlow) ops.push(placement);
     if (moves)
-      ops.push({ type: "moveNode", nodeId: n.id, newParentId: parent.id, newOrder: n.order });
+      ops.push({
+        type: "moveNode",
+        nodeId: n.id,
+        newParentId: parent.id,
+        newOrder: intoFlow ? n.order : mint(parent.id),
+      });
     if (placement !== undefined && !(moves && intoFlow)) ops.push(placement);
-    if (!same(cur.label, n.label)) {
-      if (n.label !== undefined) ops.push({ type: "setLabel", nodeId: n.id, label: n.label });
-      // loom-ui's setLabel has no clear (its label is required), so a vanished title stays.
-      else
-        findings.push(
-          warn(
-            "label-not-cleared",
-            `node "${n.id}": its title was removed, but loom-ui has no op to clear a label; the old one remains`,
-            n.id
-          )
-        );
-    }
-    if (!same(cur.props, n.props)) {
-      const dropped = Object.keys(cur.props).filter((k) => !(k in n.props));
-      if (dropped.length > 0)
-        findings.push(
-          warn(
-            "props-not-removed",
-            `node "${n.id}": setProps merges, so ${dropped.join(", ")} remain`,
-            n.id
-          )
-        );
-      ops.push({ type: "setProps", nodeId: n.id, patch: n.props });
-    }
-    if (!same(cur.binding, n.binding)) {
-      if (n.binding !== undefined)
-        ops.push({
-          type: "bindProvider",
-          nodeId: n.id,
-          handle: n.binding.handle,
-          priority: n.binding.priority,
-        });
-      // loom-ui has no unbind op, so a component that lost its handle keeps the old binding.
-      else
-        findings.push(
-          warn(
-            "binding-not-cleared",
-            `node "${n.id}": its data handle was removed, but loom-ui has no op to unbind; the old binding remains`,
-            n.id
-          )
-        );
-    }
+    if (!same(cur.label, n.label) && n.label !== undefined)
+      ops.push({ type: "setLabel", nodeId: n.id, label: n.label });
+    // Every current key is still present (else: replaced above), so a merge IS the target.
+    if (!same(cur.props, n.props)) ops.push({ type: "setProps", nodeId: n.id, patch: n.props });
+    if (!same(cur.binding, n.binding) && n.binding !== undefined)
+      ops.push({
+        type: "bindProvider",
+        nodeId: n.id,
+        handle: n.binding.handle,
+        priority: n.binding.priority,
+      });
   });
   // Removals: base nodes absent from the target (children of a removed container go with it).
   walk(base.root, (n, parent) => {

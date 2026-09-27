@@ -43,18 +43,21 @@ Non-shape widget kinds:
 
 | genUI concept | loom-ui kind | Notes |
 |---|---|---|
-| static widget (`entry.static`) | `Note` | `textProps: ["text"]`; binding `"none"`. |
-| `entry.type === "form"` | `GenuiForm` (`GENUI_FORM_KIND`) | genUI-specific kind name; binding `"none"`. |
-| `entry.type === "controls"` | `GenuiControls` (`GENUI_CONTROLS_KIND`) | genUI-specific kind name; binding `"none"`. |
-| user component, `render.kind === "declarative"` | `A2UIView` | props `view`, `data`; binding `"optional"` (a static component inlines `data`; a data-bound one gets it from the binding — "optional absorbs either neighbour"). |
-| user component, `render.kind === "sandbox"` | `SandboxView` | props `code`, `data`; binding `"optional"`, same reasoning. |
+| static widget (`entry.static`) | `Note` | prop `text` (`textProps: ["text"]`); binding `"none"`. |
+| `entry.type === "form"` | `GenuiForm` (`GENUI_FORM_KIND`) | props `form`, `submit`, `text`; genUI-specific kind name; binding `"none"`. |
+| `entry.type === "controls"` | `GenuiControls` (`GENUI_CONTROLS_KIND`) | props `controls`, `submitLabel`, `text`; genUI-specific kind name; binding `"none"`. |
+| user component, `render.kind === "declarative"` | `A2UIView` | props `view`, `data`, `text`; binding `"optional"` (a static component inlines `data`; a data-bound one gets it from the binding — "optional absorbs either neighbour"). |
+| user component, `render.kind === "sandbox"` | `SandboxView` | props `code`, `data`, `text`; binding `"optional"`, same reasoning. |
 
 **Widened contracts, and why.** Every contract above adds genUI's own **chrome
 props** on top of loom-ui's default framework contract: currently just `role`
 (`GENUI_CHROME_PROPS = ["role"]`), read by genUI's widget-frame, never by an
 `lu-*` element. `withChrome(...own)` is the single place every contract derives
 this from, so a new chrome prop is added once and every kind picks it up
-(verified by a test that checks every resolved kind, both surfaces). loom-ui
+(verified by a test that checks every resolved kind, both surfaces). `text` is
+declared (as a `textProps` display-text prop) on every kind a handle-less legacy
+component can be, since every legacy reader draws such a component's
+`config.text` — see the mapping table below. loom-ui
 permits this because a kind outside its own builtin catalogue may declare any
 contract, as long as every entry resolving to that kind agrees
 (`loomCatalogFor` raises `kind-contract-conflict` otherwise) — genUI's `A2UIView`
@@ -100,13 +103,13 @@ Experience shape.
 | a grid view's children | placed in the grid, in reading order `(y, x)` for sibling-order purposes | Order (`orderKeyAfterAll`) only matters where loom-ui reads it (flow containers); a grid reads placement. |
 | a flow view's children | unplaced, in **array order** — the same order `renderStack` draws them in | No sort is applied; the stored array order is authoritative for a flow view. |
 | `component.opaqueHandle` | `SemanticNode.binding.handle` | Preserved verbatim — comment pins, experiment variants and share links key on it. |
-| `component.config` (minus injected keys `a2uiView`/`a2uiCode`) | `SemanticNode.props` | Renamed where the two vocabularies differ: `a2uiData` ↔ `data` (`CONFIG_TO_PROP` / `PROP_TO_CONFIG`). A config key not in the resolved kind's contract is dropped with `undeclared-prop`. |
+| `component.config` (minus injected keys `a2uiView`/`a2uiCode`) | `SemanticNode.props` | Renamed where the two vocabularies differ: `a2uiData` ↔ `data` (`CONFIG_TO_PROP` / `PROP_TO_CONFIG`). A config key not in the resolved kind's contract is dropped with `undeclared-prop`. `config.text` is a declared (display-text) prop on every kind a **handle-less** legacy component can be — `Note`, `GenuiForm`, `GenuiControls`, `A2UIView`, `SandboxView` — because every legacy reader (web widget-frame, TUI, renderer-terminal, the MCP payload) draws a handle-less component's `config.text` whatever its type. It stays undeclared on the data kinds, whose legacy readers never draw it. |
 | `component.title` | `SemanticNode.label` (a `LocalizedText`) | Via `text.ts`, with the `localized-params-dropped` warning when params would be lost. |
 | a manifest node (`ManifestNode`) that some component's handle names | a `ProviderSpec` in `Experience.providers`, keyed by `outputHandle` | Only for **bound** nodes — see [Providers](#manifest-node--provider-inlined-dependency-closure). |
 | `reshape.script` (a QuickJS source string) | `reshaping = { engine: "QuickJS", scriptRef: <content address> }` | `scriptRef` is `contentAddress(script)` (`@loom/plugin-content`) — the content IS the address; the caller persists `script → source` from `ConvertResult.scripts`. |
 | no script (a built-in reshape) | `reshaping = { engine: "Named", scriptRef: "<tool>|<componentType>" }` | Matches the key `reshapers.ts`'s `namedReshapers` registry uses. A `Named` ref with no matching built-in is a `no-reshaper` error. |
 | `node.expectedSchemaHash === ""` | **no provider is built** | A pin is never invented. Reported once per tool as `schema-unpinned` — never `unpinned` guessed at, never a stand-in hash. |
-| `{{nodes.<id>.output(.path)?}}` template | `{{steps.<id>.output(.path)?}}` | `rewriteTemplates` at every string leaf; `unrewriteTemplates` is its exact inverse. |
+| `{{nodes.<id>.output.<path>}}` template | `{{steps.<id>.output.<path>}}` | `rewriteTemplates` at every string leaf. The grammar is legacy's `DEP_TEMPLATE` **exactly** (`compose/manifest.ts`): the path after `.output` is required. A bare `{{nodes.<id>.output}}` (or any other `{{nodes.…` string that is not one) is what legacy passes to the tool **literally** — so does the converter: no dependency, not rewritten, a `bare-node-template` warning. |
 
 ### Manifest node → provider (inlined dependency closure)
 
@@ -126,22 +129,59 @@ provider.
 - A cyclic closure refuses the whole provider: `dependency-cycle` (one finding
   per distinct cycle, canonicalised to start at its lexicographically-least
   node id, so every provider that meets the same cycle reports it identically).
-- A template that names a node the dashboard doesn't have: `unresolved-template`.
+- A template that names a node the dashboard doesn't have: `unresolved-template`
+  (an error, but the one `blockingFindings` exempts — see [the gate](#the-gate-blockingfindings)).
+  A `dependsOn` entry naming a missing node that **no template reads** is only a
+  `dangling-depends-on` warning: legacy's `selectWaves` skips a missing
+  dependency and nothing reads its output, so the node runs exactly as before.
 - `filterable` on the built step is `overridableOf(node)`: the node's own
   non-templated argument names, plus its declared `filterable` names, minus
-  anything fed by a template and always minus `__user`.
+  anything fed by a template and always minus `__user`. **A deliberate
+  deviation from legacy:** legacy's `resolveParams` accepts an override for any
+  key `in params`, a templated one included; the converter never lets a load
+  override a templated argument (it would cut the dependency the template
+  expresses). Legacy only escaped this because its capture excludes templated
+  nodes from `filterable`; a templated key a caller overrides on the legacy path
+  is simply not overridable on the Experience path.
+
+### Diffing against a base: in place, or replaced under the same id
+
+`diffArtifacts` edits a base node in place (`setPlacement`, `moveNode`,
+`setLabel`, `setProps`, `bindProvider`) when an op can say the change. It
+**replaces** the node — `removeNode` + `insertNode` with the **same id**, at the
+target parent, keeping its sibling order in a grid and taking the target's
+placement — when no in-place op can: its `type` or `typeVersion` changed (a
+widget-variant checkpoint turns a chart into a table under the same id), or
+something must be **cleared** (a prop key, the label or the binding vanished —
+loom-ui's `setProps` merges, `setLabel` has no clear form, and there is no
+unbind). Ids are the join key comment pins, variants and share links use, so
+they survive a replacement; nothing is left over and no warning is needed.
+
+A node inserted into, or moved across into, an existing **grid** container
+mints its order key after every sibling that container already holds (never
+a key a base sibling has); a flow container takes the target's document order.
 
 ### Findings (the converters never throw)
 
 **Contract.** Every entry point returns `Finding[]` instead of throwing. A
 malformed row is a per-row `error`; anything unforeseen is caught as one
 `convert-failed` error, so one bad row never aborts a whole migration batch.
-**Callers gate on error findings**: a result with any `error` is not converted,
-whether or not `experience` is present (an `experience` can still be returned
-when the ops replay, so a dry run can inspect it — but a result with *any*
-error, including `unresolved-template`/`dangling-dependency`, may still carry
-one, and it must not be run without gating). `experience` is absent **iff** the
-ops did not replay, or the conversion failed outright.
+**Callers gate with `blockingFindings`** (below): a result it returns anything
+for is not converted, whether or not `experience` is present (an `experience`
+can still be returned when the ops replay, so a dry run can inspect it — a
+result with any error finding may still carry one, and it must not be run
+without gating). `experience` is absent **iff** the ops did not replay, or the
+conversion failed outright.
+
+#### The gate: `blockingFindings`
+
+`blockingFindings(findings): Finding[]` (exported from `convert.ts`) is **the
+single rule** every caller applies — the dual-write bridge (D5) and the
+migration (G) alike: a conversion is usable iff it returns `[]`. It is every
+`error` except the spec §3.8.6 exemption `unresolved-template` (a latent
+template bug the legacy row already has — legacy resolved it to `undefined`; the
+row converts and hydration reports it per load). Warnings never block. Never
+re-derive the rule at a call site.
 
 Every finding has a `severity` of `"error"` or `"warn"`. **Errors are what a
 caller must gate on** — the row did not convert, or the piece named by the
@@ -161,11 +201,11 @@ consistently going forward).
 | `unbound-handle` | forward | A component is bound to a handle no manifest node produces. |
 | `schema-unpinned` | forward | A step in a provider's closure has `expectedSchemaHash === ""`; no pin is ever invented, so the provider is refused. |
 | `dependency-cycle` | forward | A provider's dependency closure is cyclic; the graph cannot run. |
-| `unresolved-template` | forward | A node's template names a dependency that isn't a data node of this dashboard. |
+| `unresolved-template` | forward | A node's template reads a node that isn't a data node of this dashboard. **Not blocking** (`blockingFindings` exempts it, spec §3.8.6). |
 | `no-reshaper` | forward | A `Named` reshape has no built-in for `<tool>|<componentType>`, and no script. |
 | `unknown-type` | forward | A component's `type` is not in the owner's catalogue. |
 | `invalid-text` | forward | `config.text` is not a message (string or localized value). |
-| `kind-changed` | forward | A node's kind (`container`/`semantic`) changed between base and target — needs remove+insert, not a diff. |
+| `kind-changed` | forward | A node's kind (`container`/`semantic`) changed between base and target (a component id reused for a view container or vice versa). |
 | `convert-failed` | forward + reverse | Anything unforeseen; the converter never throws. |
 | `shared-handle-type-mismatch` | reverse | Two components of **different types** bind the same handle; legacy's one manifest node can only reshape for the first type. |
 | `unknown-handle` | reverse | A bound node's handle has no provider in the Experience. |
@@ -187,9 +227,8 @@ consistently going forward).
 | `undeclared-prop` | forward | A stored `config` key is not one of the resolved kind's props; dropped. |
 | `geometry-clamped` | forward | A stored position was outside the 12-column grid; clamped/rounded, and drawn at the clamped value. |
 | `localized-params-dropped` | forward | A localized value's `params` are not carried (`LocalizedText` has none); its text shows unformatted. |
-| `label-not-cleared` | forward | A component's title was removed, but loom-ui's `setLabel` has no "clear" form; the old label remains. |
-| `props-not-removed` | forward | `setProps` merges; a config key that vanished from the row is not removed from the Experience. |
-| `binding-not-cleared` | forward | A component's handle was removed, but loom-ui has no "unbind" op; the old binding remains. |
+| `dangling-depends-on` | forward | A `dependsOn` entry names a node that isn't a data node of this dashboard, and no template reads it; ignored (legacy's `selectWaves` skips it too). |
+| `bare-node-template` | forward | A `{{nodes.…}}` argument that is not legacy's `DEP_TEMPLATE` (e.g. no path after `.output`); passed to the tool literally, as legacy did. |
 | `shared-handle` | reverse | Two components of the **same** type bind one handle; the manifest node belongs to the first, so legacy's per-component lookups (authoring view, configure, rebind) miss the second. |
 | `nested-container` | reverse | A container nests deeper than a view; its nodes are flattened into the view, unplaced. |
 | `root-node-in-first-view` | reverse | A semantic node sits on the root beside declared views; legacy draws it in the first view, so it is written below that view's content. |

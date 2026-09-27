@@ -652,8 +652,8 @@ describe("artifactsToExperience — localized params", () => {
   });
 });
 
-describe("diffArtifacts — what loom-ui cannot clear", () => {
-  it("a vanished label or binding is a warn (loom-ui has no op to clear either)", () => {
+describe("diffArtifacts — what loom-ui cannot clear in place", () => {
+  it("a vanished label and binding are cleared by replacing the node (no warn, nothing left over)", () => {
     const base = must(conv({ components: [comp()] }, { nodes: [mnode()] }).experience);
     const d = diffArtifacts(base, {
       dashboardId: "d",
@@ -665,10 +665,15 @@ describe("diffArtifacts — what loom-ui cannot clear", () => {
       } as never,
       manifest: { nodes: [] },
     });
-    expect(codesOf(d)).toEqual(
-      expect.arrayContaining(["label-not-cleared", "binding-not-cleared"])
-    );
-    expect(errorsOf(d)).toEqual([]);
+    expect(d.findings).toEqual([]);
+    expect(d.ops.map((o) => o.type)).toEqual(["removeNode", "insertNode", "removeProvider"]);
+    const after = replay(base, d.ops);
+    expect(after.ok).toBe(true);
+    if (after.ok) {
+      const n = findNode(after.value.root, "rev");
+      expect(n).not.toHaveProperty("label");
+      expect(n).not.toHaveProperty("binding");
+    }
   });
 });
 
