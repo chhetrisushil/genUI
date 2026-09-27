@@ -1,5 +1,6 @@
 import { messageOf } from "@genui/i18n";
 import type { CanonicalDataShape, UIComponent } from "@genui/shared";
+import { hydrationErrorFor } from "@genui/shared";
 import type { HydrationController, HydrationState } from "@genui/ui-sdk";
 import { Box, Text } from "ink";
 import Spinner from "ink-spinner";
@@ -118,7 +119,8 @@ function renderBody(
   if (state.status === "error") {
     return (
       <Text color={theme.critical} wrap="truncate-end">
-        ⚠ {state.error}
+        {/* By the server's public code, in the reader's language; never an opaque handle. */}⚠{" "}
+        {hydrationErrorFor(state, t)}
       </Text>
     );
   }

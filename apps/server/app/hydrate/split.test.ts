@@ -1,4 +1,5 @@
 // apps/server/app/hydrate/split.test.ts
+import { hydrationErrorText } from "@genui/shared";
 import type { Experience, Finding } from "@loom-ui/core";
 import { HydrationController, HydrationStore } from "@loom-ui/hydration";
 import { TypedFailure } from "@loom/core";
@@ -233,6 +234,11 @@ describe("serveDashboard", () => {
     const summary = wire.results.find((r) => r.opaqueHandle === "OPQ_002")!;
     expect(summary.status).toBe("ERROR");
     expect(JSON.stringify(wire)).not.toMatch(/sales\.summary|unknownTool|step /);
+    // The public CODE crosses (clients render it through their catalogue); the text is genUI's
+    // own catalogue key, never loom-ui's English with the opaque `handle "…": ` prefix.
+    expect(summary.errorCode).toBe("provider-failed");
+    expect(summary.error).toBe(hydrationErrorText(summary.errorCode));
+    expect(JSON.stringify(wire)).not.toContain('handle \\"');
   });
 
   it("the wire carries no argument value and no scriptRef of a failed load", async () => {
@@ -546,7 +552,12 @@ describe("serveDashboard", () => {
       new Set()
     );
     expect(
-      wire.results.every((r) => r.status === "ERROR" && /schema changed/.test(r.error ?? ""))
+      wire.results.every(
+        (r) =>
+          r.status === "ERROR" &&
+          r.errorCode === "schema-drift" &&
+          r.error === "This widget's data is temporarily unavailable" // neutral: awaiting a repair
+      )
     ).toBe(true);
   });
   const oneNode = (params: Record<string, unknown>) => {

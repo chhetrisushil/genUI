@@ -403,7 +403,8 @@ export function createApiRouter(
                 // A public page is a viewer, even of the head: report-and-proceed, never a repair.
                 "none"
               ),
-              locale
+              locale,
+              t
             )
           );
         } finally {
@@ -1176,7 +1177,11 @@ export function createApiRouter(
         access.requireAccess(access.canView(level), "dashboard not found");
         // The caller's resolved access decides whether this load may repair (Decision 12):
         // the owner or an editor on the head — never a viewer, however its token arrived.
-        json(res, 200, localizeHydration(await svc.hydrate(body, userId, locale, level), locale));
+        json(
+          res,
+          200,
+          localizeHydration(await svc.hydrate(body, userId, locale, level), locale, t)
+        );
       });
     }
 
