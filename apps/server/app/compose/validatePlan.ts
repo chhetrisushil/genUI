@@ -167,10 +167,7 @@ export async function validatePlan(
       scriptShaped = [];
       for (const [i, node] of scriptNodes.entries()) {
         try {
-          scriptShaped[i] = await exec.sandboxOne(
-            scriptInputs[i] as (typeof scriptInputs)[number],
-            `vshape${attemptTag}#${i}`
-          );
+          scriptShaped[i] = await exec.sandboxOne(scriptInputs[i], `vshape${attemptTag}#${i}`);
         } catch (evalErr) {
           rethrowIfSuspension(evalErr);
           scriptShaped[i] = undefined;
