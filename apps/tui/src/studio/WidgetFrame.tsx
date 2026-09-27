@@ -111,6 +111,9 @@ function renderBody(
       </Text>
     );
   }
+  if (state.status === "empty") {
+    return <Text color={theme.dim}>○ no data</Text>;
+  }
   if (state.status === "error") {
     return (
       <Text color={theme.critical} wrap="truncate-end">

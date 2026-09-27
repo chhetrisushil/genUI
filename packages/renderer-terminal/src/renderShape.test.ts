@@ -19,6 +19,10 @@ describe("renderShape", () => {
     expect(renderShape(comp(), { status: "idle" })).toContain("Revenue");
     expect(renderShape(comp(), { status: "loading" })).toContain("loading");
     expect(renderShape(comp(), { status: "error", error: "boom" })).toContain("boom");
+    const empty = renderShape(comp(), { status: "empty" });
+    expect(empty).toContain("Revenue");
+    expect(empty).toContain("No data");
+    expect(empty).not.toContain("✗");
   });
 
   it("renders a metric with value, unit and delta", () => {

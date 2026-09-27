@@ -349,3 +349,46 @@ describe("HydrationController.refresh (cross-surface silent re-fetch)", () => {
     expect(calls).toHaveLength(0);
   });
 });
+
+describe("HydrationController EMPTY (the server's no-data answer)", () => {
+  function scripted(statuses: ("SUCCESS" | "EMPTY")[]) {
+    let n = 0;
+    return async (req: HydrateRequest): Promise<HydrationResponse> => {
+      const status = statuses[Math.min(n++, statuses.length - 1)];
+      return {
+        batchId: req.batchId,
+        results: req.requests.map((r) => ({
+          componentId: r.componentId,
+          opaqueHandle: r.opaqueHandle,
+          status,
+          ...(status === "SUCCESS" && { data: { type: "metric" as const, value: 1 } }),
+        })),
+      };
+    };
+  }
+
+  it("draws EMPTY as an empty state, never an error, and replaces a prior ready (no stale value)", async () => {
+    const hc = new HydrationController(scripted(["EMPTY"]), "dash1");
+    hc.request("c", "OPQ_001", "P0");
+    await vi.waitFor(() => expect(hc.stateFor("OPQ_001").get()).toEqual({ status: "empty" }));
+
+    const again = new HydrationController(scripted(["SUCCESS", "EMPTY"]), "dash1");
+    again.request("c", "OPQ_001", "P0");
+    await vi.waitFor(() => expect(again.stateFor("OPQ_001").get().status).toBe("ready"));
+    await again.refresh([{ componentId: "c", opaqueHandle: "OPQ_001", priority: "P0" }]);
+    expect(again.stateFor("OPQ_001").get()).toEqual({ status: "empty" });
+  });
+
+  it("does not re-request an empty handle (it is an answer, like ready)", async () => {
+    const calls: HydrateRequest[] = [];
+    const inner = scripted(["EMPTY"]);
+    const hc = new HydrationController(async (req) => {
+      calls.push(req);
+      return inner(req);
+    }, "dash1");
+    hc.request("c", "OPQ_001", "P0");
+    await vi.waitFor(() => expect(hc.stateFor("OPQ_001").get().status).toBe("empty"));
+    hc.request("c", "OPQ_001", "P0");
+    expect(calls).toHaveLength(1);
+  });
+});

@@ -15,7 +15,7 @@ import type {
 } from "@genui/shared";
 import { filterFields, filterParams, projectCanonicalData } from "@genui/shared";
 import type { HydrationState } from "@genui/ui-sdk";
-import { errorStateText, loadingStateText } from "@genui/widgets-lit";
+import { emptyStateText, errorStateText, loadingStateText } from "@genui/widgets-lit";
 import { rendererTag } from "@genui/widgets-lit";
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
@@ -215,6 +215,16 @@ export class WidgetFrame extends LitElement {
       align-items: center;
       justify-content: center;
       color: #f87171;
+      font-size: 12px;
+      text-align: center;
+      padding: 12px;
+    }
+    .empty {
+      display: flex;
+      height: 100%;
+      align-items: center;
+      justify-content: center;
+      color: var(--gx-text-dim);
       font-size: 12px;
       text-align: center;
       padding: 12px;
@@ -585,6 +595,9 @@ export class WidgetFrame extends LitElement {
         <span aria-hidden="true">⚠</span> ${errorStateText(label)}
         <span class="detail">${h.error}</span>
       </div>`;
+    }
+    if (h.status === "empty") {
+      return html`<div class="empty" role="status" aria-label=${`${label}: ${emptyStateText()}`}>${emptyStateText()}</div>`;
     }
     if (h.status !== "ready") {
       return html`<div

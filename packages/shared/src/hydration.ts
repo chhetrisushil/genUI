@@ -15,7 +15,8 @@ export interface HydrationManifest {
 export interface HydrationResult {
   componentId: string;
   opaqueHandle: string;
-  status: "SUCCESS" | "ERROR" | "REPAIRED";
+  /** EMPTY: the widget's question has no subject (an upstream returned no such row) — show "No data", never an error (Decision 18). */
+  status: "SUCCESS" | "ERROR" | "REPAIRED" | "EMPTY";
   data?: CanonicalDataShape;
   error?: string;
 }

@@ -19,6 +19,9 @@ export function renderShape(component: UIComponent, state: HydrationState): stri
       return `  ⋯  ${title}  ${t("(loading…)")}`;
     case "error":
       return `  ✗  ${title}  — ${state.error}`;
+    case "empty":
+      // The server's EMPTY: the question has no subject — "No data", never an error.
+      return `  ○  ${title}  — ${t("No data")}`;
     case "ready":
       return renderData(title, state.data, state.repaired ?? false);
   }
