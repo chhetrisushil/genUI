@@ -5,6 +5,7 @@ import {
   type PublicLayoutSchema,
   type TranslatableText,
   pruneFilterCatalogue,
+  withoutDependentFilters,
 } from "@genui/shared";
 import {
   type CompileResult,
@@ -213,10 +214,17 @@ export async function experienceWire(
     );
   if (errors.some((f) => f.code === "tree-too-deep"))
     throw new UserFacingError("this dashboard cannot be displayed", 500);
+  // A catalogue captured before `filterableParams` recognised a template inside a list can hold a
+  // filter whose value names a node and a field path — never a viewer's control (spec §3.3).
+  const filters = withoutDependentFilters(rest.filters);
   return {
     blueprint,
     inventory: inventoryOf(ce.experience),
-    dashboard: { title: resolve(titleText), ...rest },
+    dashboard: {
+      title: resolve(titleText),
+      ...rest,
+      ...(filters !== undefined && { filters }),
+    },
   };
 }
 

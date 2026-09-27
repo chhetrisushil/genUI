@@ -5,6 +5,7 @@ import { type TranslateFn, msg } from "@genui/i18n";
 import { SOURCE_LOCALE } from "@genui/i18n";
 import type {
   CreateExperimentRequest,
+  DashboardDetail,
   ForkResponse,
   GenerateRequest,
   HydrateRequest,
@@ -37,6 +38,7 @@ import * as authoring from "../services/blueprints";
 import * as codegen from "../services/codegen";
 import * as svc from "../services/dashboards";
 import { UserFacingError } from "../services/dashboards";
+import { experienceWire } from "../services/experience";
 import * as experiments from "../services/experiments";
 import * as governance from "../services/governance";
 import * as authhydrate from "../services/hydrate";
@@ -328,10 +330,14 @@ export function createApiRouter(
         const viewerAuth = dash.applicationId
           ? await getApplicationViewerAuth(dash.applicationId)
           : undefined;
+        // The published checkpoint's compiled Blueprint, handle inventory and dashboard fields
+        // (absent on a legacy row) — compiled for the publisher, whose components these are.
+        const wire = await experienceWire(checkpoint, link.publisherId, locale);
         json(res, 200, {
           dashboardId: link.dashboardId,
           title: messageOf(checkpoint.layout.title),
           layout: localizeLayout(injectUserRender(checkpoint.layout, link.publisherId), locale),
+          ...wire,
           ...(style && { style }),
           ...(viewerAuth?.required && { requiresViewerToken: true }),
         } satisfies PublicPageResponse);
@@ -1170,11 +1176,15 @@ export function createApiRouter(
         // and conversions can't be forged.
         const explicit = url.searchParams.get("user");
         const key = explicit && access.canEdit(level) ? explicit : userId;
-        json(
-          res,
-          200,
-          localizeGenerated(await experiments.serveVariant(expServeMatch[1], key), locale)
-        );
+        const served = await experiments.serveVariant(expServeMatch[1], key);
+        // The variant checkpoint's wire (absent on a legacy row), compiled for the dashboard owner.
+        const ckpt = await store.getCheckpoint(served.checkpointId);
+        const owner = (await store.getDashboard(served.dashboardId))?.ownerId;
+        const wire =
+          ckpt !== undefined && owner !== undefined
+            ? await experienceWire(ckpt, owner, locale)
+            : undefined;
+        json(res, 200, localizeGenerated({ ...served, ...wire }, locale));
       });
     }
     const expConvertMatch = /^\/api\/experiments\/([^/]+)\/convert$/.exec(path);
@@ -1257,6 +1267,8 @@ export function createApiRouter(
           title: messageOf(checkpoint.layout.title),
           sharedBy: sharer?.name ?? share.createdBy,
           sharedAt: share.createdAt,
+          // The shared checkpoint's wire (absent on a legacy row), compiled for the sharer.
+          ...(await experienceWire(checkpoint, share.createdBy, locale)),
         };
         if (share.mode === "snapshot" && share.snapshotId !== undefined) {
           const snap = await store.getSnapshot(share.snapshotId);
@@ -1332,8 +1344,21 @@ export function createApiRouter(
           const meta = await store.getDashboard(dashboardId);
           const head = await store.getHead(dashboardId);
           if (!meta || !head) return json(res, 404, { error: msg("dashboard not found") });
+          // `?checkpointId=` previews a history entry: ITS wire, never another dashboard's.
+          const previewId = url.searchParams.get("checkpointId");
+          let served = head;
+          if (previewId !== null && previewId !== head.id) {
+            const ckpt = await store.getCheckpoint(previewId);
+            if (!ckpt || ckpt.dashboardId !== dashboardId)
+              return json(res, 404, { error: msg("checkpoint not found") });
+            served = ckpt;
+          }
+          // `layout` stays the HEAD's legacy layout (the old web reads it); the wire — the
+          // compiled Blueprint for the viewer's locale, the handle inventory and the dashboard
+          // fields — is the served checkpoint's, and absent on a legacy row.
           const layout = localizeLayout(injectUserRender(head.layout, meta.ownerId), locale);
-          json(res, 200, { layout, meta, access: level });
+          const wire = await experienceWire(served, meta.ownerId, locale);
+          json(res, 200, { layout, meta, access: level, ...wire } satisfies DashboardDetail);
         });
       }
       if (method === "DELETE" && rest === "") {
