@@ -14,6 +14,7 @@ import { PgContentStore } from "../app/store/content";
 import { getHead, saveCheckpoint } from "../app/store/dashboards";
 import { experienceBlobs, getVersion } from "../app/store/experiences";
 import { addNotification } from "../app/store/notifications";
+import { audienceOf } from "../app/store/shareVisits";
 import { migrateLoomDb } from "./db";
 import { type ApiClient, apiClient, login, startTestServer } from "./server";
 
@@ -191,8 +192,10 @@ describe("provider privacy over every viewer-facing response (spec §3.3)", () =
         body: JSON.stringify(hydrateBody({ shareToken: share.token })),
       });
       const body = await res.text();
-      // A snapshot's data is frozen in the share itself: it never hydrates live (404).
-      expect(res.status, `${mode}: ${body}`).toBe(mode === "live" ? 200 : 404);
+      // Bob's regions (EMEA) do not cover alice's all-region snapshot: its token grants him
+      // nothing (403), exactly as /api/shared refuses him. (A covered snapshot never hydrates
+      // live either — its data is frozen in the share.)
+      expect(res.status, `${mode}: ${body}`).toBe(mode === "live" ? 200 : 403);
       assertPrivate(`POST /api/hydrate (${mode} share)`, body);
     }
   });
@@ -324,6 +327,7 @@ describe("every viewer-reachable route, as a viewer (fix round 1)", () => {
   let review: string;
   let stream: { text: () => string; close: () => void };
   let strangerDash: string;
+  let refusedDash: string;
   let pool: Pool;
 
   const asBob = (method: string, path: string, body?: unknown): Promise<Response> =>
@@ -350,6 +354,40 @@ describe("every viewer-reachable route, as a viewer (fix round 1)", () => {
     });
     strangerDash = other.dashboardId;
 
+    // A snapshot of alice's all-region data, which Bob (EMEA) may not open: its token must not
+    // seat him in that dashboard's live audience either.
+    const snapDash = await alice.json<GenerateResponse>("POST", "/api/generate", {
+      prompt: "a snapshot bob's regions do not cover",
+      requestId: "privacy-refused",
+    });
+    refusedDash = snapDash.dashboardId;
+    const snap = (
+      await alice.json<ShareResponse>("POST", `/api/dashboards/${refusedDash}/share`, {
+        mode: "snapshot",
+      })
+    ).token;
+    const refusedHeaders = { authorization: `Bearer ${bobToken}`, "x-share-token": snap };
+    expect((await fetch(`${baseUrl}/api/shared/${snap}`, { headers: refusedHeaders })).status).toBe(
+      403
+    );
+    expect(
+      (await fetch(`${baseUrl}/api/dashboards/${refusedDash}`, { headers: refusedHeaders })).status
+    ).toBe(403);
+    await alice.json("PATCH", `/api/dashboards/${refusedDash}/layout`, {
+      ops: [{ op: "move", componentId: "revenue_summary", x: 0, y: 30 }],
+      label: "move",
+    });
+
+    // Bob co-authored this dashboard earlier (an edit link, above), and a user's MOST privileged
+    // live link sets his reading — so revoke every edit link first: from here on he is a viewer.
+    const { shares } = await alice.json<{ shares: { token: string; access: string }[] }>(
+      "GET",
+      `/api/dashboards/${dashboardId}/shares`
+    );
+    for (const x of shares.filter((y) => y.access === "edit"))
+      expect(
+        (await alice("DELETE", `/api/dashboards/${dashboardId}/shares/${x.token}`)).status
+      ).toBe(200);
     review = (
       await alice.json<ShareResponse>("POST", `/api/dashboards/${dashboardId}/share`, {
         mode: "live",
@@ -461,10 +499,13 @@ describe("every viewer-reachable route, as a viewer (fix round 1)", () => {
         .status
     ).toBe(200);
 
-    await until(
-      () => stream.text().includes('"drift_repaired"') || stream.text().includes('"repair"')
+    // Wait for the frames the scan is about — not a fixed sleep: the viewer's readings of the
+    // refine, of its reply and of the repair.
+    await until(() =>
+      ["Refined dashboard", "Updated the dashboard", "Auto-repaired a data mapping"].every((s) =>
+        stream.text().includes(s)
+      )
     );
-    await new Promise((r) => setTimeout(r, 500));
     stream.close();
   }, 120_000);
 
@@ -478,6 +519,10 @@ describe("every viewer-reachable route, as a viewer (fix round 1)", () => {
     expect(frames).toContain(`"dashboardId":"${dashboardId}"`); // not vacuous
     expect(frames).toContain('"checkpoint_created"');
     expect(frames).not.toContain(strangerDash);
+    // A snapshot recipient refused by region RBAC never joins that dashboard's live audience.
+    expect(frames).not.toContain(refusedDash);
+    for (const s of ["Refined dashboard", "Updated the dashboard", "Auto-repaired a data mapping"])
+      expect(frames, s).toContain(s);
     assertPrivate("SSE /api/events (viewer)", frames);
   });
 
@@ -659,5 +704,54 @@ describe("every viewer-reachable route, as a viewer (fix round 1)", () => {
     const pageText = await page.text();
     expect(pageText).toContain('"layout"');
     assertPrivate("GET /api/authoring/public/:token", pageText);
+  });
+
+  it("the live audience: a user's most privileged LIVE link wins; revoking one leaves the others", async () => {
+    const recipients = async (token: string) =>
+      Number(
+        (
+          await pool.query<{ n: string }>(
+            "SELECT count(*) AS n FROM app.share_recipients WHERE token = $1",
+            [token]
+          )
+        ).rows[0].n
+      );
+    const snap = (
+      await pool.query<{ token: string }>(
+        "SELECT token FROM app.share_links WHERE dashboard_id = $1 AND mode = 'snapshot' LIMIT 1",
+        [refusedDash]
+      )
+    ).rows[0].token;
+    expect(await recipients(snap)).toBe(0); // the refused snapshot recipient was never recorded
+
+    const fresh = (
+      await alice.json<GenerateResponse>("POST", "/api/generate", {
+        prompt: "a dashboard for the audience",
+        requestId: "privacy-audience",
+      })
+    ).dashboardId;
+    const link = async (access: "edit" | "review") =>
+      (
+        await alice.json<ShareResponse>("POST", `/api/dashboards/${fresh}/share`, {
+          mode: "live",
+          access,
+        })
+      ).token;
+    const review1 = await link("review");
+    const edit = await link("edit");
+    const visit = (token: string) =>
+      fetch(`${baseUrl}/api/dashboards/${fresh}`, {
+        headers: { authorization: `Bearer ${bobToken}`, "x-share-token": token },
+      });
+    expect((await visit(edit)).status).toBe(200);
+    expect((await visit(review1)).status).toBe(200); // revisiting the older review link
+    expect((await audienceOf(fresh, ["bob"])).get("bob")).toBe("edit");
+
+    expect((await alice("DELETE", `/api/dashboards/${fresh}/shares/${edit}`)).status).toBe(200);
+    expect(await recipients(edit)).toBe(0); // the revoked link's recipients go with it
+    expect((await audienceOf(fresh, ["bob"])).get("bob")).toBe("review");
+
+    expect((await alice("DELETE", `/api/dashboards/${fresh}/shares/${review1}`)).status).toBe(200);
+    expect((await audienceOf(fresh, ["bob"])).has("bob")).toBe(false);
   });
 });

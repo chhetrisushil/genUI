@@ -36,7 +36,8 @@ export interface LegacyRow {
 export const LEGACY_ROW_COLUMNS =
   "c.id, c.dashboard_id, c.seq, c.kind, c.label, c.public_layout, c.private_manifest, c.parent_checkpoint_id, c.created_at, d.owner_id";
 
-/** `intent` once per dashboard: the generate prompt (the `generate` checkpoint's label), else the title. */
+/** `intent` once per dashboard: the generate prompt (the `generate` checkpoint's `editor_label`,
+ * or its `label` on a row written before that column), else the title. */
 export function intentFor(
   generateLabel: string | undefined,
   title: MessageLike
@@ -53,8 +54,10 @@ export async function intentForDashboard(
   dashboardId: string,
   title: MessageLike
 ): Promise<Experience["intent"]> {
+  // Since the privacy rulings a generate row's `label` is the neutral "Generated dashboard"
+  // and the prompt is `editor_label`; a pre-ruling row has only `label`, which IS the prompt.
   const { rows } = await db.query<{ label: string }>(
-    "SELECT label FROM app.checkpoints WHERE dashboard_id = $1 AND kind = 'generate' ORDER BY seq LIMIT 1",
+    "SELECT coalesce(editor_label, label) AS label FROM app.checkpoints WHERE dashboard_id = $1 AND kind = 'generate' ORDER BY seq LIMIT 1",
     [dashboardId]
   );
   return intentFor(rows[0]?.label, title);

@@ -4,11 +4,15 @@ import { appDb } from "./db";
 // ── The audience of a dashboard's live events ───────────────────────────────
 // A dashboard's SSE frames (chat, checkpoints, agent panels) reach its owner and the users who
 // opened it through a share link — each at that link's level — and nobody else. A share grant
-// is a token, not a user, so the user a token was used by is recorded here when access resolves
-// through it; a revoked or expired link drops out through the join, never through this table.
+// is a token, not a user, so each (user, token) a user reached the dashboard through is recorded
+// here (`app.share_recipients`) when access resolves through it. A user's level is the MOST
+// privileged of their links that are still live: revisiting an old review link never demotes a
+// co-author, and revoking one link leaves the others. A row goes with its link (revoke), its user
+// and its dashboard (FK cascades); an expired link drops out through the join.
 
-/** Recently recorded (dashboard, user) → token, so a hot path writes once, not per request. */
-const recorded = new Map<string, string>();
+/** Recently recorded (dashboard, user, token) triples, so a hot path writes once, not per
+ * request. Bounded; the Set's insertion order is the eviction order. */
+const recorded = new Set<string>();
 const MAX_RECORDED = 10_000;
 
 /** Remember that `userId` reached `dashboardId` through share `token`. Idempotent; cheap. */
@@ -17,25 +21,33 @@ export async function recordShareVisit(
   userId: string,
   token: string
 ): Promise<void> {
-  const key = `${dashboardId}\u0000${userId}`;
-  if (recorded.get(key) === token) return;
+  const key = `${dashboardId}\u0000${userId}\u0000${token}`;
+  if (recorded.has(key)) return;
   await appDb.query(
-    `INSERT INTO app.share_visits (dashboard_id, user_id, token) VALUES ($1, $2, $3)
-     ON CONFLICT (dashboard_id, user_id) DO UPDATE SET token = EXCLUDED.token, seen_at = now()`,
+    `INSERT INTO app.share_recipients (dashboard_id, user_id, token) VALUES ($1, $2, $3)
+     ON CONFLICT (dashboard_id, user_id, token) DO UPDATE SET seen_at = now()`,
     [dashboardId, userId, token]
   );
-  recorded.delete(key); // re-insert at the end: the Map's order is the eviction order
-  recorded.set(key, token);
-  if (recorded.size > MAX_RECORDED) recorded.delete(recorded.keys().next().value as string);
+  recorded.add(key);
+  if (recorded.size > MAX_RECORDED) recorded.delete(recorded.values().next().value as string);
+}
+
+/** Forget every recipient of `token` (its link was revoked). The FK cascade does the same on
+ * delete; this also clears the hot-path cache so a re-created link records afresh. */
+export function forgetToken(token: string): void {
+  for (const key of recorded) if (key.endsWith(`\u0000${token}`)) recorded.delete(key);
 }
 
 function levelOf(mode: ShareMode, access: ShareAccess): AccessLevel {
   return mode === "snapshot" ? "review" : access;
 }
 
+const RANK: Record<AccessLevel, number> = { none: 0, review: 1, edit: 2, owner: 3 };
+
 /**
  * Each of `userIds` that may see `dashboardId`'s live events, with its level: the owner, and a
- * user who reached it through a share link that is still live. Anyone else is absent.
+ * user who reached it through a share link that is still live — at the most privileged such
+ * link. Anyone else is absent.
  */
 export async function audienceOf(
   dashboardId: string,
@@ -51,13 +63,17 @@ export async function audienceOf(
   if (owner === undefined) return out;
   const { rows } = await appDb.query<{ user_id: string; mode: ShareMode; access: ShareAccess }>(
     `SELECT v.user_id, s.mode, s.access
-       FROM app.share_visits v
+       FROM app.share_recipients v
        JOIN app.share_links s ON s.token = v.token AND s.dashboard_id = v.dashboard_id
       WHERE v.dashboard_id = $1 AND v.user_id = ANY($2)
         AND (s.expires_at IS NULL OR s.expires_at > now())`,
     [dashboardId, [...userIds]]
   );
-  for (const r of rows) out.set(r.user_id, levelOf(r.mode, r.access ?? "review"));
+  for (const r of rows) {
+    const level = levelOf(r.mode, r.access ?? "review");
+    const held = out.get(r.user_id);
+    if (held === undefined || RANK[level] > RANK[held]) out.set(r.user_id, level);
+  }
   if (userIds.includes(owner)) out.set(owner, "owner");
   return out;
 }

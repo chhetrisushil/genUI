@@ -105,18 +105,31 @@ export interface DashboardEvent {
   viewer: ServerEvent;
 }
 
-/** Deliveries run one after another, so a dashboard's frames arrive in the order they were
- * pushed (a chat's question before its answer) although each resolves its audience first. */
-let deliveries: Promise<void> = Promise.resolve();
+/** How long a dashboard's audience lookup may take before its frame is dropped (logged): a
+ * hung query must not hold that dashboard's later frames back forever. */
+export const AUDIENCE_TIMEOUT_MS = 5_000;
+
+/** One delivery chain PER DASHBOARD: a dashboard's frames arrive in the order they were pushed
+ * (a chat's question before its answer) although each resolves its audience first, and one
+ * dashboard's slow lookup never delays another's. A chain is dropped once it drains. */
+const chains = new Map<string, Promise<void>>();
+
+function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`timed out after ${ms}ms`)), ms);
+  });
+  return Promise.race([p, timeout]).finally(() => clearTimeout(timer));
+}
 
 async function deliverDashboard(e: DashboardEvent): Promise<void> {
   const users = [...clientsByUser.keys()];
   if (users.length === 0) return;
   let audience: Map<string, AccessLevel>;
   try {
-    audience = await audienceOf(e.dashboardId, users);
+    audience = await withTimeout(audienceOf(e.dashboardId, users), AUDIENCE_TIMEOUT_MS);
   } catch (err) {
-    console.error("[sse] audience lookup failed:", err);
+    console.error(`[sse] audience lookup for ${e.dashboardId} failed; frame dropped:`, err);
     return;
   }
   const editorLine = `data: ${JSON.stringify(e.editor)}\n\n`;
@@ -129,7 +142,11 @@ async function deliverDashboard(e: DashboardEvent): Promise<void> {
 }
 
 function enqueueDashboard(e: DashboardEvent): void {
-  deliveries = deliveries.then(() => deliverDashboard(e));
+  const next = (chains.get(e.dashboardId) ?? Promise.resolve()).then(() => deliverDashboard(e));
+  chains.set(e.dashboardId, next);
+  void next.finally(() => {
+    if (chains.get(e.dashboardId) === next) chains.delete(e.dashboardId);
+  });
 }
 
 /**
@@ -139,11 +156,13 @@ function enqueueDashboard(e: DashboardEvent): void {
  */
 export function pushDashboardEvent(e: DashboardEvent): void {
   enqueueDashboard(e);
+  // The viewer reading only when it differs: most frames are the same for both, and a bus
+  // payload is capped (pg_notify).
   void publish({
     t: "sse-dashboard",
     dashboardId: e.dashboardId,
     editor: e.editor,
-    viewer: e.viewer,
+    ...(e.viewer !== e.editor && { viewer: e.viewer }),
   });
 }
 
@@ -152,7 +171,11 @@ export function applyRemoteSse(
   env: Extract<BusEnvelope, { t: "sse" }> | Extract<BusEnvelope, { t: "sse-dashboard" }>
 ): void {
   if (env.t === "sse-dashboard") {
-    enqueueDashboard({ dashboardId: env.dashboardId, editor: env.editor, viewer: env.viewer });
+    enqueueDashboard({
+      dashboardId: env.dashboardId,
+      editor: env.editor,
+      viewer: env.viewer ?? env.editor,
+    });
     return;
   }
   deliverLocal(env.mode, env.target, env.event);

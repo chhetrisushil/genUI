@@ -1,5 +1,6 @@
 import type { ShareAccess, ShareMode } from "@genui/shared";
 import { appDb, newId } from "./db";
+import { forgetToken } from "./shareVisits";
 
 export interface ShareRecord {
   token: string;
@@ -91,5 +92,7 @@ export async function revokeShare(dashboardId: string, token: string): Promise<b
     "DELETE FROM app.share_links WHERE token = $1 AND dashboard_id = $2",
     [token, dashboardId]
   );
+  // Its recipients leave the dashboard's live audience with it (the rows go by FK cascade).
+  forgetToken(token);
   return (rowCount ?? 0) > 0;
 }

@@ -30,14 +30,17 @@ describe("checkpointLabel", () => {
     expect(checkpointLabel(c, false)).toBe(GENERATED_LABEL);
   });
 
-  it("a legacy label naming a tool is neutral for everyone", () => {
+  it("a remap or repair row is neutral for everyone, whatever its stored text (decided by kind)", () => {
     for (const canEdit of [true, false]) {
-      expect(
-        checkpointLabel(
-          { kind: "visual", label: 'Repointed "Revenue" to sales.revenue_timeseries' },
-          canEdit
-        )
-      ).toBe(REMAP_LABEL);
+      for (const label of [
+        'Repointed "Revenue" to sales.revenue_timeseries',
+        "Pointed Revenue at sales.summary", // any pre-ruling wording
+      ])
+        expect(checkpointLabel({ kind: "remap", label }, canEdit)).toBe(REMAP_LABEL);
+      // A visual edit is the UI's own wording, even one that happens to look like a remap.
+      expect(checkpointLabel({ kind: "visual", label: 'Repointed "x" to y' }, canEdit)).toBe(
+        'Repointed "x" to y'
+      );
       expect(
         checkpointLabel(
           { kind: "repair", label: "Auto-repaired data mapping (sales.summary, inventory.levels)" },
@@ -65,8 +68,11 @@ describe("checkpointLabel", () => {
 });
 
 describe("chat", () => {
-  const msg = (m: Partial<ChatMessage> & { editorText?: string }) =>
-    ({ id: "m", author: "user", text: "", ...m }) as ChatMessage & { editorText?: string };
+  const msg = (m: Partial<ChatMessage> & { editorText?: string; analyst?: true }) =>
+    ({ id: "m", author: "user", text: "", ...m }) as ChatMessage & {
+      editorText?: string;
+      analyst?: true;
+    };
 
   it("chatVariants: the editor sees the detail, the viewer the neutral text, neither the field", () => {
     const { editor, viewer } = chatVariants(
@@ -137,6 +143,41 @@ describe("chat", () => {
   it("the first message of a truncated log, an agent line with nothing before it, is redacted", () => {
     const viewer = chatFor([msg({ author: "agent", text: "Filtered to ACME" })], false, new Set());
     expect(viewer[0].text).toBe(UPDATED_REPLY);
+  });
+
+  it("a marked analyst answer is the viewer's even with an authoring turn and a repair between it and its gate", () => {
+    const log = [
+      msg({ id: "1", author: "system", kind: "clarification", text: "A couple of details…" }),
+      msg({ id: "2", text: REFINED_LABEL, editorText: "only ACME please" }),
+      msg({ id: "3", author: "system", kind: "drift_repaired", text: REPAIR_CHAT }),
+      msg({ id: "4", author: "agent", text: "Revenue dipped in EMEA.", analyst: true }),
+    ];
+    const viewer = chatFor(log, false, new Set());
+    expect(viewer[3].text).toBe("Revenue dipped in EMEA.");
+    for (const m of viewer) expect(m).not.toHaveProperty("analyst");
+    // Unmarked, the same line would be read by shape — and redacted (its gate is not last).
+    const unmarked = chatFor(
+      log.map((m) => (m.id === "4" ? { ...m, analyst: undefined } : m)),
+      false,
+      new Set()
+    );
+    expect(unmarked[3].text).toBe(UPDATED_REPLY);
+  });
+
+  it("neutral lines are read in the reader's language; authored lines are not keys", () => {
+    const de = (k: string) => `[de] ${k}`;
+    const log = [
+      msg({ id: "1", text: GENERATED_LABEL, editorText: "q3 deck" }),
+      msg({ id: "2", author: "agent", text: UPDATED_REPLY, editorText: "Done {as asked}" }),
+    ];
+    expect(chatFor(log, false, new Set(), de).map((m) => m.text)).toEqual([
+      `[de] ${GENERATED_LABEL}`,
+      `[de] ${UPDATED_REPLY}`,
+    ]);
+    expect(chatFor(log, true, new Set(), de).map((m) => m.text)).toEqual([
+      "q3 deck",
+      "Done {as asked}",
+    ]);
   });
 
   it("the PRD marker (no prompt text in it) stays as written for a viewer", () => {

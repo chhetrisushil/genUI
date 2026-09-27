@@ -9,6 +9,7 @@ import type {
   ServerEvent,
   UIComponent,
 } from "@genui/shared";
+import { REPAIR_CHAT } from "@genui/shared";
 import type { GenUIClient } from "./GenUIClient.js";
 import type { HydrationController } from "./HydrationController.js";
 import { type Signal, createSignal } from "./signals.js";
@@ -204,8 +205,9 @@ export class DashboardStore {
       this.addChat({
         author: "system",
         kind: "drift_repaired",
-        // No tool names (provider privacy): the developer view has which source it was.
-        text: "🔧 A backend data source changed shape — I repaired the mapping automatically.",
+        // No tool names (provider privacy): the developer view has which source it was. A
+        // neutral catalogue string — each surface renders it in its reader's language.
+        text: REPAIR_CHAT,
       });
     }
   }

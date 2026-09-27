@@ -1,5 +1,14 @@
-import { msg } from "@genui/i18n";
-import type { ChatMessage, CheckpointKind } from "@genui/shared";
+import {
+  type ChatMessage,
+  type CheckpointKind,
+  GENERATED_LABEL,
+  REFINED_LABEL,
+  REMAP_LABEL,
+  REPAIR_CHAT,
+  REPAIR_LABEL,
+  UPDATED_REPLY,
+  localizeNeutral,
+} from "@genui/shared";
 
 // ── What a checkpoint label, a chat line or a live event may say (user ruling) ─────────────
 // Provider details — tool names, arguments, schema pins, scripts — never reach a viewer, and
@@ -23,34 +32,38 @@ import type { ChatMessage, CheckpointKind } from "@genui/shared";
 // `editor_label`, a chat message's `editorText`); rows written before the ruling are redacted
 // on the way out, by the shapes those writers used.
 
-export const GENERATED_LABEL = msg("Generated dashboard");
-export const REFINED_LABEL = msg("Refined dashboard");
-/** A viewer's reading of the model's reply to an authoring turn (generate / refine / edit):
- * model prose can quote the hidden instruction verbatim ("Filtered to ACME as requested"). */
-export const UPDATED_REPLY = msg("Updated the dashboard");
+// The neutral words themselves are catalogue strings shared with the clients (@genui/shared
+// `neutral-text`), so every surface renders them in its reader's language.
+export {
+  GENERATED_LABEL,
+  REFINED_LABEL,
+  REMAP_LABEL,
+  REPAIR_CHAT,
+  REPAIR_LABEL,
+  UPDATED_REPLY,
+} from "@genui/shared";
+
 /** The chat line of a generation from a PRD: it carries no prompt text, so it is anyone's. */
 export const PRD_CHAT = "📄 Generated from a PRD";
-export const REMAP_LABEL = msg("Repointed a widget's data source");
-export const REPAIR_LABEL = msg("Auto-repaired a data mapping");
-export const REPAIR_CHAT = msg(
-  "🔧 A backend data source changed shape — I repaired the mapping automatically."
-);
 
-/** The pre-ruling labels that named a tool: `Repointed "<title>" to <tool>` and the repair's. */
-const LEGACY_REMAP = /^Repointed ".*" to \S+$/s;
-const LEGACY_REPAIR = /^Auto-repaired data mapping \(.*\)$/s;
-
-/** A stored chat message: the wire message plus the editor-only detail behind its text. */
-export type StoredChatMessage = ChatMessage & { editorText?: string };
+/**
+ * A stored chat message: the wire message plus what never goes on the wire — `editorText`, the
+ * editor-only reading of an authoring turn, and `analyst`, which marks an analyst answer (the
+ * reply to the viewer's OWN question, which the viewer reads as written). Every agent line
+ * written since the rulings carries one or the other; a line with neither is a pre-ruling row.
+ */
+export type StoredChatMessage = ChatMessage & { editorText?: string; analyst?: true };
 
 /** A checkpoint's label as `canEdit` may read it. */
 export function checkpointLabel(
   c: { kind: CheckpointKind; label: string; editorLabel?: string },
   canEdit: boolean
 ): string {
+  // By the row's kind, never by its text: a remap or a repair names a provider in any wording
+  // a pre-ruling writer used, so it is neutral for everyone.
+  if (c.kind === "remap") return REMAP_LABEL;
+  if (c.kind === "repair") return REPAIR_LABEL;
   if (canEdit && c.editorLabel !== undefined) return c.editorLabel;
-  if (LEGACY_REMAP.test(c.label)) return REMAP_LABEL;
-  if (LEGACY_REPAIR.test(c.label)) return REPAIR_LABEL;
   if (!canEdit) {
     // A generate / refine row: its label is (or, before the ruling, WAS) the owner's words.
     if (c.kind === "generate") return GENERATED_LABEL;
@@ -59,9 +72,9 @@ export function checkpointLabel(
   return c.label;
 }
 
-/** A chat message without its editor-only field (never on the wire). */
+/** A chat message without its server-only fields (never on the wire). */
 function wire(m: StoredChatMessage, text: string): ChatMessage {
-  const { editorText: _detail, ...rest } = m;
+  const { editorText: _detail, analyst: _analyst, ...rest } = m;
   return { ...rest, text };
 }
 
@@ -74,31 +87,35 @@ export function chatVariants(m: StoredChatMessage): { editor: ChatMessage; viewe
 const ANALYST_GATES = new Set(["clarification", "approval"]);
 
 /**
- * The chat log as `canEdit` may read it. Every user-authored line is the owner's or an editor's
- * words — a generate prompt or a refine instruction — so a pre-ruling one (no `editorText`) is
- * redacted for a viewer: "Generated dashboard" when it repeats one of `legacyPrompts` (the labels
- * of this dashboard's pre-ruling generate checkpoints), "Refined dashboard" otherwise. A
- * pre-ruling agent line is an analyst answer — the viewer's to read — only when the last
- * non-agent line before it is the analyst's gate; any other (a reply to an authoring turn, or
- * one with nothing before it in a truncated log) reads "Updated the dashboard". A pre-ruling
- * repair note named its tools: neutral for everyone.
+ * The chat log as `canEdit` may read it, its neutral lines in the reader's language (`t`).
+ * - A line written since the rulings says which reading it has: `editorText` (an authoring turn:
+ *   the editor's words, the viewer's neutral text) or `analyst` (the answer to the viewer's own
+ *   question, as written). A repair note is neutral for everyone.
+ * - A pre-ruling line (neither marker) is read by its shape. Every user-authored line is the
+ *   owner's or an editor's words — "Generated dashboard" for a viewer when it repeats one of
+ *   `legacyPrompts` (the labels of this dashboard's pre-ruling generate checkpoints), "Refined
+ *   dashboard" otherwise. A pre-ruling agent line is an analyst answer only when the last
+ *   non-agent line before it is the analyst's gate; any other (a reply to an authoring turn, or
+ *   one with nothing before it in a truncated log) reads "Updated the dashboard".
  */
 export function chatFor(
   log: readonly StoredChatMessage[],
   canEdit: boolean,
-  legacyPrompts: ReadonlySet<string>
+  legacyPrompts: ReadonlySet<string>,
+  t: (key: string) => string = (k) => k
 ): ChatMessage[] {
   let lastNonAgent: StoredChatMessage | undefined;
+  const read = (m: StoredChatMessage, text: string) => wire(m, localizeNeutral(text, t));
   return log.map((m) => {
     const before = lastNonAgent;
     if (m.author !== "agent") lastNonAgent = m;
-    if (m.kind === "drift_repaired") return wire(m, REPAIR_CHAT);
-    const { editor, viewer } = chatVariants(m);
-    if (canEdit || m.editorText !== undefined) return canEdit ? editor : viewer;
+    if (m.kind === "drift_repaired") return read(m, REPAIR_CHAT);
+    if (canEdit) return read(m, m.editorText ?? m.text);
+    if (m.editorText !== undefined || m.analyst === true) return read(m, m.text);
     if (m.author === "user" && m.text !== PRD_CHAT)
-      return wire(m, legacyPrompts.has(m.text) ? GENERATED_LABEL : REFINED_LABEL);
+      return read(m, legacyPrompts.has(m.text) ? GENERATED_LABEL : REFINED_LABEL);
     if (m.author === "agent" && !(before?.kind !== undefined && ANALYST_GATES.has(before.kind)))
-      return wire(m, UPDATED_REPLY);
-    return viewer;
+      return read(m, UPDATED_REPLY);
+    return read(m, m.text);
   });
 }

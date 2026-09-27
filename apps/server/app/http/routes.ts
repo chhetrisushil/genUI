@@ -1566,7 +1566,8 @@ export function createApiRouter(
           const messages = chatFor(
             await getChat(dashboardId),
             canEdit,
-            canEdit ? new Set() : await store.legacyGeneratePrompts(dashboardId)
+            canEdit ? new Set() : await store.legacyGeneratePrompts(dashboardId),
+            t // the neutral lines are catalogue strings: in the reader's language
           );
           json(res, 200, { messages: localizeChat(messages, locale) });
         });

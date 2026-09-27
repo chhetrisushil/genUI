@@ -400,15 +400,19 @@ export async function migrateAppTables(pool: Pool): Promise<void> {
     -- written before it existed — those labels are redacted on the way out instead.
     ALTER TABLE app.checkpoints ADD COLUMN IF NOT EXISTS editor_label text;
     -- Who has opened a dashboard through which share link: the audience its live SSE events
-    -- reach (with that share's level), beside the owner. A revoked or expired link drops out
-    -- through the join; the row itself is only a pointer.
-    CREATE TABLE IF NOT EXISTS app.share_visits (
+    -- reach, beside the owner, at the MOST privileged of that user's live links (a co-author
+    -- revisiting an old review link stays a co-author; revoking one link leaves the others).
+    -- A row goes with its link, its user and its dashboard; an expired link drops out through
+    -- the join. (Replaces the unreleased one-row-per-user share_visits of this branch.)
+    DROP TABLE IF EXISTS app.share_visits;
+    CREATE TABLE IF NOT EXISTS app.share_recipients (
       dashboard_id text NOT NULL REFERENCES app.dashboards(id) ON DELETE CASCADE,
-      user_id      text NOT NULL,
-      token        text NOT NULL,
+      user_id      text NOT NULL REFERENCES app.users(id) ON DELETE CASCADE,
+      token        text NOT NULL REFERENCES app.share_links(token) ON DELETE CASCADE,
       seen_at      timestamptz NOT NULL DEFAULT now(),
-      PRIMARY KEY (dashboard_id, user_id)
+      PRIMARY KEY (dashboard_id, user_id, token)
     );
+    CREATE INDEX IF NOT EXISTS idx_share_recipients_token ON app.share_recipients (token);
     -- One-off data migrations (scripts under apps/server/scripts) record their run here.
     CREATE TABLE IF NOT EXISTS app.schema_migrations (
       id         text PRIMARY KEY,

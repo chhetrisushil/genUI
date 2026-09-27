@@ -11,6 +11,9 @@ import { type ApiClient, apiClient, login, startTestServer } from "./server";
  * dashboard. Prefixed so an assertion failure names the tier that produced the text.
  */
 const DE = {
+  // The neutral lines a viewer reads in place of the owner's words (provider-privacy rulings).
+  "Generated dashboard": "[de] Dashboard erstellt",
+  "Updated the dashboard": "[de] Dashboard aktualisiert",
   "Sales & Inventory Overview": "[de] Verkaufs- und Bestandsübersicht",
   "Revenue & Orders — daily": "[de] Umsatz & Bestellungen",
   "Revenue (30d)": "[de] Umsatz (30T)",
@@ -250,5 +253,28 @@ describe("the client gap reporter's ingest endpoint", () => {
     const keys = report.top.map((a) => a.key);
     expect(keys).toContain("Publish");
     expect(keys).not.toContain("totally-made-up-key-4f3a");
+  });
+});
+
+describe("the neutral lines a viewer reads are catalogue strings, in the viewer's language", () => {
+  it("GET /chat for a review-share viewer in German", async () => {
+    const gen = await alice.json<GenerateResponse>("POST", "/api/generate", {
+      prompt: "a prompt only the owner reads",
+      requestId: "loc-neutral",
+    });
+    const { token: share } = await alice.json<{ token: string }>(
+      "POST",
+      `/api/dashboards/${gen.dashboardId}/share`,
+      { mode: "live", access: "review" }
+    );
+    const bob = await login(baseUrl, "bob");
+    const res = await fetch(`${baseUrl}/api/dashboards/${gen.dashboardId}/chat`, {
+      headers: { authorization: `Bearer ${bob}`, "x-share-token": share, "accept-language": "de" },
+    });
+    const { messages } = (await res.json()) as { messages: { text: string }[] };
+    const texts = messages.map((m) => m.text);
+    expect(texts).toContain("[de] Dashboard erstellt");
+    expect(texts).toContain("[de] Dashboard aktualisiert");
+    expect(JSON.stringify(texts)).not.toContain("a prompt only the owner reads");
   });
 });

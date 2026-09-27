@@ -41,6 +41,8 @@ export interface StudioUi {
   historySel: Signal<number>;
   /** Session-local time-range selection; undefined = the layout's derived window. */
   selectedRange: Signal<TimeRange | undefined>;
+  /** The caller may edit (owner or a live edit share): restore and fork need it. */
+  canEdit: Signal<boolean>;
 }
 
 export function createStudioUi(): StudioUi {
@@ -52,6 +54,7 @@ export function createStudioUi(): StudioUi {
     historyOpen: createSignal<boolean>(false),
     historySel: createSignal<number>(0),
     selectedRange: createSignal<TimeRange | undefined>(undefined),
+    canEdit: createSignal<boolean>(false),
   };
 }
 

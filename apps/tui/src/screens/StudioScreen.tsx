@@ -55,6 +55,9 @@ export function StudioScreen({ dashboardId }: { dashboardId: string }): React.Re
       try {
         const res = await client.getDashboard(dashboardId);
         if (!alive) return;
+        // Restore and fork need edit rights (a fork copies the providers into a dashboard the
+        // forker owns); the server refuses a viewer either way — the keys follow suit.
+        ui.canEdit.set(res.access === "owner" || res.access === "edit");
         store.layout.set(res.layout);
         ui.focus.set(res.layout.components[0]?.id ?? null);
         await store.refreshCheckpoints(dashboardId);
@@ -167,6 +170,7 @@ function StudioBody(): React.ReactElement {
   const mode = useSignal(ui.mode);
   const pane = useSignal(ui.pane);
   const focus = useSignal(ui.focus);
+  const canEdit = useSignal(ui.canEdit);
   const refineContext = useSignal(ui.refineContext);
   const historyOpen = useSignal(ui.historyOpen);
   const historySel = useSignal(ui.historySel);
@@ -302,8 +306,8 @@ function StudioBody(): React.ReactElement {
       const sel = checkpoints[historySel];
       const head = checkpoints[n - 1];
       if (key.return && sel) return viewCheckpoint(sel.id === head?.id ? null : sel);
-      if ((input === "R" || input === "r") && sel) return void restore(sel);
-      if ((input === "F" || input === "f") && sel) return void fork(sel);
+      if ((input === "R" || input === "r") && sel && canEdit) return void restore(sel);
+      if ((input === "F" || input === "f") && sel && canEdit) return void fork(sel);
       if (key.escape) {
         viewCheckpoint(null);
         ui.pane.set("canvas");
@@ -469,10 +473,11 @@ function StudioBody(): React.ReactElement {
             selected={historySel}
             viewingId={viewing?.id ?? null}
             active={pane === "history"}
+            canEdit={canEdit}
           />
         ) : null}
       </Box>
-      <StatusLine pane={pane} mode={mode} viewing={Boolean(viewing)} />
+      <StatusLine pane={pane} mode={mode} viewing={Boolean(viewing)} canEdit={canEdit} />
     </Box>
   );
 }

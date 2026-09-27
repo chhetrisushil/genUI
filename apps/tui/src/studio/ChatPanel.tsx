@@ -1,3 +1,4 @@
+import { localizeNeutral } from "@genui/shared";
 import type { ChatEntry } from "@genui/ui-sdk";
 import { Box, Text } from "ink";
 import Spinner from "ink-spinner";
@@ -74,7 +75,8 @@ export function ChatPanel({
               )}
               <Text color={authorColor(e)} wrap="truncate-end">
                 {e.context ? `[${e.context}] ` : ""}
-                {e.text}
+                {/* A neutral line (a viewer's reading, a repair card) is a catalogue string. */}
+                {localizeNeutral(e.text, t)}
               </Text>
             </Box>
           ))

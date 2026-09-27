@@ -366,6 +366,35 @@ describe("legacy rows (pre-flight P16): converted on their first write, never re
     });
   });
 
+  it("a legacy generate row written since the privacy rulings converts with its REAL prompt (editor_label) as the intent", async () => {
+    const gen = await alice.json<GenerateResponse>("POST", "/api/generate", {
+      prompt: "a source for a neutral-label legacy copy",
+      requestId: "dx-neutral-src",
+    });
+    const src = await headOf(gen.dashboardId);
+    const id = await createDashboard({ ownerId: "alice", title: "Legacy neutral" });
+    await saveCheckpoint({
+      dashboardId: id,
+      kind: "generate",
+      label: "Generated dashboard",
+      editorLabel: "the real prompt behind a neutral label",
+      layout: { ...src.layout, blueprintId: id },
+      manifest: src.manifest,
+      expectedHeadId: null,
+    });
+    const head = await headOf(id);
+    const target = head.layout.components.find((c) => c.opaqueHandle !== undefined);
+    const patched = await alice("PATCH", `/api/dashboards/${id}/layout`, {
+      ops: [{ op: "move", componentId: target?.id, x: 0, y: 40 }],
+      label: "moved",
+    });
+    expect(patched.status).toBe(200);
+    const converted = await versionHashOf(head.id);
+    expect((await getVersion(converted as string)).intent.objective).toBe(
+      "the real prompt behind a neutral label"
+    );
+  });
+
   it("a head the converter refuses keeps the legacy write path; a loom-ui Operation is 409 not-migrated", async () => {
     const id = await legacyDashboard(
       "unpinned",

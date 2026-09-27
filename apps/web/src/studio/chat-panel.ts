@@ -1,5 +1,6 @@
 import { t } from "@genui/i18n/browser";
 import { localized } from "@genui/i18n/lit";
+import { localizeNeutral } from "@genui/shared";
 import type { AgentPanel, ChatEntry } from "@genui/ui-sdk";
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property } from "lit/decorators.js";
@@ -326,14 +327,17 @@ export class ChatPanel extends LitElement {
   }
 
   private renderEntry(e: ChatEntry) {
+    // A neutral line (what a viewer reads in place of an editor's words, or a repair card) is a
+    // catalogue string — in the reader's language; authored text is shown as written.
+    const text = localizeNeutral(e.text, t);
     if (e.author === "user") {
       return html`<div class="msg user">
-        ${e.context ? html`<div class="msg-context">↳ ${e.context}</div>` : nothing}${e.text}
+        ${e.context ? html`<div class="msg-context">↳ ${e.context}</div>` : nothing}${text}
       </div>`;
     }
     if (e.author === "agent") {
       return html`<div class="msg agent">
-        ${e.text}
+        ${text}
         ${
           typeof e.durationMs === "number"
             ? html`<div class="msg-time" title=${t("Time to respond")}>⏱ ${fmtDuration(e.durationMs)}</div>`
@@ -348,7 +352,7 @@ export class ChatPanel extends LitElement {
     }
     return html`
       <div class="msg system ${e.kind ?? ""}">
-        ${e.text}
+        ${text}
         ${
           e.gate?.form
             ? this.renderForm(e.gate)

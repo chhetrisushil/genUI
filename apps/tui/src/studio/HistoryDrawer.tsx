@@ -1,5 +1,7 @@
 import type { CheckpointDetail, CheckpointKind } from "@genui/shared";
+import { localizeNeutral } from "@genui/shared";
 import { Box, Text } from "ink";
+import { t } from "../i18n.js";
 import { theme } from "../theme.js";
 
 const KIND_ICON: Record<CheckpointKind, string> = {
@@ -21,11 +23,14 @@ export function HistoryDrawer({
   selected,
   viewingId,
   active,
+  canEdit = false,
 }: {
   checkpoints: CheckpointDetail[];
   selected: number;
   viewingId: string | null;
   active: boolean;
+  /** Restore and fork are offered only with edit rights. */
+  canEdit?: boolean;
 }): React.ReactElement {
   const head = checkpoints[checkpoints.length - 1];
   return (
@@ -55,12 +60,16 @@ export function HistoryDrawer({
               <Text key={c.id} color={color} wrap="truncate-end">
                 {isSel ? "▶ " : "  "}
                 {KIND_ICON[c.kind] ?? "•"} v{c.seq}
-                {isHead ? "·head" : ""} {c.label}
+                {isHead ? "·head" : ""} {localizeNeutral(c.label, t)}
               </Text>
             );
           })
       )}
-      {active ? <Text color={theme.dim}>↑↓ select · ⏎ preview · R restore · F fork</Text> : null}
+      {active ? (
+        <Text color={theme.dim}>
+          {canEdit ? "↑↓ select · ⏎ preview · R restore · F fork" : "↑↓ select · ⏎ preview"}
+        </Text>
+      ) : null}
     </Box>
   );
 }
