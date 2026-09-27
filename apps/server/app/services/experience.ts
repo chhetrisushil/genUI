@@ -156,7 +156,8 @@ function compileWith(
   exp: Experience,
   ownerId: string,
   surface: Surface,
-  resolveLabel: (l: LocalizedText) => string
+  resolveLabel: (l: LocalizedText) => string,
+  title?: LocalizedText
 ): CompileResult {
   return compile(withUserRender(exp, ownerId), {
     surface,
@@ -164,6 +165,7 @@ function compileWith(
     hydrationProjectionId: HYDRATION_PROJECTION_ID,
     hydrationProjectionVersion: HYDRATION_PROJECTION_VERSION,
     resolveLabel,
+    ...(title !== undefined && { title }),
   });
 }
 
@@ -202,7 +204,12 @@ export async function experienceWire(
   const titleText = toLocalizedText(title);
   // ONE translation batch serves the compile and the title.
   const resolve = labelResolver(ce.experience, locale, [titleText]);
-  const { blueprint, findings } = compileWith(ce.experience, ownerId, "web", resolve);
+  // `compile`'s own default Blueprint.title is `intent.objective` — the generate prompt that
+  // composed this Experience, inside its content hash. That is private to whoever wrote it, not
+  // every viewer this checkpoint is served to (share/public/embed/experiment all extend
+  // ServedExperience). The dashboard's own title — the same field the page itself uses — takes
+  // its place, resolved through the same resolver/locale/fallback as every other label.
+  const { blueprint, findings } = compileWith(ce.experience, ownerId, "web", resolve, titleText);
   // A compile error degrades the Blueprint (the offending node is dropped or drawn as a
   // placeholder) — serve it, and keep the findings in the server log: they name node ids,
   // kinds and catalogue versions, never for the client. The one refusal is a tree past the depth

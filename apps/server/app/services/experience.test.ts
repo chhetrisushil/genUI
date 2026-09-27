@@ -237,8 +237,51 @@ describe("serving an Experience", () => {
         "providers",
         "sales.",
         "inventory.",
+        // The generate prompt (intent.objective) is the experience's own compose request,
+        // inside its content hash — private to whoever composed it, never a viewer's business.
+        // A viewer's own dashboard title (below) is what leaves the server instead.
+        INTENT.objective,
       ])
         expect(text).not.toContain(forbidden);
+    });
+
+    it("the served Blueprint.title is the dashboard's own title, localized — never the generate prompt", async () => {
+      const fx = (await legacyFixtures()).find((f) => f.name === "offline-plan")!;
+      // Deliberately far from the fixture's own layout title, so a leak cannot hide behind a
+      // coincidental substring match.
+      const secretIntent = {
+        objective: "PRIVATE_GENERATE_PROMPT: forecast Q3 regional attrition risk",
+        source: "user" as const,
+      };
+      const r = artifactsToExperience({
+        dashboardId: "dash_title",
+        ownerId: "alice",
+        layout: fx.layout,
+        manifest: fx.manifest,
+        intent: secretIntent,
+        meta: META,
+      });
+      const exp = mustConvert(r);
+      vi.mocked(getVersion).mockResolvedValue(exp);
+
+      const ckpt = ckptOf({ versionHash: exp.versionHash, fields: r.fields }, fx.layout);
+
+      const en = await experienceWire(ckpt, "alice", "en");
+      expect(en?.blueprint.title).toBe(String(fx.layout.title));
+      expect(en?.blueprint.title).toBe(en?.dashboard.title);
+
+      const catalog = vi
+        .spyOn(serverI18n, "catalog")
+        .mockReturnValue({ [String(fx.layout.title)]: "Übersicht" });
+      try {
+        const de = await experienceWire(ckpt, "alice", "de");
+        expect(de?.blueprint.title).toBe("Übersicht");
+        expect(de?.blueprint.title).toBe(de?.dashboard.title);
+      } finally {
+        catalog.mockRestore();
+      }
+
+      expect(JSON.stringify(en)).not.toContain(secretIntent.objective);
     });
 
     it("a row without fields falls back to the layout's title", async () => {
