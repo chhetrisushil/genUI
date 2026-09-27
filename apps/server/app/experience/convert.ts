@@ -7,6 +7,7 @@ import type {
   TimeRange,
   UIComponent,
   View,
+  ViewKind,
 } from "@genui/shared";
 import {
   type ContainerNode,
@@ -20,6 +21,7 @@ import {
   type SemanticNode,
   genesis,
   isContainer,
+  normalize,
   orderKeyAfterAll,
   replay,
   walk,
@@ -30,7 +32,7 @@ import { contentAddress } from "@loom/plugin-content";
 import type { ManifestNode, PrivateExecutionManifest } from "../compose/manifest";
 import { hasBuiltin } from "../compose/reshapers";
 import { TYPE_VERSION, catalogFor } from "./catalog";
-import { toLocalizedText } from "./text";
+import { isLocalizedText, toLocalizedText, toMessageLike } from "./text";
 
 // ── PublicLayout + manifest → Experience ────────────────────────────────────
 // The mapping the migration (Part G), the dual-write bridge (Part D) and the planner's
@@ -880,5 +882,334 @@ export function artifactsToExperience(
     return { ...d, experience: seal(after.value), fields };
   } catch (e) {
     return { ops: [], findings: [failed(e)], scripts: new Map(), experience: undefined, fields };
+  }
+}
+
+// ── Experience → PublicLayout + manifest (the 6.1 dual-write bridge; deleted in 6.3) ─────
+// Keeps the legacy `layout`/`manifest` columns populated while the Experience is the source of
+// truth. It inverts `artifactsToExperience`; what it cannot carry back is a documented loss,
+// asserted by roundTrip.test.ts:
+// - a component in a NON-grid view has no placement in the Experience (a flow container places
+//   nothing), so it is written at `{x: 0, y: <running>, h: 2}` — no reader draws those
+//   (`renderStack` uses document order, full width); its `w` is its span;
+// - `filterable` widens to the step's overridable names (the stored names plus every baked,
+//   non-templated param). Behaviour-neutral: legacy's override rule already accepts
+//   `key in params || filterable.includes(key)`;
+// - `dependsOn` is the step's list: sorted, naming every node a template reads;
+// - an unbound component's `priority` is not carried (nothing schedules a component with no
+//   handle); it is written as P2;
+// - a label, view title or text prop whose key equals its text comes back as the bare string,
+//   and a localized value's `params` do not survive (loom-ui's LocalizedText has none);
+// - a binding's `sensitivity` has no legacy slot.
+// And, by construction, whatever the forward converter normalised with a warn (orphan-view
+// components appended UNPLACED to the first view, a bad priority loaded as P1, geometry clamped,
+// an invalid role, an undeclared prop, a duplicate handle's later node, an unbound un-inlined
+// node) comes back as that normalised value, never as the stored one.
+//
+// Refused (an `error` finding — callers gate on errors, as for the forward direction): a binding
+// with no provider, a QuickJS script the store cannot supply, a reshaper legacy cannot run
+// (JSONPath, or a Named ref other than legacy's own `<tool>|<componentType>` built-in), and a
+// dependency step with no manifest node of its own to run as (legacy's `selectWaves` resolves
+// dependencies by node id; the forward converter inlines such a step without a finding).
+// Never throws: anything unforeseen is one `convert-failed` error.
+
+/** Experience prop → stored `config` key, where the names differ (the inverse of `CONFIG_TO_PROP`). */
+const PROP_TO_CONFIG: Readonly<Record<string, string>> = { data: "a2uiData" };
+
+const STEP_TEMPLATE = /^\{\{steps\.([^.}]+)\.output(\.[^}]*)?\}\}$/;
+
+/** `{{steps.<id>.output.<path>}}` → `{{nodes.<id>.output.<path>}}` at every string leaf (the inverse of `rewriteTemplates`). */
+export function unrewriteTemplates(value: unknown): unknown {
+  if (typeof value === "string") {
+    const m = STEP_TEMPLATE.exec(value);
+    return m ? `{{nodes.${m[1]}.output${m[2] ?? ""}}}` : value;
+  }
+  if (Array.isArray(value)) return value.map(unrewriteTemplates);
+  if (value !== null && typeof value === "object")
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, unrewriteTemplates(v)]));
+  return value;
+}
+
+/** The view kind a container IS: a grid, a wizard-roled column, or a plain column (a stack). */
+function kindOfContainer(c: ContainerNode): ViewKind {
+  if (c.direction === "grid") return "grid";
+  return c.role === WIZARD_ROLE ? "wizard" : "stack";
+}
+/** A stored kind agrees with the container when they draw the same: the flow kinds form/doc/stack ARE the plain column. */
+const agrees = (stored: ViewKind, c: ContainerNode): boolean => {
+  const is = kindOfContainer(c);
+  return stored === is || (is === "stack" && (stored === "form" || stored === "doc"));
+};
+
+export interface ArtifactsResult {
+  layout: PublicLayoutSchema;
+  manifest: PrivateExecutionManifest;
+  findings: Finding[];
+}
+
+/** A semantic node in a section, and whether its placement is relative to that section's grid. */
+interface Item {
+  node: SemanticNode;
+  placed: boolean;
+}
+
+function projectCore(
+  exp: Experience,
+  fields: DashboardFields,
+  scriptSource: (ref: string) => string | undefined
+): ArtifactsResult {
+  const findings: Finding[] = [];
+  const components: UIComponent[] = [];
+  const nodes: ManifestNode[] = [];
+  /** stepId → the step written as that node's own; handles already written. */
+  const ownStep = new Map<string, MCPToolNode>();
+  const writtenHandles = new Set<string>();
+  const inlined: { step: MCPToolNode; handle: string }[] = [];
+
+  const writeNode = (n: SemanticNode, binding: NonNullable<SemanticNode["binding"]>): void => {
+    // Legacy has one node per handle (`nodeByHandle`); a second binder shares it.
+    if (writtenHandles.has(binding.handle)) return;
+    writtenHandles.add(binding.handle);
+    const spec = exp.providers[binding.handle];
+    if (spec === undefined) {
+      findings.push(
+        err("unknown-handle", `node "${n.id}" binds ${binding.handle}, which has no provider`, n.id)
+      );
+      return;
+    }
+    // The node's own step is LAST (`providerFor`); the rest are its inlined dependencies.
+    const own = spec.executionGraph[spec.executionGraph.length - 1];
+    if (own === undefined) {
+      findings.push(
+        err("empty-provider", `provider ${binding.handle} has an empty execution graph`, n.id)
+      );
+      return;
+    }
+    let reshape: ManifestNode["reshape"] | undefined;
+    const { engine, scriptRef } = spec.reshaping;
+    if (engine === "QuickJS") {
+      const script = scriptSource(scriptRef);
+      if (script === undefined)
+        findings.push(
+          err("script-missing", `provider ${binding.handle}: no source for ${scriptRef}`, n.id)
+        );
+      else reshape = { script };
+    } else if (engine === "Named" && scriptRef === `${own.toolName}|${n.type}`) reshape = {};
+    else
+      findings.push(
+        err(
+          "unprojectable-reshaper",
+          `provider ${binding.handle}: a ${engine} reshaper "${scriptRef}" has no legacy form (legacy runs a script, or the built-in for ${own.toolName}|${n.type})`,
+          n.id
+        )
+      );
+    if (reshape === undefined) return;
+    if (ownStep.has(own.stepId)) {
+      findings.push(
+        err(
+          "duplicate-step-id",
+          `provider ${binding.handle}: step "${own.stepId}" is already another handle's own node`,
+          n.id
+        )
+      );
+      return;
+    }
+    ownStep.set(own.stepId, own);
+    for (const step of spec.executionGraph.slice(0, -1))
+      inlined.push({ step, handle: binding.handle });
+    nodes.push({
+      id: own.stepId,
+      componentId: n.id,
+      componentType: n.type,
+      outputHandle: binding.handle,
+      tool: own.toolName,
+      params: unrewriteTemplates(own.arguments) as Record<string, unknown>,
+      dependsOn: [...own.dependsOn],
+      expectedSchemaHash: own.toolSchemaHash,
+      reshape,
+      priority: binding.priority,
+      ...(own.overridable !== undefined &&
+        own.overridable.length > 0 && { filterable: [...own.overridable] }),
+    });
+  };
+
+  const emit = (
+    n: SemanticNode,
+    viewId: string | undefined,
+    x: number,
+    y: number,
+    h: number
+  ): void => {
+    const { role, ...rest } = n.props as { role?: "what" | "why" } & Record<string, unknown>;
+    const config = Object.fromEntries(
+      Object.entries(rest).map(([k, v]) => [
+        PROP_TO_CONFIG[k] ?? k,
+        k === "text" && isLocalizedText(v) ? toMessageLike(v) : v,
+      ])
+    );
+    components.push({
+      id: n.id,
+      type: n.type,
+      ...(n.label !== undefined && { title: toMessageLike(n.label) }),
+      ...(role !== undefined && { role }),
+      position: { x, y, w: n.span, h },
+      ...(viewId !== undefined && { viewId }),
+      ...(n.binding !== undefined && { opaqueHandle: n.binding.handle }),
+      priority: n.binding?.priority ?? "P2",
+      config,
+    });
+    if (n.binding !== undefined) writeNode(n, n.binding);
+  };
+
+  /**
+   * One section (a view, or the implicit root grid): a grid section keeps each placed node where
+   * it is; everything unplaced (a flow section's nodes, an orphan appended to a grid, a node
+   * flattened out of a nested container) is stacked, in document order, below the placed content.
+   */
+  const section = (items: Item[], viewId: string | undefined, grid: boolean): void => {
+    let bottom = 0;
+    if (grid)
+      for (const { node, placed } of items)
+        if (placed && node.row !== undefined)
+          bottom = Math.max(bottom, node.row - 1 + (node.rowSpan ?? 1));
+    for (const { node, placed } of items) {
+      if (grid && placed && node.row !== undefined)
+        emit(node, viewId, (node.column ?? 1) - 1, node.row - 1, node.rowSpan ?? 1);
+      else {
+        const h = node.rowSpan ?? 2;
+        emit(node, viewId, grid && placed ? (node.column ?? 1) - 1 : 0, bottom, h);
+        bottom += h;
+      }
+    }
+  };
+
+  /** A section's semantic nodes in document order; a nested container is flattened (warn). */
+  const itemsOf = (children: ExperienceNode[]): Item[] => {
+    const items: Item[] = [];
+    for (const child of children) {
+      if (child.kind === "semantic") {
+        items.push({ node: child, placed: true });
+        continue;
+      }
+      findings.push(
+        warn(
+          "nested-container",
+          `container "${child.id}" nests deeper than a view; its nodes are flattened into the view, unplaced`,
+          child.id
+        )
+      );
+      walk(child, (d) => {
+        if (d.kind === "semantic") items.push({ node: d, placed: false });
+      });
+    }
+    return items;
+  };
+
+  const root = normalize(exp.root);
+  const views: View[] = [];
+  if (!isContainer(root)) section([{ node: root, placed: true }], undefined, true);
+  else {
+    const loose = root.children.filter((c): c is SemanticNode => c.kind === "semantic");
+    const containers = root.children.filter(isContainer);
+    if (containers.length > 0)
+      for (const n of loose)
+        findings.push(
+          warn(
+            "root-node-in-first-view",
+            `node "${n.id}" sits on the root beside views; legacy draws it in the first view`,
+            n.id
+          )
+        );
+    section(
+      loose.map((node) => ({ node, placed: containers.length === 0 })),
+      undefined,
+      containers.length === 0
+    );
+    const stored = new Map((fields.views ?? []).map((v) => [v.id, v]));
+    for (const c of containers) {
+      const viewId = c.id.startsWith(VIEW_PREFIX) ? c.id.slice(VIEW_PREFIX.length) : c.id;
+      const was = stored.get(viewId);
+      let kind = kindOfContainer(c);
+      if (was !== undefined) {
+        if (agrees(was.kind, c)) kind = was.kind;
+        else
+          findings.push(
+            warn(
+              "view-kind-mismatch",
+              `view "${viewId}" is stored as ${was.kind} but its container draws as ${kind}; written as ${kind}`,
+              c.id
+            )
+          );
+      }
+      views.push({
+        id: viewId,
+        kind,
+        ...(c.title !== undefined && { title: toMessageLike(c.title) }),
+      });
+      section(itemsOf(c.children), viewId, c.direction === "grid");
+    }
+  }
+
+  // Every inlined dependency must be some handle's own node: legacy runs dependencies by node id.
+  const reported = new Set<string>();
+  for (const { step, handle } of inlined) {
+    if (reported.has(step.stepId)) continue;
+    const own = ownStep.get(step.stepId);
+    if (own === undefined) {
+      reported.add(step.stepId);
+      findings.push(
+        err(
+          "dependency-not-projected",
+          `provider ${handle} depends on step "${step.stepId}", which no bound node owns; the legacy manifest would dangle`
+        )
+      );
+    } else if (canonicalJson(own) !== canonicalJson(step)) {
+      reported.add(step.stepId);
+      findings.push(
+        warn(
+          "inlined-step-diverged",
+          `provider ${handle} inlines step "${step.stepId}" differently from its own provider; legacy runs the node once, as its own provider has it`
+        )
+      );
+    }
+  }
+
+  return {
+    layout: {
+      blueprintId: exp.experienceId,
+      title: fields.title,
+      components,
+      ...(views.length > 0 && { views }),
+      ...(fields.timeRange !== undefined && { timeRange: fields.timeRange }),
+      ...(fields.filters !== undefined && { filters: fields.filters }),
+    },
+    manifest: { nodes },
+    findings,
+  };
+}
+
+/**
+ * The legacy `layout` + `manifest` an Experience projects to — the 6.1 dual-write bridge. `fields`
+ * carries what the Experience has no slot for (title, time range, filter catalogue, the stored
+ * view kinds); `scriptSource` resolves a QuickJS `scriptRef` from the content store. Never throws;
+ * callers gate on error findings (see the header above).
+ */
+export function experienceToArtifacts(
+  exp: Experience,
+  fields: DashboardFields,
+  scriptSource: (ref: string) => string | undefined
+): ArtifactsResult {
+  try {
+    return projectCore(exp, fields, scriptSource);
+  } catch (e) {
+    return {
+      layout: {
+        blueprintId: String((exp as { experienceId?: unknown } | null)?.experienceId ?? ""),
+        title: (fields as DashboardFields | null)?.title ?? "",
+        components: [],
+      },
+      manifest: { nodes: [] },
+      findings: [failed(e)],
+    };
   }
 }
