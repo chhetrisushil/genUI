@@ -275,6 +275,10 @@ describe("GenuiPlanner.compose", () => {
       expect(plan.report.attempts[0].findings.map((f) => [f.code, f.severity])).toEqual([
         ["usage-invalid", "warn"],
       ]);
+      // loom-ui's readReportedUsage names the KIND of what was wrong, never the value (G7).
+      const message = plan.report.attempts[0].findings[0].message;
+      expect(message).toMatch(/\((inputTokens is|usage is|reading usage threw)[^)]*\)/);
+      expect(message).not.toContain("boom");
       expect(plan.outcome.result).toBe("clean");
     }
   });

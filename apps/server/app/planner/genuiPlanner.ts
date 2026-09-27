@@ -28,8 +28,9 @@ import {
   type Planner,
   type PlannerUsage,
   type ReviseInput,
-  isPlannerUsage,
+  addUsage,
   planDecisionId,
+  readReportedUsage,
   totalUsage,
 } from "@loom-ui/planner";
 import { unwrapTainted } from "@loom/classify";
@@ -146,72 +147,40 @@ function diagnosticFindings(result: PlanValidationResult): Finding[] {
 }
 
 /**
- * loom-ui's usage rule, applied to what a provider reported through genUI's llm effect.
- * `@loom-ui/planner` exports `isPlannerUsage` (the rule) but not `readReportedUsage` (the
- * defensive read the reference planner uses), so this is that read over the exported rule:
- * `usage` is read exactly ONCE inside a guard (a throwing getter is a refusal, not a failed
- * call), validated with `isPlannerUsage` on a local snapshot of the two counts (each read once,
- * so a getter cannot validate as one value and be recorded as another), -0 normalised to 0.
- * Absent/null ⇒ unreported. Anything else is refused with a `usage-invalid` warning and NOT
- * recorded — a NaN or negative count never reaches the report (NaN does not even survive the
- * JSON the decision is persisted as).
- */
-function readUsage(reply: LlmParsed<unknown>): { usage?: PlannerUsage; refused?: true } {
-  try {
-    const raw: unknown = (reply as { usage?: unknown }).usage;
-    if (raw === undefined || raw === null) return {};
-    if (typeof raw !== "object") return { refused: true };
-    const { inputTokens, outputTokens } = raw as { inputTokens?: unknown; outputTokens?: unknown };
-    const snap = { inputTokens, outputTokens };
-    if (!isPlannerUsage(snap)) return { refused: true };
-    return {
-      usage: {
-        inputTokens: (inputTokens as number) + 0,
-        outputTokens: (outputTokens as number) + 0,
-      },
-    };
-  } catch {
-    return { refused: true };
-  }
-}
-
-/**
- * One plan's usage accounting: `meter(reply)` reads the reply's usage (`readUsage`) and returns
- * the attempt-trace builder for that call. A running total guards the plan total against
- * overflow (loom-ui's rule: refused, never saturated, so the total stays the exact sum).
+ * One plan's usage accounting over loom-ui's own rule (G7): `meter(reply)` reads the reply's
+ * usage with `readReportedUsage` (read once, inside a guard, -0 normalised; absent/null ⇒
+ * unreported) and sums it into a running total with `addUsage` (refused, never saturated, so the
+ * plan total stays the exact sum and itself a valid `PlannerUsage`). A refusal of either kind is
+ * a `usage-invalid` warning on that attempt and is NOT recorded — the same wording as
+ * `ReferencePlanner`. Returns the attempt-trace builder for that call.
  */
 function usageMeter(): (
   reply: LlmParsed<unknown>
 ) => (parsed: boolean, findings: Finding[]) => AttemptTrace {
   let spent: PlannerUsage = { inputTokens: 0, outputTokens: 0 };
   return (reply) => {
-    const read = readUsage(reply);
+    const read = readReportedUsage(reply);
     const usageFindings: Finding[] = [];
     let usage: PlannerUsage | undefined;
-    if (read.refused)
+    if (read.problem !== undefined)
       usageFindings.push(
         warn(
           "usage-invalid",
-          "the model reported usage that is not two non-negative integer token counts; it is not recorded"
+          `the model reported usage that is not two non-negative integer token counts (${read.problem}); it is not recorded`
         )
       );
     else if (read.usage !== undefined) {
-      if (
-        spent.inputTokens + read.usage.inputTokens > Number.MAX_SAFE_INTEGER ||
-        spent.outputTokens + read.usage.outputTokens > Number.MAX_SAFE_INTEGER
-      )
+      const added = addUsage(spent, read.usage);
+      if (added.refused !== undefined)
         usageFindings.push(
           warn(
             "usage-invalid",
-            "the model reported usage that would overflow the plan total past Number.MAX_SAFE_INTEGER; it is not recorded"
+            `the model reported usage that ${added.refused}; it is not recorded`
           )
         );
       else {
         usage = read.usage;
-        spent = {
-          inputTokens: spent.inputTokens + usage.inputTokens,
-          outputTokens: spent.outputTokens + usage.outputTokens,
-        };
+        spent = added.total;
       }
     }
     return (parsed, findings) => ({
