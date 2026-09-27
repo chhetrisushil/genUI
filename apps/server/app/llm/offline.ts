@@ -338,7 +338,12 @@ export class OfflineLlmProvider implements LlmProvider {
       const plan = planMatch
         ? (JSON.parse(planMatch[1]) as { components: unknown[] })
         : { components: DEFAULT_COMPONENTS };
-      const instruction = (/USER INSTRUCTION: ([^\n]*)/.exec(user)?.[1] ?? "").toLowerCase();
+      const raw = /USER INSTRUCTION: ([^\n]*)/.exec(user)?.[1] ?? "";
+      const instruction = raw.toLowerCase();
+      // Like a real model, the reply may quote the user: a "quoted phrase" in the instruction is
+      // echoed verbatim (the privacy itest proves a viewer never reads it).
+      const quoted = /"([^"]+)"/.exec(raw)?.[1];
+      const echo = quoted === undefined ? "" : ` Done as requested: "${quoted}".`;
       const components = plan.components as Array<Record<string, any>>;
       if (/emea|region/.test(instruction)) {
         const regional = new Set([
@@ -356,7 +361,7 @@ export class OfflineLlmProvider implements LlmProvider {
               ? "LATAM"
               : "NA";
         return reply({
-          summary: `Filtered widgets to ${region}. ${OFFLINE_NOTE}`,
+          summary: `Filtered widgets to ${region}.${echo} ${OFFLINE_NOTE}`,
           components: components.map((c) =>
             regional.has(c.dataPlan?.tool)
               ? { ...c, dataPlan: { ...c.dataPlan, params: { ...c.dataPlan.params, region } } }
@@ -365,7 +370,7 @@ export class OfflineLlmProvider implements LlmProvider {
         });
       }
       return reply({
-        summary: `I can't compose new widgets offline, so I left the layout unchanged. ${OFFLINE_NOTE}`,
+        summary: `I can't compose new widgets offline, so I left the layout unchanged.${echo} ${OFFLINE_NOTE}`,
         components,
       });
     }

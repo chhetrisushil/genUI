@@ -285,7 +285,7 @@ export class StudioPage extends LitElement {
       this.dashboardId,
       this.guestShareToken || undefined
     );
-    this.store = new DashboardStore(client, this.hydration);
+    this.store = new DashboardStore(client, this.hydration, this.dashboardId);
     watch(
       this,
       this.store.layout,

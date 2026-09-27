@@ -57,9 +57,11 @@ const FORBIDDEN = [...FIELD_NAMES, ...CONTENT];
  * (The history drawer's checkpoint label and the chat transcript show the owner's prompt by
  * product design — they are not provider bytes, and are scanned for everything else.)
  */
-const PROMPT_TEXT = /privacy walrus audit|walrusrefine|walrusedit/;
+const PROMPT_TEXT = /privacy walrus audit|walrusrefine|walrusedit|walrusecho|walrusreply/;
 /** The owner's refine instructions (an LLM refine and a deterministic edit): editor-only too. */
-const REFINE_INSTRUCTION = "focus on the EMEA region walrusrefine";
+// The quoted phrase is echoed by the (offline) model's reply, as a real model would quote it: the
+// reply to an authoring turn is editor-only too.
+const REFINE_INSTRUCTION = 'focus on the EMEA region walrusrefine, "walrusecho"';
 const EDIT_INSTRUCTION = "hide that column walrusedit";
 /** Provider content read from the owner's developer view (filled in `beforeAll`). */
 const providerStrings = new Set<string>();
@@ -427,7 +429,7 @@ describe("every viewer-reachable route, as a viewer (fix round 1)", () => {
     const edited = await alice("POST", `/api/dashboards/${dashboardId}/edit`, {
       instruction: EDIT_INSTRUCTION,
       op: { op: "configure", componentId: "revenue_summary", config: { hiddenColumns: ["x"] } },
-      summary: "Hid a column",
+      summary: "Hid a column walrusreply",
     });
     expect(edited.status, await edited.clone().text()).toBe(200);
     // Rows written before the ruling, which named tools: a remap label (off the mainline), a repair
@@ -502,10 +504,18 @@ describe("every viewer-reachable route, as a viewer (fix round 1)", () => {
     const viewerChat = await (await asBob("GET", `/api/dashboards/${dashboardId}/chat`)).text();
     expect(viewerChat).toContain("Generated dashboard");
     expect(viewerChat).toContain("Refined dashboard");
+    expect(viewerChat).toContain("Updated the dashboard");
     expect(viewerChat).not.toContain("editorText");
     assertPrivate("GET /chat (viewer)", viewerChat);
     const ownerChat = await (await alice("GET", `/api/dashboards/${dashboardId}/chat`)).text();
-    for (const own of [/privacy walrus audit/, /walrusrefine/, /walrusedit/])
+    // …the refine reply that quotes it, and the edit's reply.
+    for (const own of [
+      /privacy walrus audit/,
+      /walrusrefine/,
+      /walrusedit/,
+      /Done as requested: \\"walrusecho\\"/,
+      /Hid a column walrusreply/,
+    ])
       expect(ownerChat).toMatch(own);
     assertPrivate("GET /chat (owner)", ownerChat, { promptAllowed: true });
   });

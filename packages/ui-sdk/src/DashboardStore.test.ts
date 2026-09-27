@@ -94,3 +94,43 @@ describe("DashboardStore — optimistic applyOps", () => {
     expect(store.layout.get()).toBe(newer); // not rolled back to "before"
   });
 });
+
+describe("DashboardStore — repair cards belong to the dashboard they repaired", () => {
+  const client = {} as unknown as ConstructorParameters<typeof DashboardStore>[0];
+  const hydration = {} as ConstructorParameters<typeof DashboardStore>[1];
+  const repair = (id: string, payload: Record<string, unknown>): NotificationInfo => ({
+    id,
+    type: "drift_repaired",
+    payload,
+    createdAt: new Date().toISOString(),
+    read: false,
+  });
+  const cards = (store: DashboardStore) =>
+    store.chat.get().filter((c) => c.kind === "drift_repaired");
+
+  it("replays only this dashboard's repairs — never another's, never one that names none", () => {
+    const store = new DashboardStore(client, hydration, "dash_here");
+    store.replayNotifications([
+      repair("r1", { dashboardId: "dash_here", checkpointId: "c1" }),
+      repair("r2", { dashboardId: "dash_elsewhere", checkpointId: "c2" }),
+      repair("r3", { checkpointId: "c3" }),
+    ]);
+    expect(cards(store)).toHaveLength(1);
+  });
+
+  it("a live repair on another dashboard reaches the bell but not this chat", () => {
+    const store = new DashboardStore(client, hydration, "dash_here");
+    store.handleServerEvent({
+      kind: "notification",
+      notification: repair("r4", { dashboardId: "dash_elsewhere" }),
+    });
+    expect(store.notifications.get().map((n) => n.id)).toContain("r4");
+    expect(cards(store)).toHaveLength(0);
+  });
+
+  it("a store viewing no dashboard surfaces no repair card", () => {
+    const store = new DashboardStore(client, hydration);
+    store.replayNotifications([repair("r5", { dashboardId: "dash_here" })]);
+    expect(cards(store)).toHaveLength(0);
+  });
+});
