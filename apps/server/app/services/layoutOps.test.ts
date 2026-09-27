@@ -1,9 +1,10 @@
+import type { FilterSpec } from "@genui/shared";
 // apps/server/app/services/layoutOps.test.ts
 import { type Experience, type Finding, findNode } from "@loom-ui/core";
 import { describe, expect, it } from "vitest";
 import { artifactsToExperience, blockingFindings } from "../experience/convert";
 import { legacyFixtures } from "../experience/fixtures.test-support";
-import { applyOperations, layoutOpsToOperations } from "./experience";
+import { applyOperations, layoutOpsToOperations, prunedFields } from "./experience";
 
 // `artifactsToExperience` never throws and is already sealed when `experience` is present; it's
 // undefined iff the ops didn't replay or conversion failed. This fixture is known-good.
@@ -93,5 +94,46 @@ describe("a malformed wire op", () => {
     ]);
     expect(ops).toEqual([]);
     expect(findings.map((f) => f.code)).toEqual(["not-an-operation"]);
+  });
+});
+
+describe("the filter catalogue follows the widgets (legacy pruneFilterCatalogue)", () => {
+  const spec = (name: string, appliesTo: string[]): FilterSpec => ({
+    name,
+    label: name,
+    kind: "enum",
+    control: "param",
+    options: ["A", "B"],
+    required: false,
+    appliesTo,
+    scope: appliesTo.length > 1 ? "dashboard" : "widget",
+  });
+
+  it("removing the only widget a filter applies to removes the filter; a shared one narrows", async () => {
+    const exp = await offline();
+    const only = spec("only_region", ["by_region"]);
+    const shared = spec("region", ["by_region", "low_stock"]);
+    const fields = {
+      title: "t",
+      filters: {
+        dashboard: [shared],
+        byComponent: { by_region: [only, shared], low_stock: [shared] },
+      },
+    };
+    const applied = applyOperations(exp, [{ type: "removeNode", nodeId: "by_region" }]);
+    if (!applied.ok) throw new Error(applied.finding.message);
+    const next = prunedFields(fields, applied.experience);
+    expect(next.filters?.byComponent).not.toHaveProperty("by_region");
+    const names = Object.values(next.filters?.byComponent ?? {})
+      .flat()
+      .map((f) => f.name);
+    expect(names).not.toContain("only_region");
+    expect(next.filters?.byComponent.low_stock?.[0]).toMatchObject({
+      name: "region",
+      appliesTo: ["low_stock"],
+      scope: "widget",
+    });
+    // Nothing removed: the catalogue is untouched.
+    expect(prunedFields(fields, exp).filters).toEqual(fields.filters);
   });
 });

@@ -1,5 +1,11 @@
 import { createHmac } from "node:crypto";
-import type { ExperienceWire, LayoutOp, PublicLayoutSchema, TranslatableText } from "@genui/shared";
+import {
+  type ExperienceWire,
+  type LayoutOp,
+  type PublicLayoutSchema,
+  type TranslatableText,
+  pruneFilterCatalogue,
+} from "@genui/shared";
 import {
   type CompileResult,
   type Experience,
@@ -44,6 +50,7 @@ import type { CheckpointRecord } from "../store/dashboards";
 import { appDb } from "../store/db";
 import { getVersion } from "../store/experiences";
 import {
+  type Conversion,
   LEGACY_ROW_COLUMNS,
   type LegacyRow,
   convertLegacyRow,
@@ -275,6 +282,23 @@ export function layoutOpsToOperations(
   return { ops: out, findings };
 }
 
+/**
+ * The dashboard fields after an edit: the filter catalogue narrowed to the widgets `exp` still
+ * has (legacy's `pruneFilterCatalogue` after a remove) — a removed widget's entry goes, and a
+ * filter it alone accepted with it, rather than a catalogue advertising a dimension nothing on
+ * the page accepts.
+ */
+export function prunedFields(fields: DashboardFields, exp: Experience): DashboardFields {
+  if (fields.filters === undefined) return fields;
+  const ids: string[] = [];
+  walk(exp.root, (n) => {
+    if (n.kind === "semantic") ids.push(n.id);
+  });
+  const { filters: _old, ...rest } = fields;
+  const filters = pruneFilterCatalogue(fields.filters, ids);
+  return filters === undefined ? rest : { ...rest, filters };
+}
+
 /** Admit each op as a widget may (interpretAction), fold with `apply`, retire what nothing binds. */
 export function applyOperations(
   exp: Experience,
@@ -323,7 +347,7 @@ export class LegacyProjectionBlocked extends UserFacingError {
 /**
  * One checkpoint that IS `experience`, with its legacy `layout`/`manifest` columns projected from
  * it (the 6.1 dual-write bridge). The reverse projection is gated by `blockingFindings`: when it
- * cannot faithfully carry the Experience (e.g. `dependency-not-projected`), writing the columns
+ * cannot faithfully carry the Experience (e.g. `script-missing`, `shared-handle-type-mismatch`), writing the columns
  * would corrupt what the old web/TUI still reads, so the write is REFUSED — 422 with a
  * user-facing message, the findings in the server log — and nothing commits; the checkpoint
  * stays exactly as it was. (Pre-flight P16's "never refuse" is about the FORWARD direction.)
@@ -396,6 +420,51 @@ export async function ensureExperience(
 ): Promise<CheckpointExperience | undefined> {
   const have = await experienceOf(ckpt);
   if (have !== undefined) return have;
+  const converted = await convertInMemory(ckpt);
+  if (converted === undefined) return undefined;
+  const { row, conversion } = converted;
+  const client = await appDb.connect();
+  try {
+    await client.query("BEGIN");
+    await persistConversion(client, row, conversion);
+    await client.query("COMMIT");
+  } catch (e) {
+    await client.query("ROLLBACK");
+    throw e;
+  } finally {
+    client.release();
+  }
+  // A concurrent writer may have converted the row first: what the row points at now wins
+  // (identical by construction — the conversion is deterministic — but never assume it).
+  const fresh = await store.getCheckpoint(row.id);
+  return fresh !== undefined ? experienceOf(fresh) : undefined;
+}
+
+/**
+ * The checkpoint's Experience for a COPY into another dashboard (fork): converted in memory when
+ * the row is legacy, never persisted — a fork must not rewrite the source dashboard's rows. The
+ * scripts ride along so the copy's writer stores them. Undefined ⇔ the converter refuses the row.
+ */
+export async function experienceForCopy(
+  ckpt: CheckpointRecord
+): Promise<(CheckpointExperience & { scripts?: Map<string, string> }) | undefined> {
+  const have = await experienceOf(ckpt);
+  if (have !== undefined) return have;
+  const converted = await convertInMemory(ckpt);
+  if (converted === undefined) return undefined;
+  const { conversion: c } = converted;
+  return {
+    experience: c.experience,
+    fields: c.fields,
+    versionHash: c.experience.versionHash,
+    scripts: c.scripts,
+  };
+}
+
+/** A legacy row's conversion (read-only): the migration's rules plus a faithful reverse projection. */
+async function convertInMemory(
+  ckpt: CheckpointRecord
+): Promise<{ row: LegacyRow; conversion: Extract<Conversion, { ok: true }> } | undefined> {
   const { rows } = await appDb.query<LegacyRow>(
     `SELECT ${LEGACY_ROW_COLUMNS} FROM app.checkpoints c JOIN app.dashboards d ON d.id = c.dashboard_id WHERE c.id = $1`,
     [ckpt.id]
@@ -422,10 +491,10 @@ export async function ensureExperience(
     );
     return undefined;
   }
-  // During 6.1 every write dual-writes, so a head whose Experience cannot project BACK (e.g. a
-  // legacy row keeping a removed widget's node for a dependent: `dependency-not-projected`)
-  // would refuse every later edit with 422. Such a row stays legacy here, where the legacy
-  // write path serves it unchanged; the batch migration (Part G) decides for itself.
+  // During 6.1 every write dual-writes, so a head whose Experience cannot project BACK (e.g.
+  // `shared-handle-type-mismatch`) would refuse every later edit with 422. Such a row stays
+  // legacy here, where the legacy write path serves it unchanged; the batch migration (Part G)
+  // decides for itself.
   const back = experienceToArtifacts(c.experience, c.fields, (ref) => c.scripts.get(ref));
   const blocked = blockingFindings(back.findings);
   if (blocked.length > 0) {
@@ -434,21 +503,7 @@ export async function ensureExperience(
     );
     return undefined;
   }
-  const client = await appDb.connect();
-  try {
-    await client.query("BEGIN");
-    await persistConversion(client, row, c);
-    await client.query("COMMIT");
-  } catch (e) {
-    await client.query("ROLLBACK");
-    throw e;
-  } finally {
-    client.release();
-  }
-  // A concurrent writer may have converted the row first: what the row points at now wins
-  // (identical by construction — the conversion is deterministic — but never assume it).
-  const fresh = await store.getCheckpoint(row.id);
-  return fresh !== undefined ? experienceOf(fresh) : undefined;
+  return { row, conversion: c };
 }
 
 /**

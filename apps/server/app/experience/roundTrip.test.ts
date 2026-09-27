@@ -476,63 +476,115 @@ describe("experienceToArtifacts — what the bridge refuses or reports", () => {
     expect(stray?.position).toEqual({ x: 0, y: 4, w: 12, h: 2 });
   });
 
-  it("a step another provider inlines, whose own node no component binds, cannot be written back: an error", () => {
-    const fwd = artifactsToExperience({
-      dashboardId: "d",
-      ownerId: "alice",
-      layout: {
-        blueprintId: "d",
-        title: "t",
-        components: [
-          {
-            id: "c",
-            type: "metric_card",
-            position: { x: 0, y: 0, w: 4, h: 2 },
-            priority: "P1",
-            opaqueHandle: "OPQ_002",
-            config: {},
-          },
-        ],
-      },
-      manifest: {
-        nodes: [
-          {
-            id: "a",
-            componentId: "a",
-            componentType: "data_table",
-            outputHandle: "OPQ_001",
-            tool: "sales.top_products",
-            params: {},
-            dependsOn: [],
-            expectedSchemaHash: "h",
-            reshape: {},
-            priority: "P1",
-          },
-          {
-            id: "c",
-            componentId: "c",
-            componentType: "metric_card",
-            outputHandle: "OPQ_002",
-            tool: "sales.summary",
-            params: { sku: "{{nodes.a.output.rows[0].sku}}" },
-            dependsOn: ["a"],
-            expectedSchemaHash: "h",
-            reshape: {},
-            priority: "P1",
-          },
-        ],
-      },
-      intent: INTENT,
-      meta: META,
-    });
+  // A pre-6.1 row after removing a widget another widget reads from: legacy's `stillNeeded`
+  // kept node "a" with no component (applyOpsToArtifacts).
+  const keptDependency = (): Parameters<typeof artifactsToExperience>[0] => ({
+    dashboardId: "d",
+    ownerId: "alice",
+    layout: {
+      blueprintId: "d",
+      title: "t",
+      components: [
+        {
+          id: "c",
+          type: "metric_card",
+          position: { x: 0, y: 0, w: 4, h: 2 },
+          priority: "P1",
+          opaqueHandle: "OPQ_002",
+          config: {},
+        },
+      ],
+    },
+    manifest: {
+      nodes: [
+        {
+          id: "a",
+          componentId: "a",
+          componentType: "data_table",
+          outputHandle: "OPQ_001",
+          tool: "sales.top_products",
+          params: { limit: 5 },
+          dependsOn: [],
+          expectedSchemaHash: "h",
+          reshape: {},
+          priority: "P1",
+        },
+        {
+          id: "c",
+          componentId: "c",
+          componentType: "metric_card",
+          outputHandle: "OPQ_002",
+          tool: "sales.summary",
+          params: { sku: "{{nodes.a.output.rows[0].sku}}" },
+          dependsOn: ["a"],
+          expectedSchemaHash: "h",
+          reshape: {},
+          priority: "P1",
+        },
+      ],
+    },
+    intent: INTENT,
+    meta: META,
+  });
+
+  it("a step another provider inlines, whose own component is gone, is written back as a component-less node (legacy's stillNeeded shape)", () => {
+    const fwd = artifactsToExperience(keptDependency());
     expect(fwd.findings).toEqual([]);
     const r = experienceToArtifacts(must(fwd.experience), fwd.fields, (ref) =>
       fwd.scripts.get(ref)
     );
+    expect(codes(r)).toEqual([]);
+    expect(r.layout.components.map((c) => c.id)).toEqual(["c"]);
+    expect(r.manifest.nodes.map((n) => n.id).sort()).toEqual(["a", "c"]);
+    const kept = r.manifest.nodes.find((n) => n.id === "a");
+    // What legacy runs a dependency by: its id, tool, arguments and pin.
+    expect(kept).toMatchObject({
+      id: "a",
+      componentId: "a",
+      tool: "sales.top_products",
+      params: { limit: 5 },
+      dependsOn: [],
+      expectedSchemaHash: "h",
+    });
+    // No component requests it, so its handle is its own and never a bound one.
+    expect(r.layout.components.some((c) => c.opaqueHandle === kept?.outputHandle)).toBe(false);
+    expect(r.manifest.nodes.find((n) => n.id === "c")?.params).toEqual({
+      sku: "{{nodes.a.output.rows[0].sku}}",
+    });
+    // And it round-trips: the written row converts to the same tree and providers.
+    const back = artifactsToExperience({
+      ...keptDependency(),
+      layout: r.layout,
+      manifest: r.manifest,
+    });
+    expect(back.findings).toEqual([]);
+    expect(must(back.experience).root).toEqual(must(fwd.experience).root);
+    expect(must(back.experience).providers).toEqual(must(fwd.experience).providers);
+  });
+
+  it("an inlined step with no node of its own whose arguments legacy cannot express is still an error", () => {
+    const exp = must(artifactsToExperience(keptDependency()).experience);
+    const spec = exp.providers.OPQ_002 as Experience["providers"][string];
+    const [dep, own] = spec.executionGraph;
+    const broken: Experience = {
+      ...exp,
+      providers: {
+        OPQ_002: {
+          ...spec,
+          executionGraph: [
+            {
+              ...(dep as (typeof spec.executionGraph)[number]),
+              arguments: { x: "{{steps.z.output}}" },
+            },
+            own as (typeof spec.executionGraph)[number],
+          ],
+        },
+      },
+    };
+    const r = experienceToArtifacts(broken, { title: "t" }, () => undefined);
     expect(codes(r)).toEqual(["dependency-not-projected"]);
     expect(r.findings[0]?.severity).toBe("error");
     expect(r.manifest.nodes.map((n) => n.id)).toEqual(["c"]);
-    expect(r.manifest.nodes[0]?.params).toEqual({ sku: "{{nodes.a.output.rows[0].sku}}" });
   });
 
   it("an inlined step that differs from its own provider's step is a warn (legacy runs the node once, as its own)", () => {
