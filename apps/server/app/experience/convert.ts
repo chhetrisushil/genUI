@@ -1012,6 +1012,9 @@ export function artifactsToExperience(
 // `stillNeeded` shape (legacy's `selectWaves` resolves dependencies by node id).
 // Never throws: anything unforeseen is one `convert-failed` error.
 
+/** A kept (component-less) node's componentId and handle prefix: no component id can contain `:`. */
+export const KEPT_NODE_PREFIX = "dep:";
+
 /** Experience prop → stored `config` key, where the names differ (the inverse of `CONFIG_TO_PROP`). */
 const PROP_TO_CONFIG: Readonly<Record<string, string>> = { data: "a2uiData" };
 
@@ -1351,13 +1354,16 @@ function projectCore(
         );
         continue;
       }
-      let depHandle = `dep:${step.stepId}`;
+      let depHandle = `${KEPT_NODE_PREFIX}${step.stepId}`;
       while (handlesInUse.has(depHandle)) depHandle = `${depHandle}_`;
       handlesInUse.add(depHandle);
       ownStep.set(step.stepId, step);
       nodes.push({
         id: step.stepId,
-        componentId: step.stepId,
+        // Reserved (`:` is outside the component-id alphabet): readers index nodes by
+        // componentId (authoringView, planFromCheckpoint), so a kept node must never share a
+        // live widget's id — a planner's step ids need not be its node ids.
+        componentId: `${KEPT_NODE_PREFIX}${step.stepId}`,
         componentType: "",
         outputHandle: depHandle,
         tool: step.toolName,

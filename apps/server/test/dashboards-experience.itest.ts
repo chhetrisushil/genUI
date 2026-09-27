@@ -67,13 +67,16 @@ const hydrate = (dashboardId: string, layout: PublicLayoutSchema, extra: object 
     ...extra,
   });
 
+/** Distinctive, so its absence from a served Blueprint means something. */
+const PROMPT = "sales overview for the quarterly zebra review";
+
 describe("an Experience dashboard: every writer dual-writes", () => {
   let dashboardId: string;
   let gen: GenerateResponse;
 
   beforeAll(async () => {
     gen = await alice.json<GenerateResponse>("POST", "/api/generate", {
-      prompt: "sales overview",
+      prompt: PROMPT,
       requestId: "dx-gen",
     });
     dashboardId = gen.dashboardId;
@@ -85,24 +88,29 @@ describe("an Experience dashboard: every writer dual-writes", () => {
     const exp = await getVersion(head.versionHash as string);
     expect(exp.versionHash).toBe(head.versionHash);
     expect(exp.parents).toEqual([]);
-    expect(exp.intent.objective).toBe("sales overview");
+    expect(exp.intent.objective).toBe(PROMPT);
     expect(gen.blueprint).toBeDefined();
     expect(gen.inventory?.versionHash).toBe(head.versionHash);
-    expect(JSON.stringify(gen.blueprint)).not.toMatch(/executionGraph|scriptRef|toolSchemaHash/);
+    // Nothing server-side leaves on a served Blueprint: no provider, and not the generate prompt
+    // (the intent) — the Blueprint is titled with the dashboard's own title.
+    for (const forbidden of ["executionGraph", "scriptRef", "toolSchemaHash", PROMPT])
+      expect(JSON.stringify(gen.blueprint)).not.toContain(forbidden);
   });
 
   it("a loom-ui setPlacement advances the head: parents = the old head, legacy columns reflect the move", async () => {
     const before = await headOf(dashboardId);
     const target = before.layout.components.find((c) => c.opaqueHandle !== undefined);
     if (target === undefined) throw new Error("no data widget");
-    const res = await alice.json<{ checkpointId: string; layout: PublicLayoutSchema }>(
-      "PATCH",
-      `/api/dashboards/${dashboardId}/layout`,
-      {
-        ops: [{ type: "setPlacement", nodeId: target.id, row: 41, column: 1 }],
-        label: "moved",
-      }
-    );
+    const res = await alice.json<{
+      checkpointId: string;
+      layout: PublicLayoutSchema;
+      blueprint?: unknown;
+    }>("PATCH", `/api/dashboards/${dashboardId}/layout`, {
+      ops: [{ type: "setPlacement", nodeId: target.id, row: 41, column: 1 }],
+      label: "moved",
+    });
+    expect(res.blueprint).toBeDefined();
+    expect(JSON.stringify(res.blueprint)).not.toContain(PROMPT);
     const after = await headOf(dashboardId);
     expect(after.id).toBe(res.checkpointId);
     expect(after.versionHash).not.toBe(before.versionHash);
@@ -486,6 +494,32 @@ describe("legacy rows (pre-flight P16): converted on their first write, never re
     expect(next.layout.components.find((c) => c.id === "b")?.position).toMatchObject({ y: 3 });
     expect((await getDashboard(id))?.currentCheckpointId).toBe(next.id);
     expect(await getCheckpoint(head.id)).toBeDefined();
+  });
+
+  it("restoring a legacy historical checkpoint converts it for the copy only: the source row stays legacy", async () => {
+    const gen = await alice.json<GenerateResponse>("POST", "/api/generate", {
+      prompt: "a source to restore",
+      requestId: "dx-restore-src",
+    });
+    const src = await headOf(gen.dashboardId);
+    const id = await legacyDashboard("restore me", src.layout, src.manifest);
+    const first = await headOf(id);
+    // A second legacy row moves the head, so the first is history.
+    await saveCheckpoint({
+      dashboardId: id,
+      kind: "visual",
+      label: "later",
+      layout: first.layout,
+      manifest: first.manifest,
+      parentCheckpointId: first.id,
+      expectedHeadId: first.id,
+    });
+    const res = await alice("POST", `/api/dashboards/${id}/checkpoints/${first.id}/restore`);
+    expect(res.status).toBe(200);
+    expect(await versionHashOf(first.id)).toBeNull();
+    const restored = await headOf(id);
+    expect(restored.kind).toBe("restore");
+    expect(restored.versionHash).toMatch(/^sha256:/);
   });
 
   it("forking a legacy checkpoint converts it for the COPY only: the source row stays legacy", async () => {

@@ -302,9 +302,10 @@ provider retired) leaves the same thing — a step only a dependent inlines.
 Going back, legacy's `selectWaves` resolves dependencies **by manifest node
 id**, so the step is written as a **component-less node**: the id, tool,
 arguments, schema pin, dependencies and filterable names legacy runs it by. What
-the Experience no longer has is written neutrally — a handle of its own
-(`dep:<stepId>`, which no component binds), `componentType: ""`, `reshape: {}`,
-priority `P2` — because legacy reads those only for a node some component
+the Experience no longer has is written neutrally — a reserved `componentId` and
+handle of its own (`dep:<stepId>`; `:` is outside the component-id alphabet, so
+readers that index nodes by `componentId` never see it shadow a live widget),
+`componentType: ""`, `reshape: {}`, priority `P2` — because legacy reads those only for a node some component
 requests, which this node never is. The forward converter reads the row back as
 the same inlined step (asserted by `roundTrip.test.ts`).
 

@@ -1740,7 +1740,8 @@ export async function restoreCheckpoint(
     throw new UserFacingError("checkpoint not found", 404);
   }
   const { head, ce: headCe, ownerId } = await headExperience(dashboardId);
-  const src = await ensureExperience(source);
+  // A historical row is COPIED, never rewritten: a legacy source is converted in memory only.
+  const src = await experienceForCopy(source);
   const label = `Restored v${source.seq}`;
   const ckpt =
     src !== undefined
@@ -1758,6 +1759,7 @@ export async function restoreCheckpoint(
               parents: headCe !== undefined ? [headCe.versionHash] : [],
             },
             fields: src.fields,
+            ...(src.scripts !== undefined && { scripts: src.scripts }),
             legacy: { layout: source.layout, manifest: source.manifest },
             parentCheckpointId: source.id,
             expectedHeadId: head.id,
