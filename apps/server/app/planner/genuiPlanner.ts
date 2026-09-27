@@ -209,7 +209,9 @@ export function scratchBase(dashboardId: string, intent: Intent): Experience {
 export const GENUI_REVISE_POLICY = { id: "genui.refine", version: "1.0.0" } as const;
 
 /** The `drift` half of what `reviseForDrift` builds (the caller's own context is under `caller`). */
-const DriftEntries = z.array(z.object({ handle: z.string().min(1) }).passthrough());
+const DriftEntries = z.array(
+  z.object({ handle: z.string().min(1), stepId: z.string().min(1).optional() }).passthrough()
+);
 
 /** The current dashboard in the composer contract, from the Experience (what the refine prompt shows). */
 export function planFromExperience(
@@ -727,14 +729,16 @@ export class GenuiPlanner implements Planner {
    * gate AND the check hydration runs (`checkKindValue` over every kind the handle feeds,
    * `handleKinds`), and `remapProvider` the handle to it.
    *
-   * The sample comes ONLY from the caller's per-handle `observedSamples` (interim, until loom-ui
-   * G8 adds the channel to ReviseInput) — never from a capability's `sampleOutput`, which
-   * `driftCapabilities` attaches per TOOL: two handles on one tool with different arguments
-   * return different outputs, so a tool-level sample cannot say whose output it is. A handle
-   * with no sample of its own is reported (`repair-unsampled`), not guessed. The model is
-   * told the tool of the provider's single TERMINAL step — the step `executeProvider`
-   * reshapes and samples (a dependent widget's first step is its dependency's tool —
-   * pre-flight P14 / loom-ui G4); a graph with several terminals is reported, not guessed.
+   * The sample comes ONLY from `ReviseInput.observed` (loom-ui G8: per PROVIDER HANDLE, built by
+   * `observedSamples(drift)`, which `reviseForDrift` passes) — never from a capability's
+   * `sampleOutput`, which `driftCapabilities` attaches per TOOL: two handles on one tool with
+   * different arguments return different outputs, so a tool-level sample cannot say whose output
+   * it is. A handle with no sample of its own is reported (`repair-unsampled`), not guessed. The
+   * model is told the tool of the drifted step: the one the record's `DriftContextEntry.stepId`
+   * names (hydration sets it to the terminal step `executeProvider` reshapes and samples); a
+   * record without one falls back to the provider's single TERMINAL step (a dependent widget's
+   * first step is its dependency's tool — pre-flight P14 / loom-ui G4). A stepId absent from the
+   * graph, records disagreeing on it, or several terminals are reported, not guessed.
    *
    * An old QuickJS script neither the caller nor the store can supply refuses the whole repair
    * before any model call, as refine does.
@@ -750,6 +754,7 @@ export class GenuiPlanner implements Planner {
     drift: readonly DriftContextEntry[]
   ): Promise<DashboardRevision> {
     const handles = [...new Set(drift.map((d) => d.handle))];
+    const stepIdsOf = (h: string) => drift.filter((d) => d.handle === h).map((d) => d.stepId);
     const providerOf = (h: string) =>
       Object.hasOwn(input.experience.providers, h) ? input.experience.providers[h] : undefined;
     const sources = await this.sourcesOf(input.experience, c.scripts);
@@ -774,11 +779,12 @@ export class GenuiPlanner implements Planner {
       const spec = providerOf(handle);
       const binders = bindersOf(input.experience, handle);
       const node = binders[0];
-      const terminals = spec === undefined ? [] : terminalSteps(spec.executionGraph);
-      const terminal = terminals.length === 1 ? terminals[0] : undefined;
-      const sample = Object.hasOwn(c.observedSamples, handle)
-        ? unwrapTainted(c.observedSamples[handle])
-        : undefined;
+      const terminal = spec === undefined ? undefined : driftedStep(spec, stepIdsOf(handle));
+      const observed = input.observed;
+      const sample =
+        observed !== undefined && Object.hasOwn(observed, handle)
+          ? unwrapTainted(observed[handle])
+          : undefined;
       if (
         spec === undefined ||
         node === undefined ||
@@ -903,6 +909,25 @@ export class GenuiPlanner implements Planner {
       scripts,
     };
   }
+}
+
+/**
+ * The step a handle's drift records name (`DriftContextEntry.stepId`, set by hydration to the
+ * terminal step it reshaped and sampled), resolved in the provider's graph. Records that name
+ * DIFFERENT steps, or a step the graph does not have, resolve to nothing (reported, not guessed).
+ * Only when no record names a step is the single terminal step recomputed (`terminalSteps`), and
+ * several terminals resolve to nothing too.
+ */
+function driftedStep(
+  spec: Experience["providers"][string],
+  stepIds: readonly (string | undefined)[]
+): Experience["providers"][string]["executionGraph"][number] | undefined {
+  const named = new Set(stepIds.filter((s): s is string => s !== undefined));
+  if (named.size > 1) return undefined;
+  const [stepId] = named;
+  if (stepId !== undefined) return spec.executionGraph.find((s) => s.stepId === stepId);
+  const terminals = terminalSteps(spec.executionGraph);
+  return terminals.length === 1 ? terminals[0] : undefined;
 }
 
 /** genUI's partial-success policy: keep validated data widgets and every static one; prune the filter catalogue with them. */

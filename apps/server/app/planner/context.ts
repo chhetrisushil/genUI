@@ -20,13 +20,6 @@ export const ReviseContext = ComposeContext.extend({
     .default({ title: "" }),
   /** QuickJS scriptRef → source, for the current-plan JSON the refine prompt shows. */
   scripts: z.record(z.string()).default({}),
-  /**
-   * INTERIM per-handle sample channel for drift repair (replaced by loom-ui G8): handle → the
-   * `observedSample` of THAT handle's own `DriftRecord` (tainted, as hydration captured it). A
-   * drifted handle absent here is not repaired — the capability `sampleOutput` that
-   * `driftCapabilities` sets is per TOOL, so it cannot say which handle's output it is.
-   */
-  observedSamples: z.record(z.unknown()).default({}),
 });
 export type ReviseContext = z.infer<typeof ReviseContext>;
 
