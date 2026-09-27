@@ -6,7 +6,7 @@ import { EffectRuntime, ToolEffect } from "@loom/effect-runtime";
 import { MCP_INVOKE_TOOL_ID } from "@loom/plugin-mcp";
 import { registerSandboxEval } from "@loom/plugin-sandbox";
 import { InMemoryProjectionRuntime } from "@loom/projection-runtime";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { DOMAIN_TOOL_RAW } from "../../test/fixtures";
 import { catalogFor } from "../experience/catalog";
 import { artifactsToExperience, blockingFindings } from "../experience/convert";
@@ -100,7 +100,9 @@ describe("serveDashboard", () => {
     });
     ctrl.load(exp);
     for (const h of Object.keys(exp.providers)) ctrl.markVisible(h);
-    await new Promise((r) => setTimeout(r, 50));
+    await vi.waitFor(() => {
+      for (const h of Object.keys(exp.providers)) expect(store.status(h)?.state, h).toBe("ready");
+    });
     const byHandle = new Map(
       allRequests(layout).map((r, i) => [r.opaqueHandle, served.results[i]])
     );
@@ -231,6 +233,106 @@ describe("serveDashboard", () => {
     const summary = wire.results.find((r) => r.opaqueHandle === "OPQ_002")!;
     expect(summary.status).toBe("ERROR");
     expect(JSON.stringify(wire)).not.toMatch(/sales\.summary|unknownTool|step /);
+  });
+
+  it("the wire carries no argument value and no scriptRef of a failed load", async () => {
+    const { exp, layout } = await offlineExperience();
+    // sales.summary fails at the tool; revenue_by_region answers a shape its reshape rejects.
+    const raw = Object.fromEntries(
+      Object.entries(DOMAIN_TOOL_RAW).filter(([k]) => k !== "sales.summary")
+    );
+    const failing = runtime({ ...raw, "sales.revenue_by_region": { rows: "zq-raw-sample-9" } });
+    const now = new Date("2031-03-07T01:02:03.456Z");
+    const full: Finding[] = [];
+    const served = await serveDashboard({
+      experience: exp,
+      ownerId: "alice",
+      viewerId: "viewer-zq9",
+      body: { requests: allRequests(layout), params: { limit: 7 } },
+      readOnly: false,
+      invoker: failing.fx,
+      now,
+      onFinding: (_h, f) => full.push(f),
+    });
+    const failed = ["OPQ_002", "OPQ_005"];
+    for (const h of failed)
+      expect(
+        served.results[allRequests(layout).findIndex((r) => r.opaqueHandle === h)].state,
+        h
+      ).toBe("error");
+    const wire = JSON.stringify(
+      toHydrationResponse(
+        { dashboardId: "dash_1", batchId: "b1", requests: allRequests(layout) },
+        served,
+        new Set()
+      )
+    );
+    // Every argument value the failed loads sent upstream (the viewer, the resolved window).
+    const sent = failing.calls
+      .filter((c) => c.toolName === "sales.summary" || c.toolName === "sales.revenue_by_region")
+      .flatMap((c) => Object.values(c.args))
+      .filter((v): v is string => typeof v === "string");
+    expect(sent).toContain("viewer-zq9");
+    expect(sent.some((v) => v.startsWith("2031-"))).toBe(true);
+    for (const v of sent) expect(wire, v).not.toContain(v);
+    expect(wire).not.toContain("zq-raw-sample-9");
+    for (const h of failed) {
+      const ref = exp.providers[h].reshaping.scriptRef;
+      expect(wire, ref).not.toContain(ref);
+    }
+    expect(wire).not.toMatch(/scriptRef|sha256:/);
+    // The server's own log DOES name the reshaper — so the absences above are real, not vacuous.
+    const reshaper = exp.providers.OPQ_005.reshaping.scriptRef;
+    expect(full.some((f) => f.message.includes(reshaper))).toBe(true);
+  });
+
+  it("injects locale context only into the tools that asked for it", async () => {
+    const { exp, layout } = await offlineExperience();
+    const locale = {
+      locale: "de-DE",
+      language: "de",
+      region: "DE",
+      timezone: "Europe/Berlin",
+      currency: "EUR",
+      direction: "ltr" as const,
+    };
+    const asked = (tool: string) =>
+      tool === "sales.summary" ? { locale: true, timezone: true, currency: true } : undefined;
+    const { fx, calls } = runtime();
+    const base = {
+      experience: exp,
+      ownerId: "alice",
+      viewerId: "alice",
+      body: { requests: allRequests(layout) },
+      readOnly: false,
+      invoker: fx,
+      now: new Date(),
+    };
+    await serveDashboard({ ...base, locale, toolContext: asked });
+    const summary = calls.filter((c) => c.toolName === "sales.summary");
+    expect(summary.length).toBeGreaterThan(0);
+    for (const c of summary)
+      expect(c.args).toMatchObject({
+        __locale: "de-DE",
+        __timezone: "Europe/Berlin",
+        __currency: "EUR",
+      });
+    for (const c of calls.filter((c) => c.toolName !== "sales.summary"))
+      expect(c.args, c.toolName).not.toHaveProperty("__locale");
+    // No toolContext at all, or a locale with nobody asking: nothing is injected.
+    for (const extra of [
+      { locale },
+      { locale, toolContext: () => undefined },
+      { toolContext: asked },
+    ]) {
+      calls.length = 0;
+      await serveDashboard({ ...base, ...extra });
+      expect(calls.length).toBeGreaterThan(0);
+      for (const c of calls) {
+        expect(c.args).not.toHaveProperty("__locale");
+        expect(c.args).not.toHaveProperty("__timezone");
+      }
+    }
   });
 
   it("reports handles the experience does not provide, and answers them as errors", async () => {
@@ -446,5 +548,129 @@ describe("serveDashboard", () => {
     expect(
       wire.results.every((r) => r.status === "ERROR" && /schema changed/.test(r.error ?? ""))
     ).toBe(true);
+  });
+  const oneNode = (params: Record<string, unknown>) => {
+    const layout = {
+      blueprintId: "d_p",
+      title: "p",
+      components: [
+        {
+          id: "k",
+          type: "metric_card",
+          position: { x: 0, y: 0, w: 4, h: 2 },
+          priority: "P0" as const,
+          opaqueHandle: "OPQ_001",
+          config: {},
+        },
+      ],
+    };
+    const manifest = {
+      nodes: [
+        {
+          id: "k",
+          componentId: "k",
+          componentType: "metric_card",
+          outputHandle: "OPQ_001",
+          tool: "sales.summary",
+          params,
+          dependsOn: [],
+          expectedSchemaHash: "h",
+          reshape: {},
+          priority: "P0" as const,
+        },
+      ],
+    };
+    return mustConvert(
+      artifactsToExperience({
+        dashboardId: "d_p",
+        ownerId: "alice",
+        layout,
+        manifest,
+        intent: INTENT,
+        meta: META,
+      })
+    );
+  };
+  const one = [{ componentId: "k", opaqueHandle: "OPQ_001", priority: "P0" as const }];
+  const WINDOW = { from: "2026-01-01T00:00:00.000Z", to: "2026-02-01T00:00:00.000Z" };
+
+  it("a dashboard or widget param of the same name beats the picked window (legacy precedence)", () => {
+    const exp = oneNode({ since: "$now-7d", until: "$now" });
+    const dash = requestsOf(
+      exp,
+      { requests: one, timeRange: WINDOW, params: { since: "2025-06-01T00:00:00.000Z" } },
+      new Date()
+    );
+    expect(dash.requests[0].params).toEqual({
+      since: "2025-06-01T00:00:00.000Z",
+      until: WINDOW.to,
+    });
+    const widget = requestsOf(
+      exp,
+      {
+        requests: [{ ...one[0], params: { until: "2025-07-01T00:00:00.000Z" } }],
+        timeRange: WINDOW,
+        params: { since: "2025-06-01T00:00:00.000Z" },
+      },
+      new Date()
+    );
+    expect(widget.requests[0].params).toEqual({
+      since: "2025-06-01T00:00:00.000Z",
+      until: "2025-07-01T00:00:00.000Z",
+    });
+    // A blank override is ignored: the window (not the baked token) still applies, as in legacy.
+    const blank = requestsOf(
+      exp,
+      {
+        requests: [{ ...one[0], params: { since: "" } }],
+        timeRange: WINDOW,
+        params: { since: "2025-06-01T00:00:00.000Z" },
+      },
+      new Date()
+    );
+    expect(blank.requests[0].params).toEqual({ since: WINDOW.from, until: WINDOW.to });
+  });
+
+  it("the window reaches relative-time tokens NESTED in an argument (legacy recursed)", async () => {
+    const exp = oneNode({
+      window: { start: "$now-7d", end: "$now", label: "w" },
+      marks: ["$now-24h", "x", ["$now"]],
+      limit: 3,
+    });
+    const picked = requestsOf(exp, { requests: one, timeRange: WINDOW }, new Date());
+    expect(picked.requests[0].params).toEqual({
+      window: { start: WINDOW.from, end: WINDOW.to, label: "w" },
+      marks: [WINDOW.from, "x", [WINDOW.to]],
+    });
+    // End to end: the call carries the rewritten nested value.
+    const { fx, calls } = runtime();
+    await serveDashboard({
+      experience: exp,
+      ownerId: "alice",
+      viewerId: "alice",
+      body: { requests: one, timeRange: WINDOW },
+      readOnly: false,
+      invoker: fx,
+      now: new Date(),
+    });
+    expect(calls[0].args).toMatchObject({
+      window: { start: WINDOW.from, end: WINDOW.to, label: "w" },
+      marks: [WINDOW.from, "x", [WINDOW.to]],
+      limit: 3,
+    });
+  });
+
+  it("a handle named like a prototype key is an unknown handle, not a crash", () => {
+    const exp = oneNode({ since: "$now-7d" });
+    const r = requestsOf(
+      exp,
+      {
+        requests: [{ componentId: "x", opaqueHandle: "__proto__", priority: "P0" }],
+        timeRange: WINDOW,
+      },
+      new Date()
+    );
+    expect(r.unknown).toEqual(["__proto__"]);
+    expect(r.requests[0].params).toEqual({});
   });
 });

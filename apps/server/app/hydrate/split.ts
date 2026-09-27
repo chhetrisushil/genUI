@@ -71,31 +71,62 @@ function sanitize(params: unknown): Raw {
   }
   return out;
 }
-/** Merge dashboard then widget params; a blank (from EITHER level, the widget's winning) drops the key so the baked default applies. */
-function merged(...levels: Raw[]): LoadParams {
-  const all: Raw = Object.assign({}, ...levels);
-  return Object.fromEntries(Object.entries(all).filter(([, v]) => v !== BLANK)) as LoadParams;
+/**
+ * The load's params, in legacy `resolveParams`' precedence: the picked window first (it rewrote
+ * the baked tokens), then the dashboard's overrides with the widget's layered over them — so an
+ * override of the same name beats the window. A blank override (from either level, the widget's
+ * winning) is ignored: whatever was there before it — the window, else the baked default — applies.
+ */
+function merged(window: Raw, dashboard: Raw, widget: Raw): LoadParams {
+  const out: Raw = { ...window };
+  for (const [key, value] of Object.entries({ ...dashboard, ...widget }))
+    if (value !== BLANK) out[key] = value;
+  return out as LoadParams;
 }
 
 const PAST_TOKEN = /^\$now-\d+[hdw]$/;
+type Range = { fromIso: string; toIso: string };
+/** A declared value with its window tokens rewritten, recursing as `resolveParams` did; `changed` iff any was. */
+function rewriteWindow(v: unknown, range: Range): { value: unknown; changed: boolean } {
+  if (typeof v === "string") {
+    if (v === "$now") return { value: range.toIso, changed: true };
+    if (PAST_TOKEN.test(v)) return { value: range.fromIso, changed: true };
+    return { value: v, changed: false };
+  }
+  if (Array.isArray(v)) {
+    const parts = v.map((x) => rewriteWindow(x, range));
+    return { value: parts.map((p) => p.value), changed: parts.some((p) => p.changed) };
+  }
+  if (v !== null && typeof v === "object") {
+    let changed = false;
+    // Entries into a fresh object via fromEntries: a `__proto__` key stays an own key.
+    const value = Object.fromEntries(
+      Object.entries(v).map(([k, x]) => {
+        const r = rewriteWindow(x, range);
+        changed ||= r.changed;
+        return [k, r.value];
+      })
+    );
+    return { value, changed };
+  }
+  return { value: v, changed: false };
+}
+
 /**
- * The picked window as params, per provider: every overridable argument whose DECLARED value is
- * a relative-time token takes the window's end (`$now`) or start (`$now-N…`), whatever it is
- * called — resolveParams' rule, which rewrote the tokens, not the names.
+ * The picked window as params, per provider: every overridable argument whose DECLARED value is,
+ * or contains at any depth, a relative-time token takes that value with `$now` rewritten to the
+ * window's end and `$now-N…` to its start, whatever it is called — resolveParams' rule, which
+ * rewrote the tokens, not the names. (An argument that is also fed by a `{{steps.…}}` template is
+ * not overridable, so a token nested beside a template is not rewritten; the converter excludes it.)
  */
-function windowParams(
-  exp: Experience,
-  handle: string,
-  range: { fromIso: string; toIso: string } | undefined
-): Raw {
-  const spec = range === undefined ? undefined : exp.providers[handle];
-  if (spec === undefined || range === undefined) return {};
+function windowParams(exp: Experience, handle: string, range: Range | undefined): Raw {
+  if (range === undefined || !Object.hasOwn(exp.providers, handle)) return {};
   const out: Raw = {};
-  for (const step of spec.executionGraph)
+  for (const step of exp.providers[handle].executionGraph)
     for (const name of step.overridable ?? []) {
-      const v = step.arguments[name];
-      if (v === "$now") out[name] = range.toIso;
-      else if (typeof v === "string" && PAST_TOKEN.test(v)) out[name] = range.fromIso;
+      if (!Object.hasOwn(step.arguments, name) || Object.hasOwn(out, name)) continue;
+      const r = rewriteWindow(step.arguments[name], range);
+      if (r.changed) out[name] = r.value;
     }
   return out;
 }
@@ -118,7 +149,7 @@ export function requestsOf(
       experienceId: exp.experienceId,
       versionHash: exp.versionHash,
       handle: r.opaqueHandle,
-      params: merged(dashboard, windowParams(exp, r.opaqueHandle, range), sanitize(r.params)),
+      params: merged(windowParams(exp, r.opaqueHandle, range), dashboard, sanitize(r.params)),
     };
   });
   return { requests, unknown, ...(range !== undefined && { range }) };

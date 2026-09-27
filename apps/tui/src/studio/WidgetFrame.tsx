@@ -5,6 +5,7 @@ import { Box, Text } from "ink";
 import Spinner from "ink-spinner";
 import { memo, useEffect } from "react";
 import { useHydrationState } from "../hooks/useHydrationState.js";
+import { t } from "../i18n.js";
 import { theme } from "../theme.js";
 import { BarsWidget } from "./widgets/BarsWidget.js";
 import { MetricWidget } from "./widgets/MetricWidget.js";
@@ -112,7 +113,7 @@ function renderBody(
     );
   }
   if (state.status === "empty") {
-    return <Text color={theme.dim}>○ no data</Text>;
+    return <Text color={theme.dim}>○ {t("no data")}</Text>;
   }
   if (state.status === "error") {
     return (

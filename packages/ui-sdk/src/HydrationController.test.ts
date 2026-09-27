@@ -391,4 +391,45 @@ describe("HydrationController EMPTY (the server's no-data answer)", () => {
     hc.request("c", "OPQ_001", "P0");
     expect(calls).toHaveLength(1);
   });
+  it("re-requests an empty handle after setParams, setTimeRange or setComponentParams", async () => {
+    for (const change of [
+      (hc: HydrationController) => hc.setParams({ region: "EMEA" }),
+      (hc: HydrationController) => hc.setTimeRange({ preset: "7d" }),
+      (hc: HydrationController) => hc.setComponentParams("c", "OPQ_001", { region: "EMEA" }),
+    ]) {
+      const calls: HydrateRequest[] = [];
+      const inner = scripted(["EMPTY"]);
+      const hc = new HydrationController(async (req) => {
+        calls.push(req);
+        return inner(req);
+      }, "dash1");
+      hc.request("c", "OPQ_001", "P0");
+      await vi.waitFor(() => expect(hc.stateFor("OPQ_001").get().status).toBe("empty"));
+      change(hc);
+      expect(hc.stateFor("OPQ_001").get().status).toBe("idle");
+      hc.request("c", "OPQ_001", "P0");
+      await vi.waitFor(() => expect(calls).toHaveLength(2));
+    }
+  });
+
+  it("refresh keeps an answered empty over a transient error, as it keeps a ready value", async () => {
+    let answer: "EMPTY" | "ERROR" = "EMPTY";
+    const hc = new HydrationController(
+      async (req) => ({
+        batchId: req.batchId,
+        results: req.requests.map((r) => ({
+          componentId: r.componentId,
+          opaqueHandle: r.opaqueHandle,
+          status: answer,
+          ...(answer === "ERROR" && { error: "upstream down" }),
+        })),
+      }),
+      "dash1"
+    );
+    hc.request("c", "OPQ_001", "P0");
+    await vi.waitFor(() => expect(hc.stateFor("OPQ_001").get().status).toBe("empty"));
+    answer = "ERROR";
+    await hc.refresh([{ componentId: "c", opaqueHandle: "OPQ_001", priority: "P0" }]);
+    expect(hc.stateFor("OPQ_001").get()).toEqual({ status: "empty" });
+  });
 });
