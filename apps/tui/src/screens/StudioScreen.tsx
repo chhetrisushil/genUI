@@ -37,7 +37,7 @@ export function StudioScreen({ dashboardId }: { dashboardId: string }): React.Re
   // the load + SSE wiring lives in the effect below.
   const studio: Studio = useMemo(() => {
     const hydration = new HydrationController((req) => client.hydrate(req), dashboardId);
-    const store = new DashboardStore(client, hydration);
+    const store = new DashboardStore(client, hydration, dashboardId);
     return {
       dashboardId,
       store,

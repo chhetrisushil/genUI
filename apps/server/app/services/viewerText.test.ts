@@ -7,6 +7,7 @@ import {
   REMAP_LABEL,
   REPAIR_CHAT,
   REPAIR_LABEL,
+  UPDATED_REPLY,
   chatFor,
   chatVariants,
   checkpointLabel,
@@ -91,7 +92,7 @@ describe("chat", () => {
     const viewer = chatFor(log, false, prompts);
     expect(viewer.map((m) => m.text)).toEqual([
       GENERATED_LABEL,
-      "Dashboard generated.",
+      UPDATED_REPLY, // the model's reply to an authoring turn can quote the hidden prompt
       REFINED_LABEL, // a legacy refine instruction is the owner's words too
       REPAIR_CHAT,
     ]);
@@ -103,6 +104,39 @@ describe("chat", () => {
       REPAIR_CHAT,
     ]);
     for (const m of [...viewer, ...editor]) expect(m).not.toHaveProperty("editorText");
+  });
+
+  it("an authoring turn's reply is the editor's; an analyst answer (after its gate) is the viewer's own", () => {
+    const log = [
+      msg({ id: "1", text: REFINED_LABEL, editorText: "only ACME please" }),
+      msg({
+        id: "2",
+        author: "agent",
+        text: UPDATED_REPLY,
+        editorText: "Filtered to ACME as requested",
+      }),
+      // A pre-ruling reply, interleaved with a repair note before it landed.
+      msg({ id: "3", text: "show only ACME" }),
+      msg({ id: "4", author: "system", kind: "drift_repaired", text: "🔧 …" }),
+      msg({ id: "5", author: "agent", text: "Filtered to ACME as requested" }),
+      // The analyst: a gate, then the answer to the viewer's own question.
+      msg({ id: "6", author: "system", kind: "clarification", text: "A couple of details…" }),
+      msg({ id: "7", author: "agent", text: "Revenue dipped in EMEA." }),
+      msg({ id: "8", author: "system", text: "Analysis cancelled." }),
+    ];
+    const viewer = chatFor(log, false, new Set()).map((m) => m.text);
+    expect(viewer[1]).toBe(UPDATED_REPLY);
+    expect(viewer[4]).toBe(UPDATED_REPLY);
+    expect(viewer[6]).toBe("Revenue dipped in EMEA.");
+    expect(JSON.stringify(viewer)).not.toContain("ACME");
+    const editor = chatFor(log, true, new Set()).map((m) => m.text);
+    expect(editor[1]).toBe("Filtered to ACME as requested");
+    expect(editor[4]).toBe("Filtered to ACME as requested");
+  });
+
+  it("the first message of a truncated log, an agent line with nothing before it, is redacted", () => {
+    const viewer = chatFor([msg({ author: "agent", text: "Filtered to ACME" })], false, new Set());
+    expect(viewer[0].text).toBe(UPDATED_REPLY);
   });
 
   it("the PRD marker (no prompt text in it) stays as written for a viewer", () => {

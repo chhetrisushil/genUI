@@ -42,7 +42,10 @@ export class DashboardStore {
 
   constructor(
     private readonly client: GenUIClient,
-    readonly hydration: HydrationController
+    readonly hydration: HydrationController,
+    /** The dashboard this store's chat belongs to: a repair card is shown only in the chat of
+     * the dashboard it repaired (never another's, never one that names none). */
+    readonly dashboardId?: string
   ) {}
 
   get currentLayout(): Signal<PublicLayoutSchema | null> {
@@ -196,6 +199,8 @@ export class DashboardStore {
         text: `⚠️ The ${tool} capability was removed from the backend.`,
       });
     } else if (n.type === "drift_repaired") {
+      // Only in the chat of the dashboard it repaired; the bell still lists every one.
+      if (this.dashboardId === undefined || p.dashboardId !== this.dashboardId) return;
       this.addChat({
         author: "system",
         kind: "drift_repaired",

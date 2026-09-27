@@ -94,6 +94,7 @@ import {
   REMAP_LABEL,
   REPAIR_CHAT,
   REPAIR_LABEL,
+  UPDATED_REPLY,
 } from "./viewerText";
 
 export { UserFacingError };
@@ -610,9 +611,12 @@ export async function generateDashboard(
       author: "user",
       ...(document ? { text: PRD_CHAT } : { text: GENERATED_LABEL, editorText: prompt }),
     });
+    // The reply to an authoring turn can quote the prompt: editor-only (viewers read the
+    // generic reply — user ruling).
     await appendChatMessage(dashboardId, {
       author: "agent",
-      text: out.summary ?? "Dashboard generated.",
+      text: UPDATED_REPLY,
+      editorText: out.summary ?? "Dashboard generated.",
       durationMs: Date.now() - startedAt,
     });
     return {
@@ -965,10 +969,12 @@ export async function refineDashboard(
     editorText: instruction,
     ...(contextTitle && { context: contextTitle }),
   });
+  // The reply can quote the instruction: editor-only, like it (user ruling).
   const recordAgent = (agentText: string): Promise<ChatMessage> =>
     appendChatMessage(dashboardId, {
       author: "agent",
-      text: agentText,
+      text: UPDATED_REPLY,
+      editorText: agentText,
       durationMs: Date.now() - startedAt,
     });
 
@@ -1757,7 +1763,11 @@ export async function applyDeterministicEdit(
     editorText: instruction,
   });
   const applied = await applyLayoutOps(dashboardId, userId, [op], summary, "prompt");
-  await appendChatMessage(dashboardId, { author: "agent", text: summary });
+  await appendChatMessage(dashboardId, {
+    author: "agent",
+    text: UPDATED_REPLY,
+    editorText: summary,
+  });
   return applied;
 }
 
