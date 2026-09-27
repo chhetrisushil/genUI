@@ -243,7 +243,7 @@ async function main(): Promise<void> {
   const clustered = process.env.GENUI_CLUSTER === "1";
   if (clustered) {
     await startBus(LOOM_DB_URL, (env) => {
-      if (env.t === "sse") applyRemoteSse(env);
+      if (env.t === "sse" || env.t === "sse-dashboard") applyRemoteSse(env);
       else applyRevocation(env.jti, env.exp);
     });
   }

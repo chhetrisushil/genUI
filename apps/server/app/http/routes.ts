@@ -54,6 +54,7 @@ import {
   localizeLayout,
 } from "../services/translate";
 import * as userComponents from "../services/userComponents";
+import { chatFor, checkpointLabel } from "../services/viewerText";
 import {
   createApplication,
   getApplication,
@@ -967,7 +968,16 @@ export function createApiRouter(
     }
 
     if (method === "GET" && path === "/api/notifications") {
-      return handle(async () => json(res, 200, { notifications: await listNotifications(userId) }));
+      return handle(async () =>
+        json(res, 200, {
+          // A repair notice written before the provider-privacy ruling named its tools: drop them.
+          notifications: (await listNotifications(userId)).map((n) => {
+            if (n.type !== "drift_repaired" || !Object.hasOwn(n.payload, "tools")) return n;
+            const { tools: _tools, ...payload } = n.payload;
+            return { ...n, payload };
+          }),
+        })
+      );
     }
     if (method === "POST" && path === "/api/notifications/read") {
       return handle(async () => {
@@ -1267,8 +1277,6 @@ export function createApiRouter(
           title: messageOf(checkpoint.layout.title),
           sharedBy: sharer?.name ?? share.createdBy,
           sharedAt: share.createdAt,
-          // The shared checkpoint's wire (absent on a legacy row), compiled for the sharer.
-          ...(await experienceWire(checkpoint, share.createdBy, locale)),
         };
         if (share.mode === "snapshot" && share.snapshotId !== undefined) {
           const snap = await store.getSnapshot(share.snapshotId);
@@ -1291,7 +1299,12 @@ export function createApiRouter(
             response.sharedAt = snap.createdAt;
           }
         }
-        json(res, 200, response);
+        // The shared checkpoint's wire (absent on a legacy row), compiled for the sharer — only
+        // once the region check above has passed, so a refused recipient costs no compile.
+        json(res, 200, {
+          ...response,
+          ...(await experienceWire(checkpoint, share.createdBy, locale)),
+        } satisfies SharedViewResponse);
       });
     }
     const sharedForkMatch = /^\/api\/shared\/([^/]+)\/fork$/.exec(path);
@@ -1299,6 +1312,10 @@ export function createApiRouter(
       return handle(async () => {
         const share = await getShare(sharedForkMatch[1]);
         if (!share) return json(res, 404, { error: msg("share link not found") });
+        // A fork copies the checkpoint's providers into a dashboard the forker owns — and so can
+        // open in the developer view. Edit rights only: a review or snapshot share is a viewer.
+        const level = await access.resolveAccess(userId, share.dashboardId, sharedForkMatch[1]);
+        access.requireAccess(access.canEdit(level));
         const checkpoint = await store.getCheckpoint(share.checkpointId);
         if (!checkpoint) return json(res, 404, { error: msg("shared content missing") });
         const dashboardId = await svc.forkDashboard({
@@ -1522,9 +1539,17 @@ export function createApiRouter(
             localizeGenerated(
               {
                 // `fields` is server-side state (untranslated MessageLike values, not part of
-                // CheckpointDetail) — the history drawer renders from the layout alone.
+                // CheckpointDetail) — the history drawer renders from the layout alone. The
+                // label is read at the caller's rights: the generate prompt (`editorLabel`) for
+                // the owner and editors only, and never a tool name (viewerText).
                 checkpoints: (await store.listCheckpoints(dashboardId)).map(
-                  ({ fields: _fields, ...detail }) => detail
+                  ({ fields: _fields, editorLabel: _detail, ...detail }) => ({
+                    ...detail,
+                    label: checkpointLabel(
+                      { ...detail, ...(_detail !== undefined && { editorLabel: _detail }) },
+                      access.canEdit(level)
+                    ),
+                  })
                 ),
               },
               locale
@@ -1535,7 +1560,15 @@ export function createApiRouter(
       if (method === "GET" && rest === "/chat") {
         return handle(async () => {
           access.requireAccess(access.canView(level));
-          json(res, 200, { messages: localizeChat(await getChat(dashboardId), locale) });
+          // Read at the caller's rights: the generate prompt for the owner and editors only,
+          // and never a tool name (viewerText).
+          const canEdit = access.canEdit(level);
+          const messages = chatFor(
+            await getChat(dashboardId),
+            canEdit,
+            canEdit ? new Set() : await store.legacyGeneratePrompts(dashboardId)
+          );
+          json(res, 200, { messages: localizeChat(messages, locale) });
         });
       }
       if (method === "GET" && rest === "/agent-surface") {
@@ -1561,7 +1594,8 @@ export function createApiRouter(
       const forkMatch = /^\/checkpoints\/([^/]+)\/fork$/.exec(rest);
       if (method === "POST" && forkMatch) {
         return handle(async () => {
-          access.requireAccess(access.canView(level));
+          // Edit rights only (a fork's owner sees its providers in the developer view).
+          access.requireAccess(access.canEdit(level));
           const source = await store.getCheckpoint(forkMatch[1]);
           if (!source || source.dashboardId !== dashboardId) {
             return json(res, 404, { error: msg("checkpoint not found") });

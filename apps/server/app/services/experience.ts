@@ -364,6 +364,8 @@ export async function writeCheckpoint(input: {
   ownerId: string;
   kind: store.CheckpointRecord["kind"];
   label: string;
+  /** The editor-only detail behind `label` (the generate prompt). */
+  editorLabel?: string;
   experience: Experience;
   fields: DashboardFields;
   scripts?: Map<string, string>;
@@ -402,6 +404,7 @@ export async function writeCheckpoint(input: {
     dashboardId: input.dashboardId,
     kind: input.kind,
     label: input.label,
+    ...(input.editorLabel !== undefined && { editorLabel: input.editorLabel }),
     layout: legacy.layout,
     manifest: legacy.manifest,
     experience,

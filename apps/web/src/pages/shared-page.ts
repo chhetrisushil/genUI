@@ -132,11 +132,13 @@ export class SharedPage extends LitElement {
         </span>
         <span class="spacer"></span>
         ${
+          // Forking copies the providers into a dashboard you own, so it needs edit rights —
+          // a review or snapshot share is a viewer (the server answers 403).
           v.access === "edit"
-            ? html`<button class="fork" @click=${() => go(`/d/${v.dashboardId}?share=${this.token}`)}>✎ ${t("Open co-author editor")}</button>`
+            ? html`<button class="fork" @click=${() => go(`/d/${v.dashboardId}?share=${this.token}`)}>✎ ${t("Open co-author editor")}</button>
+                <button class="fork alt" @click=${() => this.fork()}>⑂ ${t("Fork & Remix")}</button>`
             : nothing
         }
-        <button class="fork alt" @click=${() => this.fork()}>⑂ ${t("Fork & Remix")}</button>
       </div>
       <canvas-grid
         .layout=${v.layout}

@@ -1,7 +1,7 @@
 import type { A2UIView, AgentSurfaceState } from "@genui/shared";
 import { SURFACE_PATCH } from "@loom/agent-surface";
 import type { EventEnvelope } from "@loom/core";
-import { pushEvent } from "../http/sse";
+import { pushDashboardEvent } from "../http/sse";
 import { appDb } from "../store/db";
 import { type A2UIPatch, foldSurface } from "./a2ui";
 
@@ -92,5 +92,6 @@ export async function handleAgentSurfacePatch(event: EventEnvelope): Promise<voi
     );
   }
   const surface = await getAgentSurface(dashboardId);
-  pushEvent(null, { kind: "agent_surface", dashboardId, surface });
+  const frame = { kind: "agent_surface" as const, dashboardId, surface };
+  pushDashboardEvent({ dashboardId, editor: frame, viewer: frame });
 }

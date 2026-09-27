@@ -143,6 +143,14 @@ export function adaptiveGranularity(fromIso: string, toIso: string): "hour" | "d
   return "week";
 }
 
+/** Whether an argument is fed by another node: a `{{nodes.…}}` template, alone or nested. */
+function isNodeFed(value: unknown): boolean {
+  if (typeof value === "string") return value.startsWith("{{nodes.");
+  if (Array.isArray(value)) return value.some(isNodeFed);
+  if (value !== null && typeof value === "object") return Object.values(value).some(isNodeFed);
+  return false;
+}
+
 /**
  * Resolve a node's params: time tokens against `now`, dependency templates
  * against completed nodes' raw outputs, and inject the viewer as `__user`.
@@ -193,8 +201,11 @@ export function resolveParams(
       // Accepted = baked by the plan, or named by the schema-derived filterable
       // set. A node bound to a dependency template is excluded at capture time:
       // overriding an argument fed by another node breaks the DAG, not the filter.
-      const accepted = key in node.params || (node.filterable?.includes(key) ?? false);
-      if (!accepted) continue;
+      // An argument fed by another node — a template alone or anywhere inside a list/object — is
+      // never overridable, even when a pre-fix `filterable` set names it.
+      const baked = Object.hasOwn(node.params, key);
+      const accepted = baked || (node.filterable?.includes(key) ?? false);
+      if (!accepted || (baked && isNodeFed(node.params[key]))) continue;
       const blank = value === "" || (Array.isArray(value) && value.length === 0);
       if (!blank) out[key] = value;
     }

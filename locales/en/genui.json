@@ -50,6 +50,7 @@
   "Author ▾": "Author ▾",
   "Authoring a page for": "Authoring a page for",
   "Auto-layout frames → containers; named layers (e.g. \"Revenue chart\") → widgets.": "Auto-layout frames → containers; named layers (e.g. \"Revenue chart\") → widgets.",
+  "Auto-repaired a data mapping": "Auto-repaired a data mapping",
   "Auto-repaired data mapping ({tools})": "Auto-repaired data mapping ({tools})",
   "Awaiting data…": "Awaiting data…",
   "B vs A lift:": "B vs A lift:",
@@ -161,6 +162,7 @@
   "Generate from PRD": "Generate from PRD",
   "Generate frontend code": "Generate frontend code",
   "Generate frontend code…": "Generate frontend code…",
+  "Generated dashboard": "Generated dashboard",
   "Generated-code CLs routed to owning teams for CI/CD.": "Generated-code CLs routed to owning teams for CI/CD.",
   "Generating dashboard…": "Generating dashboard…",
   "Generating your dashboard…": "Generating your dashboard…",
@@ -329,6 +331,7 @@
   "Reopen": "Reopen",
   "Reorder at": "Reorder at",
   "Repairing data mapping": "Repairing data mapping",
+  "Repointed a widget's data source": "Repointed a widget's data source",
   "Repointed to {tool}": "Repointed to {tool}",
   "Report form": "Report form",
   "Report is for a different version — re-run on head.": "Report is for a different version — re-run on head.",
@@ -780,5 +783,6 @@
   "✓ {summary}": "✓ {summary}",
   "✗ replay of {count, plural, one {# op} other {# ops}} did NOT reproduce the stored version": "✗ replay of {count, plural, one {# op} other {# ops}} did NOT reproduce the stored version",
   "⟲ here": "⟲ here",
-  "⟲ rollback to {hash}": "⟲ rollback to {hash}"
+  "⟲ rollback to {hash}": "⟲ rollback to {hash}",
+  "🔧 A backend data source changed shape — I repaired the mapping automatically.": "🔧 A backend data source changed shape — I repaired the mapping automatically."
 }

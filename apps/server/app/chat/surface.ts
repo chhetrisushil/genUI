@@ -1,5 +1,5 @@
-import type { ChatMessage } from "@genui/shared";
-import { pushEvent } from "../http/sse";
+import { pushDashboardEvent } from "../http/sse";
+import { type StoredChatMessage, chatVariants } from "../services/viewerText";
 import { appDb, newId } from "../store/db";
 import { type A2UIPatch, capturePatches, foldSurface } from "../surface/a2ui";
 
@@ -14,21 +14,23 @@ import { type A2UIPatch, capturePatches, foldSurface } from "../surface/a2ui";
 const SURFACE = "chat";
 
 interface ChatSurfaceState {
-  messages?: ChatMessage[];
+  messages?: StoredChatMessage[];
 }
 
 /** Append a message to a dashboard's chat surface (durable) and push it live over
- * SSE to EVERY connected viewer — including the acting user's own other tabs, so
+ * SSE to EVERY connected viewer OF THIS DASHBOARD (its owner and share recipients, each at
+ * its own access: `editorText`, the editor-only detail, reaches the owner and editors only;
+ * a viewer reads `text`) — including the acting user's own other tabs, so
  * the conversation stays in sync across all active surfaces. Clients filter by
  * dashboardId and dedupe by message id (a reconnect/refetch can't double-post),
  * so the chat is server-authoritative: surfaces render it purely from this feed
  * rather than from local optimism. `broadcast: false` opts out (durable only). */
 export async function appendChatMessage(
   dashboardId: string,
-  message: Omit<ChatMessage, "id"> & { id?: string },
+  message: Omit<StoredChatMessage, "id"> & { id?: string },
   opts: { broadcast?: boolean } = {}
-): Promise<ChatMessage> {
-  const full: ChatMessage = { ...message, id: message.id ?? newId("msg") };
+): Promise<StoredChatMessage> {
+  const full: StoredChatMessage = { ...message, id: message.id ?? newId("msg") };
   const patches = capturePatches(SURFACE, (ui) => ui.append("messages", full));
   for (const p of patches) {
     await appDb.query("INSERT INTO app.chat_patches (dashboard_id, patch) VALUES ($1, $2)", [
@@ -37,10 +39,15 @@ export async function appendChatMessage(
     ]);
   }
   if (opts.broadcast !== false) {
-    // Broadcast to all (userId null): the acting user's sibling tabs get it too —
+    // To the dashboard's whole audience: the acting user's sibling tabs get it too —
     // per-user SSE can't exclude just the originating connection, and the client
     // dedupes by id anyway.
-    pushEvent(null, { kind: "chat_message", dashboardId, message: full });
+    const { editor, viewer } = chatVariants(full);
+    pushDashboardEvent({
+      dashboardId,
+      editor: { kind: "chat_message", dashboardId, message: editor },
+      viewer: { kind: "chat_message", dashboardId, message: viewer },
+    });
   }
   return full;
 }
@@ -51,8 +58,8 @@ export async function appendChatMessage(
 const MAX_CHAT_MESSAGES = 200;
 
 /** Fold the patch log into the current conversation for a dashboard (most recent
- * MAX_CHAT_MESSAGES, oldest-first). */
-export async function getChat(dashboardId: string): Promise<ChatMessage[]> {
+ * MAX_CHAT_MESSAGES, oldest-first) — STORED messages: serve them through `chatFor`. */
+export async function getChat(dashboardId: string): Promise<StoredChatMessage[]> {
   const { rows } = await appDb.query(
     `SELECT patch FROM (
        SELECT id, patch FROM app.chat_patches WHERE dashboard_id = $1 ORDER BY id DESC LIMIT $2

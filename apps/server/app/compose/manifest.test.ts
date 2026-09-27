@@ -108,6 +108,41 @@ describe("resolveParams — control-panel filter overrides", () => {
     expect(out.category).toEqual(["Lighting", "Kitchen"]);
   });
 
+  // An argument fed by another node is a graph edge, not a filter: overriding it would cut the
+  // dependency. Refused whether the template is the whole value or nested in a list/object, and
+  // even when a pre-fix `filterable` set names it — matching the Experience path's overridables.
+  it("refuses an override of an argument fed by a node template, bare or nested", () => {
+    const skus = ["{{nodes.top.output.rows[0].sku}}", "{{nodes.top.output.rows[1].sku}}"];
+    const templated = {
+      ...node({
+        region: "NA",
+        category: "{{nodes.top.output.rows[0].category}}",
+        skus,
+        scope: { ids: ["{{nodes.top.output.rows[0].id}}"] },
+      }),
+      filterable: ["category", "skus", "scope", "region"],
+    };
+    const rows = new Map<string, unknown>([
+      ["top", { rows: [{ sku: "A", category: "Lamps", id: "i1" }, { sku: "B" }] }],
+    ]);
+    const out = resolveParams(templated, rows, "alice", now, undefined, {
+      category: "Kitchen",
+      skus: ["Z"],
+      scope: { ids: ["x"] },
+      region: "EMEA",
+    });
+    expect(out.category).toBe("Lamps");
+    expect(out.skus).toEqual(["A", "B"]);
+    expect(out.scope).toEqual({ ids: ["i1"] });
+    expect(out.region).toBe("EMEA"); // a plain argument still filters
+  });
+
+  it("never treats an inherited Object.prototype member as a declared parameter", () => {
+    const out = overrides({ constructor: "x", toString: "y" })(node({ region: "NA" }));
+    expect(Object.hasOwn(out, "constructor")).toBe(false);
+    expect(Object.hasOwn(out, "toString")).toBe(false);
+  });
+
   it("never lets an override spoof __user (the viewer identity wins)", () => {
     const out = overrides({ __user: "bob" })(node({ region: "NA" }));
     expect(out.__user).toBe("alice");

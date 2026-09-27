@@ -49,7 +49,7 @@ import type { RunWorkflowInput, RunWorkflowOutput } from "../flows/run-workflow/
 import { RunWorkflowFlow } from "../flows/run-workflow/flow";
 import { trackExecution, untrackExecution } from "../http/progress";
 import { waitForExecutionChange } from "../http/settle";
-import { pushEvent, pushEventExcept } from "../http/sse";
+import { pushDashboardEvent, pushEvent } from "../http/sse";
 import { GATE_SIGNAL } from "../human/effects";
 import { FindingLog } from "../hydrate/findingLog";
 import {
@@ -87,6 +87,7 @@ import {
   writeCheckpoint,
 } from "./experience";
 import { hydrateTarget } from "./hydrateTarget";
+import { GENERATED_LABEL, REMAP_LABEL, REPAIR_CHAT, REPAIR_LABEL } from "./viewerText";
 
 export { UserFacingError };
 
@@ -98,14 +99,21 @@ export function bindApp(a: LoomApp): void {
   app = a;
 }
 
-function notifyCheckpoint(userId: string, dashboardId: string, ckpt: CheckpointInfo): void {
-  const event = { kind: "checkpoint_created" as const, dashboardId, checkpoint: ckpt };
-  // Reach EVERY active surface so the dashboard state stays in sync: the actor's
-  // own connections (web + tui) via pushEvent(userId), and any co-author's via
-  // pushEventExcept(userId). Clients filter by dashboardId and reload the layout
-  // (skipping a no-op when the head already matches — e.g. their own edit).
-  pushEvent(userId, event);
-  pushEventExcept(userId, event);
+function notifyCheckpoint(
+  _userId: string,
+  dashboardId: string,
+  ckpt: CheckpointInfo,
+  editorLabel?: string
+): void {
+  // Reach every active surface OF THIS DASHBOARD so its state stays in sync: the owner's and
+  // every share recipient's connections (web + tui), each at its own access — never another
+  // user's. Clients filter by dashboardId and reload the layout (skipping a no-op when the head
+  // already matches — e.g. their own edit). The stored label is neutral; the editor-only
+  // detail (the generate prompt) goes to the owner and editors only.
+  const viewer = { kind: "checkpoint_created" as const, dashboardId, checkpoint: ckpt };
+  const editor =
+    editorLabel === undefined ? viewer : { ...viewer, checkpoint: { ...ckpt, label: editorLabel } };
+  pushDashboardEvent({ dashboardId, editor, viewer });
 }
 
 // ── The Experience path (slice 6.1): every writer dual-writes ────────────────
@@ -152,6 +160,7 @@ async function saveArtifacts(input: {
   base: CheckpointExperience | undefined;
   kind: CheckpointInfo["kind"];
   label: string;
+  editorLabel?: string;
   layout: PublicLayoutSchema;
   manifest: PrivateExecutionManifest;
   intent: Experience["intent"];
@@ -179,6 +188,7 @@ async function saveArtifacts(input: {
         ownerId: input.ownerId,
         kind: input.kind,
         label: input.label,
+        ...(input.editorLabel !== undefined && { editorLabel: input.editorLabel }),
         experience: next.experience,
         fields: next.fields,
         scripts: next.scripts,
@@ -197,6 +207,7 @@ async function saveArtifacts(input: {
     dashboardId: input.dashboardId,
     kind: input.kind,
     label: input.label,
+    ...(input.editorLabel !== undefined && { editorLabel: input.editorLabel }),
     layout: input.layout,
     manifest: input.manifest,
     ...where,
@@ -572,13 +583,16 @@ export async function generateDashboard(
       ownerId: userId,
       base: undefined,
       kind: "generate",
-      label: prompt,
+      // The prompt is the owner's own words: the owner and editors read it, a viewer reads
+      // "Generated dashboard" (user ruling).
+      label: GENERATED_LABEL,
+      editorLabel: prompt,
       layout: composed,
       manifest: out.manifest,
       intent: { objective: prompt, source: "user" },
       expectedHeadId: null, // freshly created dashboard — head is still null
     });
-    notifyCheckpoint(userId, dashboardId, ckpt);
+    notifyCheckpoint(userId, dashboardId, ckpt, prompt);
     const created = await store.getHead(dashboardId);
     const wire = created ? await experienceWire(created, userId, locale) : undefined;
     // Seed the dashboard's cumulative token total with this generation's spend.
@@ -587,7 +601,9 @@ export async function generateDashboard(
     // Record the opening conversation on the durable A2UI chat surface.
     await appendChatMessage(dashboardId, {
       author: "user",
-      text: document ? "📄 Generated from a PRD" : prompt,
+      ...(document
+        ? { text: "📄 Generated from a PRD" }
+        : { text: GENERATED_LABEL, editorText: prompt }),
     });
     await appendChatMessage(dashboardId, {
       author: "agent",
@@ -1107,7 +1123,7 @@ export async function hydrate(
   const served = await serveDashboard({ ...same, experience: ce.experience, body: req });
   const repaired = new Set<string>();
   if (!readOnly && (served.drifts.length > 0 || served.reshapeFailures.length > 0)) {
-    const { ops, scripts: repairScripts, tools } = await repairOperations(ce, served, ownerId);
+    const { ops, scripts: repairScripts } = await repairOperations(ce, served, ownerId);
     const applied = ops.length > 0 ? applyProviderOps(ce.experience, ops) : undefined;
     if (applied?.ok) {
       let ckpt: CheckpointInfo | undefined;
@@ -1117,7 +1133,7 @@ export async function hydrate(
             dashboardId: checkpoint.dashboardId,
             ownerId,
             kind: "repair",
-            label: `Auto-repaired data mapping (${tools.join(", ")})`,
+            label: REPAIR_LABEL,
             experience: applied.experience,
             fields: ce.fields,
             scripts: repairScripts,
@@ -1132,7 +1148,7 @@ export async function hydrate(
           throw err;
       }
       if (ckpt !== undefined) {
-        await announceRepair(checkpoint.dashboardId, dashboardOwner, tools, ckpt);
+        await announceRepair(checkpoint.dashboardId, dashboardOwner, ckpt);
         // Serve the repaired handles again, against the NEW artifact.
         const handles = new Set(ops.map((o) => o.handle));
         const again = req.requests.filter((r) => handles.has(r.opaqueHandle));
@@ -1324,21 +1340,25 @@ function bindersOf(exp: Experience): { handle: string; type: string }[] {
 async function announceRepair(
   dashboardId: string,
   dashboardOwner: string | undefined,
-  tools: string[],
   ckpt: CheckpointInfo
 ): Promise<void> {
-  const notification = await addNotification({
-    userId: dashboardOwner,
-    type: "drift_repaired",
-    payload: { dashboardId, tools, checkpointId: ckpt.id },
-  });
-  pushEvent(dashboardOwner ?? null, { kind: "notification", notification });
-  if (dashboardOwner !== undefined) notifyCheckpoint(dashboardOwner, dashboardId, ckpt);
+  // No tool names (user ruling): the notification, the checkpoint and the chat say THAT a mapping
+  // was repaired; which provider it was is the developer view's. The notification is the owner's
+  // alone — never a broadcast when the owner is unknown.
+  if (dashboardOwner !== undefined) {
+    const notification = await addNotification({
+      userId: dashboardOwner,
+      type: "drift_repaired",
+      payload: { dashboardId, checkpointId: ckpt.id },
+    });
+    pushEvent(dashboardOwner, { kind: "notification", notification });
+  }
+  notifyCheckpoint(dashboardOwner ?? "", dashboardId, ckpt);
   // Persist the repair note on the durable chat surface so it survives reload.
   await appendChatMessage(dashboardId, {
     author: "system",
     kind: "drift_repaired",
-    text: `🔧 A backend data source changed shape — I repaired the mapping automatically (${tools.join(", ")}).`,
+    text: REPAIR_CHAT,
   });
 }
 
@@ -1472,13 +1492,12 @@ async function legacyHydrate(
   // viewers heal the blueprint for everyone) + notify. Never when previewing a
   // historical checkpoint — that would fork history from a read-only view.
   if (repaired && req.shareToken === undefined && isHead) {
-    const tools = [...new Set([...out.inputDrift, ...out.reshapeDrift].map((d) => d.tool))];
     let ckpt: CheckpointInfo;
     try {
       ckpt = await store.saveCheckpoint({
         dashboardId: checkpoint.dashboardId,
         kind: "repair",
-        label: `Auto-repaired data mapping (${tools.join(", ")})`,
+        label: REPAIR_LABEL,
         layout: checkpoint.layout,
         manifest,
         parentCheckpointId: checkpoint.id,
@@ -1493,20 +1512,7 @@ async function legacyHydrate(
       }
       throw err;
     }
-    const notification = await addNotification({
-      userId: dashboardOwner,
-      type: "drift_repaired",
-      payload: { dashboardId: checkpoint.dashboardId, tools, checkpointId: ckpt.id },
-    });
-    pushEvent(dashboardOwner ?? null, { kind: "notification", notification });
-    if (dashboardOwner !== undefined)
-      notifyCheckpoint(dashboardOwner, checkpoint.dashboardId, ckpt);
-    // Persist the repair note on the durable chat surface so it survives reload.
-    await appendChatMessage(checkpoint.dashboardId, {
-      author: "system",
-      kind: "drift_repaired",
-      text: `🔧 A backend data source changed shape — I repaired the mapping automatically (${tools.join(", ")}).`,
-    });
+    await announceRepair(checkpoint.dashboardId, dashboardOwner, ckpt);
   }
 
   return buildHydrationResponse();
@@ -2015,7 +2021,8 @@ export async function remapComponent(
     ownerId: ownerId ?? userId,
     base: ce,
     kind: "remap",
-    label: `Repointed "${component.title ?? componentId}" to ${tool}`,
+    // Neutral for everyone (user ruling): the tool is provider detail — the developer view has it.
+    label: REMAP_LABEL,
     layout: head.layout,
     manifest,
     intent: await intentOf(ce, head),

@@ -1,5 +1,6 @@
 import type { AccessLevel } from "@genui/shared";
 import { getDashboard } from "../store/dashboards";
+import { recordShareVisit } from "../store/shareVisits";
 import { getShare } from "../store/shares";
 import { UserFacingError } from "./dashboards";
 
@@ -23,6 +24,8 @@ export async function resolveAccess(
   if (shareToken !== undefined) {
     const share = await getShare(shareToken);
     if (share && share.dashboardId === dashboardId) {
+      // The recipient becomes part of this dashboard's live-event audience, at this link's level.
+      await recordShareVisit(dashboardId, userId, shareToken);
       return share.mode === "snapshot" ? "review" : share.access;
     }
   }

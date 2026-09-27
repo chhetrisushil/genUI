@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 // logic (no Postgres, no app boot).
 vi.mock("../store/dashboards");
 vi.mock("../store/shares");
+vi.mock("../store/shareVisits");
 vi.mock("./dashboards", () => ({
   UserFacingError: class UserFacingError extends Error {
     constructor(
@@ -16,6 +17,7 @@ vi.mock("./dashboards", () => ({
 }));
 
 import { getDashboard } from "../store/dashboards";
+import { recordShareVisit } from "../store/shareVisits";
 import { getShare } from "../store/shares";
 import { canComment, canEdit, canManage, canView, requireAccess, resolveAccess } from "./access";
 
@@ -87,6 +89,8 @@ describe("resolveAccess", () => {
       asShare({ dashboardId: "dash_1", mode: "live", access: "edit" })
     );
     expect(await resolveAccess("bob", "dash_1", "tok")).toBe("edit");
+    // The recipient joins the dashboard's live-event audience (sse `pushDashboardEvent`).
+    expect(recordShareVisit).toHaveBeenCalledWith("dash_1", "bob", "tok");
   });
 
   it("returns none when the share is for a different dashboard (IDOR guard)", async () => {
