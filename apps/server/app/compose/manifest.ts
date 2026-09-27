@@ -136,7 +136,7 @@ const PAST_TOKEN = /^\$now-\d+[hdw]$/;
  * (hour ≤3d, day ≤90d, week beyond). Applied only when the picker overrode the
  * window, so a 12-month view isn't 365 daily points and a 24h view gains hourly
  * detail. */
-function adaptiveGranularity(fromIso: string, toIso: string): "hour" | "day" | "week" {
+export function adaptiveGranularity(fromIso: string, toIso: string): "hour" | "day" | "week" {
   const spanDays = (Date.parse(toIso) - Date.parse(fromIso)) / 86_400_000;
   if (spanDays <= 3) return "hour";
   if (spanDays <= 90) return "day";

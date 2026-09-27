@@ -21,7 +21,9 @@ export type HydrationState =
   | { status: "idle" }
   | { status: "loading" }
   | { status: "ready"; data: CanonicalDataShape; repaired?: boolean }
-  | { status: "error"; error: string };
+  | { status: "error"; error: string }
+  /** The server answered EMPTY: the widget's question has no subject — draw "No data", never an error. */
+  | { status: "empty" };
 
 export type HydrateTransport = (req: HydrateRequest) => Promise<HydrationResponse>;
 
@@ -131,7 +133,8 @@ export class HydrationController {
 
   request(componentId: string, opaqueHandle: string, priority: HydrationPriority): void {
     const state = this.projection.get(opaqueHandle);
-    if (state.status === "loading" || state.status === "ready") return;
+    // `empty` is an answer like `ready`: re-requesting it would ask the same question again.
+    if (state.status === "loading" || state.status === "ready" || state.status === "empty") return;
     const req: PendingRequest = { componentId, opaqueHandle, priority };
 
     if (priority === "P2") {
@@ -186,6 +189,10 @@ export class HydrationController {
       return; // transient — keep showing current data
     }
     for (const result of res.results) {
+      if (result.status === "EMPTY") {
+        this.projection.set(result.opaqueHandle, { status: "empty" });
+        continue;
+      }
       const cur = this.projection.get(result.opaqueHandle);
       if ((result.status === "SUCCESS" || result.status === "REPAIRED") && result.data) {
         const repaired = result.status === "REPAIRED";
@@ -227,6 +234,10 @@ export class HydrationController {
     try {
       const res = await this.transport(this.manifest(`b${++this.batchSeq}_${Date.now()}`, batch));
       for (const result of res.results) {
+        if (result.status === "EMPTY") {
+          this.projection.set(result.opaqueHandle, { status: "empty" });
+          continue;
+        }
         if ((result.status === "SUCCESS" || result.status === "REPAIRED") && result.data) {
           this.projection.set(result.opaqueHandle, {
             status: "ready",
