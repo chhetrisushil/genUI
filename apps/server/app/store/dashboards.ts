@@ -6,9 +6,12 @@ import type {
   DashboardSummary,
   PublicLayoutSchema,
 } from "@genui/shared";
+import type { Experience } from "@loom-ui/core";
 import type { PrivateExecutionManifest } from "../compose/manifest";
 import { UserFacingError } from "../errors";
+import type { DashboardFields } from "../experience/convert";
 import { appDb, newId } from "./db";
+import { putVersion } from "./experiences";
 
 export interface CheckpointRecord {
   id: string;
@@ -18,6 +21,26 @@ export interface CheckpointRecord {
   label: string;
   layout: PublicLayoutSchema;
   manifest: PrivateExecutionManifest;
+  /** The sealed Experience this checkpoint is (`getVersion`). Absent = a legacy row the
+   * dashboards migration has not converted yet (`version_hash IS NULL`). */
+  versionHash?: string;
+  /** The dashboard fields beside the Experience (title, time range, filters, view kinds). */
+  fields?: DashboardFields;
+}
+
+/** A checkpoint row → its record; `version_hash`/`fields` only when the row has them. */
+function toCheckpointRecord(r: Record<string, unknown>): CheckpointRecord {
+  return {
+    id: r.id as string,
+    dashboardId: r.dashboard_id as string,
+    seq: r.seq as number,
+    kind: r.kind as CheckpointKind,
+    label: r.label as string,
+    layout: r.public_layout as PublicLayoutSchema,
+    manifest: r.private_manifest as PrivateExecutionManifest,
+    ...(r.version_hash != null && { versionHash: r.version_hash as string }),
+    ...(r.fields != null && { fields: r.fields as DashboardFields }),
+  };
 }
 
 function toSummary(r: Record<string, unknown>): DashboardSummary {
@@ -179,8 +202,17 @@ export async function saveCheckpoint(input: {
   /** The head the caller based this checkpoint on (null = expected fresh/no head).
    * Required for head-advancing writes; ignored when advanceHead === false. */
   expectedHeadId?: string | null;
+  /** The checkpoint as a sealed Experience (sealed here if not already). Stored as a version
+   * BEFORE the transaction — idempotent by content address, so a rolled-back checkpoint
+   * leaves at most an unreferenced version row, never a checkpoint without its blob. */
+  experience?: Experience;
+  fields?: DashboardFields;
 }): Promise<CheckpointInfo> {
   const id = newId("ckpt");
+  const version =
+    input.experience !== undefined
+      ? await putVersion(input.dashboardId, input.experience)
+      : undefined;
   const client = await appDb.connect();
   try {
     await client.query("BEGIN");
@@ -209,8 +241,8 @@ export async function saveCheckpoint(input: {
     );
     const seq = Number(rows[0].seq);
     const { rows: created } = await client.query(
-      `INSERT INTO app.checkpoints (id, dashboard_id, seq, kind, label, public_layout, private_manifest, parent_checkpoint_id)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING created_at`,
+      `INSERT INTO app.checkpoints (id, dashboard_id, seq, kind, label, public_layout, private_manifest, parent_checkpoint_id, version_hash, fields)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING created_at`,
       [
         id,
         input.dashboardId,
@@ -220,6 +252,8 @@ export async function saveCheckpoint(input: {
         JSON.stringify(input.layout),
         JSON.stringify(input.manifest),
         input.parentCheckpointId ?? null,
+        version?.versionHash ?? null,
+        input.fields === undefined ? null : JSON.stringify(input.fields),
       ]
     );
     if (input.advanceHead !== false) {
@@ -247,16 +281,7 @@ export async function saveCheckpoint(input: {
 export async function getCheckpoint(id: string): Promise<CheckpointRecord | undefined> {
   const { rows } = await appDb.query("SELECT * FROM app.checkpoints WHERE id = $1", [id]);
   const r = rows[0];
-  if (!r) return undefined;
-  return {
-    id: r.id,
-    dashboardId: r.dashboard_id,
-    seq: r.seq,
-    kind: r.kind,
-    label: r.label,
-    layout: r.public_layout,
-    manifest: r.private_manifest,
-  };
+  return r ? toCheckpointRecord(r) : undefined;
 }
 
 /** The dashboard's current head checkpoint (layout + manifest). */
@@ -267,21 +292,14 @@ export async function getHead(dashboardId: string): Promise<CheckpointRecord | u
     [dashboardId]
   );
   const r = rows[0];
-  if (!r) return undefined;
-  return {
-    id: r.id,
-    dashboardId: r.dashboard_id,
-    seq: r.seq,
-    kind: r.kind,
-    label: r.label,
-    layout: r.public_layout,
-    manifest: r.private_manifest,
-  };
+  return r ? toCheckpointRecord(r) : undefined;
 }
 
-export async function listCheckpoints(dashboardId: string): Promise<CheckpointDetail[]> {
+export async function listCheckpoints(
+  dashboardId: string
+): Promise<(CheckpointDetail & { fields?: DashboardFields })[]> {
   const { rows } = await appDb.query(
-    `SELECT id, seq, kind, label, public_layout, created_at
+    `SELECT id, seq, kind, label, public_layout, created_at, version_hash, fields
        FROM app.checkpoints WHERE dashboard_id = $1 AND kind <> 'variant' ORDER BY seq`,
     [dashboardId]
   );
@@ -292,6 +310,8 @@ export async function listCheckpoints(dashboardId: string): Promise<CheckpointDe
     label: r.label,
     layout: r.public_layout,
     createdAt: new Date(r.created_at).toISOString(),
+    ...(r.version_hash != null && { versionHash: r.version_hash as string }),
+    ...(r.fields != null && { fields: r.fields as DashboardFields }),
   }));
 }
 

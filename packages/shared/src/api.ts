@@ -302,6 +302,8 @@ export interface CheckpointInfo {
 
 export interface CheckpointDetail extends CheckpointInfo {
   layout: PublicLayoutSchema;
+  /** The sealed Experience version this checkpoint is; absent on an unmigrated legacy row. */
+  versionHash?: string;
 }
 
 export type ShareMode = "live" | "snapshot";
