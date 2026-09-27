@@ -15,6 +15,7 @@ import {
   type ExperienceNode,
   type Finding,
   type Intent,
+  type LocalizedText,
   type MCPToolNode,
   type Operation,
   type ProviderSpec,
@@ -325,6 +326,27 @@ export function providerFor(
   };
 }
 
+/**
+ * `toLocalizedText`, reporting what it loses: loom-ui's LocalizedText has no `params`, so a
+ * localized value's params are dropped (legacy then shows the raw "Hi {n}") — a warn, never silent.
+ */
+function localizedOf(
+  m: MessageLike,
+  where: string,
+  nodeId: string,
+  findings: Finding[]
+): LocalizedText {
+  if (isLocalizedValue(m) && m.params !== undefined && Object.keys(m.params).length > 0)
+    findings.push(
+      warn(
+        "localized-params-dropped",
+        `${where}: the params of message "${m.key}" (${Object.keys(m.params).join(", ")}) are not carried; its text shows unformatted`,
+        nodeId
+      )
+    );
+  return toLocalizedText(m);
+}
+
 const ROLES: ReadonlySet<string> = new Set(["what", "why"]);
 const PRIORITIES: ReadonlySet<string> = new Set(["P0", "P1", "P2"]);
 
@@ -365,7 +387,7 @@ function propsOf(
         );
         continue;
       }
-      props[k] = toLocalizedText(v as MessageLike);
+      props[k] = localizedOf(v as MessageLike, `component "${c.id}" text`, c.id, findings);
       continue;
     }
     props[k] = v;
@@ -441,7 +463,9 @@ function semanticNode(
     typeVersion: TYPE_VERSION,
     span: g.w,
     ...(placed && { row: g.y + 1, rowSpan: g.h, column: g.x + 1 }),
-    ...(c.title !== undefined && { label: toLocalizedText(c.title) }),
+    ...(c.title !== undefined && {
+      label: localizedOf(c.title, `component "${c.id}" title`, c.id, findings),
+    }),
     props: propsOf(c, allowed, findings),
     ...(c.opaqueHandle !== undefined && { binding: bindingOf(c, findings) }),
   };
@@ -589,7 +613,14 @@ function treeOf(
       kind: "container",
       direction: grid ? "grid" : "column",
       span: 12,
-      ...(view.title !== undefined && { title: toLocalizedText(view.title) }),
+      ...(view.title !== undefined && {
+        title: localizedOf(
+          view.title,
+          `view "${view.id}" title`,
+          viewContainerId(view.id),
+          findings
+        ),
+      }),
       ...(view.kind === "wizard" && { role: WIZARD_ROLE }),
       children: nodes,
     };
@@ -890,8 +921,13 @@ export function artifactsToExperience(
 // truth. It inverts `artifactsToExperience`; what it cannot carry back is a documented loss,
 // asserted by roundTrip.test.ts:
 // - a component in a NON-grid view has no placement in the Experience (a flow container places
-//   nothing), so it is written at `{x: 0, y: <running>, h: 2}` — no reader draws those
-//   (`renderStack` uses document order, full width); its `w` is its span;
+//   nothing), so it is written at `{x: 0, y: <running>, h: 2}`; its `w` is its span. The web
+//   (`renderStack`) and TUI draw a flow view in document order, full width, and never read these;
+//   two readers do, with a visible effect: codegen (`codegen/generate.ts`, the HTML and React
+//   targets' `grid-row` start/span) draws each flow cell 2 rows tall at its running row, and the
+//   MCP payload (`mcp/payload.ts` `readingOrder`, y then x) now lists a flow view's widgets in
+//   DOCUMENT order rather than by their stored y. Accepted for 6.1: an unplaced cell has no
+//   geometry in the Experience to write;
 // - `filterable` widens to the step's overridable names (the stored names plus every baked,
 //   non-templated param). Behaviour-neutral: legacy's override rule already accepts
 //   `key in params || filterable.includes(key)`;
@@ -899,7 +935,8 @@ export function artifactsToExperience(
 // - an unbound component's `priority` is not carried (nothing schedules a component with no
 //   handle); it is written as P2;
 // - a label, view title or text prop whose key equals its text comes back as the bare string,
-//   and a localized value's `params` do not survive (loom-ui's LocalizedText has none);
+//   and a localized value's `params` do not survive (loom-ui's LocalizedText has none; the
+//   forward converter warns `localized-params-dropped`);
 // - a binding's `sensitivity` has no legacy slot.
 // And, by construction, whatever the forward converter normalised with a warn (orphan-view
 // components appended UNPLACED to the first view, a bad priority loaded as P1, geometry clamped,
@@ -947,10 +984,14 @@ export interface ArtifactsResult {
   findings: Finding[];
 }
 
-/** A semantic node in a section, and whether its placement is relative to that section's grid. */
+/**
+ * A semantic node in a section, and whether its placement is relative to that section's grid.
+ * `loose`: a root node drawn in the first view (written with no `viewId`, as legacy reads it).
+ */
 interface Item {
   node: SemanticNode;
   placed: boolean;
+  loose?: true;
 }
 
 function projectCore(
@@ -963,13 +1004,36 @@ function projectCore(
   const nodes: ManifestNode[] = [];
   /** stepId → the step written as that node's own; handles already written. */
   const ownStep = new Map<string, MCPToolNode>();
-  const writtenHandles = new Set<string>();
+  /** handle → the component whose node was written for it (legacy has one node per handle). */
+  const writtenHandles = new Map<string, SemanticNode>();
   const inlined: { step: MCPToolNode; handle: string }[] = [];
 
   const writeNode = (n: SemanticNode, binding: NonNullable<SemanticNode["binding"]>): void => {
-    // Legacy has one node per handle (`nodeByHandle`); a second binder shares it.
-    if (writtenHandles.has(binding.handle)) return;
-    writtenHandles.add(binding.handle);
+    // Legacy has one node per handle (`nodeByHandle`); a second binder shares it. The node's
+    // `componentType` picks legacy's built-in reshaper, so a binder of ANOTHER type would be fed a
+    // value reshaped for the first (an error); a binder of the same type still misses legacy's
+    // per-component lookups by `componentId` (authoring view, configure, rebind: a warn).
+    const first = writtenHandles.get(binding.handle);
+    if (first !== undefined) {
+      if (first.type !== n.type)
+        findings.push(
+          err(
+            "shared-handle-type-mismatch",
+            `node "${n.id}" (${n.type}) binds ${binding.handle}, which node "${first.id}" (${first.type}) also binds; legacy's one manifest node reshapes for ${first.type} only`,
+            n.id
+          )
+        );
+      else
+        findings.push(
+          warn(
+            "shared-handle",
+            `node "${n.id}" shares ${binding.handle} with node "${first.id}"; the manifest node is "${first.id}"'s, so legacy's per-component lookups do not see "${n.id}"`,
+            n.id
+          )
+        );
+      return;
+    }
+    writtenHandles.set(binding.handle, n);
     const spec = exp.providers[binding.handle];
     if (spec === undefined) {
       findings.push(
@@ -1040,7 +1104,20 @@ function projectCore(
     y: number,
     h: number
   ): void => {
-    const { role, ...rest } = n.props as { role?: "what" | "why" } & Record<string, unknown>;
+    const { role: rawRole, ...rest } = n.props as { role?: unknown } & Record<string, unknown>;
+    // The forward rule, mirrored: a role other than what/why is dropped with a warn.
+    let role: "what" | "why" | undefined;
+    if (rawRole !== undefined) {
+      if (ROLES.has(rawRole as string)) role = rawRole as "what" | "why";
+      else
+        findings.push(
+          warn(
+            "invalid-role",
+            `node "${n.id}": role ${JSON.stringify(rawRole)} is not "what" or "why"; dropped`,
+            n.id
+          )
+        );
+    }
     const config = Object.fromEntries(
       Object.entries(rest).map(([k, v]) => [
         PROP_TO_CONFIG[k] ?? k,
@@ -1072,12 +1149,13 @@ function projectCore(
       for (const { node, placed } of items)
         if (placed && node.row !== undefined)
           bottom = Math.max(bottom, node.row - 1 + (node.rowSpan ?? 1));
-    for (const { node, placed } of items) {
+    for (const { node, placed, loose } of items) {
+      const into = loose ? undefined : viewId;
       if (grid && placed && node.row !== undefined)
-        emit(node, viewId, (node.column ?? 1) - 1, node.row - 1, node.rowSpan ?? 1);
+        emit(node, into, (node.column ?? 1) - 1, node.row - 1, node.rowSpan ?? 1);
       else {
         const h = node.rowSpan ?? 2;
-        emit(node, viewId, grid && placed ? (node.column ?? 1) - 1 : 0, bottom, h);
+        emit(node, into, grid && placed ? (node.column ?? 1) - 1 : 0, bottom, h);
         bottom += h;
       }
     }
@@ -1111,20 +1189,21 @@ function projectCore(
   else {
     const loose = root.children.filter((c): c is SemanticNode => c.kind === "semantic");
     const containers = root.children.filter(isContainer);
-    if (containers.length > 0)
+    if (containers.length === 0)
+      section(
+        loose.map((node) => ({ node, placed: true })),
+        undefined,
+        true
+      );
+    else
       for (const n of loose)
         findings.push(
           warn(
             "root-node-in-first-view",
-            `node "${n.id}" sits on the root beside views; legacy draws it in the first view`,
+            `node "${n.id}" sits on the root beside views; legacy draws it in the first view, so it is written below that view's content`,
             n.id
           )
         );
-    section(
-      loose.map((node) => ({ node, placed: containers.length === 0 })),
-      undefined,
-      containers.length === 0
-    );
     const stored = new Map((fields.views ?? []).map((v) => [v.id, v]));
     for (const c of containers) {
       const viewId = c.id.startsWith(VIEW_PREFIX) ? c.id.slice(VIEW_PREFIX.length) : c.id;
@@ -1146,7 +1225,12 @@ function projectCore(
         kind,
         ...(c.title !== undefined && { title: toMessageLike(c.title) }),
       });
-      section(itemsOf(c.children), viewId, c.direction === "grid");
+      const items = itemsOf(c.children);
+      // Root nodes beside views join the FIRST view (where legacy draws a component with no
+      // `viewId`), unplaced — so below its placed content, never over it.
+      if (c === containers[0])
+        for (const node of loose) items.push({ node, placed: false, loose: true });
+      section(items, viewId, c.direction === "grid");
     }
   }
 

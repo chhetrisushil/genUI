@@ -55,7 +55,11 @@ function asBridged(n: ManifestNode): ManifestNode {
  * (`experienceToArtifacts`' header):
  * - array order is free EXCEPT inside a flow view, where it is the rendered document order;
  * - a component in a NON-grid view has no placement in the Experience, so its x/y/h are not
- *   compared (renderStack draws it full-width in document order; no reader uses them);
+ *   compared: the bridge writes `{x: 0, y: <running>, h: 2}`. The web (renderStack) and TUI draw
+ *   it full-width in document order and never read them; codegen (`codegen/generate.ts`
+ *   `grid-row`) and the MCP payload (`mcp/payload.ts` `readingOrder`) DO, so a flow cell is 2
+ *   rows tall in generated code and MCP lists a flow view in document order — an accepted 6.1
+ *   loss (ruling, B4 review I3). Its `w` IS compared, and so is its document order (`flowOrder`);
  * - manifest nodes come back `asBridged` (filterable widened, dependsOn normalised).
  */
 function comparable(layout: PublicLayoutSchema, manifest: PrivateExecutionManifest): unknown {
@@ -107,6 +111,7 @@ describe("legacy artifacts → Experience → legacy artifacts", () => {
   it("is the identity on every fixture, modulo the documented losses", async () => {
     const fixtures = (await legacyFixtures()).filter((f) => f.expectFindings === undefined);
     expect(fixtures.length).toBeGreaterThan(3);
+    let templateDeps = 0;
     for (const fx of fixtures) {
       const fwd = artifactsToExperience({
         dashboardId: fx.layout.blueprintId,
@@ -120,10 +125,22 @@ describe("legacy artifacts → Experience → legacy artifacts", () => {
         fwd.scripts.get(ref)
       );
       expect(back.findings, fx.name).toEqual([]);
+      // `asBridged` normalises dependsOn on BOTH sides, so it cannot see a reverse that drops a
+      // template dependency: assert that on the raw output.
+      for (const n of back.manifest.nodes) {
+        const reads = new Set<string>();
+        templated(n.params, reads);
+        for (const id of reads) {
+          templateDeps += 1;
+          expect(n.dependsOn, `${fx.name}/${n.id}`).toContain(id);
+        }
+      }
       expect(comparable(back.layout, back.manifest), fx.name).toEqual(
         comparable(fx.layout, fx.manifest)
       );
     }
+    // Not vacuous: the fixtures carry template dependencies.
+    expect(templateDeps).toBeGreaterThan(0);
   });
 
   it("the forward converter's warn-level normalisations come back as exactly those changes, nothing else", () => {
@@ -381,20 +398,82 @@ describe("experienceToArtifacts — what the bridge refuses or reports", () => {
     expect(ok.manifest.nodes[0]?.reshape).toEqual({});
   });
 
-  it("two components binding one handle write ONE manifest node (legacy's nodeByHandle serves the first)", () => {
+  it("two components binding one handle write ONE manifest node (legacy's nodeByHandle serves the first) — a warn, since legacy's per-component lookups by componentId miss the second", () => {
     const { exp, fields, scripts } = base();
     const twin = clone(exp);
     const main = findNode(twin.root, viewContainerId("main"));
     if (main === undefined || !isContainer(main)) throw new Error("no main view");
     main.children.push({ ...semantic(twin, "rev"), id: "rev2", order: "z", row: 3, column: 1 });
     const r = experienceToArtifacts(twin, fields, (ref) => scripts.get(ref));
-    expect(r.findings).toEqual([]);
+    expect(codes(r)).toEqual(["shared-handle"]);
+    expect(r.findings[0]?.severity).toBe("warn");
+    expect(r.findings[0]?.nodeId).toBe("rev2");
     expect(r.manifest.nodes.map((n) => [n.id, n.componentId, n.outputHandle])).toEqual([
       ["rev", "rev", "OPQ_001"],
     ]);
     expect(
       r.layout.components.filter((c) => c.opaqueHandle === "OPQ_001").map((c) => c.id)
     ).toEqual(["rev", "rev2"]);
+  });
+
+  it("binders of one handle with DIFFERENT widget types are an error: legacy's one node would reshape for the first type only", () => {
+    const { exp, fields, scripts } = base();
+    const twin = clone(exp);
+    const main = findNode(twin.root, viewContainerId("main"));
+    if (main === undefined || !isContainer(main)) throw new Error("no main view");
+    main.children.push({
+      ...semantic(twin, "rev"),
+      id: "chart",
+      type: "bar_chart",
+      order: "z",
+      row: 3,
+      column: 1,
+    });
+    const r = experienceToArtifacts(twin, fields, (ref) => scripts.get(ref));
+    expect(codes(r)).toEqual(["shared-handle-type-mismatch"]);
+    expect(r.findings[0]?.severity).toBe("error");
+    expect(r.findings[0]?.nodeId).toBe("chart");
+  });
+
+  it("a role prop outside what/why is dropped with an invalid-role warn (the forward rule, mirrored)", () => {
+    const { exp, fields, scripts } = base();
+    const odd = clone(exp);
+    semantic(odd, "rev").props.role = "how";
+    const r = experienceToArtifacts(odd, fields, (ref) => scripts.get(ref));
+    expect(codes(r)).toEqual(["invalid-role"]);
+    expect(r.findings[0]?.severity).toBe("warn");
+    const rev = r.layout.components.find((c) => c.id === "rev");
+    expect(rev).toBeDefined();
+    expect(rev).not.toHaveProperty("role");
+    expect(rev?.config).not.toHaveProperty("role");
+    semantic(odd, "rev").props.role = "why";
+    const ok = experienceToArtifacts(odd, fields, (ref) => scripts.get(ref));
+    expect(ok.findings).toEqual([]);
+    expect(ok.layout.components.find((c) => c.id === "rev")?.role).toBe("why");
+  });
+
+  it("a node on the root beside views is drawn below the first view's placed content, not over it", () => {
+    const { exp, fields, scripts } = base();
+    const loose = clone(exp);
+    if (!isContainer(loose.root)) throw new Error("root is not a container");
+    const main = findNode(loose.root, viewContainerId("main"));
+    if (main === undefined || !isContainer(main)) throw new Error("no main view");
+    main.children.push({
+      ...semantic(loose, "s1"),
+      id: "tall",
+      order: "z",
+      row: 2,
+      rowSpan: 3,
+      column: 5,
+      span: 4,
+    });
+    loose.root.children.push({ ...semantic(loose, "s1"), id: "stray", order: "0" });
+    const r = experienceToArtifacts(loose, fields, (ref) => scripts.get(ref));
+    expect(codes(r)).toEqual(["root-node-in-first-view"]);
+    const stray = r.layout.components.find((c) => c.id === "stray");
+    expect(stray?.viewId).toBeUndefined();
+    // main holds rev at y 0..2 and tall at y 1..4: the stray starts at 4.
+    expect(stray?.position).toEqual({ x: 0, y: 4, w: 12, h: 2 });
   });
 
   it("a step another provider inlines, whose own node no component binds, cannot be written back: an error", () => {
