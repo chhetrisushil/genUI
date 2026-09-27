@@ -6,6 +6,7 @@ import { SANDBOX_TOOL_ID } from "@loom/plugin-sandbox";
 import type { FlowRunner, RegisteredFlow } from "@loom/workflow-runtime";
 import { z } from "zod";
 import { catalogueDocFor } from "../../compose/catalogue";
+import { durableExecutor } from "../../compose/executor";
 import type { PrivateExecutionManifest } from "../../compose/manifest";
 import type { AttemptTrace, GenerationOutcome } from "../../compose/outcome";
 import { summarizeGeneration } from "../../compose/outcome";
@@ -116,7 +117,7 @@ const runner: FlowRunner<GenerateInput, GenerateOutput> = async (ctx, input) => 
     });
 
     const result = await validatePlan(
-      ctx,
+      durableExecutor(ctx),
       plan,
       input.tools,
       input.blueprintId,

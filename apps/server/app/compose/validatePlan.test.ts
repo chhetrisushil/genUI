@@ -1,16 +1,16 @@
 import * as path from "node:path";
-import type { ExecutionContext } from "@loom/workflow-runtime";
 import { describe, expect, it } from "vitest";
 import { loadCorpus } from "../llm/corpus";
 import type { ToolInfo } from "../wiring";
+import type { PlanExecutor } from "./executor";
 import { generatePlanSchema } from "./validate";
 import { validatePlan } from "./validatePlan";
 
 // ── The cheap static gate ────────────────────────────────────────────────────
 // validatePlan runs a pure, tool-free pass over the plan before it spends a
 // single MCP call, and returns early when that pass finds anything. This suite
-// covers exactly that pass, which is why it needs no context: `ctx` is not
-// touched on any path reached here, and a plan that got past it would be
+// covers exactly that pass, which is why it needs no executor: the one passed
+// here throws, and is not touched on any path the static gate reaches, and a plan that got past it would be
 // exercising the live-tool machinery instead.
 //
 // Everything is driven off the golden corpus, so a recorded plan cannot be added
@@ -36,12 +36,20 @@ const TOOLS: ToolInfo[] = [
   schemaHash: `sha-${name}`,
 }));
 
-// Never dereferenced on the static-gate path — see the note above.
-const ctx = null as unknown as ExecutionContext;
+// Never called on the static-gate path — see the note above. A plan that gets
+// past the gate reaches it and rejects, which is what "lets past" asserts.
+const pastTheGate = (): never => {
+  throw new Error("static-gate suite: no tool executor");
+};
+const exec: PlanExecutor = {
+  mcpMany: async () => pastTheGate(),
+  sandboxMany: async () => pastTheGate(),
+  sandboxOne: async () => pastTheGate(),
+};
 
 const gate = (plan: unknown) =>
   validatePlan(
-    ctx,
+    exec,
     schema.parse(plan),
     TOOLS,
     "bp_test",
@@ -72,8 +80,9 @@ describe("validatePlan static gate", () => {
     "lets $name past the static gate",
     async (entry) => {
       // Reaching a tool call means the static pass found nothing, which is what
-      // is under test; the call itself needs a context this suite does not have.
-      await expect(gate(entry.plan)).rejects.toThrow();
+      // is under test; the call lands in the throwing executor above — asserted by
+      // its message, so an unrelated crash before the tool call cannot pass.
+      await expect(gate(entry.plan)).rejects.toThrow("no tool executor");
     }
   );
 

@@ -1,13 +1,10 @@
 import type { CanonicalDataShape } from "@genui/shared";
 import { TypedFailure } from "@loom/core";
-import { fanout$ } from "@loom/orchestration";
-import { mcpInvoke$ } from "@loom/plugin-mcp";
-import { sandboxEval$ } from "@loom/plugin-sandbox";
-import type { ExecutionContext } from "@loom/workflow-runtime";
 import { describeEffectFailure, rethrowIfSuspension } from "../errors";
 import type { ToolInfo } from "../wiring";
 import { ensureScript } from "../wiring";
 import { shapeFor } from "./catalogue";
+import type { PlanExecutor } from "./executor";
 import { type PrivateExecutionManifest, resolveParams, selectWaves } from "./manifest";
 import type { PlanDiagnostic, PlanFailureKind } from "./outcome";
 import { planToArtifacts } from "./publicLayout";
@@ -15,7 +12,8 @@ import { builtinReshape } from "./reshapers";
 import { CanonicalDataShapeSchema, type ComposePlan } from "./validate";
 
 // Shared generate/refine validation: execute every planned node once against
-// the live MCP tools (sample calls, recorded), run its reshape script in the
+// the live MCP tools (sample calls — recorded steps or transient calls, per the
+// PlanExecutor the caller passes), run its reshape script in the
 // sandbox, and gate the result through the canonical-shape zod schema. The
 // output doubles as the dashboard's first data payload.
 
@@ -36,7 +34,7 @@ export interface PlanValidationResult {
 }
 
 export async function validatePlan(
-  ctx: ExecutionContext,
+  exec: PlanExecutor,
   plan: ComposePlan,
   tools: ToolInfo[],
   blueprintId: string,
@@ -125,9 +123,7 @@ export async function validatePlan(
       expectedSchemaHash: node.expectedSchemaHash,
     }));
     try {
-      const outs = await fanout$(ctx, mcpInvoke$(`sample${attemptTag}#w${w}`), inputs, {
-        limit: 4,
-      });
+      const outs = await exec.mcpMany(inputs, `sample${attemptTag}#w${w}`);
       wave.forEach((node, i) => raw.set(node.id, outs[i]));
     } catch (err) {
       if (err instanceof TypedFailure) {
@@ -152,12 +148,10 @@ export async function validatePlan(
   if (scriptNodes.length > 0) {
     let scriptShaped: unknown[] = [];
     try {
-      scriptShaped = await fanout$(ctx, sandboxEval$(`vshape${attemptTag}`), scriptInputs, {
-        limit: 4,
-      });
+      scriptShaped = await exec.sandboxMany(scriptInputs, `vshape${attemptTag}`);
     } catch (err) {
       // Everything EXCEPT loom's suspension signal: a bare `catch` here would also
-      // swallow the SuspendError `ctx.run` throws to park an in-doubt effect, and the
+      // swallow the SuspendError a durable executor's `ctx.run` throws to park an in-doubt effect, and the
       // run would carry on with `undefined` instead of waiting to be resolved.
       rethrowIfSuspension(err);
       // The batch aborts on the FIRST failing script, losing the results of
@@ -173,9 +167,9 @@ export async function validatePlan(
       scriptShaped = [];
       for (const [i, node] of scriptNodes.entries()) {
         try {
-          scriptShaped[i] = await ctx.run(
-            sandboxEval$(`vshape${attemptTag}#${i}`),
-            scriptInputs[i]
+          scriptShaped[i] = await exec.sandboxOne(
+            scriptInputs[i] as (typeof scriptInputs)[number],
+            `vshape${attemptTag}#${i}`
           );
         } catch (evalErr) {
           rethrowIfSuspension(evalErr);
