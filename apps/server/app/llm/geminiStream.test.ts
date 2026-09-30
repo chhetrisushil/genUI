@@ -1,6 +1,7 @@
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { runLlmProviderConformance } from "@loom/conformance";
+import type { LlmRequest } from "@loom/llm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { GeminiJsonProvider } from "./provider";
 
@@ -16,6 +17,23 @@ import { GeminiJsonProvider } from "./provider";
 // GENUI_GEMINI_BASE_URL override that already exists for dev/mocking.
 
 const TEXT_PARTS = ['{"summary":"revenue up 12%",', '"components":[]}'];
+// A request that advertises a tool is answered with a functionCall (the ReAct
+// agent path), so R8 parity is proven on a turn that actually calls a tool — a
+// text-only request could never observe a stream that drops `toolCalls`.
+const TOOL_CALL = { name: "list_orders", args: { region: "emea", limit: 5 } };
+const TOOL_REQUEST: LlmRequest = {
+  messages: [{ role: "user", content: "list recent EMEA orders" }],
+  tools: [
+    {
+      name: "list_orders",
+      description: "List recent orders for a region",
+      inputSchema: {
+        type: "object",
+        properties: { region: { type: "string" }, limit: { type: "number" } },
+      },
+    },
+  ],
+};
 const USAGE = { promptTokenCount: 120, candidatesTokenCount: 40, thoughtsTokenCount: 7 };
 
 let server: http.Server;
@@ -23,7 +41,28 @@ let baseUrl: string;
 
 /** The same turn over both wire calls: whole-body JSON, and SSE frames. */
 function handler(req: http.IncomingMessage, res: http.ServerResponse): void {
-  const url = req.url ?? "";
+  let body = "";
+  req.on("data", (c: Buffer) => {
+    body += c.toString();
+  });
+  req.on("end", () => respond(req.url ?? "", body, res));
+}
+
+function respond(url: string, body: string, res: http.ServerResponse): void {
+  const wantsTool = (JSON.parse(body) as { tools?: unknown[] }).tools !== undefined;
+  if (wantsTool) {
+    // Gemini answers a tool turn with a functionCall part and finishReason STOP;
+    // on the stream it arrives as its own frame, with usage on the last one.
+    const candidate = { content: { parts: [{ functionCall: TOOL_CALL }] }, finishReason: "STOP" };
+    if (url.includes(":streamGenerateContent")) {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.end(`data: ${JSON.stringify({ candidates: [candidate], usageMetadata: USAGE })}`);
+    } else {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ candidates: [candidate], usageMetadata: USAGE }));
+    }
+    return;
+  }
   if (url.includes(":streamGenerateContent")) {
     res.writeHead(200, { "content-type": "text/event-stream" });
     // Deliberately awkward framing: two data: lines in one frame, and a JSON
@@ -72,7 +111,7 @@ const provider = (): GeminiJsonProvider =>
   new GeminiJsonProvider({ apiKey: "test-key", model: "gemini-flash-latest", baseUrl });
 
 // loom's own SPI suite — complete/stream shape, single termination, and parity.
-runLlmProviderConformance(() => provider(), "GeminiJsonProvider");
+runLlmProviderConformance(() => provider(), "GeminiJsonProvider", { toolRequest: TOOL_REQUEST });
 
 describe("GeminiJsonProvider.stream", () => {
   it("reassembles a JSON object split across TCP reads", async () => {
