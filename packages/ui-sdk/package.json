@@ -23,6 +23,7 @@
     "@genui/shared": "workspace:*",
     "@loom-ui/core": "*",
     "@loom-ui/hydration": "*",
+    "@loom/blueprint-runtime": "link:../../../loom/packages/blueprint-runtime",
     "@loom/core": "link:../../../loom/packages/core",
     "@loom/projection-runtime": "link:../../../loom/packages/projection-runtime"
   },

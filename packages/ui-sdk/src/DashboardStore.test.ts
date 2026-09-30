@@ -134,3 +134,52 @@ describe("DashboardStore — repair cards belong to the dashboard they repaired"
     expect(cards(store)).toHaveLength(0);
   });
 });
+
+describe("DashboardStore — applyOperations", () => {
+  const wireFields = {
+    blueprint: { id: "d@v2" },
+    inventory: { experienceId: "d", versionHash: "v2", handles: [] },
+    dashboard: { title: "T" },
+  };
+  const storeWith = (patchLayout: (...a: unknown[]) => Promise<unknown>) => {
+    const client = {
+      patchLayout,
+      listCheckpoints: async () => ({ checkpoints: [] }),
+    } as unknown as ConstructorParameters<typeof DashboardStore>[0];
+    return new DashboardStore(client, {} as ConstructorParameters<typeof DashboardStore>[1]);
+  };
+
+  it("lands the served wire from the response, passing ops and label unchanged", async () => {
+    const seen: unknown[] = [];
+    const store = storeWith(async (...a) => {
+      seen.push(a);
+      return { layout: layout("x"), checkpointId: "c1", ...wireFields };
+    });
+    const ops = [{ op: "remove", nodeId: "a" }] as never;
+    await store.applyOperations("d", ops, "drop a");
+    expect(seen[0]).toEqual(["d", { ops, label: "drop a" }]);
+    expect(store.wire.get()).toEqual(wireFields);
+    expect(store.layout.get()).toMatchObject({ blueprintId: "d1" });
+  });
+
+  it("leaves wire untouched when the response carries no wire fields (legacy row)", async () => {
+    const store = storeWith(async () => ({ layout: layout("x"), checkpointId: "c1" }));
+    await store.applyOperations("d", [], "noop");
+    expect(store.wire.get()).toBeNull();
+  });
+
+  it("is NOT optimistic: a refusal leaves wire and layout as they were, and rethrows", async () => {
+    let fail = false;
+    const store = storeWith(async () => {
+      if (fail) throw new Error("refused");
+      return { layout: layout("x"), checkpointId: "c1", ...wireFields };
+    });
+    await store.applyOperations("d", [], "first");
+    const wire = store.wire.get();
+    const lay = store.layout.get();
+    fail = true;
+    await expect(store.applyOperations("d", [], "second")).rejects.toThrow("refused");
+    expect(store.wire.get()).toBe(wire);
+    expect(store.layout.get()).toBe(lay);
+  });
+});
