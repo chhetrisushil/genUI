@@ -1,10 +1,4 @@
-import type {
-  FilterValue,
-  HydrateRequest,
-  HydrationResponse,
-  TimeRange,
-  TimeRangePreset,
-} from "@genui/shared";
+import type { FilterValue, HydrateRequest, HydrationResponse, TimeRange } from "@genui/shared";
 // ONLY the browser-safe subpath (loom-ui gap G3): the package root reaches the sandbox and MCP
 // plugins, so a bundle importing ui-sdk must never touch it.
 import {
@@ -13,6 +7,7 @@ import {
   type HandleLoadResult,
   type HandleLoader,
   HydrationStore,
+  type SplitControllerOptions,
   SplitHydrationController,
 } from "@loom-ui/hydration/client";
 import type { Blueprint, Layout, Widget } from "@loom/blueprint-runtime";
@@ -23,11 +18,14 @@ import { InMemoryProjectionRuntime, type ProjectionRuntime } from "@loom/project
 // that handle. The wire wants the window and the dashboard-level filters ONCE at the top level
 // and a widget's own filters on its request entry, so this facade keeps those three copies
 // itself, feeds the controller merged params only so it can key a QUESTION on them, and builds
-// the wire body from its own copies (the synthetic from/to never reach the wire).
+// the wire body from its own copies. The controller is fed ONLY the dashboard filters and the
+// per-handle widget params; the time window is never given to it as params (see `setTimeRange`).
 
 // `@loom-ui/core`'s `HYDRATION_VALUES_PREFIX`, restated: core is CommonJS, so a browser bundle
 // cannot take a NAMED runtime import from it (rollup: "is not exported"), and this is the only
 // value the facade needs. The test asserts it still equals core's constant.
+// TODO(loom-ui gap G12): replace this copy and `handleOfWidget` with the planned
+// `@loom-ui/hydration/client` `handleOfPath` export once it ships.
 export const HYDRATION_VALUES_PREFIX = "values";
 
 interface Meta {
@@ -81,6 +79,9 @@ export function createDashboardHydration(opts: {
   shareToken?: string;
   checkpointId?: string;
   runtime?: ProjectionRuntime;
+  /** Passthrough to the split controller (tests drive its batch window deterministically). */
+  setTimer?: SplitControllerOptions["setTimer"];
+  batchWindowMs?: number;
 }): DashboardHydration {
   const runtime = opts.runtime ?? new InMemoryProjectionRuntime();
   const store = new HydrationStore(runtime, {
@@ -93,7 +94,11 @@ export function createDashboardHydration(opts: {
   let timeRange: TimeRange | undefined;
   let params: Record<string, FilterValue> | undefined;
   const widgetParams = new Map<string, Record<string, FilterValue>>();
+  // The handle a node's params were set against (undefined: set before the first load). A
+  // recompose keeps a node's params only while it is bound to the SAME handle.
+  const widgetParamHandle = new Map<string, string | undefined>();
   let loaded = false;
+  let disposed = false;
   let seq = 0;
 
   const toResult = (r: HydrationResponse["results"][number]): HandleLoadResult => {
@@ -154,7 +159,10 @@ export function createDashboardHydration(opts: {
   const loader: HandleLoader = {
     async load(request) {
       const res = await opts.transport(body([request]));
-      return toResult(res.results[0] ?? noResult(request.handle));
+      // By handle, never by position: a response for another handle is not this load's answer.
+      return toResult(
+        res.results.find((r) => r.opaqueHandle === request.handle) ?? noResult(request.handle)
+      );
     },
     async loadMany(requests) {
       const res = await opts.transport(body(requests));
@@ -162,25 +170,28 @@ export function createDashboardHydration(opts: {
       return requests.map((r) => toResult(byHandle.get(r.handle) ?? noResult(r.handle)));
     },
   };
-  const controller = new SplitHydrationController({ loader, store });
+  const controller = new SplitHydrationController({
+    loader,
+    store,
+    ...(opts.setTimer !== undefined && { setTimer: opts.setTimer }),
+    ...(opts.batchWindowMs !== undefined && { batchWindowMs: opts.batchWindowMs }),
+  });
 
+  // Dashboard filters only. A dashboard param literally named `from`/`to` is now an ordinary
+  // filter: nothing synthetic shares the controller's param namespace with it.
   const pushParams = (): void => {
-    const global: Record<string, unknown> = { ...(params ?? {}) };
-    if (timeRange?.from && timeRange.to) {
-      global.from = timeRange.from;
-      global.to = timeRange.to;
-    } else if (timeRange?.preset) {
-      global.from = `$now-${PRESET_DAYS[timeRange.preset] ?? 30}d`;
-      global.to = "$now";
-    }
-    controller.setParams(global);
+    controller.setParams({ ...(params ?? {}) });
   };
+
+  const sameRange = (a: TimeRange | undefined, b: TimeRange | undefined): boolean =>
+    a?.preset === b?.preset && a?.from === b?.from && a?.to === b?.to;
 
   return {
     store,
     runtime,
     controller,
     load({ blueprint, inventory }) {
+      if (disposed) return;
       metaByHandle.clear();
       handleByNode.clear();
       nodeByHandle.clear();
@@ -192,9 +203,16 @@ export function createDashboardHydration(opts: {
         nodeByHandle.set(handle, w.id);
         metaByHandle.set(handle, { componentId: w.id, priority: priority.get(handle) ?? "P1" });
       }
-      // A widget the new blueprint no longer binds must not keep (or later resurrect) its params.
-      for (const nodeId of [...widgetParams.keys()])
-        if (!handleByNode.has(nodeId)) widgetParams.delete(nodeId);
+      // A widget the new blueprint no longer binds, or now binds to a DIFFERENT handle, must not
+      // keep (or later resurrect) its params: they were meant for another question.
+      for (const nodeId of [...widgetParams.keys()]) {
+        const now = handleByNode.get(nodeId);
+        const was = widgetParamHandle.get(nodeId);
+        if (now === undefined || (was !== undefined && was !== now)) {
+          widgetParams.delete(nodeId);
+          widgetParamHandle.delete(nodeId);
+        } else widgetParamHandle.set(nodeId, now);
+      }
       // The controller keys a question on scoped params: hand it each bound handle's own (or
       // clear a stale entry) before binding, so params set before `load` count.
       for (const [handle, nodeId] of nodeByHandle)
@@ -203,52 +221,59 @@ export function createDashboardHydration(opts: {
       controller.load(inventory);
     },
     setTimeRange(range) {
+      if (disposed || sameRange(timeRange, range)) return;
       timeRange = range;
-      pushParams();
+      // Re-ask EVERY bound handle, not just ones keyed on a window param. The server rewrites any
+      // overridable arg holding a `$now…` token whatever it is called (`since`, `start_date`, …)
+      // and resolves the window itself from the top-level `timeRange`; the client cannot know
+      // which args are time-bound. Over-asking a non-time handle on a window change is the price
+      // of never missing one.
+      controller.invalidate();
     },
     setParams(p) {
+      if (disposed) return;
       params = p && Object.keys(p).length > 0 ? p : undefined;
       pushParams();
     },
     setWidgetParams(nodeId, p) {
+      if (disposed) return;
       const handle = handleByNode.get(nodeId);
       // After a load, a node bound to nothing has no request to carry params: retaining them
       // would only leak. Before the first load the binding is not known yet, so keep them.
       if (handle === undefined && loaded) return;
-      if (p !== undefined && Object.keys(p).length > 0) widgetParams.set(nodeId, p);
-      else widgetParams.delete(nodeId);
+      if (p !== undefined && Object.keys(p).length > 0) {
+        widgetParams.set(nodeId, p);
+        widgetParamHandle.set(nodeId, handle);
+      } else {
+        widgetParams.delete(nodeId);
+        widgetParamHandle.delete(nodeId);
+      }
       if (handle !== undefined) controller.setParams(p ?? {}, { handle });
     },
     widgetParamsFor: (nodeId) => widgetParams.get(nodeId) ?? {},
     markVisible(nodeId) {
+      if (disposed) return;
       const h = handleByNode.get(nodeId);
       if (h !== undefined) controller.markVisible(h);
     },
     seed(data) {
+      if (disposed) return;
       for (const [handle, value] of Object.entries(data))
         store.setValue(handle, value, { state: "ready" });
     },
     invalidateAll: () => {
+      if (disposed) return;
       controller.invalidate();
     },
     handleOf: (nodeId) => handleByNode.get(nodeId),
     dispose: () => {
+      disposed = true;
       controller.dispose();
       metaByHandle.clear();
       handleByNode.clear();
       nodeByHandle.clear();
       widgetParams.clear();
+      widgetParamHandle.clear();
     },
   };
 }
-
-// genUI's real presets (`TimeRangePreset`), same table the server resolves with
-// (`apps/server/app/compose/timeRange.ts`). Typed as a full Record so a preset added to the
-// union fails the build here instead of silently defaulting.
-const PRESET_DAYS: Record<TimeRangePreset, number> = {
-  "24h": 1,
-  "7d": 7,
-  "30d": 30,
-  "90d": 90,
-  "12m": 365,
-};

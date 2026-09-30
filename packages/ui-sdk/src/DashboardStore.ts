@@ -44,6 +44,7 @@ export class DashboardStore {
   /** Non-null while previewing a historical checkpoint (read-only banner). */
   readonly viewingCheckpoint = createSignal<CheckpointDetail | null>(null);
   private chatSeq = 0;
+  private opsSeq = 0;
 
   constructor(
     private readonly client: GenUIClient,
@@ -126,15 +127,26 @@ export class DashboardStore {
    * leaves `wire` and `layout` as they were.
    */
   async applyOperations(dashboardId: string, ops: Operation[], label: string): Promise<void> {
+    const seq = ++this.opsSeq;
     const res = await this.client.patchLayout(dashboardId, { ops, label });
+    // A response for a dashboard this store is not showing, or one a newer call has already
+    // superseded, must not land over the current state. (The server applied the ops either way.)
+    if (this.dashboardId !== undefined && dashboardId !== this.dashboardId) return;
+    if (seq !== this.opsSeq) return;
     this.layout.set(res.layout);
-    if (res.blueprint !== undefined && res.inventory !== undefined && res.dashboard !== undefined)
-      this.wire.set({
-        blueprint: res.blueprint,
-        inventory: res.inventory,
-        dashboard: res.dashboard,
-      });
-    await this.refreshCheckpoints(dashboardId);
+    // A successful response WITHOUT the wire fields is a legacy-only row: `wire` goes to null
+    // rather than keep describing the previous head.
+    this.wire.set(
+      res.blueprint !== undefined && res.inventory !== undefined && res.dashboard !== undefined
+        ? { blueprint: res.blueprint, inventory: res.inventory, dashboard: res.dashboard }
+        : null
+    );
+    try {
+      await this.refreshCheckpoints(dashboardId);
+    } catch (err) {
+      // The ops LANDED; only the history list is stale. Don't report the edit as failed.
+      console.warn("applyOperations: checkpoint refresh failed after the ops landed", err);
+    }
   }
 
   async refreshCheckpoints(dashboardId: string): Promise<void> {

@@ -1,5 +1,5 @@
 import type { NotificationInfo, PublicLayoutSchema } from "@genui/shared";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { DashboardStore } from "./DashboardStore.js";
 
 // Minimal fakes: applyOps only touches client.patchLayout on this path.
@@ -162,10 +162,48 @@ describe("DashboardStore — applyOperations", () => {
     expect(store.layout.get()).toMatchObject({ blueprintId: "d1" });
   });
 
-  it("leaves wire untouched when the response carries no wire fields (legacy row)", async () => {
-    const store = storeWith(async () => ({ layout: layout("x"), checkpointId: "c1" }));
+  it("sets wire to null when a successful response carries no wire fields (legacy-only row)", async () => {
+    let legacy = false;
+    const store = storeWith(async () =>
+      legacy
+        ? { layout: layout("y"), checkpointId: "c2" }
+        : { layout: layout("x"), checkpointId: "c1", ...wireFields }
+    );
+    await store.applyOperations("d", [], "first");
+    expect(store.wire.get()).toEqual(wireFields);
+    legacy = true;
     await store.applyOperations("d", [], "noop");
     expect(store.wire.get()).toBeNull();
+    expect(store.layout.get()).toMatchObject({ title: "y" });
+  });
+
+  it("ignores a late response for a dashboard this store is not showing", async () => {
+    let release: (v: unknown) => void = () => {};
+    const client = {
+      patchLayout: () => new Promise((r) => (release = r)),
+      listCheckpoints: async () => ({ checkpoints: [] }),
+    } as unknown as ConstructorParameters<typeof DashboardStore>[0];
+    const store = new DashboardStore(client, {} as never, "current");
+    const p = store.applyOperations("other", [], "late");
+    release({ layout: layout("stale"), checkpointId: "c", ...wireFields });
+    await p;
+    expect(store.layout.get()).toBeNull();
+    expect(store.wire.get()).toBeNull();
+  });
+
+  it("a failing checkpoint refresh after the ops landed does not reject or undo them", async () => {
+    const client = {
+      patchLayout: async () => ({ layout: layout("x"), checkpointId: "c1", ...wireFields }),
+      listCheckpoints: async () => {
+        throw new Error("history down");
+      },
+    } as unknown as ConstructorParameters<typeof DashboardStore>[0];
+    const store = new DashboardStore(client, {} as never);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await expect(store.applyOperations("d", [], "x")).resolves.toBeUndefined();
+    expect(store.wire.get()).toEqual(wireFields);
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
   });
 
   it("is NOT optimistic: a refusal leaves wire and layout as they were, and rethrows", async () => {
