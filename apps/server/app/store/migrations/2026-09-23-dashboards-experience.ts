@@ -272,16 +272,22 @@ async function migrateDashboard(
         // connection died DURING the COMMIT the server may have committed: the outcome is ambiguous.
         abort = "thrown";
         commitFailed = true;
+        const finding: Finding = {
+          code: "commit-failed",
+          severity: "error",
+          message: `COMMIT failed (${e instanceof Error ? e.message : String(e)}): this dashboard may have been rolled back (if the connection died during COMMIT the outcome is ambiguous). A re-run is idempotent: it converts whatever is still legacy.`,
+        };
         const last = out[out.length - 1];
-        if (last !== undefined)
-          last.findings = [
-            ...last.findings,
-            {
-              code: "commit-failed",
-              severity: "error",
-              message: `COMMIT failed (${e instanceof Error ? e.message : String(e)}): this dashboard may have been rolled back (if the connection died during COMMIT the outcome is ambiguous). A re-run is idempotent: it converts whatever is still legacy.`,
-            },
-          ];
+        // A dashboard whose rows all vanished still gets a line in the report, not just a count.
+        if (last !== undefined) last.findings = [...last.findings, finding];
+        else
+          out.push({
+            checkpointId: "",
+            dashboardId,
+            status: "failed",
+            findings: [finding],
+            converted: false,
+          });
         if (!(await rollbackQuietly(client)))
           broken = e instanceof Error ? e : new Error(String(e));
       }
@@ -436,6 +442,8 @@ async function run(
     after = page.rows[page.rows.length - 1]?.dashboard_id ?? after;
   }
   report.finishedAt = new Date().toISOString();
+  // Still ours? A lock lost after the last dashboard must not record a completion.
+  if (!opts.dryRun && report.failed === 0 && report.rolledBack === 0) await assertLock();
   // `schema_migrations` means "this migration COMPLETED": written only when nothing failed and
   // nothing was rolled back. A run that leaves rows behind is not recorded (its report is the
   // CLI's `--report` file); the verify step stays `version_hash IS NULL` count.
