@@ -15,7 +15,7 @@ import type {
   UIComponent,
 } from "@genui/shared";
 import { deepEqual, formatTokens, trySubWidgetProjection } from "@genui/shared";
-import { DashboardStore, HydrationController } from "@genui/ui-sdk";
+import { DashboardStore, HydrationController, WriteTimeoutError } from "@genui/ui-sdk";
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { watch } from "../lib/signal-controller.js";
@@ -34,6 +34,13 @@ import "../studio/widget-experiment-dialog.js";
 import type { AuthoringView } from "@genui/shared";
 
 type Mode = "preview" | "edit";
+
+/** A layout write's failure for a toast: a timeout gets a friendly line, never the raw request path. */
+function writeErrorText(err: unknown): string {
+  if (err instanceof WriteTimeoutError)
+    return t("Saving took too long — reloaded the latest version");
+  return err instanceof Error ? err.message : String(err);
+}
 
 @customElement("studio-page")
 export class StudioPage extends LitElement {
@@ -747,8 +754,15 @@ export class StudioPage extends LitElement {
     // config-only projection over already-hydrated data — apply it instantly (no
     // LLM, no re-fetch) instead of a full refine. Falls through to the LLM when
     // it isn't a confident, unambiguous match.
-    if (await this.tryLocalSubWidgetEdit(prompt, context)) {
+    try {
+      if (await this.tryLocalSubWidgetEdit(prompt, context)) {
+        this.refineContext = null;
+        return;
+      }
+    } catch (err) {
+      // The optimistic edit was reconciled by the store; say why it did not stick.
       this.refineContext = null;
+      showToast(writeErrorText(err), true);
       return;
     }
     this.refineContext = null; // consumed
@@ -891,7 +905,7 @@ export class StudioPage extends LitElement {
     try {
       await this.store.applyOps(this.dashboardId, [op], labels[op.op]);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : String(err), true);
+      showToast(writeErrorText(err), true);
     }
   }
 

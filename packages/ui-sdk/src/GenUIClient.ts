@@ -78,6 +78,14 @@ export class GenUIClient {
    * How long a queued layout WRITE (`patchLayout`, `deterministicEdit`) may stay in flight before
    * it is aborted with a {@link WriteTimeoutError}, so one stuck request cannot freeze the
    * serialized write queue. Reads, generation, and streams have no timeout.
+   *
+   * A timeout is an UNKNOWN outcome: the aborted write may still land on the server.
+   * `DashboardStore` re-fetches the dashboard and shows the server's layout. Residual: the
+   * layout routes take no client-supplied compare-and-swap token (the server reads the head
+   * itself and CASes on it, so concurrent server-side writes cannot fork history, but the
+   * client cannot order them), so the next queued write may be processed before the aborted
+   * one, and an aborted write can land after the reconciling re-fetch. The next
+   * successful write or reload shows the server's final state.
    */
   writeTimeoutMs = DEFAULT_WRITE_TIMEOUT_MS;
 
@@ -115,7 +123,13 @@ export class GenUIClient {
         ...(body !== undefined && { body: JSON.stringify(body) }),
         ...(controller !== undefined && { signal: controller.signal }),
       });
-      const payload = (await res.json().catch(() => ({}))) as T & { error?: string };
+      // An abort that fires after the headers arrive rejects the body read: that is a timeout, not
+      // an empty body. Only a parse failure on a non-aborted response is swallowed.
+      const payload = (await res.json().catch((e: unknown) => {
+        if (timedOut) throw e;
+        return {};
+      })) as T & { error?: string };
+      if (timedOut) throw new WriteTimeoutError(method, path, timeoutMs as number);
       if (!res.ok) {
         throw new ApiError(payload.error ?? `HTTP ${res.status}`, res.status);
       }

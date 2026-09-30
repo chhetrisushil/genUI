@@ -499,7 +499,8 @@ describe("GenUIClient — write timeout", () => {
       await vi.advanceTimersByTimeAsync(1000);
       await p1;
       await p2;
-      expect(fetchMock).toHaveBeenCalledTimes(2);
+      // two writes + the reconciling re-fetch of the timed-out one
+      expect(fetchMock).toHaveBeenCalledTimes(3);
       expect(store.layout.get()).toMatchObject({ title: "second" });
     } finally {
       vi.unstubAllGlobals();
@@ -519,5 +520,110 @@ describe("GenUIClient — write timeout", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+describe("GenUIClient — body-read timeout", () => {
+  it("a stalled body after headers rejects with WriteTimeoutError and leaves the layout intact", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (_u: string, init: { signal?: AbortSignal }) => ({
+          ok: true,
+          json: () =>
+            new Promise((_res, rej) => {
+              init.signal?.addEventListener("abort", () =>
+                rej(new DOMException("aborted", "AbortError"))
+              );
+            }),
+        }))
+      );
+      const client = new GenUIClient("");
+      client.writeTimeoutMs = 1000;
+      client.getDashboard = vi.fn(async () => {
+        throw new Error("offline");
+      }) as never;
+      const store = new DashboardStore(client, {} as never, "d1");
+      const base = layout("base");
+      store.layout.set(base);
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      const p = expect(store.applyOps("d1", [], "x")).rejects.toBeInstanceOf(WriteTimeoutError);
+      await vi.advanceTimersByTimeAsync(1000);
+      await p;
+      expect(store.layout.get()).toBe(base);
+    } finally {
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("DashboardStore — timeout is an unknown outcome", () => {
+  const timeoutClient = (getDashboard: () => Promise<unknown>) =>
+    ({
+      patchLayout: async () => {
+        throw new WriteTimeoutError("PATCH", "/x", 1);
+      },
+      getDashboard,
+    }) as unknown as ConstructorParameters<typeof DashboardStore>[0];
+
+  it("re-fetches and shows the server's layout (not the rolled-back one)", async () => {
+    const server = layout("server");
+    const store = new DashboardStore(
+      timeoutClient(async () => ({ layout: server })),
+      {} as never,
+      "d1"
+    );
+    store.layout.set(layout("base"));
+    await expect(
+      store.applyOps("d1", [{ op: "remove", componentId: "z" }], "x")
+    ).rejects.toBeInstanceOf(WriteTimeoutError);
+    expect(store.layout.get()).toBe(server);
+  });
+
+  it("falls back to rollback when the re-fetch fails", async () => {
+    const base = layout("base");
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const store = new DashboardStore(
+      timeoutClient(async () => {
+        throw new Error("offline");
+      }),
+      {} as never,
+      "d1"
+    );
+    store.layout.set(base);
+    await expect(
+      store.applyOps("d1", [{ op: "configure", componentId: "a", config: {} }], "x")
+    ).rejects.toBeInstanceOf(WriteTimeoutError);
+    expect(store.layout.get()).toBe(base);
+    vi.restoreAllMocks();
+  });
+});
+
+describe("DashboardStore — pending count balance", () => {
+  it("a throwing local apply does not leak the pending count; a later refusal still rolls back", async () => {
+    const base = {
+      blueprintId: "d1",
+      title: "base",
+      components: [{ id: "a", type: "t", title: "a", config: {} }],
+    } as unknown as PublicLayoutSchema;
+    let fail = true;
+    const client = {
+      patchLayout: async () => {
+        if (fail) throw new Error("no");
+        return { layout: base };
+      },
+    } as unknown as ConstructorParameters<typeof DashboardStore>[0];
+    const store = new DashboardStore(client, {} as never, "d1");
+    store.layout.set(base);
+    // A malformed op makes the local apply throw (null ops).
+    await expect(store.applyOps("d1", null as never, "x")).rejects.toThrow();
+    await expect(
+      store.applyOps("d1", [{ op: "configure", componentId: "a", config: { k: 1 } }], "x")
+    ).rejects.toThrow("no");
+    expect(store.layout.get()).toBe(base);
+    fail = false;
   });
 });
