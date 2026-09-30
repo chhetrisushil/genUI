@@ -65,6 +65,13 @@ export interface DashboardHydration {
   setWidgetParams(nodeId: string, params: Record<string, FilterValue> | undefined): void;
   widgetParamsFor(nodeId: string): Record<string, FilterValue>;
   markVisible(nodeId: string): void;
+  /**
+   * The node left the screen: stop treating it as visible. A hidden node is not reloaded on a
+   * window, filter or widget-param change; it reloads when it becomes visible again (the
+   * scheduler's lazy map holds its job until the next `markVisible`). The canvas's
+   * IntersectionObserver calls this on exit.
+   */
+  markHidden(nodeId: string): void;
   /** First paint: `store.setValue` before `load`. */
   seed(data: Record<string, unknown>): void;
   invalidateAll(): void;
@@ -183,12 +190,13 @@ export function createDashboardHydration(opts: {
   // map without loading it and the IntersectionObserver only fires on viewport ENTRY, so a P2
   // widget already on screen would keep old data. Re-reporting it is a no-op unless the handle is
   // back in the lazy map; a never-visible P2 is never in this set, so it is never force-loaded.
-  const visibleNodes = new Set<string>();
+  const visibleNodes = new Map<string, string>(); // nodeId -> the handle that was seen on screen
   const reaskVisible = (): void => {
-    for (const nodeId of visibleNodes) {
-      const h = handleByNode.get(nodeId);
-      if (h !== undefined) controller.markVisible(h);
-    }
+    for (const nodeId of visibleNodes.keys()) reaskNode(nodeId);
+  };
+  const reaskNode = (nodeId: string): void => {
+    const h = handleByNode.get(nodeId);
+    if (h !== undefined && visibleNodes.get(nodeId) === h) controller.markVisible(h);
   };
 
   const pushParams = (): void => {
@@ -230,10 +238,15 @@ export function createDashboardHydration(opts: {
       // clear a stale entry) before binding, so params set before `load` count.
       for (const [handle, nodeId] of nodeByHandle)
         controller.setParams(widgetParams.get(nodeId) ?? {}, { handle });
-      for (const nodeId of [...visibleNodes])
-        if (!handleByNode.has(nodeId)) visibleNodes.delete(nodeId);
+      // A node now bound to nothing or to a DIFFERENT handle is no longer a seen widget: the new
+      // handle has not been on screen, so it must wait for its own visibility report.
+      for (const [nodeId, seen] of [...visibleNodes])
+        if (handleByNode.get(nodeId) !== seen) visibleNodes.delete(nodeId);
       loaded = true;
       controller.load(inventory);
+      // The recompose may have re-lazied a visible P2 (changed fingerprint); the observer will not
+      // fire again for a widget that never left the screen, so re-ask the still-seen ones.
+      reaskVisible();
     },
     setTimeRange(range) {
       if (disposed || sameRange(timeRange, range)) return;
@@ -266,7 +279,7 @@ export function createDashboardHydration(opts: {
       }
       if (handle !== undefined) {
         controller.setParams(p ?? {}, { handle });
-        reaskVisible();
+        reaskNode(nodeId);
       }
     },
     widgetParamsFor: (nodeId) => widgetParams.get(nodeId) ?? {},
@@ -274,8 +287,11 @@ export function createDashboardHydration(opts: {
       if (disposed) return;
       const h = handleByNode.get(nodeId);
       if (h === undefined) return;
-      visibleNodes.add(nodeId);
+      visibleNodes.set(nodeId, h);
       controller.markVisible(h);
+    },
+    markHidden(nodeId) {
+      visibleNodes.delete(nodeId);
     },
     seed(data) {
       if (disposed) return;

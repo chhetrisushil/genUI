@@ -178,13 +178,15 @@ describe("DashboardStore — applyOperations", () => {
   });
 
   it("ignores a late response for a dashboard this store is not showing", async () => {
-    let release: (v: unknown) => void = () => {};
+    const noop = (_v: unknown) => {};
+    let release: (v: unknown) => void = noop;
     const client = {
       patchLayout: () => new Promise((r) => (release = r)),
       listCheckpoints: async () => ({ checkpoints: [] }),
     } as unknown as ConstructorParameters<typeof DashboardStore>[0];
     const store = new DashboardStore(client, {} as never, "current");
     const p = store.applyOperations("other", [], "late");
+    await vi.waitFor(() => expect(release).not.toBe(noop));
     release({ layout: layout("stale"), checkpointId: "c", ...wireFields });
     await p;
     expect(store.layout.get()).toBeNull();
@@ -221,7 +223,9 @@ describe("DashboardStore — applyOperations", () => {
     expect(store.layout.get()).toBe(lay);
   });
 
-  it("converges on the latest accepted ops when an older call succeeds and the newest is refused", async () => {
+  // A patchLayout whose every call is held open until the test settles it. Because writes are
+  // serialized, gate N only exists once write N-1 has settled.
+  const gated = () => {
     const gates: { resolve: (v: unknown) => void; reject: (e: Error) => void }[] = [];
     const store = storeWith(
       () =>
@@ -229,31 +233,131 @@ describe("DashboardStore — applyOperations", () => {
           gates.push({ resolve: resolve as never, reject });
         }) as never
     );
-    const first = store.applyOperations("d", [], "older");
-    const second = store.applyOperations("d", [], "newer");
-    const secondResult = expect(second).rejects.toThrow("refused");
-    // The older call lands AFTER the newer was issued: superseded, so not shown yet...
-    gates[0]?.resolve({ layout: layout("older"), checkpointId: "c1", ...wireFields });
+    const gate = async (i: number) => {
+      await vi.waitFor(() => expect(gates.length).toBeGreaterThan(i));
+      return gates[i] as (typeof gates)[number];
+    };
+    const ok = (title: string) => ({ layout: layout(title), checkpointId: "c", ...wireFields });
+    return { store, gates, gate, ok };
+  };
+
+  it("serializes: the second patchLayout is not invoked until the first settles", async () => {
+    const { store, gates, gate, ok } = gated();
+    const first = store.applyOperations("d", [], "one");
+    const second = store.applyOperations("d", [], "two");
+    await gate(0);
+    // Give the queue every chance to (wrongly) send the second early.
+    await new Promise((r) => setTimeout(r, 10));
+    expect(gates).toHaveLength(1);
+    (await gate(0)).resolve(ok("one"));
     await first;
-    expect(store.layout.get()).toBeNull();
-    // ...then the newer is refused: the UI must fall back to what the server accepted.
-    gates[1]?.reject(new Error("refused"));
-    await secondResult;
-    expect(store.layout.get()).toMatchObject({ title: "older" });
+    (await gate(1)).resolve(ok("two"));
+    await second;
+    expect(gates).toHaveLength(2);
+  });
+
+  it("three concurrent successes: every one is shown in order and the last one wins", async () => {
+    const { store, gate, ok } = gated();
+    const shown: string[] = [];
+    store.layout.subscribe?.((l: PublicLayoutSchema | null) => {
+      if (l) shown.push(l.title as string);
+    });
+    const calls = ["a", "b", "c"].map((t) => store.applyOperations("d", [], t));
+    for (const [i, t] of ["a", "b", "c"].entries()) (await gate(i)).resolve(ok(t));
+    await Promise.all(calls);
+    expect(store.layout.get()).toMatchObject({ title: "c" });
+    expect(shown.filter((t, i, arr) => arr.indexOf(t) === i)).toEqual(["a", "b", "c"]);
+  });
+
+  it("succeed / refuse / succeed: the third success is final and only the refused call rejects", async () => {
+    const { store, gate, ok } = gated();
+    const p1 = store.applyOperations("d", [], "1");
+    const p2 = store.applyOperations("d", [], "2");
+    const p3 = store.applyOperations("d", [], "3");
+    const r2 = expect(p2).rejects.toThrow("refused");
+    (await gate(0)).resolve(ok("first"));
+    (await gate(1)).reject(new Error("refused"));
+    (await gate(2)).resolve(ok("third"));
+    await p1;
+    await r2;
+    await p3;
+    expect(store.layout.get()).toMatchObject({ title: "third" });
     expect(store.wire.get()).toEqual(wireFields);
   });
 
-  it("a newer success still wins over a superseded older success", async () => {
-    const gates: { resolve: (v: unknown) => void }[] = [];
-    const store = storeWith(
-      () => new Promise((resolve) => gates.push({ resolve: resolve as never })) as never
-    );
-    const first = store.applyOperations("d", [], "older");
-    const second = store.applyOperations("d", [], "newer");
-    gates[1]?.resolve({ layout: layout("newer"), checkpointId: "c2", ...wireFields });
-    await second;
-    gates[0]?.resolve({ layout: layout("older"), checkpointId: "c1", ...wireFields });
-    await first;
-    expect(store.layout.get()).toMatchObject({ title: "newer" });
+  it("refuse-first: the refusal rejects its caller and the later success is shown", async () => {
+    const { store, gate, ok } = gated();
+    const p1 = store.applyOperations("d", [], "1");
+    const p2 = store.applyOperations("d", [], "2");
+    const r1 = expect(p1).rejects.toThrow("refused");
+    (await gate(0)).reject(new Error("refused"));
+    await r1;
+    expect(store.layout.get()).toBeNull();
+    (await gate(1)).resolve(ok("second"));
+    await p2;
+    expect(store.layout.get()).toMatchObject({ title: "second" });
+  });
+
+  it("a refusal after an earlier success leaves the prior state, and a queued call still runs", async () => {
+    const { store, gate, ok } = gated();
+    const p1 = store.applyOperations("d", [], "1");
+    const p2 = store.applyOperations("d", [], "2");
+    const p3 = store.applyOperations("d", [], "3");
+    const r2 = expect(p2).rejects.toThrow("refused");
+    (await gate(0)).resolve(ok("first"));
+    await p1;
+    const wire = store.wire.get();
+    const lay = store.layout.get();
+    (await gate(1)).reject(new Error("refused"));
+    await r2;
+    expect(store.layout.get()).toBe(lay);
+    expect(store.wire.get()).toBe(wire);
+    (await gate(2)).resolve(ok("third"));
+    await p3;
+    expect(store.layout.get()).toMatchObject({ title: "third" });
+  });
+
+  it("dashboard guard: a queued response for another dashboard is not shown, later ones still are", async () => {
+    const gates: ((v: unknown) => void)[] = [];
+    const client = {
+      patchLayout: () => new Promise((r) => gates.push(r)),
+      listCheckpoints: async () => ({ checkpoints: [] }),
+    } as unknown as ConstructorParameters<typeof DashboardStore>[0];
+    const store = new DashboardStore(client, {} as never, "current");
+    const other = store.applyOperations("other", [], "x");
+    const mine = store.applyOperations("current", [], "y");
+    await vi.waitFor(() => expect(gates).toHaveLength(1));
+    gates[0]?.({ layout: layout("stale"), checkpointId: "c", ...wireFields });
+    await other;
+    expect(store.layout.get()).toBeNull();
+    await vi.waitFor(() => expect(gates).toHaveLength(2));
+    gates[1]?.({ layout: layout("mine"), checkpointId: "c", ...wireFields });
+    await mine;
+    expect(store.layout.get()).toMatchObject({ title: "mine" });
+  });
+
+  it("refreshes checkpoints after every shown success", async () => {
+    const listCheckpoints = vi.fn(async () => ({ checkpoints: [] }));
+    const client = {
+      patchLayout: async () => ({ layout: layout("x"), checkpointId: "c", ...wireFields }),
+      listCheckpoints,
+    } as unknown as ConstructorParameters<typeof DashboardStore>[0];
+    const store = new DashboardStore(client, {} as never);
+    await Promise.all([store.applyOperations("d", [], "1"), store.applyOperations("d", [], "2")]);
+    expect(listCheckpoints).toHaveBeenCalledTimes(2);
+  });
+
+  it("the optimistic path shares the queue: a queued applyOperations cannot overwrite a newer applyOps result", async () => {
+    const { store, gate, ok } = gated();
+    store.layout.set(layout("base"));
+    const ops = store.applyOperations("d", [], "ops");
+    const edit = store.applyOps("d", [], "visual");
+    (await gate(0)).resolve(ok("from-ops"));
+    await ops;
+    expect(store.layout.get()).toMatchObject({ title: "from-ops" });
+    (await gate(1)).resolve(ok("from-edit"));
+    await edit;
+    // Server order == call order == display order: the later write is final.
+    expect(store.layout.get()).toMatchObject({ title: "from-edit" });
   });
 });

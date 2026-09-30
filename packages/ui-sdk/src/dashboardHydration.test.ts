@@ -416,6 +416,79 @@ describe("createDashboardHydration", () => {
       h.dispose();
     });
 
+    it("a widget-param change re-asks only THAT node, not an unrelated visible P2 that was re-lazied", async () => {
+      const { h, bodies } = await setup();
+      h.markVisible("unseen"); // now two visible P2 widgets
+      await settle();
+      h.controller.invalidate(); // re-lazies both without re-asking
+      const m = bodies.length;
+      h.setWidgetParams("seen", { region: "APAC" });
+      await settle();
+      const after = asked(bodies, m);
+      expect(after).toContain("seen");
+      expect(after).not.toContain("unseen");
+      h.dispose();
+    });
+
+    it("a recompose re-asks a visible P2 whose fingerprint changed, never an unseen one", async () => {
+      const { h, bodies, mark } = await setup();
+      const bumped = {
+        ...(p2inv as { handles: object[] }),
+        versionHash: "v2",
+        handles: [
+          { handle: "OPQ_001", priority: "P0", params: ["region"], revision: "r0" },
+          { handle: "OPQ_002", priority: "P2", params: ["region"], revision: "r1-changed" },
+          { handle: "OPQ_003", priority: "P2", params: ["region"], revision: "r2-changed" },
+        ],
+      } as never;
+      h.load({ blueprint: p2bp, inventory: bumped });
+      await settle();
+      const after = asked(bodies, mark);
+      expect(after).toContain("seen");
+      expect(after).not.toContain("unseen");
+      h.dispose();
+    });
+
+    it("a node re-bound to a DIFFERENT handle is no longer visible: the new handle waits for its own report", async () => {
+      const { h, bodies } = await setup();
+      const rebound = makeBlueprint([
+        bound("rev", "OPQ_001"),
+        bound("seen", "OPQ_004"),
+        bound("unseen", "OPQ_003"),
+      ]);
+      const inv = {
+        experienceId: "d",
+        versionHash: "v2",
+        handles: [
+          { handle: "OPQ_001", priority: "P0", params: ["region"], revision: "r0" },
+          { handle: "OPQ_004", priority: "P2", params: ["region"], revision: "r4" },
+          { handle: "OPQ_003", priority: "P2", params: ["region"], revision: "r2" },
+        ],
+      } as never;
+      h.load({ blueprint: rebound, inventory: inv });
+      await settle();
+      const m = bodies.length;
+      expect(bodies.flatMap((b) => b.requests.map((r) => r.opaqueHandle))).not.toContain("OPQ_004");
+      h.setTimeRange({ preset: "30d" });
+      await settle();
+      expect(asked(bodies, m)).not.toContain("seen");
+      h.dispose();
+    });
+
+    it("markHidden stops reloads on window/param changes; markVisible brings the node back", async () => {
+      const { h, bodies, mark } = await setup();
+      h.markHidden("seen");
+      h.setTimeRange({ preset: "7d" });
+      h.setParams({ region: "EMEA" });
+      h.setWidgetParams("seen", { region: "APAC" });
+      await settle();
+      expect(asked(bodies, mark)).not.toContain("seen");
+      h.markVisible("seen");
+      await settle();
+      expect(asked(bodies, mark)).toContain("seen");
+      h.dispose();
+    });
+
     it("forgets a node the new blueprint no longer binds", async () => {
       const { h, bodies, mark } = await setup();
       h.load({
