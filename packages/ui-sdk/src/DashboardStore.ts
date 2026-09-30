@@ -166,17 +166,37 @@ export class DashboardStore {
    * still the store's dashboard and nothing newer has been shown meanwhile. If the re-fetch
    * fails, fall back to the ordinary rollback.
    */
-  private async settleTimeout(dashboardId: string): Promise<void> {
+  private async settleTimeout(dashboardId: string, reconcileWire: boolean): Promise<void> {
     this.pendingWrites--;
     const shownAtTimeout = this.layout.get();
     try {
-      const detail = await this.client.getDashboard(dashboardId);
+      // Bounded like the write itself, so a hung GET cannot hold the caller's error back forever.
+      const detail = await this.client.getDashboard(dashboardId, {
+        timeoutMs: this.client.writeTimeoutMs,
+      });
       const fresh = detail.layout;
       if (fresh === undefined || fresh === null) throw new Error("re-fetch returned no layout");
       // Another write (or an external set) displaced what was shown: it reconciles itself.
+      // Residual: if that later write is then REFUSED, its rollback restores the `confirmed` it
+      // snapshotted, which may still be this timed-out write's unreconciled optimistic layout; the
+      // next successful write or a reload shows the server's state (see `writeTimeoutMs`).
       if (this.pendingWrites !== 0 || this.layout.get() !== shownAtTimeout) return;
       this.confirmed = fresh;
       this.layout.set(fresh);
+      // An Operations write that may have landed moved the head: `wire` must describe the same
+      // head as `layout`, exactly as the success path keeps them together.
+      if (reconcileWire)
+        this.wire.set(
+          detail.blueprint !== undefined &&
+            detail.inventory !== undefined &&
+            detail.dashboard !== undefined
+            ? {
+                blueprint: detail.blueprint,
+                inventory: detail.inventory,
+                dashboard: detail.dashboard,
+              }
+            : null
+        );
     } catch (e) {
       console.warn("write timed out and the layout re-fetch failed; rolling back", e);
       if (this.pendingWrites === 0 && this.layout.get() === this.lastOptimistic) {
@@ -186,8 +206,12 @@ export class DashboardStore {
   }
 
   /** Dispatch a failed write to the timeout reconcile or the ordinary refusal rollback. */
-  private async settleFailure(dashboardId: string, err: unknown): Promise<void> {
-    if (err instanceof WriteTimeoutError) await this.settleTimeout(dashboardId);
+  private async settleFailure(
+    dashboardId: string,
+    err: unknown,
+    reconcileWire = false
+  ): Promise<void> {
+    if (err instanceof WriteTimeoutError) await this.settleTimeout(dashboardId, reconcileWire);
     else this.settleRefusal();
   }
 
@@ -235,7 +259,7 @@ export class DashboardStore {
     try {
       res = await this.enqueue(() => this.client.patchLayout(dashboardId, { ops, label }));
     } catch (err) {
-      await this.settleFailure(dashboardId, err);
+      await this.settleFailure(dashboardId, err, true);
       throw err;
     }
     this.settleSuccess(res.layout);
