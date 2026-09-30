@@ -25,6 +25,7 @@ import type {
   NavItem,
   NotificationInfo,
   PatchLayoutRequest,
+  PatchLayoutResponse,
   PublicLayoutSchema,
   PublicPageResponse,
   PublishResponse,
@@ -187,10 +188,7 @@ export class GenUIClient {
     });
   }
 
-  patchLayout(
-    dashboardId: string,
-    body: PatchLayoutRequest
-  ): Promise<{ layout: PublicLayoutSchema; checkpointId: string }> {
+  patchLayout(dashboardId: string, body: PatchLayoutRequest): Promise<PatchLayoutResponse> {
     return this.request("PATCH", `/api/dashboards/${dashboardId}/layout`, body);
   }
 

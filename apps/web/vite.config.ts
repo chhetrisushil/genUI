@@ -19,15 +19,16 @@ function embedDevRoute(): Plugin {
   };
 }
 
-// The browser bundle imports exactly one loom package — @loom/projection-runtime,
+// The browser bundle imports two linked loom-family entries — @loom/projection-runtime,
 // whose InMemoryProjectionRuntime backs the SDK's fine-grained hydration store
-// (loom's subscribeSelector). It is pure in-memory JS (no node builtins), but loom
-// ships CommonJS and is consumed via pnpm `link:`, so it resolves OUTSIDE
+// (loom's subscribeSelector), and @loom-ui/hydration/client, the browser-safe split
+// hydration controller + store (loom-ui gap G3). Both are pure in-memory JS (no node
+// builtins), but loom and loom-ui ship CommonJS and are consumed via pnpm `link:`, so they resolve OUTSIDE
 // node_modules. We therefore must (a) let esbuild pre-bundle it in dev, and
 // (b) widen @rollup/plugin-commonjs's scope so it interops the linked CJS file in
 // the production build (its default `include` is /node_modules/ only, which the
 // linked real path misses — that mismatch is what breaks the named import).
-const LOOM_LINKED_CJS = /loom[\\/]packages[\\/].*\.js$/;
+const LOOM_LINKED_CJS = /loom(?:-ui)?[\\/]packages[\\/].*\.js$/;
 
 export default defineConfig({
   plugins: [embedDevRoute()],
@@ -48,7 +49,7 @@ export default defineConfig({
     },
   },
   optimizeDeps: {
-    include: ["@loom/projection-runtime"],
+    include: ["@loom/projection-runtime", "@loom-ui/hydration/client"],
   },
   build: {
     target: "es2022",

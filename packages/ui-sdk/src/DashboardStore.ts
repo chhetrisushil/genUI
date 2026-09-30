@@ -3,6 +3,7 @@ import type {
   AgentSurfaceState,
   ChatMessage,
   CheckpointDetail,
+  ExperienceWire,
   LayoutOp,
   NotificationInfo,
   PublicLayoutSchema,
@@ -10,6 +11,7 @@ import type {
   UIComponent,
 } from "@genui/shared";
 import { REPAIR_CHAT } from "@genui/shared";
+import type { Operation } from "@loom-ui/core";
 import type { GenUIClient } from "./GenUIClient.js";
 import type { HydrationController } from "./HydrationController.js";
 import { type Signal, createSignal } from "./signals.js";
@@ -29,6 +31,8 @@ export interface AgentPanel {
 
 export class DashboardStore {
   readonly layout = createSignal<PublicLayoutSchema | null>(null);
+  /** The served Experience wire (Blueprint + inventory + dashboard fields); null until loaded or for a legacy-only response. */
+  readonly wire = createSignal<ExperienceWire | null>(null);
   readonly checkpoints = createSignal<CheckpointDetail[]>([]);
   readonly notifications = createSignal<NotificationInfo[]>([]);
   readonly chat = createSignal<ChatEntry[]>([]);
@@ -113,6 +117,24 @@ export class DashboardStore {
       if (this.layout.get() === optimistic) this.layout.set(before);
       throw err;
     }
+  }
+
+  /**
+   * Land loom-ui Operations on the server. NOT optimistic: the server folds them through
+   * `interpretAction` + `apply` and answers with the recompiled wire, which the canvas lands with
+   * `handle.update` (focus and typed input survive, loom-ui slice 6a). A refusal throws and
+   * leaves `wire` and `layout` as they were.
+   */
+  async applyOperations(dashboardId: string, ops: Operation[], label: string): Promise<void> {
+    const res = await this.client.patchLayout(dashboardId, { ops, label });
+    this.layout.set(res.layout);
+    if (res.blueprint !== undefined && res.inventory !== undefined && res.dashboard !== undefined)
+      this.wire.set({
+        blueprint: res.blueprint,
+        inventory: res.inventory,
+        dashboard: res.dashboard,
+      });
+    await this.refreshCheckpoints(dashboardId);
   }
 
   async refreshCheckpoints(dashboardId: string): Promise<void> {
