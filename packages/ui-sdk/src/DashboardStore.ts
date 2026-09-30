@@ -12,7 +12,7 @@ import type {
 } from "@genui/shared";
 import { REPAIR_CHAT } from "@genui/shared";
 import type { Operation } from "@loom-ui/core";
-import type { GenUIClient } from "./GenUIClient.js";
+import { type GenUIClient, WriteTimeoutError } from "./GenUIClient.js";
 import type { HydrationController } from "./HydrationController.js";
 import { type Signal, createSignal } from "./signals.js";
 
@@ -120,7 +120,7 @@ export class DashboardStore {
       // Serialized with applyOperations: a queued success can never land over a newer write.
       res = await this.enqueue(() => this.client.patchLayout(dashboardId, { ops, label }));
     } catch (err) {
-      this.settleRefusal();
+      await this.settleFailure(dashboardId, err);
       throw err;
     }
     this.settleSuccess(res.layout);
@@ -138,9 +138,10 @@ export class DashboardStore {
 
   /** beginWrite + apply `ops` to the displayed layout; returns the optimistic value (or null). */
   private beginOptimistic(ops: LayoutOp[]): PublicLayoutSchema | null {
-    this.beginWrite();
     const before = this.layout.get();
+    // Apply locally BEFORE counting the write: a throwing apply must not leak the pending count.
     const optimistic = before ? applyOpsLocally(before, ops) : before;
+    this.beginWrite();
     if (before) {
       this.layout.set(optimistic);
       this.lastOptimistic = optimistic;
@@ -148,10 +149,46 @@ export class DashboardStore {
     return optimistic;
   }
 
-  private settleSuccess(serverLayout: PublicLayoutSchema): void {
+  private settleSuccess(serverLayout: PublicLayoutSchema | null | undefined): void {
     this.pendingWrites--;
+    // A success whose body lacks a layout must never land `undefined` into the display.
+    if (serverLayout === undefined || serverLayout === null) {
+      console.warn("layout write succeeded without a layout in the response; keeping the display");
+      return;
+    }
     this.confirmed = serverLayout;
     this.layout.set(serverLayout);
+  }
+
+  /**
+   * A write TIMED OUT: the server may or may not have applied it, so the pre-write `confirmed`
+   * layout is not trustworthy. Re-fetch the dashboard and show the server's layout, if this is
+   * still the store's dashboard and nothing newer has been shown meanwhile. If the re-fetch
+   * fails, fall back to the ordinary rollback.
+   */
+  private async settleTimeout(dashboardId: string): Promise<void> {
+    this.pendingWrites--;
+    const shownAtTimeout = this.layout.get();
+    try {
+      const detail = await this.client.getDashboard(dashboardId);
+      const fresh = detail.layout;
+      if (fresh === undefined || fresh === null) throw new Error("re-fetch returned no layout");
+      // Another write (or an external set) displaced what was shown: it reconciles itself.
+      if (this.pendingWrites !== 0 || this.layout.get() !== shownAtTimeout) return;
+      this.confirmed = fresh;
+      this.layout.set(fresh);
+    } catch (e) {
+      console.warn("write timed out and the layout re-fetch failed; rolling back", e);
+      if (this.pendingWrites === 0 && this.layout.get() === this.lastOptimistic) {
+        this.layout.set(this.confirmed);
+      }
+    }
+  }
+
+  /** Dispatch a failed write to the timeout reconcile or the ordinary refusal rollback. */
+  private async settleFailure(dashboardId: string, err: unknown): Promise<void> {
+    if (err instanceof WriteTimeoutError) await this.settleTimeout(dashboardId);
+    else this.settleRefusal();
   }
 
   /**
@@ -198,7 +235,7 @@ export class DashboardStore {
     try {
       res = await this.enqueue(() => this.client.patchLayout(dashboardId, { ops, label }));
     } catch (err) {
-      this.settleRefusal();
+      await this.settleFailure(dashboardId, err);
       throw err;
     }
     this.settleSuccess(res.layout);
@@ -244,7 +281,7 @@ export class DashboardStore {
         this.client.deterministicEdit(dashboardId, instruction, op, summary)
       );
     } catch (err) {
-      this.settleRefusal();
+      await this.settleFailure(dashboardId, err);
       throw err;
     }
     this.settleSuccess(res.layout);

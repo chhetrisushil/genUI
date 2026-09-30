@@ -1,7 +1,12 @@
 import { messageOf } from "@genui/i18n";
 import type { CanonicalDataShape, CheckpointDetail } from "@genui/shared";
 import { deepEqual } from "@genui/shared";
-import { DashboardStore, HydrationController, createSignal } from "@genui/ui-sdk";
+import {
+  DashboardStore,
+  HydrationController,
+  WriteTimeoutError,
+  createSignal,
+} from "@genui/ui-sdk";
 import { Box, Text, useInput } from "ink";
 import { useEffect, useMemo, useRef } from "react";
 import { type Studio, StudioContext, createStudioUi, useServices, useStudio } from "../context.js";
@@ -226,7 +231,12 @@ function StudioBody(): React.ReactElement {
       store.addChat({
         author: "system",
         kind: "error",
-        text: err instanceof Error ? err.message : String(err),
+        text:
+          err instanceof WriteTimeoutError
+            ? t("Saving took too long — reloaded the latest version")
+            : err instanceof Error
+              ? err.message
+              : String(err),
       });
     }
   };
