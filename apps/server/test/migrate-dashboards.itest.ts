@@ -792,6 +792,22 @@ describe(MIGRATION_ID, () => {
       }
     });
 
+    it("accepts ONE leading `--` (pnpm forwards it: `pnpm … migrate:dashboards -- --dry-run`), and no other", async () => {
+      // The leading `--` is skipped, so parsing reaches the missing-URL check, not "unknown argument".
+      const ok: string[] = [];
+      expect(await runMigrationCli(["--", "--dry-run"], {}, (l) => ok.push(l), never)).toBe(2);
+      expect(ok.join("\n")).toMatch(/no --database-url/);
+      expect(ok.join("\n")).not.toMatch(/unknown argument/);
+      for (const argv of [
+        ["--dry-run", "--"],
+        ["--", "--", "--dry-run"],
+      ]) {
+        const lines: string[] = [];
+        expect(await runMigrationCli(argv, env, (l) => lines.push(l), never)).toBe(2);
+        expect(lines.join("\n")).toMatch(/unknown argument: --(?!\S)/);
+      }
+    });
+
     // ── round 2: redactTarget never echoes a password ──────────────────────────────────
     it("redactTarget: scheme-confused URLs are not echoed; a normal URL prints host:port/db only", () => {
       expect(redactTarget("user:pass@host/db")).toBe("(not echoed)");

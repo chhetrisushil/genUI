@@ -45,7 +45,10 @@ export async function runMigrationCli(
   const boolFlags = new Set(["--dry-run", "--confirm-live"]);
   const flags = new Set<string>();
   const values = new Map<string, string>();
-  for (let i = 0; i < argv.length; i++) {
+  // pnpm (10.x) forwards the literal `--` of `pnpm … migrate:dashboards -- --dry-run` to the script,
+  // so ONE leading `--` is the documented invocation, not an argument; a `--` anywhere else is not.
+  const start = argv[0] === "--" ? 1 : 0;
+  for (let i = start; i < argv.length; i++) {
     const t = argv[i] as string;
     const eq = t.indexOf("=");
     const name = eq === -1 ? t : t.slice(0, eq);
@@ -112,8 +115,13 @@ export async function runMigrationCli(
     if (out === undefined || latest === undefined) return;
     // Atomic: a crash mid-write must not truncate the previous report.
     const tmp = `${out}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify({ ...latest, ...extra }, null, 2));
-    fs.renameSync(tmp, out);
+    try {
+      fs.writeFileSync(tmp, JSON.stringify({ ...latest, ...extra }, null, 2));
+      fs.renameSync(tmp, out);
+    } catch (e) {
+      fs.rmSync(tmp, { force: true });
+      throw e;
+    }
     flushedAt = Date.now();
   };
   const pool = new Pool({ connectionString: url, max: 4 });
