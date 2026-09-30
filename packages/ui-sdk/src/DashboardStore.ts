@@ -46,6 +46,9 @@ export class DashboardStore {
   private chatSeq = 0;
   /** Tail of the layout-write queue: every server-bound layout write runs strictly one at a time. */
   private writeQueue: Promise<unknown> = Promise.resolve();
+  private pendingWrites = 0;
+  private confirmed: PublicLayoutSchema | null = null;
+  private lastOptimistic: PublicLayoutSchema | null = null;
 
   constructor(
     private readonly client: GenUIClient,
@@ -106,20 +109,66 @@ export class DashboardStore {
 
   /** Apply visual ops optimistically, then reconcile with the server. */
   async applyOps(dashboardId: string, ops: LayoutOp[], label: string): Promise<void> {
-    const before = this.layout.get();
-    const optimistic = before ? applyOpsLocally(before, ops) : before;
-    if (before) this.layout.set(optimistic);
+    if (this.isForeign(dashboardId)) {
+      // Not the dashboard this store shows: still write, but never touch what is displayed.
+      await this.enqueue(() => this.client.patchLayout(dashboardId, { ops, label }));
+      return;
+    }
+    const optimistic = this.beginOptimistic(ops);
+    let res: Awaited<ReturnType<GenUIClient["patchLayout"]>>;
     try {
       // Serialized with applyOperations: a queued success can never land over a newer write.
-      const res = await this.enqueue(() => this.client.patchLayout(dashboardId, { ops, label }));
-      this.layout.set(res.layout);
-      await this.refreshCheckpoints(dashboardId);
+      res = await this.enqueue(() => this.client.patchLayout(dashboardId, { ops, label }));
     } catch (err) {
-      // Only roll back if nothing newer replaced our optimistic value — else a
-      // failed edit would clobber a later edit that already succeeded.
-      if (this.layout.get() === optimistic) this.layout.set(before);
+      this.settleRefusal();
       throw err;
     }
+    this.settleSuccess(res.layout);
+    await this.refreshCheckpoints(dashboardId);
+  }
+
+  // ── Optimistic bookkeeping ─────────────────────────────────────────────
+  // Invariant: once the write queue drains, the displayed layout is the server's. `confirmed` is
+  // the last layout the server answered with (or the displayed one when the queue was idle).
+
+  /** A write is in flight or queued; snapshot the server-confirmed layout when the queue was idle. */
+  private beginWrite(): void {
+    if (this.pendingWrites++ === 0) this.confirmed = this.layout.get();
+  }
+
+  /** beginWrite + apply `ops` to the displayed layout; returns the optimistic value (or null). */
+  private beginOptimistic(ops: LayoutOp[]): PublicLayoutSchema | null {
+    this.beginWrite();
+    const before = this.layout.get();
+    const optimistic = before ? applyOpsLocally(before, ops) : before;
+    if (before) {
+      this.layout.set(optimistic);
+      this.lastOptimistic = optimistic;
+    }
+    return optimistic;
+  }
+
+  private settleSuccess(serverLayout: PublicLayoutSchema): void {
+    this.pendingWrites--;
+    this.confirmed = serverLayout;
+    this.layout.set(serverLayout);
+  }
+
+  /**
+   * A write was refused. While later writes are still queued they will reconcile the layout with
+   * the server, so do nothing; the LAST refusal of a drained queue puts back the confirmed layout,
+   * but only if the display still holds an optimistic value (never clobber a newer external set).
+   */
+  private settleRefusal(): void {
+    this.pendingWrites--;
+    if (this.pendingWrites === 0 && this.layout.get() === this.lastOptimistic) {
+      this.layout.set(this.confirmed);
+    }
+  }
+
+  /** A response for a dashboard this store is not showing must not land over the current state. */
+  private isForeign(dashboardId: string): boolean {
+    return this.dashboardId !== undefined && dashboardId !== this.dashboardId;
   }
 
   /** Run `task` after every earlier queued write has settled (success or refusal). */
@@ -140,10 +189,19 @@ export class DashboardStore {
    * left it; later queued calls still run.
    */
   async applyOperations(dashboardId: string, ops: Operation[], label: string): Promise<void> {
-    const res = await this.enqueue(() => this.client.patchLayout(dashboardId, { ops, label }));
-    // A response for a dashboard this store is not showing must not land over the current state.
-    if (this.dashboardId !== undefined && dashboardId !== this.dashboardId) return;
-    this.layout.set(res.layout);
+    if (this.isForeign(dashboardId)) {
+      await this.enqueue(() => this.client.patchLayout(dashboardId, { ops, label }));
+      return;
+    }
+    this.beginWrite();
+    let res: Awaited<ReturnType<GenUIClient["patchLayout"]>>;
+    try {
+      res = await this.enqueue(() => this.client.patchLayout(dashboardId, { ops, label }));
+    } catch (err) {
+      this.settleRefusal();
+      throw err;
+    }
+    this.settleSuccess(res.layout);
     // A successful response WITHOUT the wire fields is a legacy-only row: `wire` goes to null
     // rather than keep describing the previous head.
     this.wire.set(
@@ -173,19 +231,24 @@ export class DashboardStore {
     op: LayoutOp,
     summary: string
   ): Promise<void> {
-    const before = this.layout.get();
-    const optimistic = before ? applyOpsLocally(before, [op]) : before;
-    if (before) this.layout.set(optimistic);
-    try {
-      const res = await this.enqueue(() =>
+    if (this.isForeign(dashboardId)) {
+      await this.enqueue(() =>
         this.client.deterministicEdit(dashboardId, instruction, op, summary)
       );
-      this.layout.set(res.layout);
-      await this.refreshCheckpoints(dashboardId);
+      return;
+    }
+    this.beginOptimistic([op]);
+    let res: Awaited<ReturnType<GenUIClient["deterministicEdit"]>>;
+    try {
+      res = await this.enqueue(() =>
+        this.client.deterministicEdit(dashboardId, instruction, op, summary)
+      );
     } catch (err) {
-      if (this.layout.get() === optimistic) this.layout.set(before);
+      this.settleRefusal();
       throw err;
     }
+    this.settleSuccess(res.layout);
+    await this.refreshCheckpoints(dashboardId);
   }
 
   /** Notifications already shown in this chat — prevents a live SSE event and

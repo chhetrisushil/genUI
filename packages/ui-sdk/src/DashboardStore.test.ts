@@ -1,6 +1,7 @@
 import type { NotificationInfo, PublicLayoutSchema } from "@genui/shared";
 import { describe, expect, it, vi } from "vitest";
 import { DashboardStore } from "./DashboardStore.js";
+import { GenUIClient, WriteTimeoutError } from "./GenUIClient.js";
 
 // Minimal fakes: applyOps only touches client.patchLayout on this path.
 function makeStore(patchLayout: () => Promise<{ layout: PublicLayoutSchema }>) {
@@ -359,5 +360,164 @@ describe("DashboardStore — applyOperations", () => {
     await edit;
     // Server order == call order == display order: the later write is final.
     expect(store.layout.get()).toMatchObject({ title: "from-edit" });
+  });
+});
+
+describe("DashboardStore — optimistic reconciliation after refusals", () => {
+  const comp = (id: string, x: number) => ({
+    id,
+    type: "t",
+    position: { x, y: 0, w: 1, h: 1 },
+    config: {},
+  });
+  const base = {
+    blueprintId: "d1",
+    title: "base",
+    components: [comp("a", 0), comp("b", 0)],
+  } as unknown as PublicLayoutSchema;
+  const move = (componentId: string, x: number) => ({ op: "move", componentId, x, y: 0 }) as never;
+  const xs = (l: PublicLayoutSchema | null) => l?.components.map((c) => c.position.x);
+
+  function gatedStore() {
+    const gates: { resolve: (v: unknown) => void; reject: (e: Error) => void }[] = [];
+    const client = {
+      patchLayout: () =>
+        new Promise((resolve, reject) => gates.push({ resolve: resolve as never, reject })),
+      listCheckpoints: async () => ({ checkpoints: [] }),
+    } as unknown as ConstructorParameters<typeof DashboardStore>[0];
+    const store = new DashboardStore(client, {} as never, "d1");
+    store.layout.set(base);
+    const gate = async (i: number) => {
+      await vi.waitFor(() => expect(gates.length).toBeGreaterThan(i));
+      return gates[i] as (typeof gates)[number];
+    };
+    return { store, gate };
+  }
+
+  it("refuse / refuse: the refused optimistic op does not stay on screen", async () => {
+    const { store, gate } = gatedStore();
+    const p1 = expect(store.applyOps("d1", [move("a", 5)], "A")).rejects.toThrow("no");
+    const p2 = expect(store.applyOps("d1", [move("b", 7)], "B")).rejects.toThrow("no");
+    expect(xs(store.layout.get())).toEqual([5, 7]);
+    (await gate(0)).reject(new Error("no"));
+    await p1;
+    (await gate(1)).reject(new Error("no"));
+    await p2;
+    expect(store.layout.get()).toBe(base); // == the server state
+  });
+
+  it("refuse / succeed: the display equals the server's answer", async () => {
+    const { store, gate } = gatedStore();
+    const p1 = expect(store.applyOps("d1", [move("a", 5)], "A")).rejects.toThrow("no");
+    const p2 = store.applyOps("d1", [move("b", 7)], "B");
+    (await gate(0)).reject(new Error("no"));
+    await p1;
+    const server = { ...base, components: [comp("a", 0), comp("b", 7)] } as PublicLayoutSchema;
+    (await gate(1)).resolve({ layout: server });
+    await p2;
+    expect(store.layout.get()).toBe(server);
+  });
+
+  it("succeed / refuse: the display equals the server's answer", async () => {
+    const { store, gate } = gatedStore();
+    const p1 = store.applyOps("d1", [move("a", 5)], "A");
+    const p2 = expect(store.applyOps("d1", [move("b", 7)], "B")).rejects.toThrow("no");
+    const server = { ...base, components: [comp("a", 5), comp("b", 0)] } as PublicLayoutSchema;
+    (await gate(0)).resolve({ layout: server });
+    await p1;
+    (await gate(1)).reject(new Error("no"));
+    await p2;
+    expect(store.layout.get()).toBe(server);
+  });
+
+  it("applyDisplayEdit refuse / refuse restores the confirmed layout too", async () => {
+    const gates: { reject: (e: Error) => void }[] = [];
+    const client = {
+      deterministicEdit: () => new Promise((_r, reject) => gates.push({ reject })),
+      listCheckpoints: async () => ({ checkpoints: [] }),
+    } as unknown as ConstructorParameters<typeof DashboardStore>[0];
+    const store = new DashboardStore(client, {} as never, "d1");
+    store.layout.set(base);
+    const p1 = expect(store.applyDisplayEdit("d1", "i", move("a", 5), "s")).rejects.toThrow("no");
+    const p2 = expect(store.applyDisplayEdit("d1", "i", move("b", 7), "s")).rejects.toThrow("no");
+    await vi.waitFor(() => expect(gates).toHaveLength(1));
+    gates[0]?.reject(new Error("no"));
+    await p1;
+    await vi.waitFor(() => expect(gates).toHaveLength(2));
+    gates[1]?.reject(new Error("no"));
+    await p2;
+    expect(store.layout.get()).toBe(base);
+  });
+});
+
+describe("DashboardStore — dashboard-switch guard on the optimistic paths", () => {
+  it("applyOps / applyDisplayEdit for another dashboard neither show the response nor refresh checkpoints", async () => {
+    const other = layout("other");
+    const listCheckpoints = vi.fn(async () => ({ checkpoints: [] }));
+    const client = {
+      patchLayout: async () => ({ layout: other }),
+      deterministicEdit: async () => ({ layout: other, checkpointId: "c" }),
+      listCheckpoints,
+    } as unknown as ConstructorParameters<typeof DashboardStore>[0];
+    const store = new DashboardStore(client, {} as never, "d1");
+    const mine = layout("mine");
+    store.layout.set(mine);
+    await store.applyOps("d2", [], "x");
+    await store.applyDisplayEdit("d2", "i", { op: "remove", componentId: "z" } as never, "s");
+    expect(store.layout.get()).toBe(mine);
+    expect(listCheckpoints).not.toHaveBeenCalled();
+  });
+});
+
+describe("GenUIClient — write timeout", () => {
+  it("a never-settling patchLayout times out with a typed error and the next queued write still runs", async () => {
+    vi.useFakeTimers();
+    try {
+      let calls = 0;
+      const fetchMock = vi.fn((_url: string, init: { signal?: AbortSignal }) => {
+        calls++;
+        if (calls === 1) {
+          return new Promise((_res, rej) => {
+            init.signal?.addEventListener("abort", () =>
+              rej(new DOMException("aborted", "AbortError"))
+            );
+          });
+        }
+        return Promise.resolve({ ok: true, json: async () => ({ layout: layout("second") }) });
+      });
+      vi.stubGlobal("fetch", fetchMock);
+      const client = new GenUIClient("");
+      client.writeTimeoutMs = 1000;
+      const store = new DashboardStore(client, {} as never, "d1");
+      store.layout.set(layout("base"));
+      (client as unknown as { listCheckpoints: () => Promise<unknown> }).listCheckpoints =
+        async () => ({
+          checkpoints: [],
+        });
+      const p1 = expect(store.applyOps("d1", [], "one")).rejects.toBeInstanceOf(WriteTimeoutError);
+      const p2 = store.applyOps("d1", [], "two");
+      await vi.advanceTimersByTimeAsync(1000);
+      await p1;
+      await p2;
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(store.layout.get()).toMatchObject({ title: "second" });
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+
+  it("reads carry no abort signal", async () => {
+    const fetchMock = vi.fn(async (_u: string, _i: { signal?: AbortSignal }) => ({
+      ok: true,
+      json: async () => ({}),
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      await new GenUIClient("").listDashboards();
+      expect(fetchMock.mock.calls[0]?.[1].signal).toBeUndefined();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

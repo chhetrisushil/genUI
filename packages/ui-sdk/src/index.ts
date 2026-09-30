@@ -1,4 +1,9 @@
-export { GenUIClient, ApiError } from "./GenUIClient.js";
+export {
+  GenUIClient,
+  ApiError,
+  WriteTimeoutError,
+  DEFAULT_WRITE_TIMEOUT_MS,
+} from "./GenUIClient.js";
 export {
   BATCH_WINDOW_MS,
   HydrationController,

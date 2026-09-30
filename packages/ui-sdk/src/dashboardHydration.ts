@@ -68,8 +68,15 @@ export interface DashboardHydration {
   /**
    * The node left the screen: stop treating it as visible. A hidden node is not reloaded on a
    * window, filter or widget-param change; it reloads when it becomes visible again (the
-   * scheduler's lazy map holds its job until the next `markVisible`). The canvas's
-   * IntersectionObserver calls this on exit.
+   * scheduler's lazy map holds its job until the next `markVisible`).
+   *
+   * Contract: the renderer SHOULD call this when the node leaves the viewport. It is keyed by
+   * `nodeId` (not by a handle); Part E wires it (the web canvas still uses the older
+   * `HydrationController` and nothing calls this yet).
+   *
+   * A node whose handle changes on recompose is dropped from the visible set, so a consumer must
+   * re-report visibility (`markVisible`) for it. An already-observed IntersectionObserver target
+   * will not refire unless it is re-observed.
    */
   markHidden(nodeId: string): void;
   /** First paint: `store.setValue` before `load`. */
