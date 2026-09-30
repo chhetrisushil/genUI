@@ -53,6 +53,32 @@ Every process that reads or writes checkpoints calls `attachDurableContent()` on
 - **Copies** (restore, fork) convert a legacy source in memory and never rewrite the source row.
 - **After deploy**, Part G's migration converts the remaining rows. The web and TUI (Parts E/F) merge only once no `NULL` rows remain.
 
+### Migrating stored dashboards (`app/store/migrations/2026-09-23-dashboards-experience.ts`)
+A one-off, versioned, idempotent script converts every legacy checkpoint (`version_hash IS NULL`) into a sealed Experience: the same `convertLegacyRow` the dashboard path runs when it converts a head on its first write. Node ids are preserved, templates rewritten, cross-handle dependencies inlined, and `intent` synthesized once per dashboard from the generate prompt. Each dashboard converts parents first, and each child is parented on the hash its parent row already has.
+
+```
+pnpm --filter @genui/server migrate:dashboards -- --dry-run      [--database-url URL] [--report out.json]
+pnpm --filter @genui/server migrate:dashboards -- --confirm-live [--database-url URL] [--report out.json]
+```
+
+A run without `--dry-run` or `--confirm-live` is refused (exit 2). `--database-url` defaults to `DATABASE_URL_LOOM`. The dry run does everything the live run does except write: it converts and verifies every row and rolls back, so its report is what the live run will produce. Run it on a **restored copy** of production first.
+
+The report (`--report`; the live run also stores it, without the clean rows, in `app.schema_migrations.report`):
+- `scanned`: legacy rows read. `converted`: rows re-pointed at a `versionHash` (always 0 on a dry run). `skipped`: rows the dashboard path converted while the run was in flight.
+- `failed` (exit code 1): the row is left legacy and reported. A row with no schema pin is refused with `schema-unpinned`; a pin is never invented. A refused row keeps working on the legacy path and is read again by every run until fixed. Its dashboard's later rows convert without that parent.
+- `unresolved-template`: a template reads a step that does not exist. The row still converts (hydration reports it per load as an error); this surfaces a latent bug.
+- `notDualWritable`: the row converts forward, but its only reverse blocker is `dependency-not-projected`, so the next edit's dual write would be refused. The reverse check runs on every mode, so a dry run counts these too.
+
+Verify after the live run:
+
+```sql
+SELECT count(*) FROM app.checkpoints WHERE version_hash IS NULL;
+```
+
+It reads 0 once every row has converted. A non-zero count is exactly the refused rows in the report.
+
+Order: the live run follows the deploy of the dual-writing server (so no writer can create a legacy row that bypasses conversion) and must finish before the changes that require `version_hash IS NULL` to be 0 merge. That count is their merge gate. The old `public_layout` and `private_manifest` columns are **not** dropped: a later migration removes them once the remaining readers are ported.
+
 ### Retention
 Deleting a dashboard runs as one transaction:
 1. The dashboard's checkpoints, shares and snapshots go by cascade.

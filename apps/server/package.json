@@ -8,6 +8,7 @@
     "test": "vitest run --passWithNoTests",
     "test:coverage": "vitest run --coverage --passWithNoTests",
     "test:integration": "vitest run --config vitest.integration.config.ts",
+    "migrate:dashboards": "tsx scripts/migrate-dashboards.ts",
     "gen": "loom gen --dir app",
     "//loom:analyze": "loom-compile writes its manifest into <outDir> but never creates <outDir> itself — it only mkdirs per transformed file, so a clean checkout with nothing to transform fails with ENOENT. mkdir -p makes the step independent of that.",
     "loom:analyze": "mkdir -p .loom && loom-compile app .loom && cp .loom/loom-manifest.json loom-manifest.json",
