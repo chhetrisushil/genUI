@@ -179,8 +179,21 @@ export function createDashboardHydration(opts: {
 
   // Dashboard filters only. A dashboard param literally named `from`/`to` is now an ordinary
   // filter: nothing synthetic shares the controller's param namespace with it.
+  // Nodes the surface reported on screen. loom-ui puts a changed/reloaded P2 job back in its lazy
+  // map without loading it and the IntersectionObserver only fires on viewport ENTRY, so a P2
+  // widget already on screen would keep old data. Re-reporting it is a no-op unless the handle is
+  // back in the lazy map; a never-visible P2 is never in this set, so it is never force-loaded.
+  const visibleNodes = new Set<string>();
+  const reaskVisible = (): void => {
+    for (const nodeId of visibleNodes) {
+      const h = handleByNode.get(nodeId);
+      if (h !== undefined) controller.markVisible(h);
+    }
+  };
+
   const pushParams = (): void => {
     controller.setParams({ ...(params ?? {}) });
+    reaskVisible();
   };
 
   const sameRange = (a: TimeRange | undefined, b: TimeRange | undefined): boolean =>
@@ -217,6 +230,8 @@ export function createDashboardHydration(opts: {
       // clear a stale entry) before binding, so params set before `load` count.
       for (const [handle, nodeId] of nodeByHandle)
         controller.setParams(widgetParams.get(nodeId) ?? {}, { handle });
+      for (const nodeId of [...visibleNodes])
+        if (!handleByNode.has(nodeId)) visibleNodes.delete(nodeId);
       loaded = true;
       controller.load(inventory);
     },
@@ -229,6 +244,7 @@ export function createDashboardHydration(opts: {
       // which args are time-bound. Over-asking a non-time handle on a window change is the price
       // of never missing one.
       controller.invalidate();
+      reaskVisible();
     },
     setParams(p) {
       if (disposed) return;
@@ -248,13 +264,18 @@ export function createDashboardHydration(opts: {
         widgetParams.delete(nodeId);
         widgetParamHandle.delete(nodeId);
       }
-      if (handle !== undefined) controller.setParams(p ?? {}, { handle });
+      if (handle !== undefined) {
+        controller.setParams(p ?? {}, { handle });
+        reaskVisible();
+      }
     },
     widgetParamsFor: (nodeId) => widgetParams.get(nodeId) ?? {},
     markVisible(nodeId) {
       if (disposed) return;
       const h = handleByNode.get(nodeId);
-      if (h !== undefined) controller.markVisible(h);
+      if (h === undefined) return;
+      visibleNodes.add(nodeId);
+      controller.markVisible(h);
     },
     seed(data) {
       if (disposed) return;
@@ -264,6 +285,7 @@ export function createDashboardHydration(opts: {
     invalidateAll: () => {
       if (disposed) return;
       controller.invalidate();
+      reaskVisible();
     },
     handleOf: (nodeId) => handleByNode.get(nodeId),
     dispose: () => {
@@ -272,6 +294,7 @@ export function createDashboardHydration(opts: {
       metaByHandle.clear();
       handleByNode.clear();
       nodeByHandle.clear();
+      visibleNodes.clear();
       widgetParams.clear();
       widgetParamHandle.clear();
     },
