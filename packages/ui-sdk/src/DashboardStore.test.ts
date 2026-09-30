@@ -220,4 +220,40 @@ describe("DashboardStore — applyOperations", () => {
     expect(store.wire.get()).toBe(wire);
     expect(store.layout.get()).toBe(lay);
   });
+
+  it("converges on the latest accepted ops when an older call succeeds and the newest is refused", async () => {
+    const gates: { resolve: (v: unknown) => void; reject: (e: Error) => void }[] = [];
+    const store = storeWith(
+      () =>
+        new Promise((resolve, reject) => {
+          gates.push({ resolve: resolve as never, reject });
+        }) as never
+    );
+    const first = store.applyOperations("d", [], "older");
+    const second = store.applyOperations("d", [], "newer");
+    const secondResult = expect(second).rejects.toThrow("refused");
+    // The older call lands AFTER the newer was issued: superseded, so not shown yet...
+    gates[0]?.resolve({ layout: layout("older"), checkpointId: "c1", ...wireFields });
+    await first;
+    expect(store.layout.get()).toBeNull();
+    // ...then the newer is refused: the UI must fall back to what the server accepted.
+    gates[1]?.reject(new Error("refused"));
+    await secondResult;
+    expect(store.layout.get()).toMatchObject({ title: "older" });
+    expect(store.wire.get()).toEqual(wireFields);
+  });
+
+  it("a newer success still wins over a superseded older success", async () => {
+    const gates: { resolve: (v: unknown) => void }[] = [];
+    const store = storeWith(
+      () => new Promise((resolve) => gates.push({ resolve: resolve as never })) as never
+    );
+    const first = store.applyOperations("d", [], "older");
+    const second = store.applyOperations("d", [], "newer");
+    gates[1]?.resolve({ layout: layout("newer"), checkpointId: "c2", ...wireFields });
+    await second;
+    gates[0]?.resolve({ layout: layout("older"), checkpointId: "c1", ...wireFields });
+    await first;
+    expect(store.layout.get()).toMatchObject({ title: "newer" });
+  });
 });

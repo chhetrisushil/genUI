@@ -324,22 +324,114 @@ describe("createDashboardHydration", () => {
     expect(bodies).toEqual([]);
   });
 
-  it("passes setTimer/batchWindowMs through to the controller", async () => {
-    const pending: (() => void)[] = [];
+  it("passes setTimer/batchWindowMs through: nothing is sent until the injected timer fires", async () => {
+    const pending: { fn: () => void; ms: number }[] = [];
     const bodies: HydrateRequest[] = [];
     const h = createDashboardHydration({
       transport: okTransport(bodies),
       dashboardId: "d",
-      setTimer: (fn) => {
-        pending.push(fn);
+      setTimer: (fn, ms) => {
+        pending.push({ fn, ms });
         return () => {};
       },
       batchWindowMs: 7,
     });
-    h.load({ blueprint, inventory });
+    h.load({
+      blueprint,
+      inventory: {
+        experienceId: "d",
+        versionHash: "v1",
+        handles: [
+          { handle: "OPQ_001", priority: "P1", params: [], revision: "r0" },
+          { handle: "OPQ_002", priority: "P1", params: [], revision: "r1" },
+        ],
+      } as never,
+    });
+    await Promise.resolve();
     expect(bodies).toEqual([]);
     expect(pending.length).toBeGreaterThan(0);
+    expect(pending.every((t) => t.ms === 7)).toBe(true);
+    for (const t of pending) t.fn();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(bodies.length).toBeGreaterThan(0);
     h.dispose();
+  });
+
+  describe("P2 (lazy) handles across a re-ask", () => {
+    const p2bp = makeBlueprint([
+      bound("rev", "OPQ_001"),
+      bound("seen", "OPQ_002"),
+      bound("unseen", "OPQ_003"),
+    ]);
+    const p2inv = {
+      experienceId: "d",
+      versionHash: "v1",
+      handles: [
+        { handle: "OPQ_001", priority: "P0", params: ["region"], revision: "r0" },
+        { handle: "OPQ_002", priority: "P2", params: ["region"], revision: "r1" },
+        { handle: "OPQ_003", priority: "P2", params: ["region"], revision: "r2" },
+      ],
+    } as never;
+    const asked = (bodies: HydrateRequest[], from: number) =>
+      bodies.slice(from).flatMap((b) => b.requests.map((r) => r.componentId));
+
+    async function setup() {
+      const bodies: HydrateRequest[] = [];
+      const h = createDashboardHydration({ transport: okTransport(bodies), dashboardId: "d" });
+      h.load({ blueprint: p2bp, inventory: p2inv });
+      await settle();
+      h.markVisible("seen");
+      await settle();
+      return { h, bodies, mark: bodies.length };
+    }
+
+    it("a window change re-asks a P2 widget already on screen, never one that was not", async () => {
+      const { h, bodies, mark } = await setup();
+      expect(asked(bodies, 0)).toContain("seen");
+      expect(asked(bodies, 0)).not.toContain("unseen");
+      h.setTimeRange({ preset: "7d" });
+      await settle();
+      const after = asked(bodies, mark);
+      expect(after).toContain("seen");
+      expect(after).not.toContain("unseen");
+      h.dispose();
+    });
+
+    it("a dashboard params change re-asks a visible P2 widget, never an unseen one", async () => {
+      const { h, bodies, mark } = await setup();
+      h.setParams({ region: "EMEA" });
+      await settle();
+      const after = asked(bodies, mark);
+      expect(after).toContain("seen");
+      expect(after).not.toContain("unseen");
+      h.dispose();
+    });
+
+    it("widget params on a visible P2 widget re-ask it", async () => {
+      const { h, bodies, mark } = await setup();
+      h.setWidgetParams("seen", { region: "APAC" });
+      await settle();
+      expect(asked(bodies, mark)).toContain("seen");
+      h.dispose();
+    });
+
+    it("forgets a node the new blueprint no longer binds", async () => {
+      const { h, bodies, mark } = await setup();
+      h.load({
+        blueprint: makeBlueprint([bound("rev", "OPQ_001")]),
+        inventory: makeInventory(["OPQ_001"]),
+      });
+      await settle();
+      const m2 = bodies.length;
+      h.load({ blueprint: p2bp, inventory: p2inv });
+      await settle();
+      h.setTimeRange({ preset: "30d" });
+      await settle();
+      expect(asked(bodies, m2)).not.toContain("seen");
+      expect(mark).toBeGreaterThan(0);
+      h.dispose();
+    });
   });
 
   it("uses only genUI's real time presets (none invented)", async () => {
