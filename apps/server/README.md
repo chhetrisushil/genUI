@@ -54,20 +54,33 @@ Every process that reads or writes checkpoints calls `attachDurableContent()` on
 - **After deploy**, Part G's migration converts the remaining rows. The web and TUI (Parts E/F) merge only once no `NULL` rows remain.
 
 ### Migrating stored dashboards (`app/store/migrations/2026-09-23-dashboards-experience.ts`)
-A one-off, versioned, idempotent script converts every legacy checkpoint (`version_hash IS NULL`) into a sealed Experience: the same `convertLegacyRow` the dashboard path runs when it converts a head on its first write. Node ids are preserved, templates rewritten, cross-handle dependencies inlined, and `intent` synthesized once per dashboard from the generate prompt. Each dashboard converts parents first, and each child is parented on the hash its parent row already has.
+A one-off, versioned, idempotent script converts every legacy checkpoint (`version_hash IS NULL`) into a sealed Experience. It runs the same `convertLegacyRow` and `persistConversion` as the dashboard path (`ensureExperience`), and applies the same reverse check, so a row converts here exactly when it would convert there. Node ids are preserved, templates rewritten, cross-handle dependencies inlined. `intent` is synthesized from the dashboard's generate prompt, else the row's own title (as the lazy path does). Each dashboard converts parents first, and each child is parented on the hash its parent row already has (never a re-derived one).
 
 ```
 pnpm --filter @genui/server migrate:dashboards -- --dry-run      [--database-url URL] [--report out.json]
 pnpm --filter @genui/server migrate:dashboards -- --confirm-live [--database-url URL] [--report out.json]
 ```
 
-A run without `--dry-run` or `--confirm-live` is refused (exit 2). `--database-url` defaults to `DATABASE_URL_LOOM`. The dry run does everything the live run does except write: it converts and verifies every row and rolls back, so its report is what the live run will produce. Run it on a **restored copy** of production first.
+Before a live run:
+- **Take a backup or snapshot** of the database. The run is idempotent and per-dashboard transactional, but a snapshot is the only rollback for a conversion you decide you did not want.
+- Run `--dry-run` on a **restored copy** of production first. The dry run does everything the live run does except write: its report is what the live run will produce.
+- Only **one run at a time** (dry or live): a run takes a Postgres advisory lock (key `7302309231`) and a second one exits 2 with a message instead of racing it.
 
-The report (`--report`; the live run also stores it, without the clean rows, in `app.schema_migrations.report`):
-- `scanned`: legacy rows read. `converted`: rows re-pointed at a `versionHash` (always 0 on a dry run). `skipped`: rows the dashboard path converted while the run was in flight.
-- `failed` (exit code 1): the row is left legacy and reported. A row with no schema pin is refused with `schema-unpinned`; a pin is never invented. A refused row keeps working on the legacy path and is read again by every run until fixed. Its dashboard's later rows convert without that parent.
-- `unresolved-template`: a template reads a step that does not exist. The row still converts (hydration reports it per load as an error); this surfaces a latent bug.
-- `notDualWritable`: the row converts forward, but its only reverse blocker is `dependency-not-projected`, so the next edit's dual write would be refused. The reverse check runs on every mode, so a dry run counts these too.
+`--database-url` defaults to `DATABASE_URL_LOOM`. The CLI refuses a missing, empty, or `--`-prefixed value for `--database-url` and `--report` (exit 2; a trailing `--database-url` never falls back to the environment), and prints the redacted target (`host:port/db` and whether it came from the flag or the environment) before it starts. `--report` is checked writable before the run and rewritten as the run progresses, and once more if the run crashes (`partial`/`aborted`/`error` fields), so a crash leaves a partial report. A run without `--dry-run` or `--confirm-live` is refused (exit 2). User-registered widgets are loaded from the migration's own database before it starts, so a user-component checkpoint converts from the CLI as it does in the server.
+
+Lock impact while the app is serving: **one transaction per dashboard**, never per batch. A lock is held for one dashboard's rows (a handful of inserts), well under the server's 15s `statement_timeout`. Dashboards are read a page of ids at a time (keyset on `dashboard_id`) and each dashboard's rows, known hashes and generate prompt are read when it is processed, so memory does not grow with the table.
+
+The report (`--report`; the live run also stores it, without the clean rows, in `app.schema_migrations.report`). Each row has a `status`:
+- `converted` / `would-convert` (dry run): re-pointed at (or would get) its `versionHash`.
+- `skipped`: the dashboard path converted the row while the run was in flight (`versionHash` is the hash the row actually has, and its children are parented on it; the run's own conversion is rolled back, no orphan version is left), or the row/dashboard was deleted mid-run (`skipReason`).
+- `refused`: the converter refuses the row (e.g. `schema-unpinned`: a pin is never invented). It stays legacy.
+- `not-dual-writable`: the row converts forward but its Experience cannot project back onto the legacy columns (any blocking reverse finding: `dependency-not-projected`, `shared-handle-type-mismatch`, `unprojectable-reshaper`, ...). Every later dual-written edit would 422, so, exactly like the dashboard path, the row is **not converted** and stays legacy. Reported with the reverse finding codes.
+- `failed`: a **thrown** (transient) error (`convert-threw`, deadlock, timeout, FK race). The whole dashboard rolls back (its earlier rows show `rolled-back`, its later rows `not-attempted`), so a re-run converts it in order.
+- `unresolved-template` (a finding, not a status): a template reads a step that does not exist. The row still converts (hydration reports it per load); this surfaces a latent bug.
+
+Counters: `scanned` (rows read), `converted`, `wouldConvert`, `skipped`, `failed` (refused + not-dual-writable + thrown; **the CLI exits 1 while it is non-zero**, dry run included), `notDualWritable` (a subset of `failed`), `rolledBack`, `parentUnconverted`.
+
+**A refused or not-dual-writable row does not block its dashboard**: its later rows still convert, without that parent, and are flagged `parentUnconverted: true` (they get a version with no parent). **A re-run does not re-parent them**: their versions are already written, and only the still-legacy row is read again. A thrown failure is different: nothing of that dashboard was written, so the re-run produces the correct chain.
 
 Verify after the live run:
 
@@ -75,7 +88,7 @@ Verify after the live run:
 SELECT count(*) FROM app.checkpoints WHERE version_hash IS NULL;
 ```
 
-It reads 0 once every row has converted. A non-zero count is exactly the refused rows in the report.
+It reads 0 once every row has converted. A non-zero count is exactly the refused, not-dual-writable and failed rows in the report.
 
 Order: the live run follows the deploy of the dual-writing server (so no writer can create a legacy row that bypasses conversion) and must finish before the changes that require `version_hash IS NULL` to be 0 merge. That count is their merge gate. The old `public_layout` and `private_manifest` columns are **not** dropped: a later migration removes them once the remaining readers are ported.
 

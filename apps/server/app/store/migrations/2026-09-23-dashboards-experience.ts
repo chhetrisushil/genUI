@@ -1,6 +1,7 @@
 import type { Finding } from "@loom-ui/core";
-import type { Pool } from "pg";
+import type { Pool, PoolClient } from "pg";
 import { blockingFindings, experienceToArtifacts } from "../../experience/convert";
+import { loadUserComponentsIntoRegistry } from "../../services/userComponents";
 import {
   LEGACY_ROW_COLUMNS,
   type LegacyRow,
@@ -11,157 +12,372 @@ import {
 
 // ── Every legacy checkpoint → a sealed Experience (spec §3.8) ────────────────
 // Versioned (MIGRATION_ID in app.schema_migrations), idempotent (only `version_hash IS NULL`
-// rows are read or written), one transaction per batch of dashboards (blobs included: they are
-// written through the batch's client). The conversion itself is Part D's `convertLegacyRow` —
-// the same code the dashboard path runs when it converts a head lazily on its first write — and
-// each child is parented on the hash its parent row ALREADY has (never a re-derived version).
+// rows are read or written), ONE TRANSACTION PER DASHBOARD (blobs included: they are written
+// through that dashboard's client), so a lock is held for one dashboard's rows, never for a
+// batch — well under the server's statement_timeout while the app keeps serving.
+//
+// The per-row rules MIRROR the dashboard path (`ensureExperience` → `convertInMemory` in
+// services/experience.ts), so a row converts here iff it would convert there:
+//   - the same `convertLegacyRow` + `persistConversion`; intent from the generate prompt, else
+//     THE ROW'S OWN title (not the dashboard's first row's);
+//   - a row with ANY blocking reverse finding (the legacy columns cannot carry it back, so every
+//     later dual-written edit would 422) is NOT converted and stays legacy — reported as
+//     `not-dual-writable`, counted in `failed` so the run exits non-zero;
+//   - each child is parented on the hash its parent row ALREADY has (never a re-derived version).
 // The old columns (`public_layout`, `private_manifest`) are NOT dropped here.
+//
+// Failure classes:
+//   REFUSAL (schema-unpinned, reverse-blocked): the row stays legacy; the dashboard's later rows
+//     still convert, WITHOUT that parent (`parentUnconverted: true`). A re-run does NOT re-parent
+//     them: their versions are already written.
+//   THROWN (transient: convert-threw, deadlock, timeout, FK race): the WHOLE dashboard rolls
+//     back, so a re-run converts it in order with the right chain.
 
 export const MIGRATION_ID = "2026-09-23-dashboards-experience";
-const DEFAULT_BATCH = 50;
+/** Dashboards fetched per keyset page (memory bound: one page of ids, then one dashboard at a time). */
+const DEFAULT_PAGE = 50;
+/** `pg_try_advisory_lock` key: one migration run at a time, per database. */
+export const MIGRATION_LOCK_KEY = 7302309231;
 
-// `dualWritable: false` (only set when the row converts) is the README's documented
-// non-reversible edge (`dependency-not-projected`): it converts forward, but D5's
-// `writeCheckpoint` refuses to dual-write it on this dashboard's next edit. Reported now — a dry
-// run counts it too, since the reverse check runs on every mode.
+export class MigrationLockedError extends Error {
+  constructor() {
+    super(`${MIGRATION_ID}: another run holds the migration advisory lock; only one run at a time`);
+    this.name = "MigrationLockedError";
+  }
+}
+
+export type RowStatus =
+  | "converted" // live: re-pointed at `versionHash`
+  | "would-convert" // dry run: what a live run would write
+  | "skipped" // the dashboard path converted it first (`versionHash` = what it points at), or the row/dashboard was deleted
+  | "refused" // the converter refuses the row; stays legacy
+  | "not-dual-writable" // converts forward but the legacy columns cannot carry it back; stays legacy (same as the lazy path)
+  | "failed" // a thrown (transient) error; the whole dashboard rolled back
+  | "rolled-back" // converted, then lost to a later row's failure in the same dashboard
+  | "not-attempted"; // after a thrown failure in the same dashboard
+
 export interface RowReport {
   checkpointId: string;
   dashboardId: string;
+  status: RowStatus;
+  /** Set for converted / would-convert / skipped(concurrent): the version the row has or would have. */
   versionHash?: string;
+  /** Forward findings, plus (for `not-dual-writable`) the blocking reverse findings. */
   findings: Finding[];
+  /** `status === "converted"`. */
   converted: boolean;
-  dualWritable?: boolean;
+  /** The row's parent checkpoint has no version: the row converted (or would) WITHOUT a version parent, and a re-run does not re-parent it. */
+  parentUnconverted?: true;
+  skipReason?: "concurrent" | "deleted";
 }
 export interface MigrationReport {
   id: typeof MIGRATION_ID;
   dryRun: boolean;
+  /** Legacy rows read (summed per dashboard as it is processed). */
   scanned: number;
   converted: number;
+  wouldConvert: number;
+  /** Converted concurrently by the dashboard path, or deleted mid-run. */
   skipped: number;
+  /** Rows left legacy that need a look: refused + not-dual-writable + thrown. The CLI exits 1 while > 0. */
   failed: number;
+  /** Subset of `failed`: converts forward but is not reverse-projectable. */
   notDualWritable: number;
+  /** Rows rolled back by a thrown failure elsewhere in their dashboard (a re-run converts them). */
+  rolledBack: number;
+  /** Rows converted without a version parent because the parent row is legacy. */
+  parentUnconverted: number;
   rows: RowReport[];
   startedAt: string;
   finishedAt: string;
 }
 
+function tally(report: MigrationReport, rows: readonly RowReport[]): void {
+  for (const r of rows) {
+    if (r.status === "converted") report.converted += 1;
+    else if (r.status === "would-convert") report.wouldConvert += 1;
+    else if (r.status === "skipped") report.skipped += 1;
+    else if (r.status === "rolled-back") report.rolledBack += 1;
+    else if (r.status === "not-dual-writable") {
+      report.failed += 1;
+      report.notDualWritable += 1;
+    } else if (r.status === "refused" || r.status === "failed") report.failed += 1;
+    if (r.parentUnconverted === true) report.parentUnconverted += 1;
+  }
+}
+
+const threw = (e: unknown): Finding => ({
+  code: "convert-threw",
+  severity: "error",
+  message: e instanceof Error ? e.message : String(e),
+});
+
+/** ROLLBACK that never masks the error being handled; reports whether the connection is still usable. */
+async function rollbackQuietly(client: PoolClient): Promise<boolean> {
+  try {
+    await client.query("ROLLBACK");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** One dashboard, one transaction. Returns its rows' final reports (already reflecting a rollback). */
+async function migrateDashboard(
+  pool: Pool,
+  dashboardId: string,
+  dryRun: boolean,
+  onRow: () => void
+): Promise<{ scanned: number; rows: RowReport[] }> {
+  const client = await pool.connect();
+  let broken: Error | undefined;
+  try {
+    await client.query("BEGIN");
+    // Read at the point of processing (short staleness window): this dashboard's unconverted rows,
+    // the hashes of its already-converted checkpoints (a parent is read, never re-derived), and
+    // its generate prompt (even when the generate checkpoint itself is already converted; since
+    // the privacy rulings the prompt is `editor_label`, a pre-ruling row has only `label`).
+    const { rows } = await client.query<LegacyRow>(
+      `SELECT ${LEGACY_ROW_COLUMNS} FROM app.checkpoints c JOIN app.dashboards d ON d.id = c.dashboard_id WHERE c.dashboard_id = $1 AND c.version_hash IS NULL ORDER BY c.seq`,
+      [dashboardId]
+    );
+    const known = await client.query<{ id: string; version_hash: string }>(
+      "SELECT id, version_hash FROM app.checkpoints WHERE dashboard_id = $1 AND version_hash IS NOT NULL",
+      [dashboardId]
+    );
+    const hashes = new Map(known.rows.map((r) => [r.id, r.version_hash]));
+    const gen = await client.query<{ label: string }>(
+      "SELECT coalesce(editor_label, label) AS label FROM app.checkpoints WHERE dashboard_id = $1 AND kind = 'generate' ORDER BY seq LIMIT 1",
+      [dashboardId]
+    );
+    const generateLabel = gen.rows[0]?.label;
+
+    const out: RowReport[] = [];
+    const mk = (row: LegacyRow, status: RowStatus, extra: Partial<RowReport> = {}): RowReport => ({
+      checkpointId: row.id,
+      dashboardId,
+      status,
+      converted: status === "converted",
+      findings: [],
+      ...extra,
+    });
+    let abort: "thrown" | "deleted" | undefined;
+    for (const row of rows) {
+      if (abort !== undefined) {
+        out.push(
+          abort === "deleted"
+            ? mk(row, "skipped", { skipReason: "deleted" })
+            : mk(row, "not-attempted")
+        );
+        continue;
+      }
+      // A savepoint per row: a SQL error in one row's persist must not poison the transaction
+      // before we decide what to do with it.
+      await client.query("SAVEPOINT row");
+      try {
+        // Same rule as the lazy path: the generate prompt, else THIS ROW's own title.
+        const intent = intentFor(generateLabel, row.public_layout.title);
+        const parent =
+          row.parent_checkpoint_id !== null ? hashes.get(row.parent_checkpoint_id) : undefined;
+        const noParent = row.parent_checkpoint_id !== null && parent === undefined;
+        const c = convertLegacyRow(row, intent, parent);
+        if (!c.ok) {
+          out.push(mk(row, "refused", { findings: c.findings }));
+        } else {
+          // The REVERSE check, on every mode, exactly as `convertInMemory`: ANY blocking reverse
+          // finding leaves the row legacy (else every later dual-written edit would 422).
+          const back = experienceToArtifacts(c.experience, c.fields, (ref) => c.scripts.get(ref));
+          const blocked = blockingFindings(back.findings);
+          if (blocked.length > 0) {
+            out.push(mk(row, "not-dual-writable", { findings: [...c.findings, ...blocked] }));
+          } else if (dryRun) {
+            hashes.set(row.id, c.experience.versionHash);
+            out.push(
+              mk(row, "would-convert", {
+                versionHash: c.experience.versionHash,
+                findings: c.findings,
+                ...(noParent && { parentUnconverted: true as const }),
+              })
+            );
+          } else if (await persistConversion(client, row, c)) {
+            hashes.set(row.id, c.experience.versionHash);
+            out.push(
+              mk(row, "converted", {
+                versionHash: c.experience.versionHash,
+                findings: c.findings,
+                ...(noParent && { parentUnconverted: true as const }),
+              })
+            );
+          } else {
+            // The dashboard path converted the row meanwhile. Undo what persistConversion wrote
+            // (an unreferenced version + blob nothing sweeps), and use the hash the row ACTUALLY
+            // has: children parent on it, the report says it.
+            await client.query("ROLLBACK TO SAVEPOINT row");
+            const now = await client.query<{ version_hash: string | null }>(
+              "SELECT version_hash FROM app.checkpoints WHERE id = $1",
+              [row.id]
+            );
+            const actual = now.rows[0]?.version_hash ?? undefined;
+            if (now.rows.length === 0) {
+              abort = "deleted";
+              out.push(mk(row, "skipped", { skipReason: "deleted" }));
+            } else if (actual === undefined) {
+              throw new Error(`${row.id}: not re-pointed and still has no version_hash`);
+            } else {
+              hashes.set(row.id, actual);
+              out.push(mk(row, "skipped", { versionHash: actual, skipReason: "concurrent" }));
+            }
+          }
+        }
+        await client.query("RELEASE SAVEPOINT row");
+      } catch (e) {
+        await client.query("ROLLBACK TO SAVEPOINT row");
+        const alive = await client.query("SELECT 1 FROM app.dashboards WHERE id = $1", [
+          dashboardId,
+        ]);
+        if (alive.rows.length === 0) {
+          // Deleted mid-run: not a failure.
+          abort = "deleted";
+          out.push(mk(row, "skipped", { skipReason: "deleted" }));
+        } else {
+          abort = "thrown";
+          out.push(mk(row, "failed", { findings: [threw(e)] }));
+        }
+      }
+      onRow();
+    }
+    if (abort === undefined) {
+      try {
+        await client.query(dryRun ? "ROLLBACK" : "COMMIT");
+      } catch (e) {
+        // A failed COMMIT (deadlock, timeout) lost the whole dashboard: a transient of THIS
+        // dashboard, not of the run.
+        abort = "thrown";
+        const last = out[out.length - 1];
+        if (last !== undefined) last.findings = [...last.findings, threw(e)];
+        if (!(await rollbackQuietly(client)))
+          broken = e instanceof Error ? e : new Error(String(e));
+      }
+    } else {
+      await client.query("ROLLBACK");
+    }
+    if (abort === "thrown") {
+      // Every row converted in this dashboard's transaction is undone: a re-run redoes them in order.
+      for (const r of out)
+        if (r.status === "converted") {
+          r.status = "rolled-back";
+          r.converted = false;
+        }
+    } else if (abort === "deleted") {
+      for (const r of out)
+        if (r.status === "converted" || r.status === "would-convert") {
+          r.status = "skipped";
+          r.skipReason = "deleted";
+          r.converted = false;
+        }
+    }
+    return { scanned: rows.length, rows: out };
+  } catch (e) {
+    // Infrastructure failure: never mask it with a ROLLBACK error, never hand a suspect client back.
+    broken = e instanceof Error ? e : new Error(String(e));
+    if (await rollbackQuietly(client)) broken = undefined;
+    throw e;
+  } finally {
+    client.release(broken);
+  }
+}
+
 export async function migrateDashboards(
   pool: Pool,
-  opts: { dryRun: boolean; batchSize?: number; onProgress?: (done: number, total: number) => void }
+  opts: {
+    dryRun: boolean;
+    /** Dashboards per keyset page (default 50). */
+    batchSize?: number;
+    onProgress?: (done: number, total: number) => void;
+    /** Called after each dashboard with the report so far (`finishedAt` empty until the end). */
+    onReport?: (partial: MigrationReport) => void;
+  }
 ): Promise<MigrationReport> {
   const startedAt = new Date().toISOString();
-  const batchSize = Math.max(1, opts.batchSize ?? DEFAULT_BATCH);
-  // Every unconverted checkpoint, dashboard by dashboard, parents before children (seq order).
-  const { rows } = await pool.query<LegacyRow>(
-    `SELECT ${LEGACY_ROW_COLUMNS} FROM app.checkpoints c JOIN app.dashboards d ON d.id = c.dashboard_id WHERE c.version_hash IS NULL ORDER BY c.dashboard_id, c.seq`
-  );
-  const byDash = new Map<string, LegacyRow[]>();
-  for (const r of rows) {
-    const list = byDash.get(r.dashboard_id);
-    if (list === undefined) byDash.set(r.dashboard_id, [r]);
-    else list.push(r);
+  const pageSize = Math.max(1, opts.batchSize ?? DEFAULT_PAGE);
+  // One run at a time (session lock on a dedicated connection, held for the whole run).
+  const lock = await pool.connect();
+  let lockErr: Error | undefined;
+  try {
+    const got = await lock.query<{ ok: boolean }>("SELECT pg_try_advisory_lock($1) AS ok", [
+      MIGRATION_LOCK_KEY,
+    ]);
+    if (got.rows[0]?.ok !== true) throw new MigrationLockedError();
+    try {
+      return await run(pool, opts, pageSize, startedAt);
+    } finally {
+      try {
+        await lock.query("SELECT pg_advisory_unlock($1)", [MIGRATION_LOCK_KEY]);
+      } catch (e) {
+        lockErr = e instanceof Error ? e : new Error(String(e));
+      }
+    }
+  } catch (e) {
+    if (!(e instanceof MigrationLockedError)) lockErr ??= e instanceof Error ? e : undefined;
+    throw e;
+  } finally {
+    lock.release(lockErr);
   }
+}
+
+async function run(
+  pool: Pool,
+  opts: Parameters<typeof migrateDashboards>[1],
+  pageSize: number,
+  startedAt: string
+): Promise<MigrationReport> {
+  // The widget registry this process validates against: user-registered widgets live in memory,
+  // filled at server boot — a CLI would otherwise refuse every user-component checkpoint as
+  // `unknown-type`. Loaded from THIS pool.
+  await loadUserComponentsIntoRegistry(pool);
+  const total = Number(
+    (
+      await pool.query<{ n: string }>(
+        "SELECT count(*) AS n FROM app.checkpoints WHERE version_hash IS NULL"
+      )
+    ).rows[0]?.n ?? 0
+  );
   const report: MigrationReport = {
     id: MIGRATION_ID,
     dryRun: opts.dryRun,
-    scanned: rows.length,
+    scanned: 0,
     converted: 0,
+    wouldConvert: 0,
     skipped: 0,
     failed: 0,
     notDualWritable: 0,
+    rolledBack: 0,
+    parentUnconverted: 0,
     rows: [],
     startedAt,
     finishedAt: "",
   };
-  // Hashes of already-converted checkpoints (converted lazily by the dashboard path, or by an
-  // interrupted run): a parent is read, never re-derived.
-  const known = await pool.query<{ id: string; version_hash: string }>(
-    "SELECT id, version_hash FROM app.checkpoints WHERE version_hash IS NOT NULL"
-  );
-  const hashes = new Map(known.rows.map((r) => [r.id, r.version_hash]));
-  // The generate prompt per dashboard, even when the generate checkpoint itself is already
-  // converted. Since the privacy rulings the prompt is `editor_label` (`label` is neutral); a
-  // pre-ruling row has only `label` — same rule as `intentForDashboard`.
-  const gen = await pool.query<{ dashboard_id: string; label: string }>(
-    "SELECT DISTINCT ON (dashboard_id) dashboard_id, coalesce(editor_label, label) AS label FROM app.checkpoints WHERE kind = 'generate' ORDER BY dashboard_id, seq"
-  );
-  const generateLabel = new Map(gen.rows.map((r) => [r.dashboard_id, r.label]));
   let done = 0;
-  const dashboards = [...byDash.entries()];
-  for (let i = 0; i < dashboards.length; i += batchSize) {
-    const client = await pool.connect();
-    try {
-      await client.query("BEGIN");
-      for (const [dashboardId, dashRows] of dashboards.slice(i, i + batchSize)) {
-        const intent = intentFor(generateLabel.get(dashboardId), dashRows[0].public_layout.title);
-        for (const row of dashRows) {
-          // A savepoint per row: a SQL error in one row's persist must not poison the batch.
-          await client.query("SAVEPOINT row");
-          try {
-            const parent =
-              row.parent_checkpoint_id !== null ? hashes.get(row.parent_checkpoint_id) : undefined;
-            const c = convertLegacyRow(row, intent, parent);
-            if (!c.ok) {
-              report.failed += 1;
-              report.rows.push({
-                checkpointId: row.id,
-                dashboardId,
-                findings: c.findings,
-                converted: false,
-              });
-            } else {
-              let repointed = false;
-              if (!opts.dryRun) repointed = await persistConversion(client, row, c);
-              hashes.set(row.id, c.experience.versionHash);
-              // The REVERSE check, on every mode: can D5's `writeCheckpoint` dual-write this back?
-              const reverse = experienceToArtifacts(c.experience, c.fields, (ref) =>
-                c.scripts.get(ref)
-              );
-              const dualWritable = blockingFindings(reverse.findings).every(
-                (f) => f.code !== "dependency-not-projected"
-              );
-              if (!dualWritable) report.notDualWritable += 1;
-              if (!opts.dryRun) {
-                if (repointed) report.converted += 1;
-                else report.skipped += 1; // converted concurrently by the dashboard path
-              }
-              report.rows.push({
-                checkpointId: row.id,
-                dashboardId,
-                versionHash: c.experience.versionHash,
-                findings: c.findings,
-                converted: !opts.dryRun && repointed,
-                dualWritable,
-              });
-            }
-            await client.query("RELEASE SAVEPOINT row");
-          } catch (e) {
-            await client.query("ROLLBACK TO SAVEPOINT row");
-            report.failed += 1;
-            report.rows.push({
-              checkpointId: row.id,
-              dashboardId,
-              findings: [
-                {
-                  code: "convert-threw",
-                  severity: "error",
-                  message: e instanceof Error ? e.message : String(e),
-                },
-              ],
-              converted: false,
-            });
-          }
-          done += 1;
-          opts.onProgress?.(done, rows.length);
-        }
-      }
-      await client.query(opts.dryRun ? "ROLLBACK" : "COMMIT");
-    } catch (e) {
-      await client.query("ROLLBACK");
-      throw e;
-    } finally {
-      client.release();
+  let after = "";
+  for (;;) {
+    // Keyset page over dashboards that still have a legacy row (refused rows stay legacy, and
+    // `dashboard_id > after` guarantees progress past them).
+    const page = await pool.query<{ dashboard_id: string }>(
+      "SELECT DISTINCT dashboard_id FROM app.checkpoints WHERE version_hash IS NULL AND dashboard_id > $1 ORDER BY dashboard_id LIMIT $2",
+      [after, pageSize]
+    );
+    if (page.rows.length === 0) break;
+    for (const { dashboard_id: dashboardId } of page.rows) {
+      const r = await migrateDashboard(pool, dashboardId, opts.dryRun, () => {
+        done += 1;
+        opts.onProgress?.(done, total);
+      });
+      report.scanned += r.scanned;
+      report.rows.push(...r.rows);
+      tally(report, r.rows);
+      opts.onReport?.(report);
     }
+    after = page.rows[page.rows.length - 1]?.dashboard_id ?? after;
   }
   report.finishedAt = new Date().toISOString();
   if (!opts.dryRun)
@@ -172,7 +388,7 @@ export async function migrateDashboards(
         JSON.stringify({
           ...report,
           rows: report.rows.filter(
-            (r) => !r.converted || r.findings.length > 0 || r.dualWritable === false
+            (r) => r.status !== "converted" || r.findings.length > 0 || r.parentUnconverted === true
           ),
         }),
       ]

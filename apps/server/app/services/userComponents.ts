@@ -8,6 +8,7 @@ import {
   unregisterUserWidget,
 } from "../compose/catalogue";
 import { UserFacingError } from "../errors";
+import type { Queryable } from "../store/content";
 import {
   deleteUserComponent,
   listAllUserComponents,
@@ -110,8 +111,8 @@ export async function removeUserComponent(ownerId: string, type: string): Promis
 }
 
 /** Boot: fold every stored component back into the owner-scoped registry. */
-export async function loadUserComponentsIntoRegistry(): Promise<number> {
-  const all = await listAllUserComponents();
+export async function loadUserComponentsIntoRegistry(db?: Queryable): Promise<number> {
+  const all = await listAllUserComponents(db);
   for (const info of all) {
     registerUserWidget(info.ownerId, toCatalogueEntry(info));
   }
