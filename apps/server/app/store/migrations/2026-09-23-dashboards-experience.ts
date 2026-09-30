@@ -46,6 +46,15 @@ export class MigrationLockedError extends Error {
   }
 }
 
+export class MigrationLockLostError extends Error {
+  constructor(cause: string) {
+    super(
+      `${MIGRATION_ID}: the advisory-lock connection was lost (${cause}); the run was aborted with a partial report, so two runs can never overlap. Already-committed dashboards stay converted; a re-run is idempotent.`
+    );
+    this.name = "MigrationLockLostError";
+  }
+}
+
 export type RowStatus =
   | "converted" // live: re-pointed at `versionHash`
   | "would-convert" // dry run: what a live run would write
@@ -53,7 +62,7 @@ export type RowStatus =
   | "refused" // the converter refuses the row; stays legacy
   | "not-dual-writable" // converts forward but the legacy columns cannot carry it back; stays legacy (same as the lazy path)
   | "failed" // a thrown (transient) error; the whole dashboard rolled back
-  | "rolled-back" // converted, then lost to a later row's failure in the same dashboard
+  | "rolled-back" // converted, then lost to a later row's failure (or a failed COMMIT, which MAY have been rolled back) in the same dashboard
   | "not-attempted"; // after a thrown failure in the same dashboard
 
 export interface RowReport {
@@ -83,8 +92,10 @@ export interface MigrationReport {
   failed: number;
   /** Subset of `failed`: converts forward but is not reverse-projectable. */
   notDualWritable: number;
-  /** Rows rolled back by a thrown failure elsewhere in their dashboard (a re-run converts them). */
+  /** Rows rolled back by a thrown failure elsewhere in their dashboard, or by a failed COMMIT (a re-run converts them). The CLI exits 1 while > 0. */
   rolledBack: number;
+  /** Dashboards whose COMMIT failed (counted in `failed` too). The outcome is ambiguous if the connection died during COMMIT: the dashboard MAY have been rolled back. */
+  commitFailed: number;
   /** Rows converted without a version parent because the parent row is legacy. */
   parentUnconverted: number;
   rows: RowReport[];
@@ -92,7 +103,11 @@ export interface MigrationReport {
   finishedAt: string;
 }
 
-function tally(report: MigrationReport, rows: readonly RowReport[]): void {
+function tally(report: MigrationReport, rows: readonly RowReport[], commitFailed: boolean): void {
+  if (commitFailed) {
+    report.failed += 1;
+    report.commitFailed += 1;
+  }
   for (const r of rows) {
     if (r.status === "converted") report.converted += 1;
     else if (r.status === "would-convert") report.wouldConvert += 1;
@@ -128,9 +143,10 @@ async function migrateDashboard(
   dashboardId: string,
   dryRun: boolean,
   onRow: () => void
-): Promise<{ scanned: number; rows: RowReport[] }> {
+): Promise<{ scanned: number; rows: RowReport[]; commitFailed: boolean }> {
   const client = await pool.connect();
   let broken: Error | undefined;
+  let commitFailed = false;
   try {
     await client.query("BEGIN");
     // Read at the point of processing (short staleness window): this dashboard's unconverted rows,
@@ -169,6 +185,7 @@ async function migrateDashboard(
             ? mk(row, "skipped", { skipReason: "deleted" })
             : mk(row, "not-attempted")
         );
+        onRow();
         continue;
       }
       // A savepoint per row: a SQL error in one row's persist must not poison the transaction
@@ -250,11 +267,21 @@ async function migrateDashboard(
       try {
         await client.query(dryRun ? "ROLLBACK" : "COMMIT");
       } catch (e) {
-        // A failed COMMIT (deadlock, timeout) lost the whole dashboard: a transient of THIS
-        // dashboard, not of the run.
+        // A failed COMMIT (deadlock, timeout, deferred constraint, dead connection) lost the whole
+        // dashboard: a transient of THIS dashboard, not of the run. Counted as `failed`. If the
+        // connection died DURING the COMMIT the server may have committed: the outcome is ambiguous.
         abort = "thrown";
+        commitFailed = true;
         const last = out[out.length - 1];
-        if (last !== undefined) last.findings = [...last.findings, threw(e)];
+        if (last !== undefined)
+          last.findings = [
+            ...last.findings,
+            {
+              code: "commit-failed",
+              severity: "error",
+              message: `COMMIT failed (${e instanceof Error ? e.message : String(e)}): this dashboard may have been rolled back (if the connection died during COMMIT the outcome is ambiguous). A re-run is idempotent: it converts whatever is still legacy.`,
+            },
+          ];
         if (!(await rollbackQuietly(client)))
           broken = e instanceof Error ? e : new Error(String(e));
       }
@@ -276,7 +303,7 @@ async function migrateDashboard(
           r.converted = false;
         }
     }
-    return { scanned: rows.length, rows: out };
+    return { scanned: rows.length, rows: out, commitFailed };
   } catch (e) {
     // Infrastructure failure: never mask it with a ROLLBACK error, never hand a suspect client back.
     broken = e instanceof Error ? e : new Error(String(e));
@@ -303,13 +330,31 @@ export async function migrateDashboards(
   // One run at a time (session lock on a dedicated connection, held for the whole run).
   const lock = await pool.connect();
   let lockErr: Error | undefined;
+  // A session lock lives exactly as long as its connection. If that connection dies the lock is
+  // released SILENTLY (and an unhandled 'error' event would crash the process): remember it, and
+  // probe the connection before every dashboard so a run never continues unlocked.
+  let lost: string | undefined;
+  const onLockError = (e: Error) => {
+    lost ??= e.message;
+  };
+  lock.on("error", onLockError);
+  const assertLock = async () => {
+    if (lost === undefined) {
+      try {
+        await lock.query("SELECT 1");
+      } catch (e) {
+        lost = e instanceof Error ? e.message : String(e);
+      }
+    }
+    if (lost !== undefined) throw new MigrationLockLostError(lost);
+  };
   try {
     const got = await lock.query<{ ok: boolean }>("SELECT pg_try_advisory_lock($1) AS ok", [
       MIGRATION_LOCK_KEY,
     ]);
     if (got.rows[0]?.ok !== true) throw new MigrationLockedError();
     try {
-      return await run(pool, opts, pageSize, startedAt);
+      return await run(pool, opts, pageSize, startedAt, assertLock);
     } finally {
       try {
         await lock.query("SELECT pg_advisory_unlock($1)", [MIGRATION_LOCK_KEY]);
@@ -321,7 +366,9 @@ export async function migrateDashboards(
     if (!(e instanceof MigrationLockedError)) lockErr ??= e instanceof Error ? e : undefined;
     throw e;
   } finally {
-    lock.release(lockErr);
+    lock.off("error", onLockError);
+    // A lost connection is destroyed, never handed back to the pool.
+    lock.release(lockErr ?? (lost !== undefined ? new Error(lost) : undefined));
   }
 }
 
@@ -329,7 +376,8 @@ async function run(
   pool: Pool,
   opts: Parameters<typeof migrateDashboards>[1],
   pageSize: number,
-  startedAt: string
+  startedAt: string,
+  assertLock: () => Promise<void>
 ): Promise<MigrationReport> {
   // The widget registry this process validates against: user-registered widgets live in memory,
   // filled at server boot — a CLI would otherwise refuse every user-component checkpoint as
@@ -352,6 +400,7 @@ async function run(
     failed: 0,
     notDualWritable: 0,
     rolledBack: 0,
+    commitFailed: 0,
     parentUnconverted: 0,
     rows: [],
     startedAt,
@@ -368,19 +417,29 @@ async function run(
     );
     if (page.rows.length === 0) break;
     for (const { dashboard_id: dashboardId } of page.rows) {
+      try {
+        await assertLock();
+      } catch (e) {
+        // Hand the caller the partial report before aborting.
+        opts.onReport?.(report);
+        throw e;
+      }
       const r = await migrateDashboard(pool, dashboardId, opts.dryRun, () => {
         done += 1;
         opts.onProgress?.(done, total);
       });
       report.scanned += r.scanned;
       report.rows.push(...r.rows);
-      tally(report, r.rows);
+      tally(report, r.rows, r.commitFailed);
       opts.onReport?.(report);
     }
     after = page.rows[page.rows.length - 1]?.dashboard_id ?? after;
   }
   report.finishedAt = new Date().toISOString();
-  if (!opts.dryRun)
+  // `schema_migrations` means "this migration COMPLETED": written only when nothing failed and
+  // nothing was rolled back. A run that leaves rows behind is not recorded (its report is the
+  // CLI's `--report` file); the verify step stays `version_hash IS NULL` count.
+  if (!opts.dryRun && report.failed === 0 && report.rolledBack === 0)
     await pool.query(
       "INSERT INTO app.schema_migrations (id, report) VALUES ($1, $2) ON CONFLICT (id) DO UPDATE SET applied_at = now(), report = EXCLUDED.report",
       [

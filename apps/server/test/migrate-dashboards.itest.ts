@@ -17,6 +17,7 @@ import {
   type RowReport,
   migrateDashboards,
 } from "../app/store/migrations/2026-09-23-dashboards-experience";
+import { MigrationLockLostError } from "../app/store/migrations/2026-09-23-dashboards-experience";
 import { redactTarget, runMigrationCli } from "../app/store/migrations/cli";
 import { scripts } from "../app/wiring";
 import { migrateLoomDb, resetAppTables } from "./db";
@@ -288,7 +289,8 @@ describe(MIGRATION_ID, () => {
     const { rows } = await pool.query("SELECT id FROM app.schema_migrations WHERE id = $1", [
       MIGRATION_ID,
     ]);
-    expect(rows).toHaveLength(1);
+    // The live runs left refused rows behind (failed > 0): NOT recorded as applied.
+    expect(rows).toHaveLength(0);
     // Old columns still there (dropped by a LATER migration).
     const cols = await pool.query(
       "SELECT column_name FROM information_schema.columns WHERE table_schema = 'app' AND table_name = 'checkpoints'"
@@ -773,5 +775,187 @@ describe(MIGRATION_ID, () => {
       ).toBe(0);
       expect(lines.join("\n")).toMatch(/LIVE: scanned 2, converted 2, skipped 0, failed 0/);
     });
+
+    // ── round 2: argument strictness ───────────────────────────────────────────────────
+    it("rejects unknown arguments: the `=` form, a typo flag, a stray positional (exit 2, nothing runs, env not used)", async () => {
+      for (const [argv, re] of [
+        [["--dry-run", "--database-url=postgres://prod/db"], /--database-url=.*--database-url URL/],
+        [["--dry-run", "--report=out.json"], /--report=.*--report/],
+        [["--dry-run", "--databse-url", "postgres://prod/db"], /unknown argument: --databse-url/],
+        [["--dry-run", "stray"], /unknown argument: stray/],
+        [["--confirm-live", "--dry-run"], /not both/],
+        [["--dry-run", "--report", "a.json", "--report", "b.json"], /given twice/],
+      ] as [string[], RegExp][]) {
+        const lines: string[] = [];
+        expect(await runMigrationCli(argv, env, (l) => lines.push(l), never)).toBe(2);
+        expect(lines.join("\n")).toMatch(re);
+      }
+    });
+
+    // ── round 2: redactTarget never echoes a password ──────────────────────────────────
+    it("redactTarget: scheme-confused URLs are not echoed; a normal URL prints host:port/db only", () => {
+      expect(redactTarget("user:pass@host/db")).toBe("(not echoed)");
+      expect(redactTarget("postgres:u:pw@h/d")).toBe("(not echoed)");
+      expect(redactTarget("http://u:pw@h/d")).toBe("(not echoed)");
+      expect(redactTarget("postgres:///db")).toBe("(not echoed)");
+      expect(redactTarget("nonsense")).toBe("(not echoed)");
+      const n = redactTarget("postgresql://u:pw@h:6543/db?password=qsecret&sslmode=require");
+      expect(n).toBe("h:6543/db");
+      expect(n).not.toMatch(/pw|qsecret/);
+    });
+
+    it("a leaky target is not echoed by the CLI either", async () => {
+      const lines: string[] = [];
+      await runMigrationCli(
+        ["--dry-run", "--database-url", "user:pass@host/db"],
+        {},
+        (l) => lines.push(l),
+        (async () => {
+          throw new Error("stop");
+        }) as unknown as typeof migrateDashboards
+      );
+      expect(lines.join("\n")).toContain("(not echoed)");
+      expect(lines.join("\n")).not.toContain("pass");
+    });
+
+    it("exits non-zero when rows were rolled back, even with failed === 0", async () => {
+      const rb = (async () => ({
+        id: MIGRATION_ID,
+        dryRun: false,
+        scanned: 1,
+        converted: 0,
+        wouldConvert: 0,
+        skipped: 0,
+        failed: 0,
+        notDualWritable: 0,
+        rolledBack: 1,
+        commitFailed: 0,
+        parentUnconverted: 0,
+        rows: [],
+        startedAt: "",
+        finishedAt: "",
+      })) as unknown as typeof migrateDashboards;
+      expect(await runMigrationCli(["--confirm-live"], env, () => {}, rb)).toBe(1);
+    });
+
+    it("the report file is written atomically (no temp file left behind)", async () => {
+      await resetAppTables(pool);
+      await legacyDashboard(await fixture("offline-plan"), "p");
+      const dir = fs.mkdtempSync(`${process.env.TMPDIR ?? "/tmp"}/genui-report-`);
+      const out = `${dir}/r.json`;
+      const url = pool.options.connectionString as string;
+      expect(
+        await runMigrationCli(
+          ["--confirm-live", "--database-url", url, "--report", out],
+          {},
+          () => {}
+        )
+      ).toBe(0);
+      expect(JSON.parse(fs.readFileSync(out, "utf8")).converted).toBe(2);
+      expect(fs.readdirSync(dir)).toEqual(["r.json"]);
+      fs.rmSync(dir, { recursive: true });
+    });
+  });
+
+  // ── round 2: a COMMIT failure is a failure ─────────────────────────────────────────────
+  it("a COMMIT failure counts as failed, marks the rows rolled-back, exits 1, and is NOT recorded as applied; a re-run converts it", async () => {
+    await resetAppTables(pool);
+    const a = await legacyDashboard(await fixture("offline-plan"), "p");
+    // A deferred constraint trigger fails only at COMMIT.
+    await pool.query(
+      `CREATE OR REPLACE FUNCTION app.test_fail_at_commit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected: fail at commit'; END $$`
+    );
+    await pool.query(
+      "CREATE CONSTRAINT TRIGGER test_fail_at_commit AFTER INSERT ON app.experience_versions DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION app.test_fail_at_commit()"
+    );
+    try {
+      const url = pool.options.connectionString as string;
+      const lines: string[] = [];
+      expect(
+        await runMigrationCli(["--confirm-live", "--database-url", url], {}, (l) => lines.push(l))
+      ).toBe(1);
+      const out = lines.join("\n");
+      expect(out).toMatch(/failed 1/);
+      expect(out).toMatch(/rolled back 2/);
+      expect(out).toMatch(/may have been rolled back/);
+      expect(out).toMatch(/re-run is idempotent/);
+      expect(await versionHashOf(a.gen)).toBeUndefined();
+      expect(await versionHashOf(a.vis)).toBeUndefined();
+      expect(
+        (await pool.query("SELECT 1 FROM app.schema_migrations WHERE id = $1", [MIGRATION_ID])).rows
+      ).toHaveLength(0);
+    } finally {
+      await pool.query("DROP TRIGGER test_fail_at_commit ON app.experience_versions");
+      await pool.query("DROP FUNCTION app.test_fail_at_commit()");
+    }
+    const r = await migrateDashboards(pool, { dryRun: false });
+    expect(r.converted).toBe(2);
+    expect(r.failed).toBe(0);
+    expect(r.commitFailed).toBe(0);
+    // A clean run IS recorded.
+    expect(
+      (await pool.query("SELECT 1 FROM app.schema_migrations WHERE id = $1", [MIGRATION_ID])).rows
+    ).toHaveLength(1);
+  });
+
+  // ── round 2: progress accounts for every row ───────────────────────────────────────────
+  it("progress reaches the total even after an abort (not-attempted rows are accounted for)", async () => {
+    await resetAppTables(pool);
+    const a = await legacyDashboard(await fixture("offline-plan"), "p");
+    faults.throwOn = a.gen;
+    const progress: [number, number][] = [];
+    const r = await migrateDashboards(pool, {
+      dryRun: false,
+      onProgress: (d, t) => progress.push([d, t]),
+    });
+    expect(r.rows.map((x) => x.status)).toEqual(["failed", "not-attempted"]);
+    expect(progress.at(-1)).toEqual([2, 2]);
+  });
+
+  // ── round 2: a lost lock connection aborts the run ─────────────────────────────────────
+  it("the lock connection dying mid-run aborts cleanly with a partial report (CLI exit 1), never continuing unlocked", async () => {
+    await resetAppTables(pool);
+    const dashboards = [];
+    for (let i = 0; i < 3; i++)
+      dashboards.push(await legacyDashboard(await fixture("offline-plan"), `p${i}`));
+    const killLockBackend = async () => {
+      const key = BigInt(MIGRATION_LOCK_KEY);
+      const { rows } = await pool.query<{ pid: number }>(
+        "SELECT pid FROM pg_locks WHERE locktype = 'advisory' AND granted AND classid = $1::oid AND objid = $2::oid",
+        [String(key >> 32n), String(key & 0xffffffffn)]
+      );
+      expect(rows).toHaveLength(1);
+      await pool.query("SELECT pg_terminate_backend($1)", [rows[0]?.pid]);
+      for (;;) {
+        const gone = await pool.query("SELECT 1 FROM pg_stat_activity WHERE pid = $1", [
+          rows[0]?.pid,
+        ]);
+        if (gone.rows.length === 0) break;
+        await new Promise((r) => setTimeout(r, 20));
+      }
+    };
+    // Kill the lock backend while the FIRST dashboard (keyset order) is mid-flight; the probe before
+    // the second dashboard must notice.
+    const ds = [...dashboards].sort((x, y) => (x.id < y.id ? -1 : 1));
+    faults.before = { id: (ds[0] as { gen: string }).gen, run: killLockBackend };
+    let last: MigrationReport | undefined;
+    await expect(
+      migrateDashboards(pool, { dryRun: false, onReport: (p) => void (last = p) })
+    ).rejects.toBeInstanceOf(MigrationLockLostError);
+    expect(last?.converted).toBe(2); // the first dashboard committed; the run then stopped
+    // Stopped before finishing: something is still legacy, and nothing was recorded as applied.
+    expect(
+      (
+        await pool.query(
+          "SELECT count(*)::int AS n FROM app.checkpoints WHERE version_hash IS NULL"
+        )
+      ).rows[0].n
+    ).toBeGreaterThan(0);
+    expect(
+      (await pool.query("SELECT 1 FROM app.schema_migrations WHERE id = $1", [MIGRATION_ID])).rows
+    ).toHaveLength(0);
+    // The pool is healthy and the lock is free: a re-run finishes.
+    const rerun = await migrateDashboards(pool, { dryRun: false });
+    expect(rerun.failed).toBe(0);
   });
 });
