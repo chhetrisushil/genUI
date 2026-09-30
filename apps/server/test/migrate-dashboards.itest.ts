@@ -1,38 +1,51 @@
+import * as fs from "node:fs";
 import type { PublicLayoutSchema } from "@genui/shared";
 import type { Pool } from "pg";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { unregisterUserWidget, widgetEntryFor } from "../app/compose/catalogue";
 import type { PrivateExecutionManifest } from "../app/compose/manifest";
 import { legacyFixtures } from "../app/experience/fixtures.test-support";
+import { ensureExperience } from "../app/services/experience";
 import { PgContentStore } from "../app/store/content";
 import { createDashboard, getCheckpoint, getHead } from "../app/store/dashboards";
 import { experienceBlobs, getVersion } from "../app/store/experiences";
 import {
   MIGRATION_ID,
+  MIGRATION_LOCK_KEY,
+  MigrationLockedError,
+  type MigrationReport,
+  type RowReport,
   migrateDashboards,
 } from "../app/store/migrations/2026-09-23-dashboards-experience";
-import { runMigrationCli } from "../app/store/migrations/cli";
+import { redactTarget, runMigrationCli } from "../app/store/migrations/cli";
 import { scripts } from "../app/wiring";
 import { migrateLoomDb, resetAppTables } from "./db";
 
 // Part G1 (spec §3.8) against Postgres: the dashboards → Experience migration.
 
-// Toggle for the last case: makes the REVERSE projection report `dependency-not-projected`.
-const reverse = vi.hoisted(() => ({ force: false }));
-vi.mock("../app/experience/convert", async (importOriginal) => {
-  const real = await importOriginal<typeof import("../app/experience/convert")>();
+// Fault injection at the two seams the migration shares with the dashboard path. Real code runs
+// unless a test arms a fault; every fault is disarmed in afterEach.
+const faults = vi.hoisted(() => ({
+  /** convertLegacyRow throws for this checkpoint id (a transient failure). */
+  throwOn: undefined as string | undefined,
+  /** Runs once, right before persistConversion for the row it names (a concurrent writer). */
+  before: undefined as { id: string; run: () => Promise<void> } | undefined,
+}));
+vi.mock("../app/store/legacyConversion", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../app/store/legacyConversion")>();
   return {
     ...real,
-    experienceToArtifacts: (...args: Parameters<typeof real.experienceToArtifacts>) => {
-      const r = real.experienceToArtifacts(...args);
-      return reverse.force
-        ? {
-            ...r,
-            findings: [
-              ...r.findings,
-              { code: "dependency-not-projected", severity: "error" as const, message: "forced" },
-            ],
-          }
-        : r;
+    convertLegacyRow: (...args: Parameters<typeof real.convertLegacyRow>) => {
+      if (faults.throwOn === args[0].id) throw new Error("injected: deadlock detected");
+      return real.convertLegacyRow(...args);
+    },
+    persistConversion: async (...args: Parameters<typeof real.persistConversion>) => {
+      const hook = faults.before;
+      if (hook !== undefined && hook.id === args[1].id) {
+        faults.before = undefined;
+        await hook.run();
+      }
+      return real.persistConversion(...args);
     },
   };
 });
@@ -47,6 +60,10 @@ beforeAll(async () => {
 }, 90_000);
 afterAll(async () => {
   await pool?.end();
+});
+afterEach(() => {
+  faults.throwOn = undefined;
+  faults.before = undefined;
 });
 
 /** One legacy checkpoint row exactly as a pre-6.1 server wrote it: legacy columns only. `saveCheckpoint`
@@ -113,6 +130,71 @@ async function legacyDashboard(
   return { id, gen, vis };
 }
 
+type Spec = {
+  kind: string;
+  label: string;
+  /** Index (into the specs) of the parent checkpoint, or null. */
+  parent: number | null;
+  layout?: PublicLayoutSchema;
+  manifest?: PrivateExecutionManifest;
+  editorLabel?: string | null;
+};
+
+/** A legacy dashboard with an arbitrary checkpoint DAG (seq = index). Defaults to the fixture's own layout. */
+async function legacyChain(
+  fx: { ownerId: string; layout: PublicLayoutSchema; manifest: PrivateExecutionManifest },
+  specs: Spec[]
+): Promise<{ id: string; cps: string[] }> {
+  const title =
+    typeof fx.layout.title === "string" ? fx.layout.title : fx.layout.title.defaultMessage;
+  const id = await createDashboard({ ownerId: fx.ownerId, title });
+  const cps: string[] = [];
+  for (const [i, sp] of specs.entries())
+    cps.push(
+      await legacyCheckpoint(
+        id,
+        i,
+        sp.kind,
+        sp.label,
+        sp.layout ?? fx.layout,
+        sp.manifest ?? fx.manifest,
+        sp.parent === null ? null : (cps[sp.parent] as string),
+        sp.editorLabel ?? null
+      )
+    );
+  return { id, cps };
+}
+
+const moved = (l: PublicLayoutSchema): PublicLayoutSchema => ({
+  ...l,
+  components: l.components.map((c, i) =>
+    i === 0 ? { ...c, position: { ...c.position, y: c.position.y + 10 } } : c
+  ),
+});
+const GHV: Spec[] = [
+  { kind: "generate", label: "the prompt", parent: null },
+  { kind: "visual", label: "h", parent: 0 },
+  { kind: "variant", label: "x", parent: 1 }, // a detached variant: parent H, not the previous head
+];
+
+async function versionHashOf(cp: string): Promise<string | undefined> {
+  return (await getCheckpoint(cp))?.versionHash ?? undefined;
+}
+/** Versions no checkpoint references: nothing sweeps them, so a run must never leave one. */
+async function unreferencedVersions(): Promise<number> {
+  return (
+    await pool.query(
+      "SELECT count(*)::int AS n FROM app.experience_versions v WHERE NOT EXISTS (SELECT 1 FROM app.checkpoints c WHERE c.version_hash = v.version_hash)"
+    )
+  ).rows[0].n;
+}
+const rowOf = (r: MigrationReport, cp: string): RowReport => {
+  const row = r.rows.find((x) => x.checkpointId === cp);
+  if (row === undefined) throw new Error(`no report row for ${cp}`);
+  return row;
+};
+const codes = (r: RowReport) => r.findings.map((f) => f.code);
+
 const fixture = async (name: string) => {
   const fx = (await legacyFixtures()).find((f) => f.name === name);
   if (fx === undefined) throw new Error(`no fixture ${name}`);
@@ -152,7 +234,7 @@ describe(MIGRATION_ID, () => {
     // A dry run reports the versions it WOULD write, and still runs the reverse check.
     expect(dry.rows.filter((r) => r.versionHash !== undefined)).toHaveLength(4);
     expect(dry.notDualWritable).toBe(0);
-    expect(dry.rows.filter((r) => r.dualWritable === false)).toEqual([]);
+    expect(dry.rows.filter((r) => r.status === "not-dual-writable")).toEqual([]);
     expect((await getHead(a.id))?.versionHash).toBeUndefined(); // nothing written
     expect(
       (await pool.query("SELECT count(*)::int AS n FROM app.experience_versions")).rows[0].n
@@ -228,36 +310,468 @@ describe(MIGRATION_ID, () => {
       (l) => lines.push(l)
     );
     expect(code).toBe(1);
-    expect(lines.join("\n")).toMatch(/DRY RUN: scanned 2, would convert 0, failed 2/);
+    expect(lines.join("\n")).toMatch(/DRY RUN: scanned 2, would convert 0, skipped 0, failed 2/);
     const report = JSON.parse((await import("node:fs")).readFileSync(out, "utf8"));
     expect(report.failed).toBe(2);
     (await import("node:fs")).unlinkSync(out);
     expect((await getCheckpoint(c.gen))?.versionHash).toBeUndefined();
   });
 
-  it("the reverse check runs on every mode: a row whose only reverse blocker is dependency-not-projected converts, and counts as notDualWritable", async () => {
+  // ── P1-1: a skipped row must not poison its children's lineage ───────────────────────────
+  it("a row the dashboard path converts mid-run is skipped: its children parent on the hash the row ACTUALLY has, and no unreferenced version is left", async () => {
     await resetAppTables(pool);
-    // No legacy row can produce this through the shipped FORWARD converter (a path-less step
-    // reference is rewritten or reported forward, and every other un-owned inlined step reverses
-    // as a component-less node): the blocker only arises from an Experience edited after
-    // conversion (roundTrip.test.ts). So the reverse projection is forced to report it, which
-    // proves the migration's wiring: converts anyway, flags, counts — on a dry run too.
-    const d = await legacyDashboard(await fixture("offline-plan"), "kept dependency");
-    reverse.force = true;
-    try {
-      const dry = await migrateDashboards(pool, { dryRun: true });
-      expect(dry.failed).toBe(0);
-      expect(dry.notDualWritable).toBe(2);
-      const flagged = dry.rows.filter((r) => r.dashboardId === d.id && r.dualWritable === false);
-      expect(flagged).toHaveLength(2);
-      expect(flagged[0]?.versionHash).toMatch(/^sha256:/);
-      expect((await getHead(d.id))?.versionHash).toBeUndefined();
-      const live = await migrateDashboards(pool, { dryRun: false });
-      expect(live.converted).toBe(2); // forward-only: still converts
-      expect(live.notDualWritable).toBe(2);
-    } finally {
-      reverse.force = false;
+    // views-and-static reads no scripts, so the concurrent writer below shares no blob with the
+    // migration's open transaction (a shared content-addressed blob would block the writer).
+    const fx = await fixture("views-and-static");
+    const d = await legacyChain(fx, GHV);
+    const [g, h, x] = d.cps as [string, string, string];
+    // The dashboard path converts H (under a different intent, so a different hash) after the
+    // migration has read it and before the migration persists it.
+    faults.before = {
+      id: h,
+      run: async () => {
+        const real = await vi.importActual<typeof import("../app/store/legacyConversion")>(
+          "../app/store/legacyConversion"
+        );
+        const { rows } = await pool.query(
+          `SELECT ${real.LEGACY_ROW_COLUMNS} FROM app.checkpoints c JOIN app.dashboards d ON d.id = c.dashboard_id WHERE c.id = $1`,
+          [h]
+        );
+        const c = real.convertLegacyRow(
+          rows[0],
+          { objective: "someone else", source: "user" },
+          undefined
+        );
+        if (!c.ok) throw new Error(`fixture does not convert: ${JSON.stringify(c.findings)}`);
+        expect(await real.persistConversion(pool, rows[0], c)).toBe(true);
+      },
+    };
+    const live = await migrateDashboards(pool, { dryRun: false });
+    const hHash = await versionHashOf(h);
+    expect(hHash).toMatch(/^sha256:/);
+    expect((await getVersion(hHash as string)).intent.objective).toBe("someone else"); // the concurrent writer's
+    const hRow = rowOf(live, h);
+    expect(hRow.status).toBe("skipped");
+    expect(hRow.skipReason).toBe("concurrent");
+    expect(hRow.versionHash).toBe(hHash); // the report says what the row REALLY has
+    expect(live.skipped).toBe(1);
+    expect(live.converted).toBe(2);
+    // X is parented on H's ACTUAL hash, not on the migration's re-derived one.
+    expect((await getVersion((await versionHashOf(x)) as string)).parents).toEqual([hHash]);
+    expect((await getVersion((await versionHashOf(g)) as string)).parents).toEqual([]);
+    expect(await unreferencedVersions()).toBe(0);
+    expect(live.failed).toBe(0);
+  });
+
+  it("a parent converted BEFORE the run is read, never re-derived (the lazy dashboard path, then the migration)", async () => {
+    await resetAppTables(pool);
+    const fx = await fixture("offline-plan");
+    const d = await legacyChain(fx, GHV);
+    const [g, h, x] = d.cps as [string, string, string];
+    // H converts lazily on its first write (G is still legacy, so H has no version parent).
+    const ensured = await ensureExperience((await getCheckpoint(h)) as never);
+    const hHash = ensured?.versionHash as string;
+    expect(hHash).toMatch(/^sha256:/);
+    const live = await migrateDashboards(pool, { dryRun: false });
+    expect(live.scanned).toBe(2); // G and X; H is already converted
+    expect(live.converted).toBe(2);
+    expect(await versionHashOf(h)).toBe(hHash); // untouched
+    expect((await getVersion((await versionHashOf(x)) as string)).parents).toEqual([hHash]);
+    expect(rowOf(live, x).parentUnconverted).toBeUndefined();
+    expect((await getVersion(hHash)).parents).toEqual([]);
+    expect(await versionHashOf(g)).toMatch(/^sha256:/);
+    expect(await unreferencedVersions()).toBe(0);
+  });
+
+  // ── P1-2: the reverse check mirrors the lazy dashboard path ──────────────────────────────
+  describe("a row with ANY blocking reverse finding stays legacy, exactly as on the dashboard path", () => {
+    async function sharedHandleMismatch() {
+      // Two components of DIFFERENT types bind one opaqueHandle (legacy has one manifest node per handle).
+      const fx = await fixture("offline-plan");
+      const layout = structuredClone(fx.layout);
+      const manifest = structuredClone(fx.manifest);
+      const comps = layout.components.filter((c) => c.opaqueHandle !== undefined);
+      const a = comps[0] as (typeof comps)[number];
+      const b = comps.find((c) => c.type !== a.type) as (typeof comps)[number];
+      manifest.nodes = manifest.nodes.filter((n) => n.outputHandle !== b.opaqueHandle);
+      b.opaqueHandle = a.opaqueHandle;
+      return { fx, layout, manifest };
     }
-    expect((await getHead(d.id))?.versionHash).toMatch(/^sha256:/);
+    async function typeDiffersFromNode() {
+      // A component whose type differs from its node's componentType: forward converts, the
+      // Named reshaper has no legacy form.
+      const fx = await fixture("offline-plan");
+      const layout = structuredClone(fx.layout);
+      const c = layout.components.find((x) => x.id === "revenue_summary");
+      if (c === undefined) throw new Error("fixture changed");
+      c.type = "data_table";
+      return { fx, layout, manifest: fx.manifest };
+    }
+
+    for (const [code, build] of [
+      ["shared-handle-type-mismatch", sharedHandleMismatch],
+      ["unprojectable-reshaper", typeDiffersFromNode],
+    ] as const) {
+      it(`${code}: reported not-dual-writable, counted as failed, CLI exits 1, nothing written, same outcome as ensureExperience`, async () => {
+        await resetAppTables(pool);
+        const { fx, layout, manifest } = await build();
+        const d = await legacyChain(fx, [
+          { kind: "generate", label: "p", parent: null, layout, manifest },
+        ]);
+        const cp = d.cps[0] as string;
+        const dry = await migrateDashboards(pool, { dryRun: true });
+        const row = rowOf(dry, cp);
+        expect(row.status).toBe("not-dual-writable");
+        expect(row.versionHash).toBeUndefined();
+        expect(codes(row)).toContain(code);
+        expect(dry.notDualWritable).toBe(1);
+        expect(dry.failed).toBe(1); // surfaced by the dry run
+        expect(dry.wouldConvert).toBe(0);
+
+        const lines: string[] = [];
+        const url = pool.options.connectionString as string;
+        expect(
+          await runMigrationCli(["--dry-run", "--database-url", url], {}, (l) => lines.push(l))
+        ).toBe(1);
+        expect(lines.join("\n")).toMatch(/not dual-writable 1/);
+        expect(lines.join("\n")).toMatch(/NOT dual-writable — left legacy/);
+
+        const live = await migrateDashboards(pool, { dryRun: false });
+        expect(live.converted).toBe(0);
+        expect(live.failed).toBe(1);
+        expect(await versionHashOf(cp)).toBeUndefined();
+        expect(await unreferencedVersions()).toBe(0);
+        // The dashboard path makes the same call: the row stays legacy.
+        expect(await ensureExperience((await getCheckpoint(cp)) as never)).toBeUndefined();
+      });
+    }
+  });
+
+  // ── P1-3: the CLI/migration loads user-registered widgets itself ─────────────────────────
+  it("user-registered widgets: the migration loads the registry from its own pool (a fresh process has it empty)", async () => {
+    await resetAppTables(pool);
+    await pool.query(
+      "INSERT INTO app.users (id, name, allowed_regions) VALUES ('carol', 'Carol', ARRAY['NA']) ON CONFLICT DO NOTHING"
+    );
+    const fx = await fixture("user-component-inline-data"); // registers kpi_badge for carol as a side effect
+    const d = await legacyChain(fx, [{ kind: "generate", label: "badges", parent: null }]);
+    const cp = d.cps[0] as string;
+    const emptyRegistry = () => {
+      // What a CLI process starts with: no user widgets in memory.
+      unregisterUserWidget("carol", "kpi_badge");
+      expect(widgetEntryFor("carol", "kpi_badge")).toBeUndefined();
+    };
+    // Widget not stored: the row is refused (unknown-type) — the registry is what decides.
+    emptyRegistry();
+    const refused = await migrateDashboards(pool, { dryRun: true });
+    expect(rowOf(refused, cp).status).toBe("refused");
+    expect(codes(rowOf(refused, cp))).toContain("unknown-type");
+
+    await pool.query(
+      "INSERT INTO app.user_components (id, owner_id, type, definition) VALUES ('uc_carol_badge', 'carol', 'kpi_badge', $1)",
+      [
+        JSON.stringify({
+          type: "kpi_badge",
+          goodFor: "a badge",
+          dataShape: "",
+          defaultSize: { w: 3, h: 2 },
+          render: { kind: "declarative", view: { nodes: [{ id: "root", component: "Text" }] } },
+        }),
+      ]
+    );
+    emptyRegistry();
+    const live = await migrateDashboards(pool, { dryRun: false });
+    expect(live.failed).toBe(0);
+    expect(rowOf(live, cp).status).toBe("converted");
+    expect(await versionHashOf(cp)).toMatch(/^sha256:/);
+    unregisterUserWidget("carol", "kpi_badge");
+  });
+
+  // ── P2-1/P2-2: one transaction per dashboard; thrown vs refused ──────────────────────────
+  it("a THROWN failure in a middle row rolls the whole dashboard back and is reported; a re-run converts it in order", async () => {
+    await resetAppTables(pool);
+    const fx = await fixture("offline-plan");
+    const d = await legacyChain(fx, GHV);
+    const other = await legacyChain(await fixture("dangling-dependency"), [
+      { kind: "generate", label: "ok", parent: null },
+    ]);
+    const [g, h, x] = d.cps as [string, string, string];
+    faults.throwOn = h;
+    const first = await migrateDashboards(pool, { dryRun: false });
+    expect(rowOf(first, g).status).toBe("rolled-back"); // converted, then undone with its dashboard
+    expect(rowOf(first, g).converted).toBe(false);
+    expect(rowOf(first, h).status).toBe("failed");
+    expect(codes(rowOf(first, h))).toEqual(["convert-threw"]);
+    expect(rowOf(first, x).status).toBe("not-attempted");
+    expect(first.converted).toBe(1); // only the OTHER dashboard, which is its own transaction
+    expect(first.failed).toBe(1);
+    expect(first.rolledBack).toBe(1);
+    for (const cp of d.cps) expect(await versionHashOf(cp)).toBeUndefined();
+    expect(await versionHashOf(other.cps[0] as string)).toMatch(/^sha256:/);
+    expect(await unreferencedVersions()).toBe(0);
+
+    faults.throwOn = undefined;
+    const second = await migrateDashboards(pool, { dryRun: false });
+    expect(second.scanned).toBe(3);
+    expect(second.converted).toBe(3);
+    expect(second.failed).toBe(0);
+    const hg = (await versionHashOf(g)) as string;
+    const hh = (await versionHashOf(h)) as string;
+    const hx = (await versionHashOf(x)) as string;
+    expect((await getVersion(hg)).parents).toEqual([]);
+    expect((await getVersion(hh)).parents).toEqual([hg]); // the right chain, in order
+    expect((await getVersion(hx)).parents).toEqual([hh]);
+  });
+
+  it("a REFUSED middle row stays legacy; its children convert without the parent, are flagged, and a re-run does not re-parent them", async () => {
+    await resetAppTables(pool);
+    const fx = await fixture("offline-plan");
+    const unpinned = await fixture("unpinned-tool");
+    const d = await legacyChain(fx, [
+      { kind: "generate", label: "p", parent: null },
+      {
+        kind: "visual",
+        label: "h",
+        parent: 0,
+        layout: unpinned.layout,
+        manifest: unpinned.manifest,
+      },
+      { kind: "visual", label: "x", parent: 1, layout: moved(fx.layout) },
+    ]);
+    const [g, h, x] = d.cps as [string, string, string];
+    const live = await migrateDashboards(pool, { dryRun: false });
+    expect(rowOf(live, g).status).toBe("converted");
+    expect(rowOf(live, h).status).toBe("refused");
+    expect(rowOf(live, x).status).toBe("converted");
+    expect(rowOf(live, x).parentUnconverted).toBe(true);
+    expect(rowOf(live, g).parentUnconverted).toBeUndefined();
+    expect(live.parentUnconverted).toBe(1);
+    expect(live.failed).toBe(1);
+    const hx = (await versionHashOf(x)) as string;
+    expect((await getVersion(hx)).parents).toEqual([]);
+    const again = await migrateDashboards(pool, { dryRun: false });
+    expect(again.scanned).toBe(1); // only H
+    expect(await versionHashOf(x)).toBe(hx); // NOT re-parented
+    expect((await getVersion(hx)).parents).toEqual([]);
+  });
+
+  it("a row with a null public_layout fails on its own (thrown, that dashboard rolled back) and does not abort the run", async () => {
+    await resetAppTables(pool);
+    const fx = await fixture("offline-plan");
+    const bad = await legacyChain(fx, [{ kind: "generate", label: "p", parent: null }]);
+    await pool.query("UPDATE app.checkpoints SET public_layout = 'null'::jsonb WHERE id = $1", [
+      bad.cps[0],
+    ]);
+    const good = await legacyChain(await fixture("dangling-dependency"), [
+      { kind: "generate", label: "ok", parent: null },
+    ]);
+    const live = await migrateDashboards(pool, { dryRun: false });
+    expect(rowOf(live, bad.cps[0] as string).status).toBe("failed");
+    expect(codes(rowOf(live, bad.cps[0] as string))).toEqual(["convert-threw"]);
+    expect(rowOf(live, good.cps[0] as string).status).toBe("converted");
+  });
+
+  it("a dashboard deleted mid-run is reported skipped (deleted), not failed", async () => {
+    await resetAppTables(pool);
+    const fx = await fixture("views-and-static");
+    const d = await legacyChain(fx, GHV);
+    const [g, h, x] = d.cps as [string, string, string];
+    // Deleted after the migration read the rows, before it persists the first one.
+    faults.before = {
+      id: g,
+      run: async () => {
+        await pool.query("DELETE FROM app.dashboards WHERE id = $1", [d.id]);
+      },
+    };
+    const live = await migrateDashboards(pool, { dryRun: false });
+    for (const cp of [g, h, x]) {
+      expect(rowOf(live, cp).status).toBe("skipped");
+      expect(rowOf(live, cp).skipReason).toBe("deleted");
+    }
+    expect(live.failed).toBe(0);
+    expect(live.skipped).toBe(3);
+    expect(await unreferencedVersions()).toBe(0);
+  });
+
+  // ── P3: intent parity with the lazy path ─────────────────────────────────────────────────
+  it("no generate row (a fork): each row's intent is its OWN title, and every hash equals what the lazy path produces", async () => {
+    await resetAppTables(pool);
+    const fx = await fixture("offline-plan");
+    const titled = (t: string): PublicLayoutSchema => ({ ...fx.layout, title: t });
+    const d = await legacyChain(fx, [
+      { kind: "fork", label: "forked", parent: null, layout: titled("Alpha") },
+      { kind: "visual", label: "renamed", parent: 0, layout: moved(titled("Beta")) },
+    ]);
+    const [c0, c1] = d.cps as [string, string];
+    // What the dashboard path makes of the two rows, in order.
+    const lazy0 = (await ensureExperience((await getCheckpoint(c0)) as never))
+      ?.versionHash as string;
+    const lazy1 = (await ensureExperience((await getCheckpoint(c1)) as never))
+      ?.versionHash as string;
+    expect((await getVersion(lazy0)).intent.objective).toBe("Alpha");
+    expect((await getVersion(lazy1)).intent.objective).toBe("Beta");
+    // Back to legacy, then the migration.
+    await pool.query(
+      "UPDATE app.checkpoints SET version_hash = NULL, fields = NULL WHERE dashboard_id = $1",
+      [d.id]
+    );
+    const live = await migrateDashboards(pool, { dryRun: false });
+    expect(live.converted).toBe(2);
+    expect(await versionHashOf(c0)).toBe(lazy0);
+    expect(await versionHashOf(c1)).toBe(lazy1);
+  });
+
+  // ── P3: one run at a time ────────────────────────────────────────────────────────────────
+  it("a second run is refused while another holds the advisory lock (CLI exit 2), and runs once it is released", async () => {
+    await resetAppTables(pool);
+    await legacyChain(await fixture("offline-plan"), [
+      { kind: "generate", label: "p", parent: null },
+    ]);
+    const holder = await pool.connect();
+    try {
+      await holder.query("SELECT pg_advisory_lock($1)", [MIGRATION_LOCK_KEY]);
+      await expect(migrateDashboards(pool, { dryRun: false })).rejects.toBeInstanceOf(
+        MigrationLockedError
+      );
+      const lines: string[] = [];
+      const url = pool.options.connectionString as string;
+      expect(
+        await runMigrationCli(["--confirm-live", "--database-url", url], {}, (l) => lines.push(l))
+      ).toBe(2);
+      expect(lines.join("\n")).toMatch(/another run holds the migration advisory lock/);
+      expect(
+        (
+          await pool.query(
+            "SELECT count(*)::int AS n FROM app.checkpoints WHERE version_hash IS NOT NULL"
+          )
+        ).rows[0].n
+      ).toBe(0);
+    } finally {
+      await holder.query("SELECT pg_advisory_unlock($1)", [MIGRATION_LOCK_KEY]);
+      holder.release();
+    }
+    const ok = await migrateDashboards(pool, { dryRun: false });
+    expect(ok.converted).toBe(1);
+    // ...and the lock is released after a run: another one is not refused.
+    await migrateDashboards(pool, { dryRun: true });
+  });
+
+  // ── P2-3: memory — dashboards are paged by keyset ────────────────────────────────────────
+  it("paging by keyset visits every dashboard once (page size 1); scanned is the sum of rows read", async () => {
+    await resetAppTables(pool);
+    for (let i = 0; i < 3; i++) await legacyDashboard(await fixture("offline-plan"), `p${i}`);
+    await legacyDashboard(await fixture("unpinned-tool"), "refused");
+    const progress: [number, number][] = [];
+    const live = await migrateDashboards(pool, {
+      dryRun: false,
+      batchSize: 1,
+      onProgress: (d, t) => progress.push([d, t]),
+    });
+    expect(live.scanned).toBe(8);
+    expect(live.converted).toBe(6);
+    expect(live.failed).toBe(2);
+    expect(progress.at(-1)).toEqual([8, 8]);
+  });
+
+  // ── P2-4: CLI target selection ───────────────────────────────────────────────────────────
+  describe("CLI operator safety", () => {
+    const never = (async () => {
+      throw new Error("must not run");
+    }) as unknown as typeof migrateDashboards;
+    const env = { DATABASE_URL_LOOM: "postgres://u:envpass@envhost:5432/envdb" };
+
+    it("rejects a missing, empty, or --prefixed value for --database-url / --report (never falls back to the env)", async () => {
+      for (const argv of [
+        ["--dry-run", "--database-url"],
+        ["--dry-run", "--database-url", ""],
+        ["--dry-run", "--database-url", "--report", "x.json"],
+        ["--dry-run", "--report"],
+        ["--dry-run", "--report", ""],
+        ["--confirm-live", "--report", "--dry-run"],
+      ]) {
+        const lines: string[] = [];
+        expect(await runMigrationCli(argv, env, (l) => lines.push(l), never)).toBe(2);
+        expect(lines.join("\n")).toMatch(/needs a value/);
+      }
+    });
+
+    it("echoes the redacted target and where it came from — never the password", async () => {
+      const fake = (async () => {
+        throw new Error("stop");
+      }) as unknown as typeof migrateDashboards;
+      const seen: string[] = [];
+      await runMigrationCli(["--dry-run"], env, (l) => seen.push(l), fake);
+      const out = seen.join("\n");
+      expect(out).toContain("envhost:5432/envdb");
+      expect(out).toContain("from DATABASE_URL_LOOM");
+      expect(out).not.toContain("envpass");
+      const seen2: string[] = [];
+      await runMigrationCli(
+        ["--dry-run", "--database-url", "postgres://me:s3cret@flaghost:6543/flagdb"],
+        env,
+        (l) => seen2.push(l),
+        fake
+      );
+      const out2 = seen2.join("\n");
+      expect(out2).toContain("flaghost:6543/flagdb");
+      expect(out2).toContain("from --database-url");
+      expect(out2).not.toContain("s3cret");
+      expect(out2).not.toContain("envhost");
+      expect(redactTarget("postgres://a:b@h/db")).toBe("h:5432/db");
+    });
+
+    it("an unwritable --report is refused BEFORE the run starts", async () => {
+      const lines: string[] = [];
+      const code = await runMigrationCli(
+        ["--confirm-live", "--report", "/nonexistent-dir-genui/x.json"],
+        env,
+        (l) => lines.push(l),
+        never
+      );
+      expect(code).toBe(2);
+      expect(lines.join("\n")).toMatch(/not writable/);
+    });
+
+    it("a crash mid-run still leaves the partial report", async () => {
+      const out = `${process.env.TMPDIR ?? "/tmp"}/genui-migrate-partial-${process.pid}.json`;
+      const partial = {
+        id: MIGRATION_ID,
+        dryRun: false,
+        scanned: 3,
+        converted: 3,
+        rows: [],
+      } as unknown as MigrationReport;
+      const crashing = (async (_p: unknown, o: { onReport?: (r: MigrationReport) => void }) => {
+        o.onReport?.(partial);
+        throw new Error("connection terminated");
+      }) as unknown as typeof migrateDashboards;
+      const lines: string[] = [];
+      expect(
+        await runMigrationCli(
+          ["--confirm-live", "--report", out],
+          env,
+          (l) => lines.push(l),
+          crashing
+        )
+      ).toBe(1);
+      const written = JSON.parse(fs.readFileSync(out, "utf8"));
+      fs.unlinkSync(out);
+      expect(written.converted).toBe(3);
+      expect(written.partial).toBe(true);
+      expect(written.aborted).toBe(true);
+      expect(written.error).toMatch(/connection terminated/);
+      expect(lines.join("\n")).toMatch(/run aborted: connection terminated/);
+    });
+
+    it("the LIVE summary includes skipped", async () => {
+      await resetAppTables(pool);
+      await legacyDashboard(await fixture("offline-plan"), "p");
+      const lines: string[] = [];
+      const url = pool.options.connectionString as string;
+      expect(
+        await runMigrationCli(["--confirm-live", "--database-url", url], {}, (l) => lines.push(l))
+      ).toBe(0);
+      expect(lines.join("\n")).toMatch(/LIVE: scanned 2, converted 2, skipped 0, failed 0/);
+    });
   });
 });

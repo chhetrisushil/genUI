@@ -1,4 +1,5 @@
 import type { UserComponentInfo, UserComponentInput } from "@genui/shared";
+import type { Queryable } from "./content";
 import { appDb, newId } from "./db";
 
 // ── User-component persistence ────────────────────────────────────────────────
@@ -60,9 +61,10 @@ export async function deleteUserComponent(ownerId: string, type: string): Promis
   return (rowCount ?? 0) > 0;
 }
 
-/** Every stored component across all owners — the boot-time load set. */
-export async function listAllUserComponents(): Promise<UserComponentInfo[]> {
-  const { rows } = await appDb.query(
+/** Every stored component across all owners — the boot-time load set. `db` defaults to the app
+ * pool; the dashboards migration passes its own. */
+export async function listAllUserComponents(db: Queryable = appDb): Promise<UserComponentInfo[]> {
+  const { rows } = await db.query(
     "SELECT id, owner_id, definition, created_at, updated_at FROM app.user_components"
   );
   return (rows as Row[]).map(toInfo);
