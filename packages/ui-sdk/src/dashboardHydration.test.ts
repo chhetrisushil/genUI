@@ -1,6 +1,6 @@
 import type { HydrateRequest, HydrationResponse } from "@genui/shared";
 import { HYDRATION_VALUES_PREFIX as CORE_PREFIX } from "@loom-ui/core";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   HYDRATION_VALUES_PREFIX,
   createDashboardHydration,
@@ -43,7 +43,15 @@ const makeInventory = (handles: string[]) =>
 
 const blueprint = makeBlueprint([bound("rev", "OPQ_001"), bound("top", "OPQ_002")]);
 const inventory = makeInventory(["OPQ_001", "OPQ_002"]);
-const settle = () => new Promise((r) => setTimeout(r, 80));
+// Deterministic: the controller batches behind a timer, so fake timers and drain them (and the
+// microtasks between) instead of waiting out a wall-clock quiet period.
+const settle = () => vi.runAllTimersAsync();
+beforeEach(() => {
+  vi.useFakeTimers();
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 const okTransport =
   (bodies: HydrateRequest[]) =>
@@ -81,8 +89,9 @@ describe("createDashboardHydration", () => {
     expect(rev?.params).toBeUndefined();
     expect(top?.params).toEqual({ limit: "5" });
     expect(rev?.opaqueHandle).toBe("OPQ_001");
-    // the synthetic from/to the controller keys on never reach the wire
+    // the window is carried at the top level only, never as params
     expect(rev?.body.params).not.toHaveProperty("from");
+    expect(top?.params).not.toHaveProperty("from");
     expect(h.store.status("OPQ_001")?.state).toBe("ready");
     expect(h.store.value("OPQ_002")).toEqual({ type: "metric", value: 1 });
     h.dispose();
@@ -199,6 +208,137 @@ describe("createDashboardHydration", () => {
     h.load({ blueprint, inventory });
     h.setWidgetParams("ghost", { limit: "1" });
     expect(h.widgetParamsFor("ghost")).toEqual({});
+    h.dispose();
+  });
+
+  it("a preset change re-asks handles whose time args are NOT named from/to (since/until)", async () => {
+    const bodies: HydrateRequest[] = [];
+    const h = createDashboardHydration({ transport: okTransport(bodies), dashboardId: "d" });
+    const inv = {
+      experienceId: "d",
+      versionHash: "v1",
+      handles: [
+        { handle: "OPQ_001", priority: "P0", params: ["since", "until"], revision: "r0" },
+        { handle: "OPQ_002", priority: "P1", params: ["region"], revision: "r1" },
+      ],
+    } as never;
+    h.setTimeRange({ preset: "7d" });
+    h.load({ blueprint, inventory: inv });
+    await settle();
+    bodies.length = 0;
+    h.setTimeRange({ preset: "30d" });
+    await settle();
+    const asked = bodies.flatMap((b) => b.requests.map((r) => r.componentId)).sort();
+    expect(asked).toEqual(["rev", "top"]);
+    // the window still rides at the top level only
+    expect(bodies.every((b) => b.timeRange?.preset === "30d")).toBe(true);
+    expect(bodies.every((b) => b.params === undefined)).toBe(true);
+    h.dispose();
+  });
+
+  it("an unchanged setTimeRange (compared structurally) does not re-ask", async () => {
+    const bodies: HydrateRequest[] = [];
+    const h = createDashboardHydration({ transport: okTransport(bodies), dashboardId: "d" });
+    h.setTimeRange({ from: "2026-01-01", to: "2026-02-01" });
+    h.load({ blueprint, inventory });
+    await settle();
+    bodies.length = 0;
+    h.setTimeRange({ from: "2026-01-01", to: "2026-02-01" });
+    await settle();
+    expect(bodies).toEqual([]);
+    h.dispose();
+  });
+
+  it("a dashboard param named from/to is an ordinary filter on the wire", async () => {
+    const bodies: HydrateRequest[] = [];
+    const h = createDashboardHydration({ transport: okTransport(bodies), dashboardId: "d" });
+    h.setParams({ from: "x" });
+    h.load({ blueprint, inventory });
+    await settle();
+    expect(bodies[0]?.params).toEqual({ from: "x" });
+    h.dispose();
+  });
+
+  it("a recompose that re-binds a node to a DIFFERENT handle drops its old widget params", async () => {
+    const bodies: HydrateRequest[] = [];
+    const h = createDashboardHydration({ transport: okTransport(bodies), dashboardId: "d" });
+    h.load({ blueprint, inventory });
+    await settle();
+    h.setWidgetParams("top", { limit: "5" });
+    await settle();
+    // same node id, same handle: retained
+    h.load({ blueprint, inventory });
+    await settle();
+    expect(h.widgetParamsFor("top")).toEqual({ limit: "5" });
+    // `top` now bound to OPQ_009
+    bodies.length = 0;
+    h.load({
+      blueprint: makeBlueprint([bound("rev", "OPQ_001"), bound("top", "OPQ_009")]),
+      inventory: makeInventory(["OPQ_001", "OPQ_009"]),
+    });
+    await settle();
+    expect(h.widgetParamsFor("top")).toEqual({});
+    const req = bodies.flatMap((b) => b.requests).find((r) => r.componentId === "top");
+    expect(req?.opaqueHandle).toBe("OPQ_009");
+    expect(req?.params).toBeUndefined();
+    h.dispose();
+  });
+
+  it("a single load whose response carries another handle's result is a no-result error, not that result", async () => {
+    const transport = async (req: HydrateRequest): Promise<HydrationResponse> => ({
+      batchId: req.batchId,
+      results: [
+        {
+          componentId: "x",
+          opaqueHandle: "SOMEONE_ELSE",
+          status: "SUCCESS" as const,
+          data: { type: "metric" as const, value: 99 },
+        },
+      ],
+    });
+    const h = createDashboardHydration({ transport, dashboardId: "d" });
+    h.load({
+      blueprint: makeBlueprint([bound("rev", "OPQ_001")]),
+      inventory: makeInventory(["OPQ_001"]),
+    });
+    await settle();
+    expect(h.store.status("OPQ_001")).toMatchObject({ state: "error" });
+    expect(h.store.value("OPQ_001")).toBeUndefined();
+    h.dispose();
+  });
+
+  it("after dispose every mutating call is a no-op (seed writes nothing)", async () => {
+    const bodies: HydrateRequest[] = [];
+    const h = createDashboardHydration({ transport: okTransport(bodies), dashboardId: "d" });
+    h.dispose();
+    h.seed({ OPQ_001: { type: "metric", value: 1 } });
+    h.setWidgetParams("top", { limit: "1" });
+    h.setParams({ region: "x" });
+    h.setTimeRange({ preset: "7d" });
+    h.load({ blueprint, inventory });
+    h.invalidateAll();
+    await settle();
+    expect(h.store.value("OPQ_001")).toBeUndefined();
+    expect(h.widgetParamsFor("top")).toEqual({});
+    expect(h.handleOf("rev")).toBeUndefined();
+    expect(bodies).toEqual([]);
+  });
+
+  it("passes setTimer/batchWindowMs through to the controller", async () => {
+    const pending: (() => void)[] = [];
+    const bodies: HydrateRequest[] = [];
+    const h = createDashboardHydration({
+      transport: okTransport(bodies),
+      dashboardId: "d",
+      setTimer: (fn) => {
+        pending.push(fn);
+        return () => {};
+      },
+      batchWindowMs: 7,
+    });
+    h.load({ blueprint, inventory });
+    expect(bodies).toEqual([]);
+    expect(pending.length).toBeGreaterThan(0);
     h.dispose();
   });
 

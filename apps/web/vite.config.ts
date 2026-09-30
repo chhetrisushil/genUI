@@ -28,7 +28,7 @@ function embedDevRoute(): Plugin {
 // (b) widen @rollup/plugin-commonjs's scope so it interops the linked CJS file in
 // the production build (its default `include` is /node_modules/ only, which the
 // linked real path misses — that mismatch is what breaks the named import).
-const LOOM_LINKED_CJS = /loom(?:-ui)?[\\/]packages[\\/].*\.js$/;
+const LOOM_LINKED_CJS = /(?:^|[\\/])loom(?:-ui)?[\\/]packages[\\/].*\.js$/;
 
 export default defineConfig({
   plugins: [embedDevRoute()],
