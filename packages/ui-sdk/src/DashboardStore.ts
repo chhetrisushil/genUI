@@ -6,7 +6,6 @@ import type {
   ExperienceWire,
   LayoutOp,
   NotificationInfo,
-  PatchLayoutResponse,
   PublicLayoutSchema,
   ServerEvent,
   UIComponent,
@@ -45,12 +44,8 @@ export class DashboardStore {
   /** Non-null while previewing a historical checkpoint (read-only banner). */
   readonly viewingCheckpoint = createSignal<CheckpointDetail | null>(null);
   private chatSeq = 0;
-  private opsSeq = 0;
-  /** Latest successful applyOperations response and the sequence it was issued under. */
-  private lastOpsSuccess:
-    | { seq: number; res: PatchLayoutResponse; dashboardId: string }
-    | undefined;
-  private shownOpsSeq = 0;
+  /** Tail of the layout-write queue: every server-bound layout write runs strictly one at a time. */
+  private writeQueue: Promise<unknown> = Promise.resolve();
 
   constructor(
     private readonly client: GenUIClient,
@@ -115,7 +110,8 @@ export class DashboardStore {
     const optimistic = before ? applyOpsLocally(before, ops) : before;
     if (before) this.layout.set(optimistic);
     try {
-      const res = await this.client.patchLayout(dashboardId, { ops, label });
+      // Serialized with applyOperations: a queued success can never land over a newer write.
+      const res = await this.enqueue(() => this.client.patchLayout(dashboardId, { ops, label }));
       this.layout.set(res.layout);
       await this.refreshCheckpoints(dashboardId);
     } catch (err) {
@@ -126,47 +122,27 @@ export class DashboardStore {
     }
   }
 
+  /** Run `task` after every earlier queued write has settled (success or refusal). */
+  private enqueue<T>(task: () => Promise<T>): Promise<T> {
+    const run = this.writeQueue.then(task, task);
+    this.writeQueue = run.catch(() => undefined);
+    return run;
+  }
+
   /**
    * Land loom-ui Operations on the server. NOT optimistic: the server folds them through
    * `interpretAction` + `apply` and answers with the recompiled wire, which the canvas lands with
-   * `handle.update` (focus and typed input survive, loom-ui slice 6a). A refusal throws and
-   * leaves `wire` and `layout` as they were.
+   * `handle.update` (focus and typed input survive, loom-ui slice 6a).
+   *
+   * Calls are SERIALIZED on a promise chain (as are `applyOps` / `applyDisplayEdit`): each waits
+   * for the previous write to settle before it sends, so every success is shown in order and the
+   * last one wins. A refusal throws to its own caller and leaves the state as the previous success
+   * left it; later queued calls still run.
    */
   async applyOperations(dashboardId: string, ops: Operation[], label: string): Promise<void> {
-    const seq = ++this.opsSeq;
-    let res: PatchLayoutResponse;
-    try {
-      res = await this.client.patchLayout(dashboardId, { ops, label });
-    } catch (err) {
-      // The newest call was refused, but an older one may have LANDED while we were waiting and
-      // been dropped as superseded: converge on the latest ops the server accepted.
-      if (
-        seq === this.opsSeq &&
-        this.lastOpsSuccess &&
-        this.lastOpsSuccess.dashboardId === dashboardId &&
-        (this.dashboardId === undefined || dashboardId === this.dashboardId) &&
-        this.lastOpsSuccess.seq > this.shownOpsSeq
-      )
-        this.showOps(this.lastOpsSuccess.seq, this.lastOpsSuccess.res);
-      throw err;
-    }
+    const res = await this.enqueue(() => this.client.patchLayout(dashboardId, { ops, label }));
     // A response for a dashboard this store is not showing must not land over the current state.
     if (this.dashboardId !== undefined && dashboardId !== this.dashboardId) return;
-    if (!this.lastOpsSuccess || seq > this.lastOpsSuccess.seq)
-      this.lastOpsSuccess = { seq, res, dashboardId };
-    // A superseded success waits: the newest call decides (landing now, or via the refusal path).
-    if (seq !== this.opsSeq) return;
-    this.showOps(seq, res);
-    try {
-      await this.refreshCheckpoints(dashboardId);
-    } catch (err) {
-      // The ops LANDED; only the history list is stale. Don't report the edit as failed.
-      console.warn("applyOperations: checkpoint refresh failed after the ops landed", err);
-    }
-  }
-
-  private showOps(seq: number, res: PatchLayoutResponse): void {
-    this.shownOpsSeq = seq;
     this.layout.set(res.layout);
     // A successful response WITHOUT the wire fields is a legacy-only row: `wire` goes to null
     // rather than keep describing the previous head.
@@ -175,6 +151,12 @@ export class DashboardStore {
         ? { blueprint: res.blueprint, inventory: res.inventory, dashboard: res.dashboard }
         : null
     );
+    try {
+      await this.refreshCheckpoints(dashboardId);
+    } catch (err) {
+      // The ops LANDED; only the history list is stale. Don't report the edit as failed.
+      console.warn("applyOperations: checkpoint refresh failed after the ops landed", err);
+    }
   }
 
   async refreshCheckpoints(dashboardId: string): Promise<void> {
@@ -195,7 +177,9 @@ export class DashboardStore {
     const optimistic = before ? applyOpsLocally(before, [op]) : before;
     if (before) this.layout.set(optimistic);
     try {
-      const res = await this.client.deterministicEdit(dashboardId, instruction, op, summary);
+      const res = await this.enqueue(() =>
+        this.client.deterministicEdit(dashboardId, instruction, op, summary)
+      );
       this.layout.set(res.layout);
       await this.refreshCheckpoints(dashboardId);
     } catch (err) {
