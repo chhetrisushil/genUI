@@ -169,8 +169,9 @@ export class GenUIClient {
     return this.request("DELETE", `/api/components/${type}`);
   }
 
-  getDashboard(id: string): Promise<DashboardDetail> {
-    return this.request("GET", `/api/dashboards/${id}`);
+  /** `timeoutMs` bounds this read (used by the write-timeout reconcile); omitted, it never times out. */
+  getDashboard(id: string, opts?: { timeoutMs?: number }): Promise<DashboardDetail> {
+    return this.request("GET", `/api/dashboards/${id}`, undefined, opts?.timeoutMs);
   }
 
   deleteDashboard(id: string): Promise<{ ok: boolean }> {

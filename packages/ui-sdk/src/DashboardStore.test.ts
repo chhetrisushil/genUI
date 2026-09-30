@@ -561,13 +561,19 @@ describe("GenUIClient — body-read timeout", () => {
 });
 
 describe("DashboardStore — timeout is an unknown outcome", () => {
-  const timeoutClient = (getDashboard: () => Promise<unknown>) =>
+  const timeoutClient = (getDashboard: (...a: unknown[]) => Promise<unknown>) =>
     ({
       patchLayout: async () => {
         throw new WriteTimeoutError("PATCH", "/x", 1);
       },
       getDashboard,
+      writeTimeoutMs: 5,
     }) as unknown as ConstructorParameters<typeof DashboardStore>[0];
+  const wireFields = {
+    blueprint: { id: "d@v2" },
+    inventory: { experienceId: "d", versionHash: "v2", handles: [] },
+    dashboard: { title: "T" },
+  };
 
   it("re-fetches and shows the server's layout (not the rolled-back one)", async () => {
     const server = layout("server");
@@ -593,12 +599,71 @@ describe("DashboardStore — timeout is an unknown outcome", () => {
       {} as never,
       "d1"
     );
-    store.layout.set(base);
+    try {
+      store.layout.set(base);
+      await expect(
+        store.applyOps("d1", [{ op: "configure", componentId: "a", config: {} }], "x")
+      ).rejects.toBeInstanceOf(WriteTimeoutError);
+      expect(store.layout.get()).toBe(base);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("an Operations write that times out reconciles `wire` with the re-fetched head, and bounds the GET", async () => {
+    const server = layout("server");
+    const calls: unknown[][] = [];
+    const store = new DashboardStore(
+      timeoutClient(async (...a) => {
+        calls.push(a);
+        return { layout: server, ...wireFields };
+      }),
+      {} as never,
+      "d1"
+    );
+    store.layout.set(layout("base"));
+    store.wire.set({ blueprint: { id: "d@v1" }, inventory: {}, dashboard: {} } as never);
+    await expect(store.applyOperations("d1", [], "x")).rejects.toBeInstanceOf(WriteTimeoutError);
+    expect(store.layout.get()).toBe(server);
+    expect(store.wire.get()).toEqual(wireFields);
+    expect(calls[0]).toEqual(["d1", { timeoutMs: 5 }]);
+  });
+
+  it("an Operations timeout whose re-fetch has no wire fields clears `wire`; a LayoutOp timeout leaves it alone", async () => {
+    const server = layout("server");
+    const store = new DashboardStore(
+      timeoutClient(async () => ({ layout: server })),
+      {} as never,
+      "d1"
+    );
+    const old = { blueprint: { id: "d@v1" }, inventory: {}, dashboard: {} } as never;
+    store.layout.set(layout("base"));
+    store.wire.set(old);
     await expect(
-      store.applyOps("d1", [{ op: "configure", componentId: "a", config: {} }], "x")
+      store.applyOps("d1", [{ op: "remove", componentId: "z" }], "x")
     ).rejects.toBeInstanceOf(WriteTimeoutError);
-    expect(store.layout.get()).toBe(base);
-    vi.restoreAllMocks();
+    expect(store.wire.get()).toBe(old);
+    await expect(store.applyOperations("d1", [], "x")).rejects.toBeInstanceOf(WriteTimeoutError);
+    expect(store.wire.get()).toBeNull();
+  });
+});
+
+describe("DashboardStore — a success without a layout", () => {
+  it("never lands `undefined` into the display (keeps what is shown)", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const base = layout("base");
+      const client = {
+        patchLayout: async () => ({ checkpointId: "c1" }),
+        listCheckpoints: async () => ({ checkpoints: [] }),
+      } as unknown as ConstructorParameters<typeof DashboardStore>[0];
+      const store = new DashboardStore(client, {} as never, "d1");
+      store.layout.set(base);
+      await store.applyOperations("d1", [], "x");
+      expect(store.layout.get()).toBe(base);
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 });
 
@@ -609,11 +674,9 @@ describe("DashboardStore — pending count balance", () => {
       title: "base",
       components: [{ id: "a", type: "t", title: "a", config: {} }],
     } as unknown as PublicLayoutSchema;
-    let fail = true;
     const client = {
       patchLayout: async () => {
-        if (fail) throw new Error("no");
-        return { layout: base };
+        throw new Error("no");
       },
     } as unknown as ConstructorParameters<typeof DashboardStore>[0];
     const store = new DashboardStore(client, {} as never, "d1");
@@ -624,6 +687,5 @@ describe("DashboardStore — pending count balance", () => {
       store.applyOps("d1", [{ op: "configure", componentId: "a", config: { k: 1 } }], "x")
     ).rejects.toThrow("no");
     expect(store.layout.get()).toBe(base);
-    fail = false;
   });
 });
