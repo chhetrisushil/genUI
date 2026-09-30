@@ -53,6 +53,9 @@ export interface CanonicalResults {
   data?: Record<string, unknown>;
 }
 
+/** Default ceiling on one queued layout write. */
+export const DEFAULT_WRITE_TIMEOUT_MS = 30_000;
+
 export class GenUIClient {
   private token: string | undefined;
   private events: EventSource | undefined;
@@ -71,28 +74,58 @@ export class GenUIClient {
    */
   locale?: string;
 
+  /**
+   * How long a queued layout WRITE (`patchLayout`, `deterministicEdit`) may stay in flight before
+   * it is aborted with a {@link WriteTimeoutError}, so one stuck request cannot freeze the
+   * serialized write queue. Reads, generation, and streams have no timeout.
+   */
+  writeTimeoutMs = DEFAULT_WRITE_TIMEOUT_MS;
+
   constructor(private readonly baseUrl: string = "") {}
 
   get authToken(): string | undefined {
     return this.token;
   }
 
-  private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
-    const res = await fetch(`${this.baseUrl}${path}`, {
-      method,
-      headers: {
-        ...(body !== undefined && { "content-type": "application/json" }),
-        ...(this.token !== undefined && { authorization: `Bearer ${this.token}` }),
-        ...(this.shareToken !== undefined && { "x-share-token": this.shareToken }),
-        ...(this.locale !== undefined && { "accept-language": this.locale }),
-      },
-      ...(body !== undefined && { body: JSON.stringify(body) }),
-    });
-    const payload = (await res.json().catch(() => ({}))) as T & { error?: string };
-    if (!res.ok) {
-      throw new ApiError(payload.error ?? `HTTP ${res.status}`, res.status);
+  private async request<T>(
+    method: string,
+    path: string,
+    body?: unknown,
+    timeoutMs?: number
+  ): Promise<T> {
+    // Timeout only when the caller asks (queued writes); otherwise behaviour is unchanged.
+    const controller = timeoutMs !== undefined ? new AbortController() : undefined;
+    let timedOut = false;
+    const timer =
+      controller !== undefined && timeoutMs !== undefined
+        ? setTimeout(() => {
+            timedOut = true;
+            controller.abort();
+          }, timeoutMs)
+        : undefined;
+    try {
+      const res = await fetch(`${this.baseUrl}${path}`, {
+        method,
+        headers: {
+          ...(body !== undefined && { "content-type": "application/json" }),
+          ...(this.token !== undefined && { authorization: `Bearer ${this.token}` }),
+          ...(this.shareToken !== undefined && { "x-share-token": this.shareToken }),
+          ...(this.locale !== undefined && { "accept-language": this.locale }),
+        },
+        ...(body !== undefined && { body: JSON.stringify(body) }),
+        ...(controller !== undefined && { signal: controller.signal }),
+      });
+      const payload = (await res.json().catch(() => ({}))) as T & { error?: string };
+      if (!res.ok) {
+        throw new ApiError(payload.error ?? `HTTP ${res.status}`, res.status);
+      }
+      return payload;
+    } catch (err) {
+      if (timedOut) throw new WriteTimeoutError(method, path, timeoutMs as number);
+      throw err;
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
     }
-    return payload;
   }
 
   async login(userId: string): Promise<LoginResponse> {
@@ -189,7 +222,12 @@ export class GenUIClient {
   }
 
   patchLayout(dashboardId: string, body: PatchLayoutRequest): Promise<PatchLayoutResponse> {
-    return this.request("PATCH", `/api/dashboards/${dashboardId}/layout`, body);
+    return this.request(
+      "PATCH",
+      `/api/dashboards/${dashboardId}/layout`,
+      body,
+      this.writeTimeoutMs
+    );
   }
 
   /** Apply a deterministic (no-LLM) sub-widget display edit — a config-only
@@ -201,11 +239,12 @@ export class GenUIClient {
     op: LayoutOp,
     summary: string
   ): Promise<{ layout: PublicLayoutSchema; checkpointId: string }> {
-    return this.request("POST", `/api/dashboards/${dashboardId}/edit`, {
-      instruction,
-      op,
-      summary,
-    });
+    return this.request(
+      "POST",
+      `/api/dashboards/${dashboardId}/edit`,
+      { instruction, op, summary },
+      this.writeTimeoutMs
+    );
   }
 
   hydrate(body: HydrateRequest): Promise<HydrationResponse> {
@@ -441,5 +480,17 @@ export class ApiError extends Error {
     readonly status: number
   ) {
     super(message);
+  }
+}
+
+/** A queued layout write exceeded `GenUIClient.writeTimeoutMs` and was aborted. */
+export class WriteTimeoutError extends ApiError {
+  constructor(
+    method: string,
+    path: string,
+    readonly timeoutMs: number
+  ) {
+    super(`${method} ${path} timed out after ${timeoutMs}ms`, 0);
+    this.name = "WriteTimeoutError";
   }
 }
