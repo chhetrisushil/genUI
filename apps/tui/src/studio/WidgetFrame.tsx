@@ -1,22 +1,19 @@
 import { messageOf } from "@genui/i18n";
-import type { CanonicalDataShape, UIComponent } from "@genui/shared";
 import { hydrationErrorFor } from "@genui/shared";
-import type { HydrationController, HydrationState } from "@genui/ui-sdk";
+import { type DashboardHydration, projectValue } from "@genui/ui-sdk";
+import type { HandleSlice } from "@loom-ui/hydration/client";
+import { terminalRegistry } from "@loom-ui/renderer-terminal";
 import { Box, Text } from "ink";
 import Spinner from "ink-spinner";
 import { memo, useEffect } from "react";
-import { useHydrationState } from "../hooks/useHydrationState.js";
+import { useHandleSlice } from "../hooks/useHandleSlice.js";
 import { t } from "../i18n.js";
 import { theme } from "../theme.js";
-import { BarsWidget } from "./widgets/BarsWidget.js";
-import { MetricWidget } from "./widgets/MetricWidget.js";
-import { StatusWidget } from "./widgets/StatusWidget.js";
-import { TableWidget } from "./widgets/TableWidget.js";
-import { TimeseriesWidget } from "./widgets/TimeseriesWidget.js";
+import type { Cell } from "./cells.js";
 
 export interface WidgetFrameProps {
-  component: UIComponent;
-  hydration: HydrationController;
+  cell: Cell;
+  hydration: DashboardHydration;
   width: number;
   /** Fixed on-screen height (rows) so the grid aligns and clicks map to widgets. */
   height: number;
@@ -26,13 +23,57 @@ export interface WidgetFrameProps {
   inChat: boolean;
 }
 
-// The widget chrome: bordered box, title bar with PRIMARY / REPAIRED / IN CHAT
-// tags, and the body dispatched by data shape. Crucially, this component owns its
-// OWN hydration subscription (useHydrationState) and its OWN request — so a
-// handle resolving re-renders only this frame. memo() keeps a layout change to
-// one widget from re-rendering the others.
+// One registry for the process: `terminalRegistry()` builds a NEW one per call, and the frame
+// reads it on every render.
+const registry = terminalRegistry();
+
+/**
+ * The widget's body, as loom-ui's terminal renderer prints it. The renderer leads with the
+ * widget's title (`Title: value`, or `Title:` over its rows); the frame already draws the title
+ * in its bar, so that lead is dropped rather than printed twice.
+ */
+export function bodyLinesOf(cell: Cell, value: unknown): string[] {
+  const w = cell.widget;
+  // A form or control panel is a genUI kind: loom-ui has no renderer for it, so its field labels
+  // (and any text it carries) are what a terminal can say.
+  if (w.kind === "GenuiForm" || w.kind === "GenuiControls") return fieldLines(w.props);
+  const render = registry.get(w.kind);
+  if (render === undefined) return ["[no renderer]"];
+  const text = render(w, projectValue(value, w.props));
+  const lines = text.split("\n");
+  // `Note` leads with the title only when it has one; every other kind falls back to its kind.
+  const name = w.kind === "Note" ? w.title : (w.title ?? w.kind);
+  const lead = `${name ?? ""}:`;
+  const first = lines[0] ?? "";
+  if (name !== undefined) {
+    if (first === lead) lines.shift();
+    else if (first.startsWith(`${lead} `)) lines[0] = first.slice(lead.length + 1);
+    // A Kpi's label follows its title in parentheses: keep the label, drop the title.
+    else if (first.startsWith(`${name} (`)) lines[0] = first.slice(name.length + 1);
+  }
+  return lines.map((l) => (l.startsWith("    ") ? l.slice(4) : l));
+}
+
+interface Field {
+  label?: unknown;
+}
+function fieldLines(props: Readonly<Record<string, unknown>>): string[] {
+  const lines: string[] = [];
+  if (typeof props.text === "string" && props.text !== "") lines.push(props.text);
+  const spec = (props.form ?? props.controls) as { fields?: Field[] } | undefined;
+  for (const f of spec?.fields ?? []) {
+    if (f.label === undefined || f.label === null) continue;
+    const label = messageOf(f.label as Parameters<typeof messageOf>[0]);
+    if (label !== "") lines.push(`· ${label}`);
+  }
+  return lines;
+}
+
+// The widget chrome: bordered box, title bar with ◆ / ~repaired / ✎chat tags, and the body from
+// loom-ui. The frame owns its OWN hydration slice (useHandleSlice), so a handle resolving
+// re-renders only this frame; memo() keeps a change to one cell from re-rendering the others.
 function WidgetFrameImpl({
-  component,
+  cell,
   hydration,
   width,
   height,
@@ -40,27 +81,22 @@ function WidgetFrameImpl({
   focused,
   inChat,
 }: WidgetFrameProps): React.ReactElement {
-  const handle = component.opaqueHandle;
-  // Always subscribe (Rules of Hooks). A component with no opaque handle uses ""
-  // as the key, which the projection reports as a stable IDLE slice that never
-  // fires — so handle-less widgets simply render their idle state, harmlessly.
-  const state: HydrationState = useHydrationState(hydration, handle ?? "");
+  const handle = cell.handle;
+  const slice = useHandleSlice(hydration.store, handle);
+  const status = slice.status;
 
-  // Request hydration whenever this widget's slice is idle — on first mount and
-  // again after any invalidateAll (time-range change, refine, reload, restore),
-  // which resets handles to idle. Keying on state.status means the re-request is
-  // driven reactively by the projection, so re-hydration "just works" without the
-  // grid re-subscribing. The terminal shows the whole canvas at once (no scroll
-  // viewport), so a P2/lazy widget is always on-screen — mark it visible so it
-  // hydrates too, the TUI stand-in for the web's IntersectionObserver.
+  // The terminal shows the whole canvas at once (no scroll viewport), so a P2/lazy widget is
+  // always on screen: report it visible so it hydrates, the stand-in for the web's observer.
+  // Leaving the screen (an unmount) is reported too, so the facade stops re-asking it.
   useEffect(() => {
-    if (!handle || state.status !== "idle") return;
-    hydration.request(component.id, handle, component.priority);
-    if (component.priority === "P2") hydration.markVisible(handle);
-  }, [state.status, handle, hydration, component.id, component.priority]);
+    if (handle === undefined) return;
+    hydration.markVisible(cell.id);
+    return () => hydration.markHidden(cell.id);
+  }, [hydration, cell.id, handle]);
 
-  const innerWidth = Math.max(4, width - 2); // borders
   const borderColor = focused ? theme.accent : theme.border;
+  const repaired = status?.state === "ready" && status.finding?.code === "repaired";
+  const role = cell.widget.props.role;
 
   return (
     <Box
@@ -73,79 +109,67 @@ function WidgetFrameImpl({
       paddingX={1}
     >
       <Box>
-        {component.role === "what" ? (
+        {role === "what" ? (
           <Text color={theme.accent} bold>
             ◆{" "}
           </Text>
         ) : null}
         <Text bold={focused} color={focused ? theme.accent : theme.dim} wrap="truncate-end">
-          {messageOf(component.title ?? component.id)}
+          {messageOf(cell.widget.title ?? cell.id)}
         </Text>
-        {state.status === "ready" && state.repaired ? (
-          <Text color={theme.warning}> ~repaired</Text>
-        ) : null}
+        {repaired ? <Text color={theme.warning}> ~repaired</Text> : null}
         {inChat ? <Text color={theme.accent}> ✎chat</Text> : null}
       </Box>
-      <Box marginTop={0}>
-        {component.opaqueHandle === undefined ? (
-          // Static content widget (no handle): render its inline text.
-          <Text color={theme.text} wrap="wrap">
-            {typeof component.config?.text === "string" ? component.config.text : ""}
-          </Text>
+      <Box marginTop={0} flexDirection="column">
+        {handle === undefined ? (
+          // Static widget (no handle): nothing to wait for.
+          <Lines lines={bodyLinesOf(cell, undefined)} rows={bodyRows} />
         ) : (
-          renderBody(state, innerWidth, bodyRows, focused)
+          renderBody(cell, slice, bodyRows)
         )}
       </Box>
     </Box>
   );
 }
 
-function renderBody(
-  state: HydrationState,
-  width: number,
-  bodyRows: number,
-  focused: boolean
-): React.ReactElement {
-  if (state.status === "idle" || state.status === "loading") {
+function Lines({ lines, rows }: { lines: string[]; rows: number }): React.ReactElement {
+  return (
+    <>
+      {lines.slice(0, Math.max(1, rows)).map((l, i) => (
+        <Text key={i} color={theme.text} wrap="truncate-end">
+          {l}
+        </Text>
+      ))}
+    </>
+  );
+}
+
+function renderBody(cell: Cell, slice: HandleSlice, bodyRows: number): React.ReactElement {
+  const status = slice.status;
+  if (status === undefined || status.state === "pending") {
     return (
       <Text color={theme.dim}>
-        <Spinner type="dots" /> {state.status === "idle" ? "queued…" : "loading…"}
+        <Spinner type="dots" /> {status === undefined ? "queued…" : "loading…"}
       </Text>
     );
   }
-  if (state.status === "empty") {
-    return <Text color={theme.dim}>○ {t("no data")}</Text>;
-  }
-  if (state.status === "error") {
+  // No upstream rows (Decision 18, gap G5): a no-data widget, never the error row.
+  if (status.state === "empty") return <Text color={theme.dim}>○ {t("no data")}</Text>;
+  if (status.state === "error") {
     return (
       <Text color={theme.critical} wrap="truncate-end">
         {/* By the server's public code, in the reader's language; never an opaque handle. */}⚠{" "}
-        {hydrationErrorFor(state, t)}
+        {hydrationErrorFor(
+          {
+            ...(status.finding?.code !== undefined && { errorCode: status.finding.code }),
+            ...(status.finding?.message !== undefined && { error: status.finding.message }),
+          },
+          t
+        )}
       </Text>
     );
   }
-  return renderShapeBody(state.data, width, bodyRows, focused);
-}
-
-function renderShapeBody(
-  data: CanonicalDataShape,
-  width: number,
-  bodyRows: number,
-  focused: boolean
-): React.ReactElement {
-  const maxRows = Math.max(1, bodyRows);
-  switch (data.type) {
-    case "metric":
-      return <MetricWidget data={data} />;
-    case "status":
-      return <StatusWidget data={data} width={width} />;
-    case "bars":
-      return <BarsWidget data={data} width={width} maxRows={maxRows} />;
-    case "timeseries":
-      return <TimeseriesWidget data={data} width={width} maxRows={maxRows} />;
-    case "table":
-      return <TableWidget data={data} width={width} maxRows={maxRows} focused={focused} />;
-  }
+  return <Lines lines={bodyLinesOf(cell, slice.value)} rows={bodyRows} />;
 }
 
 export const WidgetFrame = memo(WidgetFrameImpl);

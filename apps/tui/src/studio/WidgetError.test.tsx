@@ -1,5 +1,4 @@
-import type { PublicLayoutSchema } from "@genui/shared";
-import { HydrationController } from "@genui/ui-sdk";
+import { createDashboardHydration } from "@genui/ui-sdk";
 import { render } from "ink-testing-library";
 import { describe, expect, it, vi } from "vitest";
 
@@ -8,47 +7,33 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("../i18n.js", () => ({ locale: "de", t: (k: string) => `[de] ${k}` }));
 
 const { CanvasGrid } = await import("./CanvasGrid.js");
+const { testWire, transportOf } = await import("./wire.test-support.js");
 
-const layout: PublicLayoutSchema = {
-  blueprintId: "bp",
-  title: "Ops",
-  components: [
-    {
-      id: "c1",
-      type: "metric_card",
-      title: "Alpha",
-      position: { x: 0, y: 0, w: 6, h: 2 },
-      opaqueHandle: "A",
-      priority: "P0",
-    },
-  ],
-};
+const wire = testWire([{ id: "c1", title: "Alpha", handle: "A", span: 6 }]);
 
 describe("a widget error in the reader's language (de)", () => {
   it("renders the code's catalogue text, neutral while a repair is pending", async () => {
-    const hydration = new HydrationController(
-      async (req) => ({
-        batchId: req.batchId,
-        results: req.requests.map((r) => ({
-          componentId: r.componentId,
-          opaqueHandle: r.opaqueHandle,
-          status: "ERROR" as const,
+    const hydration = createDashboardHydration({
+      transport: transportOf({
+        A: {
+          status: "ERROR",
           errorCode: "schema-drift",
           error: 'handle "A": input schema changed; waiting for a repair',
-        })),
+        },
       }),
-      "dash"
-    );
+      dashboardId: "dash",
+    });
+    hydration.load(wire);
     const { lastFrame } = render(
       <CanvasGrid
-        layout={layout}
+        wire={wire}
         hydration={hydration}
         termCols={160}
         focusedId="c1"
         refineContextId={null}
       />
     );
-    await new Promise((r) => setTimeout(r, 20));
+    await new Promise((r) => setTimeout(r, 60));
     const frame = lastFrame() ?? "";
     expect(frame).toContain("[de] This widget");
     expect(frame).not.toContain('handle "A"');

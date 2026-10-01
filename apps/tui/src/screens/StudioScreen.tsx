@@ -1,10 +1,11 @@
 import { messageOf } from "@genui/i18n";
-import type { CanonicalDataShape, CheckpointDetail } from "@genui/shared";
-import { deepEqual } from "@genui/shared";
+import type { CheckpointDetail, ExperienceWire } from "@genui/shared";
 import {
+  type DashboardHydration,
   DashboardStore,
   HydrationController,
   WriteTimeoutError,
+  createDashboardHydration,
   createSignal,
 } from "@genui/ui-sdk";
 import { Box, Text, useInput } from "ink";
@@ -20,8 +21,16 @@ import { HelpOverlay } from "../studio/HelpOverlay.js";
 import { HistoryDrawer } from "../studio/HistoryDrawer.js";
 import { StatusLine } from "../studio/StatusLine.js";
 import { TopBar } from "../studio/TopBar.js";
-import { EDIT_LABEL, cyclePriorityOp, moveOp, resizeOp } from "../studio/edit-ops.js";
+import { cellsOf } from "../studio/cells.js";
+import {
+  type Edit,
+  cyclePriorityEdit,
+  moveEdit,
+  removeEdit,
+  resizeEdit,
+} from "../studio/edit-ops.js";
 import { type Rect, computeBands, hitTest, nextFocus } from "../studio/grid.js";
+import { fetchCheckpointWire, wireOf } from "../studio/served.js";
 import { cyclePreset } from "../studio/timerange.js";
 import { theme } from "../theme.js";
 
@@ -41,13 +50,21 @@ export function StudioScreen({ dashboardId }: { dashboardId: string }): React.Re
   // One controller + store per open dashboard. Construction is pure (no I/O);
   // the load + SSE wiring lives in the effect below.
   const studio: Studio = useMemo(() => {
-    const hydration = new HydrationController((req) => client.hydrate(req), dashboardId);
-    const store = new DashboardStore(client, hydration, dashboardId);
+    // Hydration is the split controller behind `createDashboardHydration` (Part S): it binds to
+    // the served wire, so nothing is requested until the effect below lands one.
+    const hydration = createDashboardHydration({
+      transport: (req) => client.hydrate(req),
+      dashboardId,
+    });
+    // `DashboardStore` still takes (and only stores) the legacy controller; nothing here asks it.
+    const legacy = new HydrationController((req) => client.hydrate(req), dashboardId);
+    const store = new DashboardStore(client, legacy, dashboardId);
     return {
       dashboardId,
       store,
       hydration,
-      historyHydration: createSignal<HydrationController | null>(null),
+      historyHydration: createSignal<DashboardHydration | null>(null),
+      historyWire: createSignal<ExperienceWire | null>(null),
       ui: createStudioUi(),
     };
   }, [client, dashboardId]);
@@ -64,17 +81,30 @@ export function StudioScreen({ dashboardId }: { dashboardId: string }): React.Re
         // forker owns); the server refuses a viewer either way — the keys follow suit.
         ui.canEdit.set(res.access === "owner" || res.access === "edit");
         store.layout.set(res.layout);
-        ui.focus.set(res.layout.components[0]?.id ?? null);
-        await store.refreshCheckpoints(dashboardId);
-        // Seed first-paint data handed over from a generate() hop, if any.
+        const served = wireOf(res);
+        // Seed first-paint data handed over from a generate() hop BEFORE the wire binds, so the
+        // first load keeps it on screen.
         const seed = services.seed.get();
         if (seed) {
           hydration.seed(seed);
           services.seed.set(null);
         }
+        if (served) {
+          ui.focus.set(cellsOf(served.blueprint, served.inventory)[0]?.id ?? null);
+          store.wire.set(served);
+        }
+        await store.refreshCheckpoints(dashboardId);
         const { messages } = await client.getChat(dashboardId);
         if (!alive) return;
         store.seedChat(messages);
+        // The TUI reads Experiences only; a row not yet converted has nothing to draw.
+        if (!served) {
+          store.addChat({
+            author: "system",
+            kind: "error",
+            text: t("Not converted — open on the web"),
+          });
+        }
         if (messages.length === 0) {
           store.addChat({
             author: "agent",
@@ -99,6 +129,11 @@ export function StudioScreen({ dashboardId }: { dashboardId: string }): React.Re
         });
       }
     };
+    // Every new head wire (our own edit, a refine, another surface's checkpoint) rebinds the
+    // facade: it re-asks only the handles whose revision moved, so data stays on screen.
+    const unwire = store.wire.subscribe((w) => {
+      if (w) hydration.load(w);
+    });
     void load();
 
     const unsub = client.onEvent((e) => {
@@ -117,27 +152,17 @@ export function StudioScreen({ dashboardId }: { dashboardId: string }): React.Re
           if (store.busy.get()) return;
           try {
             const res = await client.getDashboard(dashboardId);
-            // Order-insensitive (jsonb reorders keys) — a plain stringify compare
-            // always differs and would re-hydrate the whole dashboard.
-            if (!deepEqual(res.layout, store.layout.get())) {
+            const served = wireOf(res);
+            // The sealed version is the head's identity: unchanged means nothing to repaint.
+            // A moved head rebinds through `store.wire`, which re-asks only the handles whose
+            // revision changed — never invalidateAll, whose whole-canvas skeleton flickers a
+            // terminal.
+            if (
+              served &&
+              served.inventory.versionHash !== store.wire.get()?.inventory.versionHash
+            ) {
               store.layout.set(res.layout);
-              // Silent refresh, NOT invalidateAll: another surface's edit must
-              // re-fetch data (handles are positional, so the same handle can
-              // now map to different data), but invalidateAll drops every widget
-              // to a skeleton — a whole-canvas flash that flickers the terminal.
-              // refresh() keeps current data on screen and repaints only the
-              // widgets whose data actually changed.
-              await hydration.refresh(
-                res.layout.components
-                  .filter(
-                    (c): c is typeof c & { opaqueHandle: string } => c.opaqueHandle !== undefined
-                  )
-                  .map((c) => ({
-                    componentId: c.id,
-                    opaqueHandle: c.opaqueHandle,
-                    priority: c.priority,
-                  }))
-              );
+              store.wire.set(served);
             }
             await store.refreshCheckpoints(dashboardId);
           } catch {
@@ -150,6 +175,8 @@ export function StudioScreen({ dashboardId }: { dashboardId: string }): React.Re
     return () => {
       alive = false;
       unsub();
+      unwire();
+      hydration.dispose();
     };
   }, [client, dashboardId, store, hydration, ui, services]);
 
@@ -164,10 +191,11 @@ export function StudioScreen({ dashboardId }: { dashboardId: string }): React.Re
 function StudioBody(): React.ReactElement {
   const services = useServices();
   const { client } = services;
-  const { dashboardId, store, hydration, ui, historyHydration } = useStudio();
+  const { dashboardId, store, hydration, ui, historyHydration, historyWire } = useStudio();
   const { cols, rows } = useTerminalSize();
 
   const layoutSig = useSignal(store.layout);
+  const headWire = useSignal(store.wire);
   const viewing = useSignal(store.viewingCheckpoint);
   const chat = useSignal(store.chat);
   const busy = useSignal(store.busy);
@@ -181,9 +209,13 @@ function StudioBody(): React.ReactElement {
   const historySel = useSignal(ui.historySel);
   const selectedRange = useSignal(ui.selectedRange);
   const historyHyd = useSignal(historyHydration);
+  const previewWire = useSignal(historyWire);
 
-  const layout = viewing?.layout ?? layoutSig;
+  // While previewing history the canvas shows THAT checkpoint's Experience, hydrated by its own
+  // facade; otherwise the head's.
+  const wire = previewWire ?? headWire;
   const activeHydration = historyHyd ?? hydration;
+  const cells = useMemo(() => (wire ? cellsOf(wire.blueprint, wire.inventory) : []), [wire]);
 
   // Widget rectangles (relative to canvas origin), reported by CanvasGrid, for
   // mouse hit-testing. A ref (not state) so updating it never re-renders.
@@ -205,10 +237,11 @@ function StudioBody(): React.ReactElement {
       store.clearProgress();
       store.layout.set(res.layout);
       // Targeted update: seed fresh data straight to "ready" (no invalidate → no
-      // dashboard-wide skeleton flash); seed() skips unchanged handles.
-      if (!res.dataUnchanged && res.data) {
-        hydration.seed(res.data as Record<string, CanonicalDataShape>);
-      }
+      // dashboard-wide skeleton flash), then bind the recomposed wire, which re-asks only the
+      // handles whose revision moved.
+      if (!res.dataUnchanged && res.data) hydration.seed(res.data);
+      const served = wireOf(res);
+      if (served) store.wire.set(served);
       await store.refreshCheckpoints(dashboardId);
     } catch (err) {
       store.clearProgress();
@@ -222,11 +255,12 @@ function StudioBody(): React.ReactElement {
     }
   };
 
-  const applyEdit = async (
-    op: Parameters<DashboardStore["applyOps"]>[1][number]
-  ): Promise<void> => {
+  // An edit is a set of loom-ui Operations the server folds into the head; the answer is the
+  // recompiled wire, which `store.wire` carries back to the canvas. Not optimistic.
+  const applyEdit = async (edit: Edit | undefined): Promise<void> => {
+    if (!edit) return;
     try {
-      await store.applyOps(dashboardId, [op], EDIT_LABEL[op.op]);
+      await store.applyOperations(dashboardId, edit.ops, edit.label);
     } catch (err) {
       store.addChat({
         author: "system",
@@ -241,20 +275,56 @@ function StudioBody(): React.ReactElement {
     }
   };
 
-  const viewCheckpoint = (ckpt: CheckpointDetail | null): void => {
-    store.viewingCheckpoint.set(ckpt);
-    historyHydration.set(
-      ckpt
-        ? new HydrationController((req) => client.hydrate(req), dashboardId, undefined, ckpt.id)
-        : null
-    );
+  // A newer request supersedes an older one still in flight (Enter twice on two entries).
+  const previewSeq = useRef(0);
+  const viewCheckpoint = async (ckpt: CheckpointDetail | null): Promise<void> => {
+    const seq = ++previewSeq.current;
+    if (!ckpt) {
+      store.viewingCheckpoint.set(null);
+      historyWire.set(null);
+      historyHydration.get()?.dispose();
+      historyHydration.set(null);
+      return;
+    }
+    try {
+      const served = await fetchCheckpointWire(client, dashboardId, ckpt.id);
+      if (seq !== previewSeq.current) return;
+      if (!served) {
+        store.addChat({
+          author: "system",
+          kind: "error",
+          text: t("Old version — no preview"),
+        });
+        return;
+      }
+      const preview = createDashboardHydration({
+        transport: (req) => client.hydrate(req),
+        dashboardId,
+        checkpointId: ckpt.id,
+      });
+      preview.load(served);
+      historyHydration.get()?.dispose();
+      historyHydration.set(preview);
+      historyWire.set(served);
+      store.viewingCheckpoint.set(ckpt);
+    } catch (err) {
+      if (seq !== previewSeq.current) return;
+      store.addChat({
+        author: "system",
+        kind: "error",
+        text: err instanceof Error ? err.message : String(err),
+      });
+    }
   };
 
   const restore = async (ckpt: CheckpointDetail): Promise<void> => {
     try {
       const res = await client.restoreCheckpoint(dashboardId, ckpt.id);
-      viewCheckpoint(null);
+      await viewCheckpoint(null);
       store.layout.set(res.layout);
+      // The restore answers with the legacy layout only: the new head's wire is a re-read.
+      const served = wireOf(await client.getDashboard(dashboardId));
+      if (served) store.wire.set(served);
       hydration.invalidateAll();
       await store.refreshCheckpoints(dashboardId);
       store.addChat({
@@ -315,11 +385,11 @@ function StudioBody(): React.ReactElement {
       if (key.downArrow) return ui.historySel.set(Math.min(n - 1, historySel + 1));
       const sel = checkpoints[historySel];
       const head = checkpoints[n - 1];
-      if (key.return && sel) return viewCheckpoint(sel.id === head?.id ? null : sel);
+      if (key.return && sel) return void viewCheckpoint(sel.id === head?.id ? null : sel);
       if ((input === "R" || input === "r") && sel && canEdit) return void restore(sel);
       if ((input === "F" || input === "f") && sel && canEdit) return void fork(sel);
       if (key.escape) {
-        viewCheckpoint(null);
+        void viewCheckpoint(null);
         ui.pane.set("canvas");
       }
       return;
@@ -338,7 +408,7 @@ function StudioBody(): React.ReactElement {
     }
     if (viewing) {
       // In read-only history preview, only allow leaving.
-      if (key.escape) viewCheckpoint(null);
+      if (key.escape) void viewCheckpoint(null);
       return;
     }
     if (key.escape) {
@@ -350,32 +420,30 @@ function StudioBody(): React.ReactElement {
     if (input === "e") return ui.mode.set(mode === "edit" ? "preview" : "edit");
     if (input === "r") return hydration.invalidateAll();
     if (input === "t") {
-      const next = cyclePreset(ui.selectedRange.get() ?? layout?.timeRange);
+      const next = cyclePreset(ui.selectedRange.get() ?? wire?.dashboard.timeRange);
       ui.selectedRange.set(next);
       hydration.setTimeRange(next);
       return;
     }
 
-    const comps = layout?.components ?? [];
-    const focused = comps.find((c) => c.id === focus);
+    const focused = cells.find((c) => c.id === focus);
 
     if (mode === "edit" && focused) {
-      if (key.shift && key.leftArrow) return void applyEdit(resizeOp(focused, "left"));
-      if (key.shift && key.rightArrow) return void applyEdit(resizeOp(focused, "right"));
-      if (key.shift && key.upArrow) return void applyEdit(resizeOp(focused, "up"));
-      if (key.shift && key.downArrow) return void applyEdit(resizeOp(focused, "down"));
-      if (key.leftArrow) return void applyEdit(moveOp(focused, "left"));
-      if (key.rightArrow) return void applyEdit(moveOp(focused, "right"));
-      if (key.upArrow) return void applyEdit(moveOp(focused, "up"));
-      if (key.downArrow) return void applyEdit(moveOp(focused, "down"));
-      if (input === "x" || key.delete)
-        return void applyEdit({ op: "remove", componentId: focused.id });
-      if (input === "p") return void applyEdit(cyclePriorityOp(focused));
+      if (key.shift && key.leftArrow) return void applyEdit(resizeEdit(focused, "left"));
+      if (key.shift && key.rightArrow) return void applyEdit(resizeEdit(focused, "right"));
+      if (key.shift && key.upArrow) return void applyEdit(resizeEdit(focused, "up"));
+      if (key.shift && key.downArrow) return void applyEdit(resizeEdit(focused, "down"));
+      if (key.leftArrow) return void applyEdit(moveEdit(focused, "left"));
+      if (key.rightArrow) return void applyEdit(moveEdit(focused, "right"));
+      if (key.upArrow) return void applyEdit(moveEdit(focused, "up"));
+      if (key.downArrow) return void applyEdit(moveEdit(focused, "down"));
+      if (input === "x" || key.delete) return void applyEdit(removeEdit(focused));
+      if (input === "p") return void applyEdit(cyclePriorityEdit(focused));
       return;
     }
 
     // Preview-mode focus navigation.
-    const bands = computeBands(comps);
+    const bands = computeBands(cells);
     if (key.leftArrow) return ui.focus.set(nextFocus(bands, focus, "left"));
     if (key.rightArrow) return ui.focus.set(nextFocus(bands, focus, "right"));
     if (key.upArrow) return ui.focus.set(nextFocus(bands, focus, "up"));
@@ -391,14 +459,13 @@ function StudioBody(): React.ReactElement {
   // ── Mouse: wheel to navigate, click to focus a widget / switch pane ─────────
   useMouse((e) => {
     if (pane === "help") return;
-    const comps = layout?.components ?? [];
     if (e.kind === "wheel") {
       if (pane === "history") {
         const d = e.dir === "down" ? 1 : -1;
         ui.historySel.set(Math.max(0, Math.min(checkpoints.length - 1, historySel + d)));
       } else if (pane === "canvas" && !viewing) {
         ui.focus.set(
-          nextFocus(computeBands(comps), ui.focus.get(), e.dir === "down" ? "next" : "prev")
+          nextFocus(computeBands(cells), ui.focus.get(), e.dir === "down" ? "next" : "prev")
         );
       }
       return;
@@ -428,7 +495,7 @@ function StudioBody(): React.ReactElement {
   });
 
   if (pane === "help") return <HelpOverlay />;
-  if (!layout) {
+  if (!layoutSig) {
     return (
       <Box padding={1}>
         <Text color={theme.dim}>{t("Loading dashboard…")}</Text>
@@ -437,7 +504,7 @@ function StudioBody(): React.ReactElement {
   }
 
   const contextTitle = refineContext
-    ? messageOf(layout.components.find((c) => c.id === refineContext)?.title ?? "") || null
+    ? messageOf(cells.find((c) => c.id === refineContext)?.widget.title ?? "") || null
     : null;
   // Keep the whole frame within the terminal height. Ink full-clears + repaints
   // (a visible flash) on every render once the frame OVERFLOWS the viewport — a
@@ -449,10 +516,12 @@ function StudioBody(): React.ReactElement {
   return (
     <Box flexDirection="column" height={rows}>
       <TopBar
-        title={messageOf(viewing ? (store.layout.get()?.title ?? "") : layout.title)}
+        title={messageOf(
+          viewing ? (headWire?.dashboard.title ?? "") : (wire?.dashboard.title ?? layoutSig.title)
+        )}
         mode={mode}
         pane={pane}
-        range={selectedRange ?? layout.timeRange}
+        range={selectedRange ?? wire?.dashboard.timeRange}
         viewingSeq={viewing?.seq ?? null}
         busy={busy}
       />
@@ -466,16 +535,22 @@ function StudioBody(): React.ReactElement {
           onSubmit={(p) => void refine(p)}
         />
         <Box flexGrow={1} flexDirection="column">
-          <CanvasGrid
-            layout={layout}
-            hydration={activeHydration}
-            termCols={cols - CHAT_WIDTH - 2 - (historyOpen ? HISTORY_WIDTH + 2 : 0)}
-            focusedId={focus}
-            refineContextId={refineContext}
-            onRects={(r) => {
-              rectsRef.current = r;
-            }}
-          />
+          {wire ? (
+            <CanvasGrid
+              wire={wire}
+              hydration={activeHydration}
+              termCols={cols - CHAT_WIDTH - 2 - (historyOpen ? HISTORY_WIDTH + 2 : 0)}
+              focusedId={focus}
+              refineContextId={refineContext}
+              onRects={(r) => {
+                rectsRef.current = r;
+              }}
+            />
+          ) : (
+            <Box padding={1}>
+              <Text color={theme.dim}>{t("Loading dashboard…")}</Text>
+            </Box>
+          )}
         </Box>
         {historyOpen ? (
           <HistoryDrawer

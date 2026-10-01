@@ -1,5 +1,6 @@
-import type { UIComponent } from "@genui/shared";
+import type { Widget } from "@loom/blueprint-runtime";
 import { describe, expect, it } from "vitest";
+import type { Cell } from "./cells.js";
 import {
   computeBands,
   computeRects,
@@ -10,8 +11,9 @@ import {
   widgetRows,
 } from "./grid.js";
 
-function comp(id: string, x: number, y: number, w = 4, h = 2): UIComponent {
-  return { id, type: "metric_card", position: { x, y, w, h }, priority: "P1" };
+function comp(id: string, x: number, y: number, w = 4, h = 2): Cell {
+  const widget: Widget = { _tag: "Widget", id, kind: "Kpi", props: {} };
+  return { id, widget, x, y, w, h, priority: "P1", placeable: true };
 }
 
 describe("computeBands", () => {

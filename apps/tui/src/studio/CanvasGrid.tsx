@@ -1,11 +1,12 @@
 import { messageOf } from "@genui/i18n";
-import { type PublicLayoutSchema, type UIComponent, groupByView } from "@genui/shared";
-import type { HydrationController } from "@genui/ui-sdk";
+import type { ExperienceWire } from "@genui/shared";
+import type { DashboardHydration } from "@genui/ui-sdk";
 import { Box, Text } from "ink";
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 import { t } from "../i18n.js";
 import { theme } from "../theme.js";
 import { WidgetFrame } from "./WidgetFrame.js";
+import { type Cell, cellsOf, groupCells } from "./cells.js";
 import {
   type Rect,
   bandColumns,
@@ -18,8 +19,8 @@ import {
 } from "./grid.js";
 
 export interface CanvasGridProps {
-  layout: PublicLayoutSchema;
-  hydration: HydrationController;
+  wire: ExperienceWire;
+  hydration: DashboardHydration;
   termCols: number;
   focusedId: string | null;
   refineContextId: string | null;
@@ -27,12 +28,13 @@ export interface CanvasGridProps {
   onRects?: (rects: Map<string, Rect>) => void;
 }
 
-// The schema-driven canvas. Subscribes to NOTHING reactive itself — the parent
-// passes the plain layout, and each WidgetFrame owns its own hydration slice. So
-// data updates never re-render the grid; only structure (layout) or focus does,
-// and memo() on WidgetFrame keeps focus changes scoped to the two frames involved.
+// The canvas, read off the served Blueprint: each view is a group of cells laid out in the
+// classic band/column grid (or one column on a narrow terminal). Subscribes to NOTHING reactive
+// itself — each WidgetFrame owns its own hydration slice, so data updates never re-render the
+// grid; only structure (the wire) or focus does, and memo() on WidgetFrame scopes a focus change
+// to the two frames involved.
 export function CanvasGrid({
-  layout,
+  wire,
   hydration,
   termCols,
   focusedId,
@@ -40,14 +42,30 @@ export function CanvasGrid({
   onRects,
 }: CanvasGridProps): React.ReactElement {
   const m = gridMetrics(termCols);
+  const cells = useMemo(() => cellsOf(wire.blueprint, wire.inventory), [wire]);
+  const groups = useMemo(() => groupCells(cells), [cells]);
+  // One untitled group is the plain dashboard: no heading rows, no gaps between groups.
+  const plain = groups.length === 1 && groups[0]?.viewTitle === undefined;
 
-  // Report deterministic widget rectangles so StudioScreen can map clicks.
+  // Report deterministic widget rectangles so StudioScreen can map clicks. Each group sits below
+  // the previous one: its heading row (if titled) and the one-row gap between groups.
   // biome-ignore lint/correctness/useExhaustiveDependencies: depend on the metric fields actually read (m.colUnit/m.singleColumn), not the freshly-computed `m` object which changes every render.
   useEffect(() => {
-    onRects?.(computeRects(layout.components, m));
-  }, [onRects, layout, m.colUnit, m.singleColumn]);
+    const rects = new Map<string, Rect>();
+    let y = 0;
+    for (const g of groups) {
+      if (!plain && g.viewTitle !== undefined) y += 1;
+      let bottom = 0;
+      for (const [id, r] of computeRects(g.cells, m)) {
+        rects.set(id, { ...r, y: r.y + y });
+        bottom = Math.max(bottom, r.y + r.h);
+      }
+      y += bottom + (plain ? 0 : 1);
+    }
+    onRects?.(rects);
+  }, [onRects, groups, plain, m.colUnit, m.singleColumn]);
 
-  if (layout.components.length === 0) {
+  if (cells.length === 0) {
     return (
       <Box paddingX={1} paddingY={1}>
         <Text color={theme.dim}>
@@ -57,10 +75,10 @@ export function CanvasGrid({
     );
   }
 
-  const frame = (c: UIComponent, width: number): React.ReactElement => (
+  const frame = (c: Cell, width: number): React.ReactElement => (
     <WidgetFrame
       key={c.id}
-      component={c}
+      cell={c}
       hydration={hydration}
       width={width}
       height={widgetRows(c)}
@@ -70,28 +88,28 @@ export function CanvasGrid({
     />
   );
 
-  // A grid view: the classic band/column layout (or a single column on a narrow
-  // terminal). Byte-identical to the previous whole-canvas rendering.
-  const gridSection = (components: UIComponent[]): React.ReactElement => {
+  // The classic band/column layout (or a single column on a narrow terminal). A wizard's steps
+  // arrive as x = 0, w = 12 cells, so they stack full width in order — a terminal has no paging.
+  const section = (group: Cell[]): React.ReactElement => {
     if (m.singleColumn) {
       const width = Math.max(8, termCols - 2);
       return (
         <Box flexDirection="column">
-          {components
+          {group
             .slice()
-            .sort((a, b) => a.position.y - b.position.y || a.position.x - b.position.x)
+            .sort((a, b) => a.y - b.y || a.x - b.x)
             .map((c) => frame(c, width))}
         </Box>
       );
     }
     return (
       <Box flexDirection="column">
-        {computeBands(components).map((band, bi) => {
+        {computeBands(group).map((band, bi) => {
           const columns = bandColumns(band);
           return (
             <Box key={bi} flexDirection="row">
               {columns.map((col, ci) => {
-                const colW = Math.max(...col.map((c) => spanWidth(c.position.w, m)));
+                const colW = Math.max(...col.map((c) => spanWidth(c.w, m)));
                 return (
                   <Box
                     key={ci}
@@ -109,35 +127,25 @@ export function CanvasGrid({
     );
   };
 
-  // A non-grid view (form/wizard/doc/stack): components stacked full-width.
-  const stackSection = (components: UIComponent[]): React.ReactElement => {
-    const width = Math.max(8, termCols - 2);
-    return <Box flexDirection="column">{components.map((c) => frame(c, width))}</Box>;
-  };
-
-  const groups = groupByView(layout);
-  // Fast path — a plain dashboard (single implicit grid) renders exactly as before.
-  if (groups.length === 1 && groups[0].view.kind === "grid") {
+  if (plain) {
     return (
       <Box flexDirection="column" paddingX={1}>
-        {gridSection(groups[0].components)}
+        {section(groups[0]?.cells ?? [])}
       </Box>
     );
   }
   return (
     <Box flexDirection="column" paddingX={1}>
-      {groups.map((g) =>
-        g.components.length === 0 ? null : (
-          <Box key={g.view.id} flexDirection="column" marginBottom={1}>
-            {g.view.title ? (
-              <Text bold color={theme.text}>
-                {messageOf(g.view.title)}
-              </Text>
-            ) : null}
-            {g.view.kind === "grid" ? gridSection(g.components) : stackSection(g.components)}
-          </Box>
-        )
-      )}
+      {groups.map((g) => (
+        <Box key={g.viewId ?? "_"} flexDirection="column" marginBottom={1}>
+          {g.viewTitle ? (
+            <Text bold color={theme.text}>
+              {messageOf(g.viewTitle)}
+            </Text>
+          ) : null}
+          {section(g.cells)}
+        </Box>
+      ))}
     </Box>
   );
 }
