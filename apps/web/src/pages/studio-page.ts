@@ -13,6 +13,7 @@ import type {
 } from "@genui/shared";
 import { formatTokens, trySubWidgetProjection } from "@genui/shared";
 import {
+  ApiError,
   type DashboardHydration,
   DashboardStore,
   WriteTimeoutError,
@@ -24,7 +25,6 @@ import type { Widget } from "@loom/blueprint-runtime";
 import "@loom-ui/renderer-lit"; // the top bar's lu-time-range-picker
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
-import { getDashboardAt } from "../lib/dashboard-at.js";
 import { watch } from "../lib/signal-controller.js";
 import { go } from "../router.js";
 import { client, session, showToast } from "../state.js";
@@ -309,13 +309,8 @@ export class StudioPage extends LitElement {
       ...(session.get() !== null && { principalId: session.get()?.id }),
       ...(this.guestShareToken && { shareToken: this.guestShareToken }),
     });
-    // The store's `hydration` parameter is the pre-loom-ui controller, which nothing here reads
-    // any more (removed with the legacy path in 6.3).
-    this.store = new DashboardStore(
-      client,
-      {} as ConstructorParameters<typeof DashboardStore>[1],
-      this.dashboardId
-    );
+    // No legacy HydrationController: this surface hydrates through the loom-ui facade above.
+    this.store = new DashboardStore(client, undefined, this.dashboardId);
     watch(
       this,
       this.store.layout,
@@ -570,7 +565,7 @@ export class StudioPage extends LitElement {
       ...(session.get() !== null && { principalId: session.get()?.id }),
       ...(this.guestShareToken && { shareToken: this.guestShareToken }),
     });
-    void getDashboardAt(this.dashboardId, ckpt.id).then(
+    void client.getDashboard(this.dashboardId, { checkpointId: ckpt.id }).then(
       (res) => {
         // A newer selection (or Back to latest) displaced this one while it loaded.
         if (this.store.viewingCheckpoint.get()?.id !== ckpt.id) {
@@ -582,7 +577,8 @@ export class StudioPage extends LitElement {
       },
       (err: unknown) => {
         facade.dispose();
-        showToast(err instanceof Error ? err.message : String(err), true);
+        const status = err instanceof ApiError ? err.status : undefined;
+        showToast(t("Could not load that version ({status})", { status: status ?? "?" }), true);
       }
     );
   }
