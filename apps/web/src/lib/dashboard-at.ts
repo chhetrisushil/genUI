@@ -1,3 +1,4 @@
+import { t } from "@genui/i18n/browser";
 import type { DashboardDetail } from "@genui/shared";
 import { client } from "../state.js";
 
@@ -20,6 +21,6 @@ export async function getDashboardAt(
       },
     }
   );
-  if (!res.ok) throw new Error(`checkpoint preview failed (${res.status})`);
+  if (!res.ok) throw new Error(t("Could not load that version ({status})", { status: res.status }));
   return (await res.json()) as DashboardDetail;
 }
