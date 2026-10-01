@@ -224,9 +224,9 @@ describe("dashboard-canvas", () => {
       /\[data-layout="grid"\] > \[data-widget-id\] > widget-frame\[data-chart\]\s*\{\s*height: 100%/
     );
     // The grid rule comes LATER: at equal specificity the later rule wins inside a grid.
-    expect(css.indexOf('[data-layout="grid"] > [data-widget-id] > widget-frame[data-chart]')).toBeGreaterThan(
-      css.indexOf("[data-widget-id] > widget-frame[data-chart]")
-    );
+    expect(
+      css.indexOf('[data-layout="grid"] > [data-widget-id] > widget-frame[data-chart]')
+    ).toBeGreaterThan(css.indexOf("[data-widget-id] > widget-frame[data-chart]"));
   });
 
   describe("wire-derived frame context (every surface, no page wiring)", () => {

@@ -747,7 +747,8 @@ export class StudioPage extends LitElement {
           ${
             // The head is a legacy row, or the previewed checkpoint is one (its facade is up but it
             // has no Blueprint): nothing to draw, and the notice says why.
-            (this.legacy && !viewing) || (viewing && this.historyHydration !== null && wire === null)
+            (this.legacy && !viewing) ||
+            (viewing && this.historyHydration !== null && wire === null)
               ? html`<legacy-notice></legacy-notice>`
               : html`<dashboard-canvas
             .wire=${wire}

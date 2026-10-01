@@ -280,7 +280,11 @@ export class DashboardStore {
     const detail = await this.enqueue(() => this.client.getDashboard(dashboardId));
     if (this.isForeign(dashboardId) || this.pendingWrites !== 0) return false;
     const next = wireOfDetail(detail);
-    if (opts?.ifChanged === true && next !== null && next.blueprint.id === this.wire.get()?.blueprint.id)
+    if (
+      opts?.ifChanged === true &&
+      next !== null &&
+      next.blueprint.id === this.wire.get()?.blueprint.id
+    )
       return false;
     this.confirmed = detail.layout;
     this.layout.set(detail.layout);
