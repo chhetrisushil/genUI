@@ -452,15 +452,6 @@ export class WidgetFrame extends LitElement {
     this.setAttribute("role", "region");
     this.setAttribute("aria-label", this.label);
     this.toggleAttribute("selected", this.selected);
-    // loom-ui's charts take their height from the box they are given. A grid cell is a definite
-    // box; a flow container's child is auto-height, so a chart there would re-measure itself
-    // without end. The canvas's stylesheet gives a chart frame outside a grid a fixed height;
-    // this attribute is the only thing it needs from the frame (no style read on each update).
-    // TODO(loom-ui gap G15): loom-ui's charts should size themselves in an auto-height parent.
-    this.toggleAttribute(
-      "data-chart",
-      this.widget.kind === "TimeSeries" || this.widget.kind === "BarChart"
-    );
   }
 
   /**
@@ -632,11 +623,10 @@ export class WidgetFrame extends LitElement {
     // A static embedded component draws its inline data (`props.data`); the lu-* element reads its
     // data from `value`, which an unbound widget does not have.
     if (!bound && (kind === "A2UIView" || kind === "SandboxView")) value = props.data ?? {};
-    // The frame already prints the title; an lu-note would print it again.
-    // TODO(loom-ui gap G13): a title-less Note copy — lu-note should accept "no title" itself.
-    const widget = kind === "Note" ? { ...this.widget, title: undefined } : this.widget;
+    // The frame already prints the title: `chrome="host"` has the lu-* body leave it out of its
+    // text (its aria-label keeps it; the frame's region carries the same name on the host).
     const el = unsafeStatic(tag);
-    return staticHtml`<${el} .widget=${widget} .value=${value} .status=${st} .onAction=${this.onAction}></${el}>`;
+    return staticHtml`<${el} chrome="host" .widget=${this.widget} .value=${value} .status=${st} .onAction=${this.onAction}></${el}>`;
   }
 
   private renderFormComponent() {

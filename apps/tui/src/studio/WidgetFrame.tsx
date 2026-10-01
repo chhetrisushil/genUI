@@ -24,17 +24,11 @@ export interface WidgetFrameProps {
 }
 
 // One registry for the process: `terminalRegistry()` builds a NEW one per call, and the frame
-// reads it on every render.
-const registry = terminalRegistry();
+// reads it on every render. `chrome: "host"`: the frame draws the title in its bar, so the
+// renderer's body leaves it out.
+const registry = terminalRegistry({ chrome: "host" });
 
-/**
- * The widget's body, as loom-ui's terminal renderer prints it. The renderer leads with the
- * widget's title (`Title: value`, or `Title:` over its rows); the frame already draws the title
- * in its bar, so that lead is dropped rather than printed twice.
- *
- * TODO(loom-ui gap G13): the terminal renderers have no option to omit the title lead, so it is
- * stripped here by matching what they print. Delete this once they take one.
- */
+/** The widget's body, as loom-ui's terminal renderer prints it under `chrome: "host"`. */
 export function bodyLinesOf(cell: Cell, value: unknown): string[] {
   const w = cell.widget;
   // A form or control panel is a genUI kind: loom-ui has no renderer for it, so its field labels
@@ -42,30 +36,7 @@ export function bodyLinesOf(cell: Cell, value: unknown): string[] {
   if (w.kind === "GenuiForm" || w.kind === "GenuiControls") return fieldLines(w.props);
   const render = registry.get(w.kind);
   if (render === undefined) return ["[no renderer]"];
-  const projected = projectValue(value, w.props);
-  const lines = render(w, projected).split("\n");
-  // `Note` leads with the title only when it has one; every other kind falls back to its kind.
-  // The lead is built exactly as the renderer builds it (template coercion of the same field), so
-  // whatever it printed for an odd title is what is matched, and dropped, here.
-  const name = w.kind === "Note" ? w.title : (w.title ?? w.kind);
-  if (name === undefined) return lines;
-  const lead = `${name}:`;
-  const first = lines[0] ?? "";
-  if (first === lead) {
-    // The renderer's rows under a bare `Title:` line are indented four spaces; only those are
-    // dedented. A single-line body (a Note's text, say) keeps whatever indentation it has.
-    lines.shift();
-    return lines.map((l) => (l.startsWith("    ") ? l.slice(4) : l));
-  }
-  if (first.startsWith(`${lead} `)) lines[0] = first.slice(lead.length + 1);
-  else if (w.kind === "Kpi") {
-    // A Kpi's label follows its title in parentheses (`Title (Label): 7`): keep it as `Label: 7`.
-    const label = (projected as { label?: unknown } | null | undefined)?.label;
-    const labelled = typeof label === "string" && label !== "" ? `${name} (${label}): ` : undefined;
-    if (labelled !== undefined && first.startsWith(labelled))
-      lines[0] = `${label}: ${first.slice(labelled.length)}`;
-  }
-  return lines;
+  return render(w, projectValue(value, w.props)).split("\n");
 }
 
 interface Field {

@@ -17,8 +17,6 @@ import "./widget-frame.js";
 
 const ROW_HEIGHT = 72;
 const GAP = 12;
-/** What a chart gets when its container is not a grid. */
-const FLOW_CHART_HEIGHT = 260;
 
 // The Blueprint canvas: `renderBlueprintDom` over the served wire, genUI's frame around every kind
 // (`genuiRegistry`) and genUI's wizard chrome on the Layout role "wizard". A revision of the wire
@@ -89,16 +87,6 @@ export class DashboardCanvas extends LitElement {
     }
     [data-widget-id] > widget-frame {
       display: block;
-      height: 100%;
-    }
-    /* loom-ui's charts size themselves from their box. A flow container's child is auto-height, so
-       a chart frame there gets a fixed height (the old stacked view's); a grid cell is a definite
-       box and keeps the full cell. The frame only says it holds a chart (data-chart).
-       TODO(loom-ui gap G15): charts should size themselves in an auto-height parent. */
-    [data-widget-id] > widget-frame[data-chart] {
-      height: ${FLOW_CHART_HEIGHT}px;
-    }
-    [data-layout="grid"] > [data-widget-id] > widget-frame[data-chart] {
       height: 100%;
     }
     section[aria-label] > h2 {
