@@ -144,6 +144,21 @@ describe("cellsOf — flow cells follow CSS grid auto-placement", () => {
     ]);
   });
 
+  it("an explicit cell running past column 12 never aliases into the next row", () => {
+    // column 11 + span 4 reaches columns 11..14 (CSS adds implicit columns); with an occupancy
+    // key of y*12+x its overflow used to land on the next row's first columns.
+    const c = at(
+      grid([
+        { column: 11, row: 1, span: 4, node: w("wide") },
+        { row: 3, span: 2, node: w("f") },
+      ])
+    );
+    expect(c).toEqual([
+      ["wide", 10, 0],
+      ["f", 0, 2],
+    ]);
+  });
+
   it("packs a flow cell beside an explicit one in the same band", () => {
     const c = at(
       grid([
