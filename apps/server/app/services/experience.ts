@@ -390,6 +390,22 @@ export async function writeCheckpoint(input: {
   const putRefs: ContentRef[] = [];
   for (const [, src] of input.scripts ?? [])
     putRefs.push(await scripts.put(new TextEncoder().encode(src)));
+  // A write that fails before a version row references these blobs (a refused projection, a lost
+  // head race, any saveCheckpoint error) leaves them recorded by nothing, and no retention path
+  // would ever collect them (`sweepOrphanVersions` starts from versions). Release them: `delete` is
+  // reference-aware, so a script some other version still references is kept. A failure here is
+  // logged, never allowed to replace the write's own error.
+  const releasePut = (why: string): Promise<unknown> =>
+    Promise.all(
+      putRefs.map((ref) =>
+        scripts.delete(ref).catch((err: unknown) => {
+          console.warn(
+            `[experience] ${input.dashboardId}: could not release script blob ${ref.__loomContent} after ${why}:`,
+            err
+          );
+        })
+      )
+    );
   let legacy = input.legacy;
   if (legacy === undefined) {
     const sources = new Map([...(input.scripts ?? []), ...(await loadScriptSources(experience))]);
@@ -399,37 +415,32 @@ export async function writeCheckpoint(input: {
       console.warn(
         `[experience] ${input.dashboardId}: ${input.kind} refused, the legacy columns cannot carry it: ${blocking.map((f) => `${f.code}: ${f.message}`).join("; ")}`
       );
-      // Refused BEFORE any version row or reference exists, so nothing records these script
-      // blobs and no retention path would ever collect them (`sweepOrphanVersions` starts from
-      // versions). Release them now: `delete` is reference-aware, so a script some other version
-      // still references is kept. A failure here is logged, never allowed to replace the 422.
-      await Promise.all(
-        putRefs.map((ref) =>
-          scripts.delete(ref).catch((err: unknown) => {
-            console.warn(
-              `[experience] ${input.dashboardId}: could not release script blob ${ref.__loomContent} after a refused write:`,
-              err
-            );
-          })
-        )
-      );
+      await releasePut("a refused write");
       throw new LegacyProjectionBlocked(blocking);
     }
     legacy = { layout: projected.layout, manifest: projected.manifest };
   }
-  const info = await store.saveCheckpoint({
-    dashboardId: input.dashboardId,
-    kind: input.kind,
-    label: input.label,
-    ...(input.editorLabel !== undefined && { editorLabel: input.editorLabel }),
-    layout: legacy.layout,
-    manifest: legacy.manifest,
-    experience,
-    fields: input.fields,
-    ...(input.parentCheckpointId !== undefined && { parentCheckpointId: input.parentCheckpointId }),
-    ...(input.expectedHeadId !== undefined && { expectedHeadId: input.expectedHeadId }),
-    ...(input.advanceHead !== undefined && { advanceHead: input.advanceHead }),
-  });
+  let info: Awaited<ReturnType<typeof store.saveCheckpoint>>;
+  try {
+    info = await store.saveCheckpoint({
+      dashboardId: input.dashboardId,
+      kind: input.kind,
+      label: input.label,
+      ...(input.editorLabel !== undefined && { editorLabel: input.editorLabel }),
+      layout: legacy.layout,
+      manifest: legacy.manifest,
+      experience,
+      fields: input.fields,
+      ...(input.parentCheckpointId !== undefined && {
+        parentCheckpointId: input.parentCheckpointId,
+      }),
+      ...(input.expectedHeadId !== undefined && { expectedHeadId: input.expectedHeadId }),
+      ...(input.advanceHead !== undefined && { advanceHead: input.advanceHead }),
+    });
+  } catch (e) {
+    await releasePut("a failed checkpoint write");
+    throw e;
+  }
   return { info, experience, layout: legacy.layout };
 }
 

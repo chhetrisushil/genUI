@@ -75,6 +75,38 @@ describe("writeCheckpoint — the dual-write gate", () => {
     warn.mockRestore();
   });
 
+  it("a failed checkpoint write (e.g. a lost head race) also releases the script blobs, and rethrows the write's own error", async () => {
+    const fx = (await legacyFixtures()).find((f) => f.name === "offline-plan")!;
+    const fwd = artifactsToExperience({
+      dashboardId: "d",
+      ownerId: "alice",
+      layout: fx.layout,
+      manifest: fx.manifest,
+      intent: { objective: "x", source: "user" },
+      meta: { author: "alice", createdAt: "2026-09-23T00:00:00Z", sourceKind: "t" },
+    });
+    const source = "(() => 'lost the race')()";
+    const race = Object.assign(new Error("head moved"), { status: 409 });
+    vi.mocked(saveCheckpoint).mockRejectedValueOnce(race);
+    const released = vi.spyOn(scripts, "delete");
+    await expect(
+      writeCheckpoint({
+        dashboardId: "d",
+        ownerId: "alice",
+        kind: "visual",
+        label: "edit",
+        experience: fwd.experience!,
+        fields: fwd.fields,
+        scripts: new Map([["ref", source]]),
+        // Skip the reverse projection: this test is about the store write failing.
+        legacy: { layout: fx.layout, manifest: fx.manifest },
+      })
+    ).rejects.toBe(race);
+    const address = contentAddress(new TextEncoder().encode(source));
+    expect(released).toHaveBeenCalledWith(expect.objectContaining({ __loomContent: address }));
+    released.mockRestore();
+  });
+
   it("a release that fails is logged and the 422 is still what the caller gets", async () => {
     const fx = (await legacyFixtures()).find((f) => f.name === "offline-plan")!;
     const fwd = artifactsToExperience({
