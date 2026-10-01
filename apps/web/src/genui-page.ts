@@ -7,18 +7,20 @@ import {
 } from "@genui/i18n/browser";
 import { localized } from "@genui/i18n/lit";
 import type {
-  FilterValue,
+  ExperienceWire,
   HydrateRequest,
   HydrationResponse,
-  PublicLayoutSchema,
+  PublicPageResponse,
   StyleTokens,
 } from "@genui/shared";
 import { STYLE_TOKEN_VARS } from "@genui/shared";
-import { HydrationController } from "@genui/ui-sdk";
+import { type DashboardHydration, createDashboardHydration } from "@genui/ui-sdk";
 import { LitElement, css, html } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
-import "@genui/widgets-lit"; // register the gx-* widget elements (standalone use)
-import "./studio/canvas-grid.js";
+import "@loom-ui/renderer-lit"; // register the lu-* widget elements (standalone use)
+import "./studio/dashboard-canvas.js";
+import { emptyFrameContext } from "./studio/frame-context.js";
+import { wireOf } from "./studio/wire.js";
 
 // Distributable public-page web component. An external web app drops the bundle and
 // an element:
@@ -27,7 +29,7 @@ import "./studio/canvas-grid.js";
 //   <genui-page token="<publish token>" base-url="https://genui.host"></genui-page>
 //
 // It renders the PUBLISHED blueprint (read-only, login-free, publisher-scoped
-// hydration) via the same headless HydrationController + <canvas-grid> the studio
+// hydration) via the same headless hydration facade + <dashboard-canvas> the studio
 // uses. Self-contained: brings its own --gx-* design tokens so it renders correctly
 // in any host page without extra CSS.
 @customElement("genui-page")
@@ -41,8 +43,8 @@ export class GenuiPage extends LitElement {
    * Required only when the owning application enabled per-viewer auth. */
   @property({ attribute: "viewer-token" }) viewerToken = "";
 
-  @state() private layout: PublicLayoutSchema | null = null;
-  @state() private hydration: HydrationController | null = null;
+  @state() private wire: ExperienceWire | null = null;
+  @state() private hydration: DashboardHydration | null = null;
   @state() private error: string | null = null;
 
   constructor() {
@@ -54,6 +56,13 @@ export class GenuiPage extends LitElement {
     onLocaleChange(() => {
       void this.load();
     });
+  }
+
+  private readonly frameCtx = emptyFrameContext();
+
+  disconnectedCallback(): void {
+    this.hydration?.dispose();
+    super.disconnectedCallback();
   }
 
   updated(changed: Map<string, unknown>): void {
@@ -72,7 +81,8 @@ export class GenuiPage extends LitElement {
     const base = this.baseUrl;
     const token = this.token;
     this.error = null;
-    this.layout = null;
+    this.wire = null;
+    this.hydration?.dispose();
     this.hydration = null;
     try {
       const viewerToken = this.viewerToken;
@@ -80,11 +90,7 @@ export class GenuiPage extends LitElement {
         headers: { "accept-language": currentLocale() },
       });
       if (!res.ok) throw new Error(t("page not found"));
-      const page = (await res.json()) as {
-        layout: PublicLayoutSchema;
-        style?: StyleTokens;
-        requiresViewerToken?: boolean;
-      };
+      const page = (await res.json()) as PublicPageResponse;
       // The page needs a per-viewer token but none was supplied — fail clearly
       // rather than firing hydrate requests that will all 401.
       if (page.requiresViewerToken && viewerToken === "") {
@@ -116,8 +122,10 @@ export class GenuiPage extends LitElement {
             ...(req.params !== undefined && { params: req.params }),
           }),
         }).then((r) => r.json() as Promise<HydrationResponse>);
-      this.hydration = new HydrationController(transport, page.layout.blueprintId);
-      this.layout = page.layout;
+      const wire = wireOf(page);
+      if (wire === null) throw new Error(t("page not found"));
+      this.hydration = createDashboardHydration({ transport, dashboardId: page.dashboardId });
+      this.wire = wire;
     } catch (e) {
       this.error = e instanceof Error ? e.message : String(e);
     }
@@ -157,15 +165,13 @@ export class GenuiPage extends LitElement {
 
   render() {
     if (this.error !== null) return html`<div class="msg">${this.error}</div>`;
-    if (this.layout === null || this.hydration === null)
+    if (this.wire === null || this.hydration === null)
       return html`<div class="msg">${t("Loading…")}</div>`;
-    return html`<canvas-grid
-      .layout=${this.layout}
+    return html`<dashboard-canvas
+      .wire=${this.wire}
       .hydration=${this.hydration}
-      .editMode=${false}
-      @controls-change=${(e: CustomEvent<{ params: Record<string, FilterValue> }>) =>
-        this.hydration?.setParams(e.detail.params)}
-    ></canvas-grid>`;
+      .frame=${this.frameCtx}
+    ></dashboard-canvas>`;
   }
 }
 

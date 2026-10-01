@@ -15,7 +15,6 @@
     "@genui/i18n": "workspace:*",
     "@genui/shared": "workspace:*",
     "@genui/ui-sdk": "workspace:*",
-    "@genui/widgets-lit": "workspace:*",
     "@loom-ui/core": "*",
     "@loom-ui/hydration": "*",
     "@loom-ui/renderer-lit": "*",
