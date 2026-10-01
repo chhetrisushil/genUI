@@ -575,7 +575,7 @@ export async function generateDashboard(
     // still lands in the baseline. Counting only the ones that worked would
     // make the failure rate structurally zero.
     if (out?.outcome !== undefined) {
-      const ok = out.ok && out.layout !== undefined && out.manifest !== undefined;
+      const ok = out.ok && out.experience !== undefined && out.fields !== undefined;
       await recordGenerationOutcome({
         id: executionId,
         userId,
@@ -585,30 +585,36 @@ export async function generateDashboard(
         outcome: out.outcome,
       });
     }
-    if (out === undefined || !out.ok || !out.layout || !out.manifest) {
+    if (out === undefined || !out.ok || !out.experience || !out.fields) {
       throw new UserFacingError(out?.error ?? result.output.error ?? "generation failed");
     }
-    const composed = withDefaultRange(out.layout, out.manifest);
     await store.createDashboard({
       id: dashboardId,
       ownerId: userId,
-      title: messageOf(composed.title),
+      title: messageOf(out.fields.title),
       ...(applicationId !== undefined && { applicationId }),
     });
-    const { info: ckpt, layout } = await saveArtifacts({
-      dashboardId,
-      ownerId: userId,
-      base: undefined,
-      kind: "generate",
-      // The prompt is the owner's own words: the owner and editors read it, a viewer reads
-      // "Generated dashboard" (user ruling).
-      label: GENERATED_LABEL,
-      editorLabel: prompt,
-      layout: composed,
-      manifest: out.manifest,
-      intent: { objective: prompt, source: "user" },
-      expectedHeadId: null, // freshly created dashboard — head is still null
-    });
+    let written: Awaited<ReturnType<typeof writeCheckpoint>>;
+    try {
+      written = await writeCheckpoint({
+        dashboardId,
+        ownerId: userId,
+        kind: "generate",
+        // The prompt is the owner's own words: the owner and editors read it, a viewer reads
+        // "Generated dashboard" (user ruling).
+        label: GENERATED_LABEL,
+        editorLabel: prompt,
+        experience: out.experience,
+        fields: out.fields,
+        scripts: new Map(Object.entries(out.scripts ?? {})),
+        expectedHeadId: null, // freshly created dashboard — head is still null
+      });
+    } catch (err) {
+      // Nothing was written for this dashboard: do not leave an empty row behind.
+      await store.deleteDashboard(dashboardId);
+      throw err;
+    }
+    const { info: ckpt, layout } = written;
     notifyCheckpoint(userId, dashboardId, ckpt, prompt);
     const created = await store.getHead(dashboardId);
     const wire = created ? await experienceWire(created, userId, locale) : undefined;

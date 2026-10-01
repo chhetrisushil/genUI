@@ -1,10 +1,12 @@
 import * as path from "node:path";
-import { describe, expect, it } from "vitest";
-import { offlineComposeEffects, offlineTools } from "../../../test/fixtures";
-import { buildHarness, fakeMcpInvoke, runFlow } from "../../../test/loomHarness";
+import { type Experience, walk } from "@loom-ui/core";
+import { afterEach, describe, expect, it } from "vitest";
+import { offlineTools } from "../../../test/fixtures";
+import { buildHarness, runFlow } from "../../../test/loomHarness";
 import { CorpusLlmProvider } from "../../llm/corpus";
-import { registerLlmEffects } from "../../llm/effects";
 import { OfflineLlmProvider } from "../../llm/offline";
+import { setPlannerForTests } from "../../planner/instance";
+import { plannerOver } from "../../planner/testing.test-support";
 import { GenerateDashboardFlow } from "./flow";
 import type { GenerateInput, GenerateOutput } from "./flow";
 
@@ -23,12 +25,22 @@ const INPUT: GenerateInput = {
   tools: offlineTools(),
 };
 
+afterEach(() => setPlannerForTests(undefined));
+
+/** The semantic nodes of an Experience, by id. */
+function semantic(exp: Experience | undefined) {
+  const out: { id: string; props: Record<string, unknown> }[] = [];
+  if (exp)
+    walk(exp.root, (n) => {
+      if (n.kind === "semantic") out.push({ id: n.id, props: n.props as Record<string, unknown> });
+    });
+  return out;
+}
+
 /** Run generation with the corpus serving `name` as the model's plan. */
 async function generate(name: string, over: Partial<GenerateInput> = {}) {
-  const h = buildHarness({
-    flows: [GenerateDashboardFlow],
-    registerEffects: (fx) => offlineComposeEffects(fx, CorpusLlmProvider.fromDir(CORPUS)),
-  });
+  setPlannerForTests(plannerOver(CorpusLlmProvider.fromDir(CORPUS)));
+  const h = buildHarness({ flows: [GenerateDashboardFlow] });
   return runFlow<GenerateOutput>(h, GenerateDashboardFlow, {
     ...INPUT,
     prompt: `corpus:${name}`,
@@ -38,10 +50,8 @@ async function generate(name: string, over: Partial<GenerateInput> = {}) {
 
 describe("generate-dashboard — outcome reporting", () => {
   it("reports a clean first-pass generation", async () => {
-    const h = buildHarness({
-      flows: [GenerateDashboardFlow],
-      registerEffects: offlineComposeEffects,
-    });
+    setPlannerForTests(plannerOver(new OfflineLlmProvider()));
+    const h = buildHarness({ flows: [GenerateDashboardFlow] });
     const { output } = await runFlow<GenerateOutput>(h, GenerateDashboardFlow, INPUT);
 
     expect(output.ok).toBe(true);
@@ -73,12 +83,12 @@ describe("generate-dashboard — outcome reporting", () => {
   it("keeps the static widgets when it drops a broken one", async () => {
     const { output } = await generate("partial-drop");
 
-    const ids = output.layout?.components.map((c) => c.id).sort();
-    expect(ids).toEqual(["by_region", "caveat", "revenue_trend"]);
-    const note = output.layout?.components.find((c) => c.id === "caveat");
-    expect(note?.config?.text).toMatch(/excludes refunds/);
-    // The dropped widget is gone from BOTH artifacts, not just the layout.
-    expect(output.manifest?.nodes.map((n) => n.componentId)).not.toContain("headline");
+    const nodes = semantic(output.experience);
+    expect(nodes.map((n) => n.id).sort()).toEqual(["by_region", "caveat", "revenue_trend"]);
+    expect(JSON.stringify(nodes.find((n) => n.id === "caveat")?.props)).toMatch(/excludes refunds/);
+    // The dropped widget is gone from the providers too, not just the tree: the two data
+    // widgets that survived are the only ones bound.
+    expect(Object.keys(output.experience?.providers ?? {})).toHaveLength(2);
   });
 
   it("counts the widgets it dropped, not the failures it hit", async () => {
@@ -89,13 +99,8 @@ describe("generate-dashboard — outcome reporting", () => {
   });
 
   it("reports a failed generation, with the kind that caused it", async () => {
-    const h = buildHarness({
-      flows: [GenerateDashboardFlow],
-      registerEffects: (fx) => {
-        registerLlmEffects(fx, new OfflineLlmProvider());
-        fakeMcpInvoke({})(fx);
-      },
-    });
+    setPlannerForTests(plannerOver(new OfflineLlmProvider()));
+    const h = buildHarness({ flows: [GenerateDashboardFlow] });
     // No tools at all → the static gate rejects every dataPlan on both passes.
     const { output } = await runFlow<GenerateOutput>(h, GenerateDashboardFlow, {
       ...INPUT,

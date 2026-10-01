@@ -36,6 +36,13 @@ export function countingProvider(inner: LlmProvider): LlmProvider & { calls: num
   return p;
 }
 
+/** A planner over `provider` exactly as given (no usage injected), with its own effect runtime. */
+export function plannerOver(provider: LlmProvider): GenuiPlanner {
+  const fx = new EffectRuntime();
+  offlineComposeEffects(fx, provider);
+  return new GenuiPlanner({ model: transientModel(fx), invoker: fx, scripts, modelId: "offline" });
+}
+
 /** The planner over the offline harness: offline model (or `inner`), fake MCP, the real sandbox on `wiring.scripts`. */
 export function offlinePlanner(inner: LlmProvider = new OfflineLlmProvider()): {
   planner: GenuiPlanner;

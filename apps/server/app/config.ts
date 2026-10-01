@@ -22,6 +22,7 @@ import {
   toolModules,
 } from "./loom.gen";
 import { middleware } from "./middleware";
+import { bindPlannerRuntime } from "./planner/instance";
 import { PROFILE_ENABLED, bindWriteProfiler } from "./profile";
 import { env, loomDb } from "./store/db";
 import { INSTANCE_ID } from "./store/instance";
@@ -156,6 +157,7 @@ export const app = defineConfig({
     effectMiddleware: middleware,
     registerEffects: (fx) => {
       effectRuntime = fx; // captured for the transient (non-durable) read path
+      bindPlannerRuntime(fx); // the planner's transient model/tool calls run on the same runtime
       // toolsTtlMs 0: re-list per invoke batch so backend deploys are observed
       // immediately (single-flight dedupes the refresh inside a fan-out).
       // `resultFidelity` stays at its "value" default, deliberately. The half of

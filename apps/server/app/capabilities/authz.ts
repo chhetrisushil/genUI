@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { DelegationAuthorizer, GrantTable } from "@loom/effect-runtime";
 import type { CapabilityAuthorizer } from "@loom/effect-runtime";
-import { FLOW_GRANTS } from "./grants";
+import { FLOW_GRANTS, GRANT_SET, TRANSIENT_PRINCIPAL } from "./grants";
 
 // ── K2 + K12.4 — the protection ring, and delegation on top of it ────────────
 // Two layers, one authorizer:
@@ -35,6 +35,24 @@ export const DELEGATION_SECRET = (() => {
 })();
 
 /**
+ * Whose grants a request spends. A flow is the unit of authority (`workflowId`), with ONE
+ * exception: a planner's calls run inside a `ctx.decide` on loom's transient seam, which stamps
+ * `workflowId: "transient"` whatever flow is deciding. They name their flow in the principal
+ * chain (`GRANT_SET`, set by `planner/instance.ts`) and spend THAT flow's row. Honoured only on the
+ * transient seam, so a durable flow's own steps can never borrow another flow's row, and a
+ * transient call that names nothing (hydration) keeps the read path's two effects. An unknown
+ * name resolves to a row nobody holds, so it is refused like any unlisted principal.
+ */
+function principalOf(req: {
+  workflowId: string;
+  principal?: { [key: string]: unknown };
+}): string {
+  if (req.workflowId !== TRANSIENT_PRINCIPAL) return req.workflowId;
+  const named = req.principal?.[GRANT_SET];
+  return typeof named === "string" && named !== TRANSIENT_PRINCIPAL ? named : req.workflowId;
+}
+
+/**
  * The app's capability authorizer: delegation-aware at runtime, and INSPECTABLE
  * as a grant table at build time.
  *
@@ -61,8 +79,11 @@ class GenuiCapabilityAuthorizer extends GrantTable {
   private readonly delegating: DelegationAuthorizer;
 
   constructor(grants: Record<string, readonly string[]>, secret: string) {
-    super(grants);
-    this.delegating = new DelegationAuthorizer({ secret, base: new GrantTable(grants) });
+    super(grants, { principal: principalOf });
+    this.delegating = new DelegationAuthorizer({
+      secret,
+      base: new GrantTable(grants, { principal: principalOf }),
+    });
   }
 
   override authorize(req: Parameters<CapabilityAuthorizer["authorize"]>[0]) {

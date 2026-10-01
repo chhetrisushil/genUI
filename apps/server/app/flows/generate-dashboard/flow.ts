@@ -1,28 +1,26 @@
-import type { CanonicalDataShape, PublicLayoutSchema, TokenUsage } from "@genui/shared";
-import { pruneFilterCatalogue } from "@genui/shared";
+import type { CanonicalDataShape, TokenUsage } from "@genui/shared";
+import { type Experience, genesis } from "@loom-ui/core";
+import type { PlanReport } from "@loom-ui/planner";
 import { flow$ } from "@loom/core";
 import { MCP_INVOKE_TOOL_ID } from "@loom/plugin-mcp";
 import { SANDBOX_TOOL_ID } from "@loom/plugin-sandbox";
 import type { FlowRunner, RegisteredFlow } from "@loom/workflow-runtime";
 import { z } from "zod";
-import { catalogueDocFor } from "../../compose/catalogue";
-import { durableExecutor } from "../../compose/executor";
-import type { PrivateExecutionManifest } from "../../compose/manifest";
-import type { AttemptTrace, GenerationOutcome } from "../../compose/outcome";
-import { summarizeGeneration } from "../../compose/outcome";
-import type { GeneratePlan, LlmParsed } from "../../compose/validate";
-import { sumUsage } from "../../compose/validate";
-import { validatePlan } from "../../compose/validatePlan";
-import { type GenerateLlmInput, LLM_GENERATE, llmStep$ } from "../../llm/effects";
+import type { GenerationOutcome } from "../../compose/outcome";
+import { catalogFor } from "../../experience/catalog";
+import { type DashboardFields, blockingFindings } from "../../experience/convert";
+import { LLM_GENERATE } from "../../llm/effects";
+import { foldAndRecord } from "../../planner/composed";
+import { capabilitiesFromTools } from "../../planner/context";
+import { planner } from "../../planner/instance";
 import type { ToolInfo } from "../../wiring";
-import { formatToolDocs } from "../../wiring";
-import { reaches$, reachesAll$ } from "../declare";
+import { reaches$ } from "../declare";
 
 // ── generate-dashboard ───────────────────────────────────────────────────────
-// NL prompt (+ optional PRD) → ONE generate call (intent WHAT/WHY + composed
-// plan together) → validated artifacts. Merging intent and compose into a single
-// LLM call roughly halves Gemini usage per generation. Every LLM call, sample
-// MCP call, and sandbox eval is a recorded step; a crash resumes mid-pipeline.
+// NL prompt (+ optional PRD) → ONE `ctx.decide` around `GenuiPlanner.composeDashboard` (the
+// generate call, tool samples and sandbox proofs all run transiently inside it, ADR 0066) →
+// a sealed Experience. The `reaches$` declarations below stay: the flow still reaches those
+// effects, transiently, inside the decision.
 
 export interface GenerateInput {
   userId: string;
@@ -40,9 +38,15 @@ export interface GenerateOutput {
   ok: boolean;
   error?: string;
   summary?: string;
-  layout?: PublicLayoutSchema;
-  manifest?: PrivateExecutionManifest;
+  /** The dashboard's own title (kept on the dashboard row; `intent.objective` holds the prompt). */
+  title?: string;
+  /** The composed Experience, sealed — what `writeCheckpoint` stores. */
+  experience?: Experience;
+  /** The dashboard fields beside the Experience (title, time range, filter catalogue, views). */
+  fields?: DashboardFields;
   data?: Record<string, CanonicalDataShape>;
+  /** QuickJS scriptRef → source: persisted before the version that runs them is written. */
+  scripts?: Record<string, string>;
   /** LLM tokens this generation spent (summed over every model call, incl. retries). */
   tokens?: TokenUsage;
   /**
@@ -52,156 +56,74 @@ export interface GenerateOutput {
    * important thing for a quality baseline to count.
    */
   outcome?: GenerationOutcome;
+  /** The planner's report (attempts, usage, model id, decision id). */
+  report?: PlanReport;
 }
 
+// One `ctx.decide` per plan (GenuiPlanner.composeDashboard): every model call, tool sample and
+// sandbox proof runs inside the decision, so a replayed generation calls no model and no tool.
+// The Experience is folded OUTSIDE it from the decided ops (deterministic), and recorded as the
+// app's userspace event: its ref is the content address of the sealed bytes — the address
+// `putVersion` writes later — so the event needs no store call.
 const runner: FlowRunner<GenerateInput, GenerateOutput> = async (ctx, input) => {
-  // A PRD/document is folded into the request so the WHAT/WHY split is grounded
-  // in the stated requirements (Flow 2 §3.1).
-  const effectivePrompt =
-    input.document !== undefined && input.document.trim().length > 0
-      ? `${input.prompt}\n\nPRODUCT REQUIREMENTS DOCUMENT (build a dashboard realizing the data/observability needs it describes):\n${input.document.slice(0, 12000)}`
-      : input.prompt;
-
-  const base: GenerateLlmInput = {
-    prompt: effectivePrompt,
-    catalogue: catalogueDocFor(input.userId),
-    toolDocs: formatToolDocs(input.tools),
-    nowIso: input.nowIso,
-    ownerId: input.userId,
-    ...(input.brandGuide !== undefined && { brandGuide: input.brandGuide }),
-  };
-
-  // One generate call (intent + compose merged) per attempt, then validate
-  // against live tools; on validation failure, one more attempt with the
-  // failures appended (a NEW step identity per pass).
-  let lastError = "";
-  const tokens = { input: 0, output: 0 }; // summed over every model call below
-  // One entry per pass, whatever happens in it — `summarizeGeneration` turns the
-  // trace into the outcome, so every `return` below just hands it the same list.
-  const trace: AttemptTrace[] = [];
-  for (const attempt of [0, 1]) {
-    const genInput: GenerateLlmInput =
-      attempt === 0 ? base : { ...base, previousError: { error: lastError, raw: "" } };
-    let parseRetried = false;
-    let planRes = (await ctx.run(
-      llmStep$<GenerateLlmInput>(`generate@a${attempt}`, LLM_GENERATE),
-      genInput
-    )) as LlmParsed<GeneratePlan>;
-    sumUsage(tokens, planRes.usage);
-    if (!planRes.ok) {
-      planRes = (await ctx.run(
-        llmStep$<GenerateLlmInput>(`generate@a${attempt}#retry`, LLM_GENERATE),
-        {
-          ...genInput,
-          previousError: { error: planRes.error, raw: planRes.raw },
-        }
-      )) as LlmParsed<GeneratePlan>;
-      sumUsage(tokens, planRes.usage);
-      parseRetried = true;
-    }
-    if (!planRes.ok) {
-      lastError = planRes.error;
-      trace.push({
-        parseRetried,
-        planParsed: false,
-        widgetsPlanned: 0,
-        widgetsValidated: 0,
-        diagnostics: [],
-      });
-      continue;
-    }
-    const plan = planRes.value;
-    ctx.emit("PLAN_COMPOSED", {
-      what: plan.components.filter((c) => c.role === "what").length,
-      why: plan.components.filter((c) => c.role === "why").length,
-    });
-
-    const result = await validatePlan(
-      durableExecutor(ctx),
-      plan,
-      input.tools,
-      input.blueprintId,
-      plan.title,
-      input.userId,
-      input.nowIso,
-      `@a${attempt}`
-    );
-    if (result.failures.length === 0) {
-      trace.push({
-        parseRetried,
-        planParsed: true,
-        widgetsPlanned: plan.components.length,
-        widgetsValidated: plan.components.length,
-        diagnostics: [],
-      });
-      return {
-        ok: true,
-        summary: plan.summary,
-        layout: result.artifacts.layout,
-        manifest: result.artifacts.manifest,
-        data: result.data,
-        tokens,
-        outcome: summarizeGeneration(trace),
-      };
-    }
-    // Partial success on the final attempt: keep the components that validated.
-    if (attempt === 1 && Object.keys(result.data).length > 0) {
-      const goodHandles = new Set(Object.keys(result.data));
-      // Keep a component when its data validated OR when it has no data at all.
-      // A static widget — a note explaining the dashboard, a form, a control
-      // panel — carries its content inline and never hydrates, so nothing about
-      // it CAN fail validation. Requiring a validated handle dropped every one
-      // of them from a partial result, deleting the model's own commentary
-      // because some unrelated widget's tool wiring was wrong.
-      const components = result.artifacts.layout.components.filter(
-        (c) => c.opaqueHandle === undefined || goodHandles.has(c.opaqueHandle)
-      );
-      const filters = pruneFilterCatalogue(
-        result.artifacts.layout.filters,
-        components.map((c) => c.id)
-      );
-      const layout = {
-        ...result.artifacts.layout,
-        components,
-        // Dropping a widget narrows what the dashboard can be filtered by.
-        ...(filters === undefined ? {} : { filters }),
-      };
-      const manifest = {
-        nodes: result.artifacts.manifest.nodes.filter((n) => goodHandles.has(n.outputHandle)),
-      };
-      trace.push({
-        parseRetried,
-        planParsed: true,
-        widgetsPlanned: plan.components.length,
-        widgetsValidated: components.length,
-        diagnostics: result.diagnostics,
-      });
-      const dropped = plan.components.length - components.length;
-      return {
-        ok: true,
-        summary: `${plan.summary} (I dropped ${dropped} widget(s) whose data wiring failed validation.)`,
-        layout,
-        manifest,
-        data: result.data,
-        tokens,
-        outcome: summarizeGeneration(trace),
-      };
-    }
-    trace.push({
-      parseRetried,
-      planParsed: true,
-      widgetsPlanned: plan.components.length,
-      widgetsValidated: 0,
-      diagnostics: result.diagnostics,
-    });
-    lastError = `The previous plan failed validation:\n- ${result.failures.join("\n- ")}`;
-  }
-
-  return {
+  const intent = { objective: input.prompt, source: "user" as const };
+  const plan = await planner("generate-dashboard").composeDashboard(
+    {
+      intent,
+      catalog: catalogFor(input.userId),
+      capabilities: capabilitiesFromTools(input.tools),
+      context: {
+        dashboardId: input.blueprintId,
+        ownerId: input.userId,
+        nowIso: input.nowIso,
+        ...(input.document !== undefined && { document: input.document }),
+        ...(input.brandGuide !== undefined && { brandGuide: input.brandGuide }),
+      },
+    },
+    ctx
+  );
+  const tokens: TokenUsage =
+    plan.report.usage === undefined
+      ? { input: 0, output: 0 }
+      : { input: plan.report.usage.inputTokens, output: plan.report.usage.outputTokens };
+  const failure = (error: string): GenerateOutput => ({
     ok: false,
-    error: `I couldn't build that dashboard. Last problem: ${lastError.slice(0, 400)}`,
+    error,
     tokens,
-    outcome: summarizeGeneration(trace),
+    outcome: plan.outcome,
+    report: plan.report,
+  });
+  // THE gate: a plan with no ops failed; error findings are blocking only through `blockingFindings`.
+  if (plan.ops.length === 0 || blockingFindings(plan.findings).length > 0)
+    return failure(
+      plan.findings.find((f) => f.code === "plan-failed")?.message ??
+        plan.findings.find((f) => f.severity === "error")?.message ??
+        "generation failed"
+    );
+  const folded = foldAndRecord(
+    ctx,
+    genesis({
+      experienceId: input.blueprintId,
+      intent,
+      meta: { author: input.userId, createdAt: input.nowIso, sourceKind: "genui.dashboard" },
+    }),
+    plan.ops,
+    plan.report,
+    input.nowIso
+  );
+  if (!folded.ok) return failure(folded.finding.message);
+  const { experience } = folded;
+  return {
+    ok: true,
+    summary: plan.summary,
+    title: plan.title,
+    experience,
+    fields: plan.fields,
+    data: plan.data,
+    scripts: plan.scripts,
+    tokens,
+    outcome: plan.outcome,
+    report: plan.report,
   };
 };
 

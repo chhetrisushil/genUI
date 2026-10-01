@@ -80,6 +80,14 @@ function effectsIn(src: string): Set<string> {
   for (const [factory, id] of Object.entries(FACTORY)) {
     if (new RegExp(`\\b${factory.replace("$", "\\$")}\\s*[(<]`).test(src)) out.add(id);
   }
+  // A planner call (planner/instance.ts): the model effect runs TRANSIENTLY inside a ctx.decide
+  // under the calling flow's grants (GRANT_SET), so no `llmStep$` names it. The call sites are
+  // the declaration: `.composeDashboard(` spends llm.generate, `.reviseDashboard(` llm.refine and
+  // `reviseForDrift(` llm.repair. `this.` calls and definitions inside the planner itself are not
+  // call sites (every flow imports that module).
+  if (/(?<!\bthis)\.composeDashboard\s*\(/.test(src)) out.add(LLM.LLM_GENERATE);
+  if (/(?<!\bthis)\.reviseDashboard\s*\(/.test(src)) out.add(LLM.LLM_REFINE);
+  if (/(?<!function )\breviseForDrift\s*\(/.test(src)) out.add(LLM.LLM_REPAIR);
   for (const m of src.matchAll(/llmStep\$[^(]*\(\s*[^,]+,\s*(LLM_[A-Z_]+)\s*\)/g)) {
     const hit = LLM_IDS.find(([name]) => name === m[1]);
     // An LLM_* constant we cannot resolve means a new effect exists that this
