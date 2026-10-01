@@ -252,9 +252,6 @@ importers:
       '@genui/ui-sdk':
         specifier: workspace:*
         version: link:../../packages/ui-sdk
-      '@genui/widgets-lit':
-        specifier: workspace:*
-        version: link:../../packages/widgets-lit
       '@loom-ui/core':
         specifier: link:../../../loom-ui/packages/core
         version: link:../../../loom-ui/packages/core

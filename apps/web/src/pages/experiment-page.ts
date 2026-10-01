@@ -1,13 +1,15 @@
 import { messageOf } from "@genui/i18n";
 import { t } from "@genui/i18n/browser";
 import { localized } from "@genui/i18n/lit";
-import type { ServeVariantResponse } from "@genui/shared";
-import { HydrationController } from "@genui/ui-sdk";
+import type { ExperienceWire, ServeVariantResponse } from "@genui/shared";
+import { type DashboardHydration, createDashboardHydration } from "@genui/ui-sdk";
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { go } from "../router.js";
-import { client, showToast } from "../state.js";
-import "../studio/canvas-grid.js";
+import { client, session, showToast } from "../state.js";
+import "../studio/dashboard-canvas.js";
+import { emptyFrameContext } from "../studio/frame-context.js";
+import { wireOf } from "../studio/wire.js";
 
 // The live A/B serve view (Flow 2 §3.2): the visitor is bucketed into a variant
 // (deterministic, sticky) and sees that blueprint. A demo goal button records a
@@ -24,7 +26,14 @@ export class ExperimentPage extends LitElement {
     localized(this);
   }
 
-  private hydration: HydrationController | null = null;
+  @state() private hydration: DashboardHydration | null = null;
+  @state() private wire: ExperienceWire | null = null;
+  private readonly frameCtx = emptyFrameContext();
+
+  disconnectedCallback(): void {
+    this.hydration?.dispose();
+    super.disconnectedCallback();
+  }
 
   static styles = css`
     :host { display: flex; flex-direction: column; flex: 1; min-height: 0; }
@@ -48,17 +57,19 @@ export class ExperimentPage extends LitElement {
 
   private async load(): Promise<void> {
     try {
-      this.served = await client.serveVariant(this.experimentId, this.visitor);
+      const served = await client.serveVariant(this.experimentId, this.visitor);
       this.converted = false;
       // Hydrate the VARIANT's checkpoint (not the head) so widget-level B shows
       // B's data, not A's.
-      this.hydration = new HydrationController(
-        (req) => client.hydrate(req),
-        this.served.dashboardId,
-        undefined,
-        this.served.checkpointId
-      );
-      this.requestUpdate();
+      this.hydration?.dispose();
+      this.hydration = createDashboardHydration({
+        transport: (req) => client.hydrate(req),
+        dashboardId: served.dashboardId,
+        checkpointId: served.checkpointId,
+        ...(session.get() !== null && { principalId: session.get()?.id }),
+      });
+      this.wire = wireOf(served);
+      this.served = served;
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), true);
     }
@@ -84,7 +95,7 @@ export class ExperimentPage extends LitElement {
           ${this.converted ? t("✓ Converted") : s.goal}
         </button>
       </div>
-      <canvas-grid .layout=${s.layout} .hydration=${this.hydration} .frozenData=${null} .editMode=${false}></canvas-grid>
+      <dashboard-canvas .wire=${this.wire} .hydration=${this.hydration} .frozenData=${null} .frame=${this.frameCtx}></dashboard-canvas>
     `;
   }
 

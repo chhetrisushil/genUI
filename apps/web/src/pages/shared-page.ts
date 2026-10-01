@@ -1,13 +1,15 @@
 import { messageOf } from "@genui/i18n";
 import { t } from "@genui/i18n/browser";
 import { localized } from "@genui/i18n/lit";
-import type { FilterValue, SharedViewResponse } from "@genui/shared";
-import { HydrationController } from "@genui/ui-sdk";
+import type { ExperienceWire, SharedViewResponse } from "@genui/shared";
+import { type DashboardHydration, createDashboardHydration } from "@genui/ui-sdk";
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { go } from "../router.js";
-import { client, showToast } from "../state.js";
-import "../studio/canvas-grid.js";
+import { client, session, showToast } from "../state.js";
+import "../studio/dashboard-canvas.js";
+import { emptyFrameContext } from "../studio/frame-context.js";
+import { wireOf } from "../studio/wire.js";
 
 // Shared view: read-only render of a live blueprint (hydrated with the
 // VIEWER's permissions) or a frozen snapshot (embedded payloads, zero
@@ -19,7 +21,9 @@ export class SharedPage extends LitElement {
   @state() private view: SharedViewResponse | null = null;
   @state() private missing = false;
 
-  private hydration: HydrationController | null = null;
+  @state() private hydration: DashboardHydration | null = null;
+  @state() private wire: ExperienceWire | null = null;
+  private readonly frameCtx = emptyFrameContext();
 
   constructor() {
     super();
@@ -95,17 +99,26 @@ export class SharedPage extends LitElement {
   private async load(): Promise<void> {
     try {
       const view = await client.getShared(this.token);
+      // A snapshot is frozen data seeded into the facade: its transport is never called.
+      this.hydration = createDashboardHydration({
+        transport:
+          view.mode === "live"
+            ? (req) => client.hydrate(req)
+            : () => Promise.reject(new Error("a snapshot share does not hydrate")),
+        dashboardId: view.dashboardId,
+        ...(session.get() !== null && { principalId: session.get()?.id }),
+        ...(view.mode === "live" && { shareToken: this.token }),
+      });
+      this.wire = wireOf(view);
       this.view = view;
-      if (view.mode === "live") {
-        this.hydration = new HydrationController(
-          (req) => client.hydrate(req),
-          view.layout.blueprintId,
-          this.token
-        );
-      }
     } catch {
       this.missing = true;
     }
+  }
+
+  disconnectedCallback(): void {
+    this.hydration?.dispose();
+    super.disconnectedCallback();
   }
 
   render() {
@@ -140,14 +153,12 @@ export class SharedPage extends LitElement {
             : nothing
         }
       </div>
-      <canvas-grid
-        .layout=${v.layout}
+      <dashboard-canvas
+        .wire=${this.wire}
         .hydration=${this.hydration}
         .frozenData=${v.mode === "snapshot" ? (v.data ?? {}) : null}
-        .editMode=${false}
-        @controls-change=${(e: CustomEvent<{ params: Record<string, FilterValue> }>) =>
-          this.hydration?.setParams(e.detail.params)}
-      ></canvas-grid>
+        .frame=${this.frameCtx}
+      ></dashboard-canvas>
     `;
   }
 

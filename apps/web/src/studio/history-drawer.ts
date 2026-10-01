@@ -1,7 +1,7 @@
 import { t } from "@genui/i18n/browser";
 import { localized } from "@genui/i18n/lit";
 import type { CheckpointDetail, CheckpointKind } from "@genui/shared";
-import { hideTooltip, showTooltip } from "@genui/widgets-lit";
+import { hideTooltip, showTooltip } from "../lib/tooltip.js";
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property } from "lit/decorators.js";
 

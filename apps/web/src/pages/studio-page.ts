@@ -1,4 +1,3 @@
-import { messageOf } from "@genui/i18n";
 import { msg, t } from "@genui/i18n/browser";
 import { localized } from "@genui/i18n/lit";
 import type {
@@ -7,21 +6,29 @@ import type {
   CanonicalDataShape,
   CheckpointDetail,
   CommentInfo,
-  FilterValue,
-  LayoutOp,
+  ExperienceWire,
   TimeRange,
   TokenUsage,
   ToolCatalogEntry,
-  UIComponent,
 } from "@genui/shared";
-import { deepEqual, formatTokens, trySubWidgetProjection } from "@genui/shared";
-import { DashboardStore, HydrationController, WriteTimeoutError } from "@genui/ui-sdk";
+import { formatTokens, trySubWidgetProjection } from "@genui/shared";
+import {
+  type DashboardHydration,
+  DashboardStore,
+  WriteTimeoutError,
+  createDashboardHydration,
+  handleOfWidget,
+} from "@genui/ui-sdk";
+import type { Operation } from "@loom-ui/core";
+import type { Widget } from "@loom/blueprint-runtime";
+import "@loom-ui/renderer-lit"; // the top bar's lu-time-range-picker
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
+import { getDashboardAt } from "../lib/dashboard-at.js";
 import { watch } from "../lib/signal-controller.js";
 import { go } from "../router.js";
 import { client, session, showToast } from "../state.js";
-import "../studio/canvas-grid.js";
+import "../studio/dashboard-canvas.js";
 import "../studio/chat-panel.js";
 import "../studio/history-drawer.js";
 import "../studio/share-dialog.js";
@@ -31,6 +38,9 @@ import "../studio/components-dialog.js";
 import "../studio/experiment-dialog.js";
 import "../studio/execution-plan-panel.js";
 import "../studio/widget-experiment-dialog.js";
+import type { DashboardCanvas } from "../studio/dashboard-canvas.js";
+import { type FrameContext, emptyFrameContext, widgetFilterMap } from "../studio/frame-context.js";
+import { widgetsOf, wireOf } from "../studio/wire.js";
 import type { AuthoringView } from "@genui/shared";
 
 type Mode = "preview" | "edit";
@@ -70,16 +80,22 @@ export class StudioPage extends LitElement {
   @state() private abTestComponent: string | null = null;
   /** A widget the user clicked to reference in the chat composer. */
   @state() private refineContext: string | null = null;
-  /** Session-local picker selection; defaults to the layout's derived window. */
+  /** Session-local picker selection; defaults to the dashboard's derived window. */
   @state() private selectedRange?: TimeRange;
   /** Cumulative LLM tokens spent on this dashboard, and the last refine's own cost. */
   @state() private totalTokens: TokenUsage = { input: 0, output: 0 };
   @state() private lastRefineTokens: TokenUsage | null = null;
 
   private store!: DashboardStore;
-  private hydration!: HydrationController;
-  /** A checkpoint-scoped controller for previewing history (read-only). */
-  @state() private historyHydration: HydrationController | null = null;
+  private hydration!: DashboardHydration;
+  /** A checkpoint-scoped facade + the wire of THAT checkpoint, for previewing history (read-only). */
+  @state() private historyHydration: DashboardHydration | null = null;
+  @state() private historyWire: ExperienceWire | null = null;
+  /** A pre-Experience row the server has not converted: nothing to render until a write converts it. */
+  @state() private legacy = false;
+  /** What every widget frame reads; mutated in place, then the canvas is asked to refresh. */
+  private readonly frameCtx: FrameContext = emptyFrameContext();
+  private prioritiesFor?: ExperienceWire;
 
   constructor() {
     super();
@@ -287,15 +303,23 @@ export class StudioPage extends LitElement {
     super.connectedCallback();
     // Guest co-authors carry a share token on every dashboard request.
     if (this.guestShareToken) client.shareToken = this.guestShareToken;
-    this.hydration = new HydrationController(
-      (req) => client.hydrate(req),
-      this.dashboardId,
-      this.guestShareToken || undefined
+    this.hydration = createDashboardHydration({
+      transport: (req) => client.hydrate(req),
+      dashboardId: this.dashboardId,
+      ...(session.get() !== null && { principalId: session.get()?.id }),
+      ...(this.guestShareToken && { shareToken: this.guestShareToken }),
+    });
+    // The store's `hydration` parameter is the pre-loom-ui controller, which nothing here reads
+    // any more (removed with the legacy path in 6.3).
+    this.store = new DashboardStore(
+      client,
+      {} as ConstructorParameters<typeof DashboardStore>[1],
+      this.dashboardId
     );
-    this.store = new DashboardStore(client, this.hydration, this.dashboardId);
     watch(
       this,
       this.store.layout,
+      this.store.wire,
       this.store.chat,
       this.store.agentPanels,
       this.store.checkpoints,
@@ -326,35 +350,53 @@ export class StudioPage extends LitElement {
 
   disconnectedCallback(): void {
     this.unsubEvents?.();
+    this.hydration.dispose();
+    this.historyHydration?.dispose();
     if (this.guestShareToken) client.shareToken = undefined;
     super.disconnectedCallback();
   }
 
-  /** Reload the layout from the current head when it moved (this or another
-   * surface, or a co-author). A no-op when the head already matches our layout
-   * (e.g. our own just-applied edit) or while previewing a historical checkpoint. */
+  /** Reload the dashboard from the current head when it moved (this or another surface, or a
+   * co-author). A no-op when the head's Blueprint already matches the one we hold (e.g. our own
+   * just-applied edit) or while previewing a historical checkpoint. */
   private async syncFromHead(): Promise<void> {
     if (this.store.viewingCheckpoint.get() != null) return;
-    // Our OWN refine is mid-flight and applies a targeted update (keyed layout +
-    // seeded data for just the changed widgets). The server also broadcasts our
-    // refine's checkpoint_created back to us; handling it here would invalidateAll
-    // and re-hydrate the WHOLE dashboard — undoing the targeted update and
-    // flashing every widget. Skip while busy; once the refine lands, store.layout
-    // matches head and the equality guard below makes this a no-op anyway.
+    // Our OWN refine is mid-flight and applies a targeted update (the Blueprint plus seeded data
+    // for just the changed widgets). The server also broadcasts our refine's checkpoint_created
+    // back to us; handling it here would race that landing. Skip while busy; once the refine
+    // lands, the wire matches head and the id guard below makes this a no-op anyway.
     if (this.store.busy.get()) return;
     try {
       const res = await client.getDashboard(this.dashboardId);
-      // Order-insensitive: the reloaded head comes from Postgres jsonb with keys
-      // reordered vs the layout we already hold (set from a mutation's response),
-      // so a plain JSON.stringify compare always differs and would re-hydrate the
-      // whole dashboard needlessly. Skip when it's really our own current head.
-      if (deepEqual(res.layout, this.store.layout.get())) return;
+      const next = wireOf(res);
+      // The Blueprint id is `experienceId@versionHash`: equal means the very version we show.
+      if (next === null || next.blueprint.id === this.store.wire.get()?.blueprint.id) return;
       this.store.layout.set(res.layout);
-      this.hydration.invalidateAll();
+      this.store.wire.set(next);
       await this.store.refreshCheckpoints(this.dashboardId);
     } catch {
       /* transient — the next event or a manual reload recovers */
     }
+  }
+
+  /** Re-read the head into the store (after a write whose response carries no wire). */
+  private async reloadWire(): Promise<void> {
+    const res = await client.getDashboard(this.dashboardId);
+    this.store.layout.set(res.layout);
+    const next = wireOf(res);
+    this.legacy = next === null;
+    this.store.wire.set(next);
+  }
+
+  /** Land a mutation's response: its wire when it carries one, else re-read the head. */
+  private async landResponse(res: Parameters<typeof wireOf>[0] & { layout: unknown }): Promise<void> {
+    const next = wireOf(res);
+    if (next === null) {
+      await this.reloadWire();
+      return;
+    }
+    this.legacy = false;
+    this.store.wire.set(next);
   }
 
   private async load(): Promise<void> {
@@ -366,6 +408,16 @@ export class StudioPage extends LitElement {
       this.unpublishedChanges = res.meta.hasUnpublishedChanges;
       this.totalTokens = res.meta.totalTokens ?? { input: 0, output: 0 };
       this.store.layout.set(res.layout);
+      // Seed hydration data handed over from the generation hop BEFORE the wire lands, so the
+      // first paint already has it.
+      const seedRaw = sessionStorage.getItem(`genui.seed.${this.dashboardId}`);
+      if (seedRaw !== null) {
+        sessionStorage.removeItem(`genui.seed.${this.dashboardId}`);
+        this.hydration.seed(JSON.parse(seedRaw) as Record<string, unknown>);
+      }
+      const wire = wireOf(res);
+      this.legacy = wire === null;
+      this.store.wire.set(wire);
       await this.store.refreshCheckpoints(this.dashboardId);
       void this.loadComments();
       if (this.canEdit) void this.loadAuthoring();
@@ -381,12 +433,6 @@ export class StudioPage extends LitElement {
           author: "agent",
           text: `Loaded "${res.meta.title}" from its saved blueprint — no LLM involved, live data only.`,
         });
-      }
-      // Seed hydration data handed over from the generation hop, if any.
-      const seedRaw = sessionStorage.getItem(`genui.seed.${this.dashboardId}`);
-      if (seedRaw !== null) {
-        sessionStorage.removeItem(`genui.seed.${this.dashboardId}`);
-        this.hydration.seed(JSON.parse(seedRaw) as Record<string, CanonicalDataShape>);
       }
       // Proactive discoveries that fired while you were elsewhere.
       void this.replayNotifications();
@@ -467,8 +513,9 @@ export class StudioPage extends LitElement {
     try {
       const res = await client.remap(this.dashboardId, componentId, { tool, params });
       this.store.layout.set(res.layout);
-      this.hydration.invalidateAll();
-      this.hydration.seed(res.data as Record<string, CanonicalDataShape>);
+      // The fresh data first, then the Blueprint that binds it: no skeleton flash.
+      this.hydration.seed(res.data);
+      await this.landResponse(res);
       await Promise.all([this.store.refreshCheckpoints(this.dashboardId), this.loadAuthoring()]);
       showToast(t("Repointed to {tool}", { tool }));
     } catch (err) {
@@ -493,18 +540,36 @@ export class StudioPage extends LitElement {
     await this.loadComments();
   }
 
-  /** Preview a historical checkpoint (or null for latest), hydrating THAT
-   * checkpoint's manifest so its widgets show real data, not a skeleton. */
+  /** Preview a historical checkpoint (or null for latest): ITS wire, hydrated through a
+   * checkpoint-scoped facade so its widgets show real data, not a skeleton. */
   private viewCheckpoint(ckpt: CheckpointDetail | null): void {
     this.store.viewingCheckpoint.set(ckpt);
-    this.historyHydration = ckpt
-      ? new HydrationController(
-          (req) => client.hydrate(req),
-          this.dashboardId,
-          this.guestShareToken || undefined,
-          ckpt.id
-        )
-      : null;
+    this.historyHydration?.dispose();
+    this.historyHydration = null;
+    this.historyWire = null;
+    if (ckpt === null) return;
+    const facade = createDashboardHydration({
+      transport: (req) => client.hydrate(req),
+      dashboardId: this.dashboardId,
+      checkpointId: ckpt.id,
+      ...(session.get() !== null && { principalId: session.get()?.id }),
+      ...(this.guestShareToken && { shareToken: this.guestShareToken }),
+    });
+    void getDashboardAt(this.dashboardId, ckpt.id).then(
+      (res) => {
+        // A newer selection (or Back to latest) displaced this one while it loaded.
+        if (this.store.viewingCheckpoint.get()?.id !== ckpt.id) {
+          facade.dispose();
+          return;
+        }
+        this.historyHydration = facade;
+        this.historyWire = wireOf(res);
+      },
+      (err: unknown) => {
+        facade.dispose();
+        showToast(err instanceof Error ? err.message : String(err), true);
+      }
+    );
   }
 
   /** Cumulative token badge; the tooltip breaks it into in/out + the last refine. */
@@ -529,11 +594,42 @@ export class StudioPage extends LitElement {
     </span>`;
   }
 
+  protected willUpdate(): void {
+    // The frame's context is ONE live object the registry closed over; bring it up to date here
+    // and `updated` asks the canvas to repaint the frames.
+    const viewing = this.store?.viewingCheckpoint.get() ?? null;
+    const wire = viewing ? this.historyWire : (this.store?.wire.get() ?? null);
+    const f = this.frameCtx;
+    f.editMode = this.mode === "edit" && !viewing && this.canEdit;
+    f.commentsMode = this.commentsOpen;
+    f.selected = this.refineContext;
+    f.commentCounts = this.commentCounts();
+    f.bindings = this.bindings;
+    f.catalog = this.catalog;
+    f.filters = widgetFilterMap(wire?.dashboard.filters);
+    if (wire !== this.prioritiesFor) {
+      this.prioritiesFor = wire ?? undefined;
+      const inv = new Map((wire?.inventory.handles ?? []).map((h) => [h.handle, h.priority]));
+      f.priorities = new Map();
+      for (const w of wire ? widgetsOf(wire.blueprint) : []) {
+        const h = handleOfWidget(w);
+        const p = h === undefined ? undefined : inv.get(h);
+        if (p !== undefined) f.priorities.set(w.id, p);
+      }
+    }
+  }
+
+  protected updated(): void {
+    this.shadowRoot?.querySelector<DashboardCanvas>("dashboard-canvas")?.refreshFrames();
+  }
+
   render() {
     if (this.notFound)
       return html`<div class="missing">${t("Dashboard not found, or you don't have access.")}</div>`;
     const viewing = this.store?.viewingCheckpoint.get() ?? null;
-    const layout = viewing?.layout ?? this.store?.layout.get() ?? null;
+    const headWire = this.store?.wire.get() ?? null;
+    const wire = viewing ? this.historyWire : headWire;
+    const widgets = wire ? widgetsOf(wire.blueprint) : [];
     const checkpoints = this.store?.checkpoints.get() ?? [];
 
     return html`
@@ -551,11 +647,11 @@ export class StudioPage extends LitElement {
           ${this.canEdit ? html`<button class=${this.mode === "edit" ? "active" : ""} @click=${() => (this.mode = "edit")}>${t("Edit")}</button>` : nothing}
         </div>
         ${
-          layout?.timeRange && !viewing
-            ? html`<gx-time-range-picker
-              .value=${this.selectedRange ?? layout.timeRange}
-              @time-range-change=${(e: CustomEvent<TimeRange>) => this.onTimeRange(e.detail)}
-            ></gx-time-range-picker>`
+          headWire?.dashboard.timeRange && !viewing
+            ? html`<lu-time-range-picker
+              .value=${this.selectedRange ?? headWire.dashboard.timeRange}
+              @lu-time-range=${(e: CustomEvent<TimeRange>) => this.onTimeRange(e.detail)}
+            ></lu-time-range-picker>`
             : nothing
         }
         <span class="spacer"></span>
@@ -612,7 +708,7 @@ export class StudioPage extends LitElement {
           .agentPanels=${this.store?.agentPanels.get() ?? []}
           .busy=${this.store?.busy.get() ?? false}
           .autofocusInput=${this.autofocusRefine}
-          .contextTitle=${this.refineContext ? messageOf(layout?.components.find((c) => c.id === this.refineContext)?.title ?? "") || null : null}
+          .contextTitle=${this.refineContext ? (widgets.find((w) => w.id === this.refineContext)?.title ?? null) : null}
           @refine=${(e: CustomEvent<{ prompt: string }>) => this.refine(e.detail.prompt)}
           @ask=${(e: CustomEvent<{ question: string }>) => this.ask(e.detail.question)}
           @gate-respond=${(
@@ -648,19 +744,17 @@ export class StudioPage extends LitElement {
               </div>`
               : nothing
           }
-          <canvas-grid
-            .layout=${layout}
+          ${
+            this.legacy && !viewing
+              ? html`<div class="missing">${t("This dashboard has not been upgraded yet — ask the agent for a change to convert it.")}</div>`
+              : html`<dashboard-canvas
+            .wire=${wire}
             .hydration=${viewing ? this.historyHydration : this.hydration}
             .frozenData=${null}
-            .editMode=${this.mode === "edit" && !viewing && this.canEdit}
-            .bindings=${this.bindings}
-            .catalog=${this.catalog}
-            .commentCounts=${this.commentCounts()}
-            .commentsMode=${this.commentsOpen}
-            .selectedComponent=${this.refineContext}
+            .frame=${this.frameCtx}
             .hostTimeRange=${true}
             @select-widget=${(e: CustomEvent<string>) => (this.refineContext = e.detail)}
-            @layout-op=${(e: CustomEvent<LayoutOp>) => this.applyOp(e.detail)}
+            @layout-op=${(e: CustomEvent<Operation>) => this.applyOp(e.detail)}
             @remap=${(e: CustomEvent<{ componentId: string; tool: string; params: Record<string, unknown>; done: () => void }>) => this.onRemap(e)}
             @remap-error=${(e: CustomEvent<string>) => showToast(e.detail, true)}
             @open-comments=${(e: CustomEvent<string>) => {
@@ -671,9 +765,8 @@ export class StudioPage extends LitElement {
             @form-submit=${(
               e: CustomEvent<{ promptTemplate: string; values: Record<string, unknown> }>
             ) => this.submitFormWidget(e.detail.promptTemplate, e.detail.values)}
-            @controls-change=${(e: CustomEvent<{ params: Record<string, FilterValue> }>) =>
-              this.onControlsChange(e.detail.params)}
-          ></canvas-grid>
+          ></dashboard-canvas>`
+          }
           ${
             this.historyOpen
               ? html`<history-drawer
@@ -689,7 +782,7 @@ export class StudioPage extends LitElement {
           this.commentsOpen
             ? html`<comments-panel
               .comments=${this.comments}
-              .components=${layout?.components ?? []}
+              .components=${widgets.map((w) => ({ id: w.id, title: w.title ?? w.id }))}
               .focusedComponent=${this.focusedComponent}
               @add-comment=${(e: CustomEvent<{ componentId: string | null; body: string }>) => this.onAddComment(e)}
               @resolve-comment=${(e: CustomEvent<{ id: string; resolved: boolean }>) => this.onResolveComment(e)}
@@ -783,13 +876,11 @@ export class StudioPage extends LitElement {
       // Surface this refine's token cost + the updated running total.
       if (res.totalTokens) this.totalTokens = res.totalTokens;
       this.lastRefineTokens = res.tokens ?? null;
-      // Targeted update: seed the fresh data straight to "ready" (no invalidate →
-      // no dashboard-wide skeleton flash). seed() skips handles whose data is
-      // unchanged, so only the edited widget(s) actually re-render. A deterministic
-      // layout-only edit keeps its data entirely (dataUnchanged).
-      if (!res.dataUnchanged && res.data) {
-        this.hydration.seed(res.data as Record<string, CanonicalDataShape>);
-      }
+      // Targeted update: seed the fresh data straight to "ready" (no dashboard-wide skeleton
+      // flash), THEN land the Blueprint that binds it — `handle.update` patches only what
+      // changed. A deterministic layout-only edit keeps its data entirely (dataUnchanged).
+      if (!res.dataUnchanged && res.data) this.hydration.seed(res.data);
+      await this.landResponse(res);
       await this.store.refreshCheckpoints(this.dashboardId);
     } catch (err) {
       this.store.clearProgress();
@@ -813,27 +904,31 @@ export class StudioPage extends LitElement {
    * it isn't sure: no target widget, data not ready, or no/ambiguous match.
    */
   private async tryLocalSubWidgetEdit(prompt: string, contextId: string | null): Promise<boolean> {
-    const layout = this.store.layout.get();
-    if (!layout) return false;
+    const wire = this.store.wire.get();
+    if (!wire) return false;
     // A clicked widget scopes the edit; otherwise consider every data widget but
     // only act when EXACTLY ONE matches confidently (else it's ambiguous → LLM).
-    const projectable = layout.components.filter((c) => c.opaqueHandle !== undefined);
-    const candidates = contextId ? projectable.filter((c) => c.id === contextId) : projectable;
-    const matches: { comp: UIComponent; config: Record<string, unknown>; summary: string }[] = [];
-    for (const comp of candidates) {
-      const state = this.hydration.stateFor(comp.opaqueHandle as string).get();
-      if (state.status !== "ready") continue;
-      const proj = trySubWidgetProjection(prompt, state.data, comp.config);
-      if (proj) matches.push({ comp, ...proj });
+    const projectable = widgetsOf(wire.blueprint).filter((w) => handleOfWidget(w) !== undefined);
+    const candidates = contextId ? projectable.filter((w) => w.id === contextId) : projectable;
+    const matches: { widget: Widget; config: Record<string, unknown>; summary: string }[] = [];
+    for (const widget of candidates) {
+      const handle = handleOfWidget(widget) as string;
+      if (this.hydration.store.status(handle)?.state !== "ready") continue;
+      const data = this.hydration.store.value(handle) as CanonicalDataShape | undefined;
+      if (data === undefined) continue;
+      const proj = trySubWidgetProjection(prompt, data, widget.props);
+      if (proj) matches.push({ widget, ...proj });
     }
     if (matches.length !== 1) return false;
-    const { comp, config, summary } = matches[0];
+    const { widget, config, summary } = matches[0];
     await this.store.applyDisplayEdit(
       this.dashboardId,
       prompt,
-      { op: "configure", componentId: comp.id, config },
+      { op: "configure", componentId: widget.id, config },
       summary
     );
+    // The server answers a display edit with the legacy layout only: re-read the head's wire.
+    await this.reloadWire();
     return true;
   }
 
@@ -892,18 +987,22 @@ export class StudioPage extends LitElement {
     }
   }
 
-  private async applyOp(op: LayoutOp): Promise<void> {
+  private async applyOp(op: Operation): Promise<void> {
     // These become the checkpoint's durable label, stored server-side and read back
     // by every collaborator — so they stay English on the wire and are translated
     // where they are displayed (history-drawer). msg() puts them in the catalogue.
-    const labels: Record<LayoutOp["op"], string> = {
-      move: msg("Moved a widget"),
-      resize: msg("Resized a widget"),
-      configure: msg("Configured a widget"),
-      remove: msg("Removed a widget"),
-    };
+    const label =
+      op.type === "setPlacement"
+        ? op.span !== undefined
+          ? msg("Resized a widget")
+          : msg("Moved a widget")
+        : op.type === "removeNode"
+          ? msg("Removed a widget")
+          : msg("Configured a widget");
     try {
-      await this.store.applyOps(this.dashboardId, [op], labels[op.op]);
+      // NOT optimistic: the server folds the Operation and answers with the recompiled wire,
+      // which the canvas lands with `handle.update` (focus and typed input survive).
+      await this.store.applyOperations(this.dashboardId, [op], label);
     } catch (err) {
       showToast(writeErrorText(err), true);
     }
@@ -913,6 +1012,9 @@ export class StudioPage extends LitElement {
     const res = await client.restoreCheckpoint(this.dashboardId, ckpt.id);
     this.viewCheckpoint(null);
     this.store.layout.set(res.layout);
+    // The restore answers with the legacy layout only: re-read the head's wire (the new version's
+    // handles load as the canvas lands it) and re-ask the ones that stayed.
+    await this.reloadWire();
     this.hydration.invalidateAll();
     await this.store.refreshCheckpoints(this.dashboardId);
     showToast(t("Restored v{seq} as a new checkpoint", { seq: ckpt.seq }));
@@ -950,12 +1052,6 @@ export class StudioPage extends LitElement {
   private onTimeRange(range: TimeRange): void {
     this.selectedRange = range;
     this.hydration.setTimeRange(range);
-  }
-
-  /** A control panel was submitted → apply its filters and re-hydrate every widget
-   * that declares those params, in place. Data-only: no LLM, no checkpoint. */
-  private onControlsChange(params: Record<string, FilterValue>): void {
-    this.hydration.setParams(params);
   }
 }
 

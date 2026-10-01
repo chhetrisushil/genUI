@@ -9,33 +9,19 @@ import type {
 import { type DashboardHydration, handleOfWidget } from "@genui/ui-sdk";
 import { type DomRenderHandle, renderBlueprintDom } from "@loom-ui/renderer-lit/dom";
 import "@loom-ui/renderer-lit"; // registers the lu-* elements (the filter bar's time picker too)
-import type { Blueprint, Layout, Widget } from "@loom/blueprint-runtime";
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import "./filter-bar.js";
 import { type FrameContext, emptyFrameContext } from "./frame-context.js";
 import { dashboardRegistry } from "./genui-registry.js";
 import { measureGrid } from "./grid-geometry.js";
+import { widgetsOf } from "./wire.js";
 import { genuiContainers } from "./wizard-container.js";
 import type { WidgetFrame } from "./widget-frame.js";
 import "./widget-frame.js";
 
 const ROW_HEIGHT = 72;
 const GAP = 12;
-
-/** Every widget in a Blueprint, in document order. */
-export function widgetsOf(blueprint: Blueprint): Widget[] {
-  const out: Widget[] = [];
-  const walk = (layout: Layout): void => {
-    for (const child of layout.children) {
-      const node = "node" in child ? child.node : child;
-      if ("kind" in node) out.push(node as Widget);
-      else walk(node as Layout);
-    }
-  };
-  walk(blueprint.layout);
-  return out;
-}
 
 // The Blueprint canvas: `renderBlueprintDom` over the served wire, genUI's frame around every kind
 // (`genuiRegistry`) and genUI's wizard chrome on the Layout role "wizard". A revision of the wire
@@ -65,6 +51,8 @@ export class DashboardCanvas extends LitElement {
 
   private handle: DomRenderHandle | null = null;
   private renderedFor: DashboardHydration | null = null;
+  /** The element the tree was mounted into: a re-render that replaced it strands the tree. */
+  private mountedIn: HTMLElement | null = null;
   private io?: IntersectionObserver;
 
   static styles = css`
@@ -209,6 +197,7 @@ export class DashboardCanvas extends LitElement {
     }
     this.handle = null;
     this.renderedFor = null;
+    this.mountedIn = null;
   }
 
   private get mount(): HTMLElement | null {
@@ -219,13 +208,20 @@ export class DashboardCanvas extends LitElement {
     const mount = this.mount;
     const wire = this.wire;
     const hydration = this.hydration;
-    if (mount === null || wire === null || hydration === null) return;
+    if (mount === null || wire === null || hydration === null) {
+      // Nothing to draw (the wire or the facade went away): drop the tree rather than keep one
+      // subscribed to a runtime nobody shows.
+      this.teardown();
+      return;
+    }
+    if (this.handle !== null && this.mountedIn !== mount) this.teardown();
     // A new hydration facade (the history preview, a different dashboard) means a new runtime: the
     // old tree is subscribed to the old one, so it is torn down and mounted afresh.
     if (this.handle !== null && this.renderedFor !== hydration) this.teardown();
     let fresh = false;
     if (this.handle === null) {
       this.renderedFor = hydration;
+      this.mountedIn = mount;
       fresh = true;
       this.handle = renderBlueprintDom(mount, wire.blueprint, {
         projectionRuntime: hydration.runtime, // the facade's runtime, never the store's private one
