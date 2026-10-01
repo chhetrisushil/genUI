@@ -7,7 +7,7 @@ import { client, showToast } from "../state.js";
 
 // Owner authoring UI for the "bring your own component" catalogue: list, create,
 // and delete user components the agent then composes with (owner-scoped). A
-// declarative component is an A2UI view tree (drawn by gx-a2ui-view); a code
+// declarative component is an A2UI view tree (drawn by loom-ui's lu-a2ui-view); a code
 // component is a `(root, data, emit)` body run in the null-origin sandbox. Emits
 // `close`.
 
