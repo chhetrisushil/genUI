@@ -321,14 +321,20 @@ test.describe("every widget sits where the Blueprint places it", () => {
           };
         })
       );
+      // Not vacuous: every placed cell must be matched by a drawn host (an id mismatch between
+      // the wire and the DOM would otherwise skip every comparison and pass).
+      let matched = 0;
       for (const d of drawn) {
         const cell = cells.get(d.id as string);
         if (cell === undefined) continue;
+        matched++;
         expect(d.gc, d.id).toBe(String(cell.column));
         expect(d.gce, d.id).toBe(`span ${cell.span}`);
         expect(d.gr, d.id).toBe(String(cell.row));
         expect(d.gre, d.id).toBe(`span ${cell.rowSpan}`);
       }
+      expect(drawn.length).toBeGreaterThan(0);
+      expect(matched).toBe(cells.size);
     });
   }
 });
