@@ -1,4 +1,4 @@
-import type { UIComponent } from "@genui/shared";
+import type { Cell } from "./cells.js";
 
 // ── 12-col grid → Ink row-bands ──────────────────────────────────────────────
 //
@@ -8,7 +8,7 @@ import type { UIComponent } from "@genui/shared";
 // every clean horizontal cut in the layout — which is how generated dashboards
 // mostly look (rows of widgets).
 
-export type Band = UIComponent[];
+export type Band = Cell[];
 
 /**
  * Group components into horizontal bands. Sort by y (tiebreak x); extend the
@@ -18,24 +18,22 @@ export type Band = UIComponent[];
  * Limitation: nested stacking (a tall widget beside two stacked ones) collapses
  * into one band. Acceptable for v1's typically-clean layouts.
  */
-export function computeBands(components: UIComponent[]): Band[] {
-  const sorted = [...components].sort(
-    (a, b) => a.position.y - b.position.y || a.position.x - b.position.x
-  );
+export function computeBands(components: Cell[]): Band[] {
+  const sorted = [...components].sort((a, b) => a.y - b.y || a.x - b.x);
   const bands: Band[] = [];
   let current: Band = [];
   let bandBottom = -1;
   for (const c of sorted) {
-    if (current.length === 0 || c.position.y < bandBottom) {
+    if (current.length === 0 || c.y < bandBottom) {
       current.push(c);
-      bandBottom = Math.max(bandBottom, c.position.y + c.position.h);
+      bandBottom = Math.max(bandBottom, c.y + c.h);
     } else {
-      bands.push(current.sort((a, b) => a.position.x - b.position.x));
+      bands.push(current.sort((a, b) => a.x - b.x));
       current = [c];
-      bandBottom = c.position.y + c.position.h;
+      bandBottom = c.y + c.h;
     }
   }
-  if (current.length > 0) bands.push(current.sort((a, b) => a.position.x - b.position.x));
+  if (current.length > 0) bands.push(current.sort((a, b) => a.x - b.x));
   return bands;
 }
 
@@ -45,16 +43,16 @@ export function computeBands(components: UIComponent[]): Band[] {
  * (e.g. a chart next to a metric-over-status pair) instead of collapsing all three
  * into one over-wide row — the web's layout, in a terminal.
  */
-export function bandColumns(band: Band): UIComponent[][] {
-  const byX = new Map<number, UIComponent[]>();
+export function bandColumns(band: Band): Cell[][] {
+  const byX = new Map<number, Cell[]>();
   for (const c of band) {
-    const col = byX.get(c.position.x) ?? [];
+    const col = byX.get(c.x) ?? [];
     col.push(c);
-    byX.set(c.position.x, col);
+    byX.set(c.x, col);
   }
   return [...byX.entries()]
     .sort((a, b) => a[0] - b[0])
-    .map(([, cs]) => cs.sort((a, b) => a.position.y - b.position.y));
+    .map(([, cs]) => cs.sort((a, b) => a.y - b.y));
 }
 
 export interface GridMetrics {
@@ -88,12 +86,12 @@ const ROW_UNIT = 2;
 const WIDGET_MIN_ROWS = 5;
 
 /** Fixed on-screen height (rows) of a widget — deterministic so clicks map to it. */
-export function widgetRows(c: UIComponent): number {
-  return Math.max(WIDGET_MIN_ROWS, c.position.h * ROW_UNIT + 1);
+export function widgetRows(c: Cell): number {
+  return Math.max(WIDGET_MIN_ROWS, c.h * ROW_UNIT + 1);
 }
 
 /** Body content rows inside a widget = height minus its 2 borders + 1 title bar. */
-export function widgetBodyRows(c: UIComponent): number {
+export function widgetBodyRows(c: Cell): number {
   return Math.max(1, widgetRows(c) - 3);
 }
 
@@ -110,14 +108,12 @@ export interface Rect {
  * hit-testing mouse clicks. Mirrors exactly how CanvasGrid stacks bands (or a
  * single column), using the same metrics and fixed widget heights.
  */
-export function computeRects(components: UIComponent[], m: GridMetrics): Map<string, Rect> {
+export function computeRects(components: Cell[], m: GridMetrics): Map<string, Rect> {
   const rects = new Map<string, Rect>();
   if (m.singleColumn) {
     const width = Math.max(8, m.colUnit * 12); // full canvas width proxy
     let y = 0;
-    for (const c of [...components].sort(
-      (a, b) => a.position.y - b.position.y || a.position.x - b.position.x
-    )) {
+    for (const c of [...components].sort((a, b) => a.y - b.y || a.x - b.x)) {
       const h = widgetRows(c);
       rects.set(c.id, { x: 0, y, w: width, h });
       y += h;
@@ -129,7 +125,7 @@ export function computeRects(components: UIComponent[], m: GridMetrics): Map<str
     let x = 0;
     let bandRows = 0;
     for (const col of bandColumns(band)) {
-      const colW = Math.max(...col.map((c) => spanWidth(c.position.w, m)));
+      const colW = Math.max(...col.map((c) => spanWidth(c.w, m)));
       let cy = y;
       for (const c of col) {
         const h = widgetRows(c);
@@ -157,8 +153,8 @@ export function hitTest(rects: Map<string, Rect>, x: number, y: number): string 
 export type NavKey = "left" | "right" | "up" | "down" | "next" | "prev";
 
 /** x-center of a component (in grid columns). */
-function centerX(c: UIComponent): number {
-  return c.position.x + c.position.w / 2;
+function centerX(c: Cell): number {
+  return c.x + c.w / 2;
 }
 
 /**
@@ -208,7 +204,7 @@ export function nextFocus(bands: Band[], currentId: string | null, key: NavKey):
   }
 }
 
-function nearestByCenter(band: Band, x: number): UIComponent {
+function nearestByCenter(band: Band, x: number): Cell {
   let best = band[0]!;
   let bestDist = Math.abs(centerX(best) - x);
   for (const c of band.slice(1)) {

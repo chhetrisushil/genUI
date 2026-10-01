@@ -1,6 +1,6 @@
-import type { TimeRange, UserInfo } from "@genui/shared";
+import type { ExperienceWire, TimeRange, UserInfo } from "@genui/shared";
 import { type Signal, createSignal } from "@genui/ui-sdk";
-import type { DashboardStore, HydrationController } from "@genui/ui-sdk";
+import type { DashboardHydration, DashboardStore } from "@genui/ui-sdk";
 import type { GenUIClient } from "@genui/ui-sdk";
 import { createContext, useContext } from "react";
 
@@ -39,7 +39,7 @@ export interface StudioUi {
   historyOpen: Signal<boolean>;
   /** Selected checkpoint index in the history rail (highlight while browsing). */
   historySel: Signal<number>;
-  /** Session-local time-range selection; undefined = the layout's derived window. */
+  /** Session-local time-range selection; undefined = the dashboard's own window. */
   selectedRange: Signal<TimeRange | undefined>;
   /** The caller may edit (owner or a live edit share): restore and fork need it. */
   canEdit: Signal<boolean>;
@@ -61,9 +61,11 @@ export function createStudioUi(): StudioUi {
 export interface Studio {
   dashboardId: string;
   store: DashboardStore;
-  hydration: HydrationController;
-  /** Checkpoint-scoped controller while previewing history (null = live head). */
-  historyHydration: Signal<HydrationController | null>;
+  hydration: DashboardHydration;
+  /** Checkpoint-scoped hydration while previewing history (null = live head). */
+  historyHydration: Signal<DashboardHydration | null>;
+  /** The previewed checkpoint's own Experience (null = live head). */
+  historyWire: Signal<ExperienceWire | null>;
   ui: StudioUi;
 }
 
