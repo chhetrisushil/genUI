@@ -43,11 +43,12 @@ test("no browser bundle contains provider content, and none ships a wasm sandbox
 });
 
 // ── The distributable embed has a size ceiling ───────────────────────────────
-// `genui-page.js` is dropped into third-party pages. It measured ~385 kB minified on this branch
-// (2026-10-01, after the loom-ui migration); the ceiling leaves headroom, not a license to grow.
-// TODO(loom-ui gap G14): most of the weight is zod, pulled in by loom-ui's core; a zod-free
-// browser core would take this ceiling down substantially.
-const EMBED_CEILING_BYTES = 450 * 1000;
+// `genui-page.js` is dropped into third-party pages. It measured ~385 kB minified before loom-ui's
+// zod-free `@loom-ui/core/browser` (gap G14) and 285 kB (285,340 bytes) after, on 2026-10-01; the
+// ceiling is that plus ~15%: headroom, not a license to grow. Zod is still in the embed, but from
+// genUI's own `@genui/shared` schemas and `@loom/core`, not from loom-ui, so its absence is not
+// assertable here.
+const EMBED_CEILING_BYTES = 330 * 1000;
 
 test("the distributable embed bundle stays under its size ceiling", () => {
   const size = fs.statSync(path.join(DIST, "genui-page.js")).size;
