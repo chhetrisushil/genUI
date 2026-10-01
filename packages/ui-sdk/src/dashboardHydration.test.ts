@@ -1,8 +1,8 @@
 import type { HydrateRequest, HydrationResponse } from "@genui/shared";
 import { HYDRATION_VALUES_PREFIX as CORE_PREFIX } from "@loom-ui/core";
+import { HYDRATION_VALUES_PREFIX } from "@loom-ui/hydration/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  HYDRATION_VALUES_PREFIX,
   createDashboardHydration,
   handleOfWidget,
 } from "./dashboardHydration.js";
@@ -519,7 +519,7 @@ describe("createDashboardHydration", () => {
 });
 
 describe("handleOfWidget", () => {
-  it("restates loom-ui core's values prefix (core is CJS, so the browser cannot import it)", () => {
+  it("uses the browser-safe client entry's prefix, which equals core's (gap G12)", () => {
     expect(HYDRATION_VALUES_PREFIX).toBe(CORE_PREFIX);
   });
 
