@@ -1,11 +1,6 @@
 import { t } from "@genui/i18n/browser";
 import { localized } from "@genui/i18n/lit";
-import type {
-  ExperienceWire,
-  FilterValue,
-  GridPosition,
-  TimeRange,
-} from "@genui/shared";
+import type { ExperienceWire, FilterValue, GridPosition, TimeRange } from "@genui/shared";
 import { type DashboardHydration, handleOfWidget } from "@genui/ui-sdk";
 import { type DomRenderHandle, renderBlueprintDom } from "@loom-ui/renderer-lit/dom";
 import "@loom-ui/renderer-lit"; // registers the lu-* elements (the filter bar's time picker too)
@@ -15,9 +10,9 @@ import "./filter-bar.js";
 import { type FrameContext, emptyFrameContext } from "./frame-context.js";
 import { dashboardRegistry } from "./genui-registry.js";
 import { measureGrid } from "./grid-geometry.js";
+import type { WidgetFrame } from "./widget-frame.js";
 import { widgetsOf } from "./wire.js";
 import { genuiContainers } from "./wizard-container.js";
-import type { WidgetFrame } from "./widget-frame.js";
 import "./widget-frame.js";
 
 const ROW_HEIGHT = 72;
@@ -109,7 +104,7 @@ export class DashboardCanvas extends LitElement {
         var(--gx-grid) ${ROW_HEIGHT + GAP}px
       );
     }
-    .ghost {
+    .drag-ghost {
       position: absolute;
       border: 2px dashed var(--gx-accent);
       border-radius: var(--gx-radius);
@@ -307,7 +302,6 @@ export class DashboardCanvas extends LitElement {
     const wire = this.wire;
     if (wire === null) return nothing;
     return html`
-      ${this.renderFilters(wire)}
       <div
         class="wrap ${this.frame.editMode ? "edit" : ""}"
         @drag-preview=${this.onDragPreview}
@@ -315,11 +309,12 @@ export class DashboardCanvas extends LitElement {
         @widget-filter-change=${this.onWidgetFilter}
         @controls-change=${this.onControlsChange}
       >
+        ${this.renderFilters(wire)}
         <div class="mount"></div>
         ${
           this.ghost
             ? html`<div
-              class="ghost"
+              class="drag-ghost"
               style="left:${this.ghost.left}px;top:${this.ghost.top}px;width:${this.ghost.width}px;height:${this.ghost.height}px"
             ></div>`
             : nothing
@@ -369,7 +364,9 @@ export class DashboardCanvas extends LitElement {
 
   /** A control panel (or the filter bar) was submitted: re-hydrate every widget that declares those params. */
   private onControlsChange = (e: Event): void => {
-    this.hydration?.setParams((e as CustomEvent<{ params: Record<string, FilterValue> }>).detail.params);
+    this.hydration?.setParams(
+      (e as CustomEvent<{ params: Record<string, FilterValue> }>).detail.params
+    );
   };
 
   private onDragPreview = (e: Event): void => {

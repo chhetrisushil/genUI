@@ -45,7 +45,9 @@ describe("genuiRegistry", () => {
     expect(frame.shadowRoot?.querySelector(".tag.what")).not.toBeNull();
     handle.update({ type: "metric", value: 43 }, { state: "ready" } as never);
     await frame.updateComplete;
-    expect((frame.shadowRoot?.querySelector("lu-kpi") as unknown as { value: unknown }).value).toEqual({
+    expect(
+      (frame.shadowRoot?.querySelector("lu-kpi") as unknown as { value: unknown }).value
+    ).toEqual({
       type: "metric",
       value: 43,
     });
@@ -53,7 +55,7 @@ describe("genuiRegistry", () => {
     expect(host.querySelector("widget-frame")).toBeNull();
   });
 
-  it("draws an EMPTY handle as \"No data\" — no error chrome, no lu-* body (Decision 18, gap G5)", async () => {
+  it('draws an EMPTY handle as "No data" — no error chrome, no lu-* body (Decision 18, gap G5)', async () => {
     const host = mounted();
     genuiRegistry(ctx()).get("StatusCard")!(host, {
       widget: widget({ id: "stock", kind: "StatusCard", title: "Stock", props: {} }),
@@ -96,18 +98,27 @@ describe("genuiRegistry", () => {
     });
     const t = frameOf(host);
     await t.updateComplete;
-    const table = t.shadowRoot?.querySelector("lu-table") as unknown as { value: { columns: string[]; rows: unknown[][] } };
+    const table = t.shadowRoot?.querySelector("lu-table") as unknown as {
+      value: { columns: string[]; rows: unknown[][] };
+    };
     expect(table.value.columns).toEqual(["a"]);
     expect(table.value.rows).toEqual([[1]]);
 
     const host2 = mounted();
     genuiRegistry(ctx()).get("A2UIView")!(host2, {
-      widget: widget({ id: "u", kind: "A2UIView", binding: undefined, props: { view: { nodes: [] }, data: { n: 1 } } }),
+      widget: widget({
+        id: "u",
+        kind: "A2UIView",
+        binding: undefined,
+        props: { view: { nodes: [] }, data: { n: 1 } },
+      }),
       value: undefined,
     });
     const u = frameOf(host2);
     await u.updateComplete;
-    expect((u.shadowRoot?.querySelector("lu-a2ui-widget") as unknown as { value: unknown }).value).toEqual({ n: 1 });
+    expect(
+      (u.shadowRoot?.querySelector("lu-a2ui-widget") as unknown as { value: unknown }).value
+    ).toEqual({ n: 1 });
   });
 
   it("emits Experience operations from the frame's edit controls", async () => {

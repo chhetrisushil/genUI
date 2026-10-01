@@ -19,6 +19,7 @@ import { LitElement, css, html } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import "@loom-ui/renderer-lit"; // register the lu-* widget elements (standalone use)
 import "./studio/dashboard-canvas.js";
+import { bridgeLoomUiLocale } from "./lib/loom-ui-locale.js";
 import { emptyFrameContext } from "./studio/frame-context.js";
 import { wireOf } from "./studio/wire.js";
 
@@ -50,6 +51,7 @@ export class GenuiPage extends LitElement {
   constructor() {
     super();
     localized(this);
+    bridgeLoomUiLocale();
     // Chrome re-renders from the catalogue in the browser, but the dashboard's own
     // words are translated server-side — so a locale change has to re-fetch the
     // page, not just repaint it.
@@ -148,7 +150,8 @@ export class GenuiPage extends LitElement {
       --gx-radius: 10px;
       /* loom-ui's tokens follow genUI's (declared here so a brand override of --gx-* flows through). */
       --lu-text: var(--gx-text);
-      --lu-text-dim: var(--gx-text-dim);
+      /* loom-ui dims some captions a further 20% (opacity .8): lift the base so they stay AA. */
+      --lu-text-dim: color-mix(in srgb, var(--gx-text-dim) 70%, #fff);
       --lu-border: var(--gx-border);
       --lu-panel: var(--gx-panel);
       --lu-panel-2: var(--gx-panel-2);

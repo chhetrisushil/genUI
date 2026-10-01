@@ -27,6 +27,9 @@ import { measureGrid, placementOf } from "./grid-geometry.js";
 //   layout-op    {op}                — a committed move/resize/configure/remove
 //   drag-preview {position | null}   — live snapped ghost rect while dragging
 
+/** What a chart gets when its container is not a grid (the old stacked view's fixed chart height). */
+const FLOW_CHART_HEIGHT = 260;
+
 type DragKind = "move" | "resize";
 
 @customElement("widget-frame")
@@ -452,6 +455,15 @@ export class WidgetFrame extends LitElement {
     this.setAttribute("role", "region");
     this.setAttribute("aria-label", this.label);
     this.toggleAttribute("selected", this.selected);
+    // loom-ui's charts take their height from the box they are given (a ResizeObserver on their own
+    // host). A grid cell is a definite box; a flow container's child is auto-height, so a chart
+    // there would re-measure itself without end. The frame owns the size of a flow child.
+    const container = this.parentElement?.parentElement;
+    const flow = container != null && getComputedStyle(container).display !== "grid";
+    this.style.height =
+      flow && (this.widget.kind === "TimeSeries" || this.widget.kind === "BarChart")
+        ? `${FLOW_CHART_HEIGHT}px`
+        : "";
   }
 
   render() {
@@ -493,7 +505,11 @@ export class WidgetFrame extends LitElement {
               @click=${(e: Event) => {
                 e.stopPropagation();
                 this.dispatchEvent(
-                  new CustomEvent("open-comments", { detail: this.nodeId, bubbles: true, composed: true })
+                  new CustomEvent("open-comments", {
+                    detail: this.nodeId,
+                    bubbles: true,
+                    composed: true,
+                  })
                 );
               }}
             >💬${this.commentCount > 0 ? html` ${this.commentCount}` : ""}</button>`

@@ -19,7 +19,8 @@
         --gx-radius: 10px;
         /* loom-ui's tokens follow genUI's. */
         --lu-text: var(--gx-text);
-        --lu-text-dim: var(--gx-text-dim);
+        /* loom-ui dims some captions a further 20% (opacity .8): lift the base so they stay AA. */
+        --lu-text-dim: color-mix(in srgb, var(--gx-text-dim) 70%, #fff);
         --lu-border: var(--gx-border);
         --lu-panel: var(--gx-panel);
         --lu-panel-2: var(--gx-panel-2);

@@ -2,7 +2,7 @@ import type { ExperienceWire } from "@genui/shared";
 import { createDashboardHydration } from "@genui/ui-sdk";
 import { type Blueprint, blueprint$, cell, flex, grid } from "@loom/blueprint-runtime";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DashboardCanvas } from "./dashboard-canvas.js";
+import type { DashboardCanvas } from "./dashboard-canvas.js";
 import "./dashboard-canvas.js";
 
 // happy-dom has no IntersectionObserver: a recording stand-in a test can drive.
@@ -37,7 +37,8 @@ const widget = (id: string, kind = "Kpi", handle = `h-${id}`) =>
     props: {},
     binding: { projectionId: HYD, path: `values.${handle}`, status: { path: `status.${handle}` } },
   }) as never;
-const note = (id: string) => ({ _tag: "Widget", id, kind: "Note", title: id, props: { text: id } }) as never;
+const note = (id: string) =>
+  ({ _tag: "Widget", id, kind: "Note", title: id, props: { text: id } }) as never;
 
 const gridBp = (cells: [string, { row: number; column: number }][]): Blueprint =>
   blueprint$({
@@ -63,7 +64,12 @@ const wizardBp = (): Blueprint =>
 
 const wireOf = (blueprint: Blueprint): ExperienceWire => ({
   blueprint,
-  inventory: { handles: [{ handle: "h-a", priority: "P0" }, { handle: "h-b", priority: "P2" }] } as never,
+  inventory: {
+    handles: [
+      { handle: "h-a", priority: "P0" },
+      { handle: "h-b", priority: "P2" },
+    ],
+  } as never,
   dashboard: { title: "Dash" },
 });
 
@@ -100,14 +106,24 @@ afterEach(() => {
 describe("dashboard-canvas", () => {
   it("renders every widget in a frame, no <h1>, and keeps the SAME frame when a cell moves", async () => {
     const { canvas, root } = await mountCanvas(
-      wireOf(gridBp([["a", { row: 1, column: 1 }], ["b", { row: 1, column: 5 }]]))
+      wireOf(
+        gridBp([
+          ["a", { row: 1, column: 1 }],
+          ["b", { row: 1, column: 5 }],
+        ])
+      )
     );
     expect(root.querySelectorAll("[data-widget-id] > widget-frame")).toHaveLength(2);
     expect(root.querySelector("h1")).toBeNull();
     const before = root.querySelector('[data-widget-id="a"] > widget-frame');
     const host = root.querySelector('[data-widget-id="a"]') as HTMLElement;
     expect(host.style.gridColumn).toBe("1 / span 4");
-    canvas.wire = wireOf(gridBp([["a", { row: 3, column: 9 }], ["b", { row: 1, column: 5 }]]));
+    canvas.wire = wireOf(
+      gridBp([
+        ["a", { row: 3, column: 9 }],
+        ["b", { row: 1, column: 5 }],
+      ])
+    );
     await canvas.updateComplete;
     expect(host.style.gridColumn).toBe("9 / span 4");
     expect(host.style.gridRow).toBe("3 / span 2");
@@ -118,7 +134,10 @@ describe("dashboard-canvas", () => {
     const { canvas, root } = await mountCanvas(wireOf(wizardBp()));
     const wizard = root.querySelector('[data-container-role="wizard"]') as HTMLElement;
     expect(wizard).not.toBeNull();
-    const shown = () => [...wizard.querySelectorAll<HTMLElement>("[data-widget-id]")].filter((e) => !e.hidden).map((e) => e.dataset.widgetId);
+    const shown = () =>
+      [...wizard.querySelectorAll<HTMLElement>("[data-widget-id]")]
+        .filter((e) => !e.hidden)
+        .map((e) => e.dataset.widgetId);
     expect(shown()).toEqual(["a"]);
     (wizard.querySelector(".wizard-nav button:last-child") as HTMLButtonElement).click();
     expect(shown()).toEqual(["b"]);
@@ -128,7 +147,12 @@ describe("dashboard-canvas", () => {
   });
 
   it("reports visibility keyed by NODE id, and re-observes after a recompose", async () => {
-    const wire = wireOf(gridBp([["a", { row: 1, column: 1 }], ["b", { row: 1, column: 5 }]]));
+    const wire = wireOf(
+      gridBp([
+        ["a", { row: 1, column: 1 }],
+        ["b", { row: 1, column: 5 }],
+      ])
+    );
     const { canvas, hydration, root } = await mountCanvas(wire);
     const visible = vi.spyOn(hydration, "markVisible");
     const hidden = vi.spyOn(hydration, "markHidden");
@@ -139,7 +163,12 @@ describe("dashboard-canvas", () => {
     expect(hidden).toHaveBeenCalledWith("b");
     expect(visible).not.toHaveBeenCalledWith("h-b");
     const first = liveIO();
-    canvas.wire = wireOf(gridBp([["a", { row: 3, column: 1 }], ["b", { row: 1, column: 5 }]]));
+    canvas.wire = wireOf(
+      gridBp([
+        ["a", { row: 3, column: 1 }],
+        ["b", { row: 1, column: 5 }],
+      ])
+    );
     await canvas.updateComplete;
     const second = liveIO();
     expect(second).not.toBe(first);
@@ -157,7 +186,12 @@ describe("dashboard-canvas", () => {
     canvas.hydration = hydration;
     canvas.frozenData = { "h-a": { type: "metric", value: 7 } };
     document.body.append(canvas);
-    canvas.wire = wireOf(gridBp([["a", { row: 1, column: 1 }], ["b", { row: 1, column: 5 }]]));
+    canvas.wire = wireOf(
+      gridBp([
+        ["a", { row: 1, column: 1 }],
+        ["b", { row: 1, column: 5 }],
+      ])
+    );
     await canvas.updateComplete;
     expect(hydration.store.value("h-a")).toEqual({ type: "metric", value: 7 });
     expect(hydration.store.status("h-b")?.state).toBe("error");
