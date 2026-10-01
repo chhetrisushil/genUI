@@ -5,7 +5,7 @@ import { filterFields, filterParams, paramFilters, timeRangeFilter } from "@genu
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { repeat } from "lit/directives/repeat.js";
-import "@genui/widgets-lit"; // gx-time-range-picker
+import "@loom-ui/renderer-lit"; // lu-time-range-picker
 import { collectFieldValues, formFieldStyles, renderField } from "./form-fields.js";
 
 // The dashboard's page-level filter bar: the rendered half of the filter
@@ -124,7 +124,7 @@ export class FilterBar extends LitElement {
       color: var(--gx-text);
       border-color: var(--gx-accent);
     }
-    gx-time-range-picker {
+    lu-time-range-picker {
       align-self: center;
     }
   `,
@@ -142,7 +142,7 @@ export class FilterBar extends LitElement {
         </span>
         ${
           window !== undefined
-            ? html`<gx-time-range-picker .value=${this.timeRange}></gx-time-range-picker>`
+            ? html`<lu-time-range-picker .value=${this.timeRange}></lu-time-range-picker>`
             : nothing
         }
         ${repeat(
@@ -164,9 +164,9 @@ export class FilterBar extends LitElement {
    * publish it. One event per interaction: hydration re-requests every widget the
    * params reach, so emitting per keystroke would refetch the page mid-word. */
   private onChange = (e: Event): void => {
-    // The time picker fires its own `time-range-change`; its internal inputs must
+    // The time picker fires its own `lu-time-range`; its internal inputs must
     // not be read as filter fields.
-    if ((e.target as HTMLElement).closest("gx-time-range-picker")) return;
+    if ((e.target as HTMLElement).closest("lu-time-range-picker")) return;
     const root = this.shadowRoot?.querySelector(".bar");
     if (!root) return;
     const params = filterParams(this.specs, collectFieldValues(root, filterFields(this.specs)));
