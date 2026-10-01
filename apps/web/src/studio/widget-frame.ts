@@ -20,37 +20,12 @@ import { repeat } from "lit/directives/repeat.js";
 import { html as staticHtml, unsafeStatic } from "lit/static-html.js";
 import { collectFieldValues, fieldErrorMap, formFieldStyles, renderField } from "./form-fields.js";
 import { type FrameContext, emptyFrameContext } from "./frame-context.js";
+import { measureGrid, placementOf } from "./grid-geometry.js";
 
 // The widget chrome: title bar, WHAT/priority tags, loading/error states, and
 // (in edit mode) drag + 4-corner resize with grid snapping. Emits:
 //   layout-op    {op}                — a committed move/resize/configure/remove
 //   drag-preview {position | null}   — live snapped ghost rect while dragging
-
-/** Grid geometry measured from the live grid element at drag start. */
-interface CellMetrics {
-  colWidth: number;
-  rowHeight: number;
-  gap: number;
-  columns: number;
-}
-
-/** A widget's grid cell as loom-ui wrote it onto the widget host (`<col> / span <n>`, `<row> / span <n>`). */
-function placementOf(host: HTMLElement | null): GridPosition | undefined {
-  if (host === null) return undefined;
-  const col = /^(\d+) \/ span (\d+)$/.exec(host.style.gridColumn);
-  const row = /^(\d+) \/ span (\d+)$/.exec(host.style.gridRow);
-  if (col === null || row === null) return undefined;
-  return { x: Number(col[1]) - 1, w: Number(col[2]), y: Number(row[1]) - 1, h: Number(row[2]) };
-}
-
-function measureGrid(grid: HTMLElement): CellMetrics {
-  const cs = getComputedStyle(grid);
-  const gap = Number.parseFloat(cs.columnGap) || 12;
-  const columns = Math.max(1, cs.gridTemplateColumns.split(/\s+/).filter(Boolean).length);
-  const rowHeight = Number.parseFloat(cs.gridAutoRows) || 72;
-  const colWidth = (grid.getBoundingClientRect().width - gap * (columns - 1)) / columns;
-  return { colWidth: colWidth > 0 ? colWidth : 80, rowHeight, gap, columns };
-}
 
 type DragKind = "move" | "resize";
 
