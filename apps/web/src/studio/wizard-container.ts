@@ -7,8 +7,8 @@ import type {
 import { RendererRegistry } from "@loom/blueprint-runtime";
 
 // ── genUI's `wizard` view on loom-ui's container seam (gap G2) ───────────────
-// The chrome canvas-grid's renderWizard drew — a progress row, "Step n of m", Back/Next — for a
-// container whose Layout role is "wizard" (the server's WIZARD_ROLE, Part B). loom-ui's adapter
+// The chrome the old canvas grid's renderWizard drew — a progress row, "Step n of m", Back/Next —
+// for a container whose Layout role is "wizard" (the server's WIZARD_ROLE, Part B). loom-ui's adapter
 // owns the children (mount, reconcile, order, subscriptions); this renderer only mounts chrome
 // around `body` and decides which child is shown, by `hidden` (G2 design Q3: out of the tree and
 // the tab order). Hidden steps stay subscribed; they hydrate lazily through the canvas's
@@ -29,6 +29,7 @@ export const wizardContainer: DomContainerRenderer = (host, initial) => {
   const count = document.createElement("span");
   count.className = "wcount";
   count.setAttribute("aria-live", "polite");
+  count.tabIndex = -1; // a focus target of last resort (see `render`)
   progress.append(dots, count);
   const nav = document.createElement("div");
   nav.className = "wizard-nav";
@@ -61,12 +62,16 @@ export const wizardContainer: DomContainerRenderer = (host, initial) => {
       n === 0 ? t("No steps.") : t("Step {step} of {total}", { step: step + 1, total: n });
     back.disabled = step === 0;
     next.hidden = step >= n - 1;
-    // The adapter never blurs: if focus sat in a step this render hid, move it to the chrome.
-    if (
+    // The adapter never blurs, and a browser drops focus from a button that becomes disabled or
+    // hidden: put it on the other button, or on the step count when neither can take it.
+    const lostStep =
       active instanceof HTMLElement &&
-      props.children.some((c) => c.element.hidden && c.element.contains(active))
-    )
-      (next.hidden ? back : next).focus();
+      props.children.some((c) => c.element.hidden && c.element.contains(active));
+    const lostButton = (active === back && back.disabled) || (active === next && next.hidden);
+    if (lostStep || lostButton) {
+      const target = !next.hidden && active !== next ? next : !back.disabled ? back : null;
+      (target ?? count).focus();
+    }
   };
   back.addEventListener("click", () => {
     step -= 1;
