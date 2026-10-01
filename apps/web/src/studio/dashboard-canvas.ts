@@ -36,7 +36,7 @@ export class DashboardCanvas extends LitElement {
    * the window control rather than showing a second one.
    */
   @property({ type: Boolean }) hostTimeRange = false;
-  @state() private ghost: { left: number; top: number; width: number; height: number } | null =
+  @state() private ghost: { inline: number; block: number; width: number; height: number } | null =
     null;
 
   constructor() {
@@ -315,7 +315,7 @@ export class DashboardCanvas extends LitElement {
           this.ghost
             ? html`<div
               class="drag-ghost"
-              style="left:${this.ghost.left}px;top:${this.ghost.top}px;width:${this.ghost.width}px;height:${this.ghost.height}px"
+              style="inset-inline-start:${this.ghost.inline}px;inset-block-start:${this.ghost.block}px;width:${this.ghost.width}px;height:${this.ghost.height}px"
             ></div>`
             : nothing
         }
@@ -382,8 +382,11 @@ export class DashboardCanvas extends LitElement {
     const g = grid.getBoundingClientRect();
     const w = wrap.getBoundingClientRect();
     this.ghost = {
-      left: g.left - w.left + detail.x * (m.colWidth + m.gap),
-      top: g.top - w.top + detail.y * (m.rowHeight + m.gap),
+      // Measured from the grid's inline START (the right edge when the document mirrors).
+      inline:
+        (getComputedStyle(grid).direction === "rtl" ? w.right - g.right : g.left - w.left) +
+        detail.x * (m.colWidth + m.gap),
+      block: g.top - w.top + detail.y * (m.rowHeight + m.gap),
       width: detail.w * m.colWidth + (detail.w - 1) * m.gap,
       height: detail.h * m.rowHeight + (detail.h - 1) * m.gap,
     };

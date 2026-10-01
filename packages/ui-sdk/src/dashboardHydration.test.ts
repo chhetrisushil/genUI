@@ -2,10 +2,7 @@ import type { HydrateRequest, HydrationResponse } from "@genui/shared";
 import { HYDRATION_VALUES_PREFIX as CORE_PREFIX } from "@loom-ui/core";
 import { HYDRATION_VALUES_PREFIX } from "@loom-ui/hydration/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  createDashboardHydration,
-  handleOfWidget,
-} from "./dashboardHydration.js";
+import { createDashboardHydration, handleOfWidget } from "./dashboardHydration.js";
 
 const bound = (id: string, n: string) => ({
   id,
