@@ -38,10 +38,10 @@ import "../studio/components-dialog.js";
 import "../studio/experiment-dialog.js";
 import "../studio/execution-plan-panel.js";
 import "../studio/widget-experiment-dialog.js";
+import type { AuthoringView } from "@genui/shared";
 import type { DashboardCanvas } from "../studio/dashboard-canvas.js";
 import { type FrameContext, emptyFrameContext, widgetFilterMap } from "../studio/frame-context.js";
 import { widgetsOf, wireOf } from "../studio/wire.js";
-import type { AuthoringView } from "@genui/shared";
 
 type Mode = "preview" | "edit";
 
@@ -389,7 +389,9 @@ export class StudioPage extends LitElement {
   }
 
   /** Land a mutation's response: its wire when it carries one, else re-read the head. */
-  private async landResponse(res: Parameters<typeof wireOf>[0] & { layout: unknown }): Promise<void> {
+  private async landResponse(
+    res: Parameters<typeof wireOf>[0] & { layout: unknown }
+  ): Promise<void> {
     const next = wireOf(res);
     if (next === null) {
       await this.reloadWire();
