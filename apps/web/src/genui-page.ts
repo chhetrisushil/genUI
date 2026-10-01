@@ -159,12 +159,9 @@ export class GenuiPage extends LitElement {
         this.legacy = true;
         return;
       }
-      const hydration = createDashboardHydration({ transport, dashboardId: page.dashboardId });
-      if (gen !== this.loadGen) {
-        hydration.dispose();
-        return;
-      }
-      this.hydration = hydration;
+      // No await since the generation check above, and createDashboardHydration is synchronous,
+      // so this load is still current here.
+      this.hydration = createDashboardHydration({ transport, dashboardId: page.dashboardId });
       this.wire = wire;
     } catch (e) {
       if (gen !== this.loadGen) return;

@@ -280,7 +280,8 @@ export class DashboardStore {
    * land over that write's newer result. It is not shown when the dashboard is not the store's, or
    * when a later write has queued meanwhile (that write reconciles the display itself), or, with
    * `ifChanged`, when the head is the very Blueprint version already shown. Resolves to whether the
-   * display is now at least as fresh as the head (a write landing a newer wire counts); rejects when the GET fails (the caller decides what a stale view means).
+   * display is now at least as fresh as the head (a write landing a newer wire counts); rejects
+   * when the GET fails (the caller decides what a stale view means).
    */
   async reloadHead(dashboardId: string, opts?: { ifChanged?: boolean }): Promise<boolean> {
     return this.reloadHeadOnce(dashboardId, opts?.ifChanged === true, true);
@@ -328,7 +329,10 @@ export class DashboardStore {
       if (mine.ifChanged) {
         const shown = this.wire.get();
         if (next !== null && next.blueprint.id === shown?.blueprint.id) return false;
-        // A legacy head already shown as legacy: nothing to re-land.
+        // A legacy head already shown as legacy: nothing to re-land. Deliberate trade-off: if
+        // another surface changes a legacy head's LAYOUT, an `ifChanged` (SSE) re-read does not
+        // pick it up — narrow, since a legacy row converts to an Experience on its first edit; a
+        // non-`ifChanged` re-read (restore, reload) always re-lands.
         if (next === null && shown === null) return false;
       }
       this.confirmed = detail.layout;
