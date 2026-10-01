@@ -78,6 +78,7 @@ import { ensurePublishedLink, revokePublishedLink } from "../store/published-lin
 import { createShare } from "../store/shares";
 import { getUser } from "../store/users";
 import { activeModelLabel, listToolInfo, llm, llmFallbackCount } from "../wiring";
+import { discardEmptyDashboard } from "./discardDashboard";
 import {
   type CheckpointExperience,
   LegacyProjectionBlocked,
@@ -611,8 +612,9 @@ export async function generateDashboard(
         expectedHeadId: null, // freshly created dashboard — head is still null
       });
     } catch (err) {
-      // Nothing was written for this dashboard: do not leave an empty row behind.
-      await store.deleteDashboard(dashboardId);
+      // Nothing was written for this dashboard: do not leave an empty row behind. The ORIGINAL
+      // error is what the caller must see; a failed cleanup is logged, never surfaced.
+      await discardEmptyDashboard(dashboardId, store.deleteDashboard);
       throw err;
     }
     const { info: ckpt, layout } = written;

@@ -226,7 +226,14 @@ export const RefineDashboardFlow: RegisteredFlow = {
   definition: flow$({
     id: "refine-dashboard",
     name: "Refine dashboard via prompt",
-    version: "1.0.0",
+    // 2.0.0: the runner now composes through GenuiPlanner (one ctx.decide) instead of per-step
+    // effects, with the SAME declared `steps`. The flow hash covers id + version + steps, so
+    // without this bump an execution started under the old runner would re-drive under the new one
+    // on recovery. With it, loom REFUSES that resume (FlowCodeMismatchError) rather than folding
+    // the old log with different code. The 1.0.0 runner is deliberately NOT kept registered for
+    // pinned resumption: a generation/refinement is one short, gate-free request that the caller
+    // retries, and keeping the old loop alive past 6.3 would defeat deleting it.
+    version: "2.0.0",
     inputSchema: z.object({}).passthrough() as unknown as z.ZodType<RefineFlowInput>,
     outputSchema: z.object({}).passthrough() as unknown as z.ZodType<RefineFlowOutput>,
     steps: [reaches$(LLM_REFINE), reaches$(MCP_INVOKE_TOOL_ID), reaches$(SANDBOX_TOOL_ID)],

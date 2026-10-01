@@ -1,11 +1,11 @@
 import type { Experience } from "@loom-ui/core";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { offlineComposeEffects, offlineTools } from "../../../test/fixtures";
 import { buildHarness, runFlow } from "../../../test/loomHarness";
 import { artifactsToExperience, blockingFindings } from "../../experience/convert";
 import { legacyFixtures } from "../../experience/fixtures.test-support";
 import { setPlannerForTests } from "../../planner/instance";
-import { offlinePlanner } from "../../planner/testing.test-support";
+import { countToolInvocations, offlinePlanner } from "../../planner/testing.test-support";
 import { RefineDashboardFlow } from "./flow";
 import type { RefineExperienceInput, RefineFlowInput, RefineFlowOutput } from "./flow";
 
@@ -147,12 +147,18 @@ describe("refine-dashboard — over the head's Experience", () => {
 
   it("a replayed refine calls no model and no tool", async () => {
     const input = await head();
-    const { planner, provider } = offlinePlanner();
+    const { planner, provider, fx } = offlinePlanner();
+    const revised = vi.spyOn(planner, "reviseDashboard");
+    const used = countToolInvocations(fx);
     setPlannerForTests(planner);
     const h = buildHarness({ flows: [RefineDashboardFlow] });
     await runFlow<RefineFlowOutput>(h, RefineDashboardFlow, input, "wf-refine-replay");
     const calls = provider.calls;
     expect(calls).toBeGreaterThan(0);
+    // The control: the first run did reach the tool/sandbox seam (otherwise zero growth is vacuous).
+    expect(used.tool + used.sandbox).toBeGreaterThan(0);
+    expect(revised).toHaveBeenCalledTimes(1);
+    const before = { ...used };
     const again = await (
       await h.runtime.resumeAs(
         "wf-refine-replay",
@@ -163,6 +169,8 @@ describe("refine-dashboard — over the head's Experience", () => {
     ).waitForCompletion();
     expect(again.status).toBe("completed");
     expect(provider.calls).toBe(calls);
+    expect(revised).toHaveBeenCalledTimes(2); // the runner re-ran...
+    expect(used).toEqual(before); // ...and no tool or sandbox invocation happened beneath it
   });
 
   it("fails cleanly (ok=false) when the revision cannot be applied", async () => {

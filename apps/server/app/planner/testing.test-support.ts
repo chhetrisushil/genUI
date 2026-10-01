@@ -1,6 +1,8 @@
 import type { DecideContext } from "@loom-ui/planner";
 import { EffectRuntime } from "@loom/effect-runtime";
 import type { LlmProvider, LlmRequest, LlmResponse } from "@loom/llm";
+import { MCP_INVOKE_TOOL_ID } from "@loom/plugin-mcp";
+import { SANDBOX_TOOL_ID } from "@loom/plugin-sandbox";
 import { offlineComposeEffects } from "../../test/fixtures";
 import { OfflineLlmProvider } from "../llm/offline";
 import { scripts } from "../wiring";
@@ -59,4 +61,23 @@ export function offlinePlanner(inner: LlmProvider = new OfflineLlmProvider()): {
     modelId: "offline",
   });
   return { planner, provider, fx };
+}
+
+/**
+ * Counts the TOOL and SANDBOX invocations that go through `fx.invokeTransient` (model calls are
+ * counted by the provider instead). A replay negative control reads this before and after: a
+ * replay must leave both at zero growth, which "no model call" alone does not show.
+ */
+export function countToolInvocations(fx: EffectRuntime): { tool: number; sandbox: number } {
+  const counts = { tool: 0, sandbox: 0 };
+  const real = fx.invokeTransient.bind(fx) as (...a: unknown[]) => Promise<unknown>;
+  (fx as unknown as { invokeTransient: unknown }).invokeTransient = (
+    toolId: string,
+    ...rest: unknown[]
+  ) => {
+    if (toolId === MCP_INVOKE_TOOL_ID) counts.tool += 1;
+    if (toolId === SANDBOX_TOOL_ID) counts.sandbox += 1;
+    return real(toolId, ...rest);
+  };
+  return counts;
 }

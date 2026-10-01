@@ -42,6 +42,13 @@ export const DELEGATION_SECRET = (() => {
  * transient seam, so a durable flow's own steps can never borrow another flow's row, and a
  * transient call that names nothing (hydration) keeps the read path's two effects. An unknown
  * name resolves to a row nobody holds, so it is refused like any unlisted principal.
+ *
+ * KNOWN LIMITATION — delegation is not applied to planner calls. A planner's transient calls carry
+ * `GRANT_SET` but no actor and no delegation token (the transient seam attributes no decider), so
+ * `DelegationAuthorizer` falls through to the flow's FULL row. Today that is exact, because the
+ * delegated grants equal `FLOW_GRANTS`; a NARROWER conferred set would be bypassed by a planner
+ * call. Pinned by a test in authz.test.ts. Not worked around here: the fix is a loom feature,
+ * decider-attributed transient invocation (follow-up filed separately).
  */
 function principalOf(req: {
   workflowId: string;

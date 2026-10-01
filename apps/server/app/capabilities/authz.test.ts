@@ -122,6 +122,27 @@ describe("a planner's transient calls spend their flow's grants", () => {
     await p.opts.invoker.invokeTransient(LLM_GENERATE, {}, { principal: { actor: "alice" } });
     expect(seen).toEqual([{ actor: "alice", [GRANT_SET]: "refine-dashboard" }]);
   });
+
+  it("KNOWN LIMITATION: a narrower delegation is NOT applied to planner calls", async () => {
+    // planner() stamps only GRANT_SET: it carries no actor and no delegation token, because the
+    // transient seam has no decider attribution (loom follow-up: decider-attributed transient
+    // invocation). So DelegationAuthorizer falls through to the flow's FULL row. Harmless today
+    // (the delegated set equals FLOW_GRANTS); this pins the gap so a narrower conferred set is not
+    // assumed to bind a planner. Contrast: the same child, calling directly, IS narrowed.
+    const narrow = signDelegation(DELEGATION_SECRET, "child-exec-1", [SANDBOX_TOOL_ID]);
+    const fx = ring();
+    await expect(
+      invoke(
+        fx,
+        LLM_GENERATE,
+        ctx("generate-dashboard", { actor: "child-exec-1", delegation: narrow })
+      )
+    ).rejects.toThrow(/not in the delegated grant set/);
+    // The planner's call for that same flow carries no token, so llm.generate is admitted.
+    await expect(
+      invoke(fx, LLM_GENERATE, ctx(TRANSIENT_PRINCIPAL, { [GRANT_SET]: "generate-dashboard" }))
+    ).resolves.toBe("ok");
+  });
 });
 
 describe("delegation (K12.4)", () => {

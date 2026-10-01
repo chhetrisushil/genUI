@@ -2,7 +2,7 @@ import type { Experience } from "@loom-ui/core";
 import { executeProvider } from "@loom-ui/hydration";
 import { unwrapTainted } from "@loom/classify";
 import type { LlmRequest, LlmResponse } from "@loom/llm";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { offlineTools } from "../../../test/fixtures";
 import { buildHarness, runFlow } from "../../../test/loomHarness";
 import { kindForShape } from "../../experience/catalog";
@@ -11,7 +11,7 @@ import { legacyFixtures } from "../../experience/fixtures.test-support";
 import { namedReshapers } from "../../experience/reshapers";
 import { OfflineLlmProvider } from "../../llm/offline";
 import { setPlannerForTests } from "../../planner/instance";
-import { offlinePlanner } from "../../planner/testing.test-support";
+import { countToolInvocations, offlinePlanner } from "../../planner/testing.test-support";
 import { scripts } from "../../wiring";
 import { RepairExperienceFlow } from "./flow";
 import type { RepairExperienceInput, RepairExperienceOutput } from "./flow";
@@ -162,6 +162,9 @@ describe("repair-experience — head repair through reviseForDrift", () => {
       captureSample: true,
     });
     if (outcome.ok) throw new Error("expected drift");
+    // Counted from here: the drift sample above is the test's own, not the flow's.
+    const revised = vi.spyOn(planner, "reviseDashboard");
+    const used = countToolInvocations(fx);
     const h = buildHarness({ flows: [RepairExperienceFlow] });
     await runFlow<RepairExperienceOutput>(
       h,
@@ -181,6 +184,9 @@ describe("repair-experience — head repair through reviseForDrift", () => {
     );
     const calls = provider.calls;
     expect(calls).toBeGreaterThan(0);
+    expect(revised).toHaveBeenCalledTimes(1);
+    expect(used.sandbox).toBeGreaterThan(0); // the control: the first run proved a script
+    const before = { ...used };
     const again = await (
       await h.runtime.resumeAs(
         "wf-repair-replay",
@@ -191,6 +197,8 @@ describe("repair-experience — head repair through reviseForDrift", () => {
     ).waitForCompletion();
     expect(again.status).toBe("completed");
     expect(provider.calls).toBe(calls);
+    expect(revised).toHaveBeenCalledTimes(2); // the runner re-ran...
+    expect(used).toEqual(before); // ...with no tool or sandbox invocation beneath it
   });
 
   it("leaves a handle with no sample of its own unrepaired and says so", async () => {
