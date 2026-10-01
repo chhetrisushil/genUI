@@ -25,8 +25,7 @@ test("a chart tells a screen reader what it is a chart of", async ({ page }) => 
   const label = await chart.evaluate(
     (el) => el.shadowRoot?.querySelector("svg")?.getAttribute("aria-label") ?? ""
   );
-  // Names the widget and its series with their latest values. loom-ui's description does not say
-  // what KIND of chart it is: the pending assertion is the fixme test below (gap G17).
+  // Names the widget and its series with their latest values; the kind is asserted below.
   expect(label).toMatch(/Revenue & Orders/);
   expect(label.length).toBeGreaterThan(20);
 
@@ -36,9 +35,7 @@ test("a chart tells a screen reader what it is a chart of", async ({ page }) => 
   expect(role).toBe("img");
 });
 
-// TODO(loom-ui gap G17): the accessible description must name the chart kind, as genUI's own
-// did ("line chart"). Pending loom-ui; flip to `test` once its description says it.
-test.fixme("a chart's description names the chart kind", async ({ page }) => {
+test("a chart's description names the chart kind", async ({ page }) => {
   await dashboard(page);
   const chart = page.locator("lu-timeseries").first();
   await expect(chart).toBeVisible({ timeout: 30_000 });
