@@ -40,6 +40,11 @@ test("a published page renders chrome-less at /p/:token and is iframe-embeddable
   await expect(page.locator("widget-frame")).toHaveCount(6, { timeout: 30_000 });
   await expect(page.locator("genui-app")).toHaveCount(0); // chrome-less: no app shell
   await expect(page.locator("genui-embed-page")).toHaveCount(1);
+  // The public page gets each widget's OWN filters without any wiring: the canvas derives them
+  // from the served wire (a regression here left the embed with the page bar only).
+  await expect(
+    page.locator("widget-frame").locator('button[title="Filter this widget"]').first()
+  ).toBeVisible();
 
   // 2. Iframe: framing is permitted (CSP frame-ancestors *) and a widget renders inside.
   await page.setContent(
