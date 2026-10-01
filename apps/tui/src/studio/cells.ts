@@ -83,18 +83,26 @@ function enter(ctx: Ctx, layout: Layout, index: number): void {
  * does not overlap, moving a row down when its column is left of the cursor.
  */
 function walkGrid(cells: readonly GridCell[], ctx: Ctx): void {
-  const taken = new Set<number>(); // y * FIELD_COLUMNS + x, one entry per occupied unit
+  // y * KEY_STRIDE + x, one entry per occupied unit. The stride is wider than any column a cell
+  // can reach (an explicit `column` + span may run past the 12-column field, where CSS would add
+  // implicit columns), so an over-wide cell never aliases into the next row.
+  const KEY_STRIDE = 4096;
+  const taken = new Set<number>();
   const free = (x: number, y: number, w: number, h: number): boolean => {
     for (let dy = 0; dy < h; dy++)
-      for (let dx = 0; dx < w; dx++) if (taken.has((y + dy) * FIELD_COLUMNS + x + dx)) return false;
+      for (let dx = 0; dx < w; dx++) if (taken.has((y + dy) * KEY_STRIDE + x + dx)) return false;
     return true;
   };
   const claim = (x: number, y: number, w: number, h: number): void => {
     for (let dy = 0; dy < h; dy++)
-      for (let dx = 0; dx < w; dx++) taken.add((y + dy) * FIELD_COLUMNS + x + dx);
+      for (let dx = 0; dx < w; dx++) taken.add((y + dy) * KEY_STRIDE + x + dx);
   };
   // A span wider than the field would never fit; the web clamps the same way.
   const spanOf = (c: GridCell): number => Math.min(Math.max(1, c.span ?? 1), FIELD_COLUMNS);
+  // NOTE: an unspanned cell is DEFAULT_H terminal rows tall, while the web's CSS grid defaults
+  // `rowSpan` to 1 and an explicit `row` maps to y = row - 1 unscaled. So two explicit cells at
+  // rows 1 and 2 with no `rowSpan` claim overlapping units here; the TUI's band layout
+  // (`computeBands`) then stacks them rather than drawing them on top of each other.
   const heightOf = (c: GridCell): number => Math.max(1, c.rowSpan ?? DEFAULT_H);
 
   const placed = new Map<number, { x: number; y: number }>();
