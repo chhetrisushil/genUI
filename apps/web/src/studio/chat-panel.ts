@@ -2,6 +2,7 @@ import { t } from "@genui/i18n/browser";
 import { localized } from "@genui/i18n/lit";
 import { localizeNeutral } from "@genui/shared";
 import type { AgentPanel, ChatEntry } from "@genui/ui-sdk";
+import "@loom-ui/renderer-lit"; // registers <lu-a2ui-view>, the agent answer panels' renderer
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property } from "lit/decorators.js";
 import { repeat } from "lit/directives/repeat.js";
@@ -22,7 +23,7 @@ function fmtDuration(ms: number): string {
 export class ChatPanel extends LitElement {
   @property({ attribute: false }) entries: ChatEntry[] = [];
   /** A2UI answer panels the data-analyst authored (agent surface), rendered
-   * below the conversation via the generic gx-a2ui-view renderer. */
+   * below the conversation via loom-ui's generic lu-a2ui-view renderer. */
   @property({ attribute: false }) agentPanels: AgentPanel[] = [];
   @property({ type: Boolean }) busy = false;
   @property({ type: Boolean }) autofocusInput = false;
@@ -274,7 +275,7 @@ export class ChatPanel extends LitElement {
                 this.agentPanels,
                 (p) => p.id,
                 (p) =>
-                  html`<div class="agent-panel"><gx-a2ui-view .view=${p.view} .data=${{}}></gx-a2ui-view></div>`
+                  html`<div class="agent-panel"><lu-a2ui-view .view=${p.view} .data=${{}}></lu-a2ui-view></div>`
               )}
             </div>`
             : nothing
