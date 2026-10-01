@@ -8,6 +8,7 @@ import { customElement, property, state } from "lit/decorators.js";
 import { go } from "../router.js";
 import { client, session, showToast } from "../state.js";
 import "../studio/dashboard-canvas.js";
+import "../studio/legacy-notice.js";
 import { emptyFrameContext } from "../studio/frame-context.js";
 import { wireOf } from "../studio/wire.js";
 
@@ -95,7 +96,11 @@ export class ExperimentPage extends LitElement {
           ${this.converted ? t("✓ Converted") : s.goal}
         </button>
       </div>
-      <dashboard-canvas .wire=${this.wire} .hydration=${this.hydration} .frozenData=${null} .frame=${this.frameCtx}></dashboard-canvas>
+      ${
+        this.wire === null
+          ? html`<legacy-notice></legacy-notice>`
+          : html`<dashboard-canvas .wire=${this.wire} .hydration=${this.hydration} .frozenData=${null} .frame=${this.frameCtx}></dashboard-canvas>`
+      }
     `;
   }
 

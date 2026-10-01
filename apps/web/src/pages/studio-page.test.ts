@@ -47,7 +47,7 @@ const mount = async (): Promise<StudioPage> => {
   page.dashboardId = "d";
   document.body.append(page);
   await vi.waitFor(() =>
-    expect(page.shadowRoot?.querySelector("dashboard-canvas")).not.toBeNull()
+    expect(page.shadowRoot?.querySelector("dashboard-canvas, legacy-notice")).not.toBeNull()
   );
   return page;
 };
@@ -213,5 +213,37 @@ describe("studio-page head re-reads", () => {
     await new Promise((r) => setTimeout(r, 20));
     expect(getDashboard).toHaveBeenCalledTimes(2); // the queued GET ran after the op, and agreed
     expect(store.wire.get().blueprint.id).toBe("d@v3");
+  });
+});
+
+describe("studio-page legacy rows", () => {
+  const noticeText = async (page: StudioPage) => {
+    const n = await vi.waitFor(() => {
+      const el = page.shadowRoot?.querySelector("legacy-notice");
+      expect(el).not.toBeNull();
+      return el as HTMLElement & { updateComplete: Promise<unknown> };
+    });
+    await n.updateComplete;
+    return n.shadowRoot?.textContent ?? "";
+  };
+
+  it("an unconverted head shows the not-converted notice", async () => {
+    getDashboard.mockResolvedValue(
+      detail("v1", { blueprint: undefined, inventory: undefined, dashboard: undefined })
+    );
+    const page = await mount();
+    expect(await noticeText(page)).toContain("has not been upgraded yet");
+  });
+
+  it("previewing an unconverted CHECKPOINT shows the same notice, not a blank canvas", async () => {
+    const legacy = detail("v0", { blueprint: undefined, inventory: undefined, dashboard: undefined });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify(legacy), { status: 200 }))
+    );
+    const page = await mount();
+    expect(page.shadowRoot?.querySelector("legacy-notice")).toBeNull(); // the head is fine
+    (page as unknown as { viewCheckpoint(c: unknown): void }).viewCheckpoint({ id: "c0", seq: 1 });
+    expect(await noticeText(page)).toContain("has not been upgraded yet");
   });
 });
