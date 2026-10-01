@@ -43,6 +43,8 @@ export interface StudioUi {
   selectedRange: Signal<TimeRange | undefined>;
   /** The caller may edit (owner or a live edit share): restore and fork need it. */
   canEdit: Signal<boolean>;
+  /** The head is a legacy row with no served Experience yet: nothing for the canvas to draw. */
+  legacy: Signal<boolean>;
 }
 
 export function createStudioUi(): StudioUi {
@@ -55,6 +57,7 @@ export function createStudioUi(): StudioUi {
     historySel: createSignal<number>(0),
     selectedRange: createSignal<TimeRange | undefined>(undefined),
     canEdit: createSignal<boolean>(false),
+    legacy: createSignal<boolean>(false),
   };
 }
 

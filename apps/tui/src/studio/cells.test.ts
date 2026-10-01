@@ -117,6 +117,83 @@ describe("cellsOf", () => {
   });
 });
 
+// The web lays these out with CSS grid: row-major, first fit from the top, sparse packing.
+describe("cellsOf — flow cells follow CSS grid auto-placement", () => {
+  const grid = (
+    children: Extract<Blueprint["layout"], { type: "grid" }>["children"]
+  ): Blueprint => ({
+    ...blueprint,
+    layout: { type: "grid", columns: 12, children },
+  });
+  const at = (b: Blueprint) => cellsOf(b).map((x) => [x.id, x.x, x.y] as const);
+
+  it("fills the gap above an explicit row instead of stacking below everything", () => {
+    const c = at(
+      grid([
+        { column: 1, row: 3, span: 12, node: w("e") }, // y = 2..3, full width
+        { span: 6, node: w("f1") },
+        { span: 6, node: w("f2") },
+        { span: 12, node: w("f3") }, // fits nowhere above e, so it lands below it
+      ])
+    );
+    expect(c).toEqual([
+      ["e", 0, 2],
+      ["f1", 0, 0],
+      ["f2", 6, 0],
+      ["f3", 0, 4],
+    ]);
+  });
+
+  it("packs a flow cell beside an explicit one in the same band", () => {
+    const c = at(
+      grid([
+        { column: 5, row: 1, span: 8, node: w("e") },
+        { span: 4, node: w("f1") },
+      ])
+    );
+    expect(c).toEqual([
+      ["e", 4, 0],
+      ["f1", 0, 0],
+    ]);
+  });
+
+  it("never overlaps: a flow cell with a column but no row moves down past what it hits", () => {
+    const c = cellsOf(
+      grid([
+        { span: 6, node: w("f1") },
+        { column: 1, span: 4, node: w("f2") }, // column 1 is left of the cursor
+        { span: 3, node: w("f3") },
+      ])
+    );
+    const box = (id: string) => c.find((x) => x.id === id) as (typeof c)[number];
+    expect([box("f1").x, box("f1").y]).toEqual([0, 0]);
+    expect([box("f2").x, box("f2").y]).toEqual([0, 2]);
+    for (const a of c)
+      for (const b of c) {
+        if (a === b) continue;
+        const apart = a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y;
+        expect(apart, `${a.id} overlaps ${b.id}`).toBe(true);
+      }
+  });
+
+  it("honours rowSpan when packing around a tall cell", () => {
+    const c = at(
+      grid([
+        { column: 1, row: 1, span: 4, rowSpan: 4, node: w("tall") },
+        { span: 4, node: w("f1") },
+        { span: 4, node: w("f2") },
+        { span: 4, node: w("f3") },
+      ])
+    );
+    expect(c).toEqual([
+      ["tall", 0, 0],
+      ["f1", 4, 0],
+      ["f2", 8, 0],
+      ["f3", 4, 2],
+    ]);
+  });
+});
+
 describe("groupCells", () => {
   it("splits cells by view in order of first appearance", () => {
     const groups = groupCells(cellsOf(blueprint, inventory));

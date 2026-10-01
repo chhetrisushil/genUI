@@ -689,3 +689,20 @@ describe("DashboardStore — pending count balance", () => {
     expect(store.layout.get()).toBe(base);
   });
 });
+
+describe("DashboardStore — no legacy HydrationController", () => {
+  it("is built without one (an Experience-wire surface owns its own hydration) and still writes", async () => {
+    const server = layout("server");
+    const client = {
+      patchLayout: async () => ({ layout: server }),
+      listCheckpoints: async () => ({ checkpoints: [] }),
+    } as unknown as ConstructorParameters<typeof DashboardStore>[0];
+    const store = new DashboardStore(client, undefined, "d1");
+    expect(store.hydration).toBeUndefined();
+    store.layout.set(layout("base"));
+    await store.applyOps("d1", [{ op: "remove", componentId: "z" }], "x");
+    expect(store.layout.get()).toBe(server);
+    store.addChat({ author: "system", text: "hi" });
+    expect(store.chat.get()).toHaveLength(1);
+  });
+});

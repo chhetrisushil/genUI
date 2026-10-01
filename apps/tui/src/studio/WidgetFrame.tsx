@@ -31,6 +31,9 @@ const registry = terminalRegistry();
  * The widget's body, as loom-ui's terminal renderer prints it. The renderer leads with the
  * widget's title (`Title: value`, or `Title:` over its rows); the frame already draws the title
  * in its bar, so that lead is dropped rather than printed twice.
+ *
+ * TODO(loom-ui gap G13): the terminal renderers have no option to omit the title lead, so it is
+ * stripped here by matching what they print. Delete this once they take one.
  */
 export function bodyLinesOf(cell: Cell, value: unknown): string[] {
   const w = cell.widget;
@@ -39,19 +42,30 @@ export function bodyLinesOf(cell: Cell, value: unknown): string[] {
   if (w.kind === "GenuiForm" || w.kind === "GenuiControls") return fieldLines(w.props);
   const render = registry.get(w.kind);
   if (render === undefined) return ["[no renderer]"];
-  const text = render(w, projectValue(value, w.props));
-  const lines = text.split("\n");
+  const projected = projectValue(value, w.props);
+  const lines = render(w, projected).split("\n");
   // `Note` leads with the title only when it has one; every other kind falls back to its kind.
+  // The lead is built exactly as the renderer builds it (template coercion of the same field), so
+  // whatever it printed for an odd title is what is matched, and dropped, here.
   const name = w.kind === "Note" ? w.title : (w.title ?? w.kind);
-  const lead = `${name ?? ""}:`;
+  if (name === undefined) return lines;
+  const lead = `${name}:`;
   const first = lines[0] ?? "";
-  if (name !== undefined) {
-    if (first === lead) lines.shift();
-    else if (first.startsWith(`${lead} `)) lines[0] = first.slice(lead.length + 1);
-    // A Kpi's label follows its title in parentheses: keep the label, drop the title.
-    else if (first.startsWith(`${name} (`)) lines[0] = first.slice(name.length + 1);
+  if (first === lead) {
+    // The renderer's rows under a bare `Title:` line are indented four spaces; only those are
+    // dedented. A single-line body (a Note's text, say) keeps whatever indentation it has.
+    lines.shift();
+    return lines.map((l) => (l.startsWith("    ") ? l.slice(4) : l));
   }
-  return lines.map((l) => (l.startsWith("    ") ? l.slice(4) : l));
+  if (first.startsWith(`${lead} `)) lines[0] = first.slice(lead.length + 1);
+  else if (w.kind === "Kpi") {
+    // A Kpi's label follows its title in parentheses (`Title (Label): 7`): keep it as `Label: 7`.
+    const label = (projected as { label?: unknown } | null | undefined)?.label;
+    const labelled = typeof label === "string" && label !== "" ? `${name} (${label}): ` : undefined;
+    if (labelled !== undefined && first.startsWith(labelled))
+      lines[0] = `${label}: ${first.slice(labelled.length)}`;
+  }
+  return lines;
 }
 
 interface Field {
