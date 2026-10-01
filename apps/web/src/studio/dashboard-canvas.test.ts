@@ -3,6 +3,7 @@ import { createDashboardHydration } from "@genui/ui-sdk";
 import { type Blueprint, blueprint$, cell, flex, grid } from "@loom/blueprint-runtime";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DashboardCanvas } from "./dashboard-canvas.js";
+import type { WidgetFrame } from "./widget-frame.js";
 import "./dashboard-canvas.js";
 
 // happy-dom has no IntersectionObserver: a recording stand-in a test can drive.
@@ -196,5 +197,76 @@ describe("dashboard-canvas", () => {
     expect(hydration.store.value("h-a")).toEqual({ type: "metric", value: 7 });
     expect(hydration.store.status("h-b")?.state).toBe("error");
     expect(FakeIO.all).toHaveLength(0);
+  });
+  describe("wire-derived frame context (every surface, no page wiring)", () => {
+    const spec = (name: string, appliesTo: string[], scope: "dashboard" | "widget") =>
+      ({
+        name,
+        label: name,
+        kind: "string",
+        control: "param",
+        required: false,
+        appliesTo,
+        scope,
+      }) as never;
+    const filteredWire = (): ExperienceWire => ({
+      ...wireOf(
+        gridBp([
+          ["a", { row: 1, column: 1 }],
+          ["b", { row: 1, column: 5 }],
+        ])
+      ),
+      dashboard: {
+        title: "Dash",
+        filters: {
+          dashboard: [spec("region", ["a", "b"], "dashboard")],
+          byComponent: {
+            a: [spec("region", ["a", "b"], "dashboard"), spec("tier", ["a"], "widget")],
+          },
+        },
+      } as never,
+    });
+
+    it("fills the widgets' own filters and the inventory priorities from the wire alone", async () => {
+      const { root } = await mountCanvas(filteredWire());
+      const frameA = root.querySelector('[data-widget-id="a"] > widget-frame') as WidgetFrame;
+      const frameB = root.querySelector('[data-widget-id="b"] > widget-frame') as WidgetFrame;
+      await frameA.updateComplete;
+      await frameB.updateComplete;
+      // The widget's OWN dimension (not the dashboard-scope one the bar owns) gets a filter pin.
+      expect(frameA.shadowRoot?.querySelector('button[title="Filter this widget"]')).not.toBeNull();
+      expect(frameB.shadowRoot?.querySelector('button[title="Filter this widget"]')).toBeNull();
+    });
+
+    it("gives a frozen snapshot no widget filters (no live tool behind them)", async () => {
+      const hydration = createDashboardHydration({
+        transport: async () => {
+          throw new Error("frozen");
+        },
+        dashboardId: "d",
+      });
+      const canvas = document.createElement("dashboard-canvas") as DashboardCanvas;
+      canvas.hydration = hydration;
+      canvas.frozenData = { "h-a": { type: "metric", value: 1 } };
+      document.body.append(canvas);
+      canvas.wire = filteredWire();
+      await canvas.updateComplete;
+      expect(canvas.frame.filters.size).toBe(0);
+      const frameA = canvas.shadowRoot?.querySelector(
+        '[data-widget-id="a"] > widget-frame'
+      ) as WidgetFrame;
+      await frameA.updateComplete;
+      expect(frameA.shadowRoot?.querySelector('button[title="Filter this widget"]')).toBeNull();
+    });
+
+    it("re-derives when the wire is replaced", async () => {
+      const { canvas } = await mountCanvas(filteredWire());
+      expect([...canvas.frame.filters.keys()]).toEqual(["a"]);
+      expect(canvas.frame.priorities.get("a")).toBe("P0");
+      canvas.wire = wireOf(gridBp([["b", { row: 1, column: 1 }]]));
+      await canvas.updateComplete;
+      expect(canvas.frame.filters.size).toBe(0);
+      expect(canvas.frame.priorities.get("b")).toBe("P2");
+    });
   });
 });

@@ -40,7 +40,7 @@ import "../studio/execution-plan-panel.js";
 import "../studio/widget-experiment-dialog.js";
 import type { AuthoringView } from "@genui/shared";
 import type { DashboardCanvas } from "../studio/dashboard-canvas.js";
-import { type FrameContext, emptyFrameContext, widgetFilterMap } from "../studio/frame-context.js";
+import { type FrameContext, emptyFrameContext } from "../studio/frame-context.js";
 import { widgetsOf, wireOf } from "../studio/wire.js";
 
 type Mode = "preview" | "edit";
@@ -95,7 +95,6 @@ export class StudioPage extends LitElement {
   @state() private legacy = false;
   /** What every widget frame reads; mutated in place, then the canvas is asked to refresh. */
   private readonly frameCtx: FrameContext = emptyFrameContext();
-  private prioritiesFor?: ExperienceWire;
 
   constructor() {
     super();
@@ -600,7 +599,6 @@ export class StudioPage extends LitElement {
     // The frame's context is ONE live object the registry closed over; bring it up to date here
     // and `updated` asks the canvas to repaint the frames.
     const viewing = this.store?.viewingCheckpoint.get() ?? null;
-    const wire = viewing ? this.historyWire : (this.store?.wire.get() ?? null);
     const f = this.frameCtx;
     f.editMode = this.mode === "edit" && !viewing && this.canEdit;
     f.commentsMode = this.commentsOpen;
@@ -608,17 +606,7 @@ export class StudioPage extends LitElement {
     f.commentCounts = this.commentCounts();
     f.bindings = this.bindings;
     f.catalog = this.catalog;
-    f.filters = widgetFilterMap(wire?.dashboard.filters);
-    if (wire !== this.prioritiesFor) {
-      this.prioritiesFor = wire ?? undefined;
-      const inv = new Map((wire?.inventory.handles ?? []).map((h) => [h.handle, h.priority]));
-      f.priorities = new Map();
-      for (const w of wire ? widgetsOf(wire.blueprint) : []) {
-        const h = handleOfWidget(w);
-        const p = h === undefined ? undefined : inv.get(h);
-        if (p !== undefined) f.priorities.set(w.id, p);
-      }
-    }
+    // `filters` and `priorities` come from the wire: the canvas derives them for every surface.
   }
 
   protected updated(): void {
