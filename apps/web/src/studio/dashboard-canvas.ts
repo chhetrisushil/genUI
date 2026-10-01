@@ -7,7 +7,7 @@ import "@loom-ui/renderer-lit"; // registers the lu-* elements (the filter bar's
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import "./filter-bar.js";
-import { type FrameContext, emptyFrameContext } from "./frame-context.js";
+import { type FrameContext, emptyFrameContext, widgetFilterMap } from "./frame-context.js";
 import { dashboardRegistry } from "./genui-registry.js";
 import { measureGrid } from "./grid-geometry.js";
 import type { WidgetFrame } from "./widget-frame.js";
@@ -197,6 +197,27 @@ export class DashboardCanvas extends LitElement {
 
   private get mount(): HTMLElement | null {
     return this.shadowRoot?.querySelector(".mount") ?? null;
+  }
+
+  /**
+   * What the wire itself says about its widgets goes onto the frame context here, so every surface
+   * (studio, share, experiment, public embed) gets per-widget filters and hydration priorities
+   * without wiring them: the page owns the editing state, the canvas owns the wire-derived state.
+   * A frozen snapshot has no live tool behind it, so it carries no widget filters.
+   */
+  protected willUpdate(changed: Map<string, unknown>): void {
+    if (!(changed.has("wire") || changed.has("frozenData") || changed.has("frame"))) return;
+    const wire = this.wire;
+    const f = this.frame;
+    f.filters =
+      this.frozenData !== null ? new Map() : widgetFilterMap(wire?.dashboard.filters);
+    const inventory = new Map((wire?.inventory.handles ?? []).map((h) => [h.handle, h.priority]));
+    f.priorities = new Map();
+    for (const w of wire ? widgetsOf(wire.blueprint) : []) {
+      const h = handleOfWidget(w);
+      const p = h === undefined ? undefined : inventory.get(h);
+      if (p !== undefined) f.priorities.set(w.id, p);
+    }
   }
 
   protected updated(changed: Map<string, unknown>): void {
