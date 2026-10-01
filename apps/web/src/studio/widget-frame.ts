@@ -1,8 +1,6 @@
-import { messageOf } from "@genui/i18n";
 import { t } from "@genui/i18n/browser";
 import { localized } from "@genui/i18n/lit";
 import type {
-  A2UIView,
   AuthoringBinding,
   ControlsComponentConfig,
   FilterSpec,
@@ -11,65 +9,100 @@ import type {
   GridPosition,
   HydrationPriority,
   ToolCatalogEntry,
-  UIComponent,
 } from "@genui/shared";
-import { filterFields, filterParams, hydrationErrorFor, projectCanonicalData } from "@genui/shared";
-import type { HydrationState } from "@genui/ui-sdk";
-import { emptyStateText, errorStateText, loadingStateText } from "@genui/widgets-lit";
-import { rendererTag } from "@genui/widgets-lit";
+import { filterFields, filterParams, hydrationErrorFor } from "@genui/shared";
+import { handleOfWidget, projectValue } from "@genui/ui-sdk";
+import type { Operation } from "@loom-ui/core";
+import type { BindingStatus, Widget, WidgetAction } from "@loom/blueprint-runtime";
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { repeat } from "lit/directives/repeat.js";
 import { html as staticHtml, unsafeStatic } from "lit/static-html.js";
 import { collectFieldValues, fieldErrorMap, formFieldStyles, renderField } from "./form-fields.js";
+import { type FrameContext, emptyFrameContext } from "./frame-context.js";
 
 // The widget chrome: title bar, WHAT/priority tags, loading/error states, and
 // (in edit mode) drag + 4-corner resize with grid snapping. Emits:
 //   layout-op    {op}                — a committed move/resize/configure/remove
 //   drag-preview {position | null}   — live snapped ghost rect while dragging
 
-export interface CellMetrics {
+/** Grid geometry measured from the live grid element at drag start. */
+interface CellMetrics {
   colWidth: number;
   rowHeight: number;
   gap: number;
+  columns: number;
 }
 
-/** A component's declarative A2UI view (config.a2uiView), if it carries a
- * well-formed one — the render path for a type with no bespoke element. */
-function a2uiViewOf(config: Record<string, unknown>): A2UIView | undefined {
-  const v = config.a2uiView;
-  if (v !== null && typeof v === "object" && Array.isArray((v as A2UIView).nodes)) {
-    return v as A2UIView;
-  }
-  return undefined;
+/** A widget's grid cell as loom-ui wrote it onto the widget host (`<col> / span <n>`, `<row> / span <n>`). */
+function placementOf(host: HTMLElement | null): GridPosition | undefined {
+  if (host === null) return undefined;
+  const col = /^(\d+) \/ span (\d+)$/.exec(host.style.gridColumn);
+  const row = /^(\d+) \/ span (\d+)$/.exec(host.style.gridRow);
+  if (col === null || row === null) return undefined;
+  return { x: Number(col[1]) - 1, w: Number(col[2]), y: Number(row[1]) - 1, h: Number(row[2]) };
 }
 
-/** A user component's sandboxed render code (config.a2uiCode), if present — runs
- * in the null-origin gx-sandbox. */
-function a2uiCodeOf(config: Record<string, unknown>): string | undefined {
-  return typeof config.a2uiCode === "string" && config.a2uiCode.length > 0
-    ? config.a2uiCode
-    : undefined;
+function measureGrid(grid: HTMLElement): CellMetrics {
+  const cs = getComputedStyle(grid);
+  const gap = Number.parseFloat(cs.columnGap) || 12;
+  const columns = Math.max(1, cs.gridTemplateColumns.split(/\s+/).filter(Boolean).length);
+  const rowHeight = Number.parseFloat(cs.gridAutoRows) || 72;
+  const colWidth = (grid.getBoundingClientRect().width - gap * (columns - 1)) / columns;
+  return { colWidth: colWidth > 0 ? colWidth : 80, rowHeight, gap, columns };
 }
 
 type DragKind = "move" | "resize";
 
 @customElement("widget-frame")
 export class WidgetFrame extends LitElement {
-  @property({ attribute: false }) component!: UIComponent;
-  @property({ attribute: false }) hydration: HydrationState = { status: "idle" };
-  @property({ type: Boolean }) editMode = false;
-  @property({ attribute: false }) cell: CellMetrics = { colWidth: 80, rowHeight: 72, gap: 12 };
-  /** Flow 2: developer data-binding for this widget (owner/editor only). */
-  @property({ attribute: false }) binding?: AuthoringBinding;
-  @property({ attribute: false }) catalog: ToolCatalogEntry[] = [];
-  @property({ type: Number }) commentCount = 0;
-  @property({ type: Boolean }) commentsMode = false;
+  /** loom's compiled widget: id, kind, title, props, binding. */
+  @property({ attribute: false }) widget!: Widget;
+  @property({ attribute: false }) value: unknown = undefined;
+  @property({ attribute: false }) status?: BindingStatus;
+  /** The page's live context (edit mode, comments, filters, bindings, priorities). */
+  @property({ attribute: false }) frame: FrameContext = emptyFrameContext();
+  /** The lu-* element the body is delegated to (a genUI kind draws its own). */
+  @property() tag?: string;
+  @property({ attribute: false }) onAction?: (a: WidgetAction) => void;
+
+  private get nodeId(): string {
+    return this.widget.id;
+  }
+  private get label(): string {
+    return this.widget.title ?? this.widget.id;
+  }
+  private get widgetRole(): unknown {
+    return this.widget.props.role;
+  }
+  private get handle(): string | undefined {
+    return handleOfWidget(this.widget);
+  }
+  private get priority(): HydrationPriority {
+    return this.frame.priorities.get(this.nodeId) ?? "P1";
+  }
+  private get editMode(): boolean {
+    return this.frame.editMode;
+  }
+  private get commentsMode(): boolean {
+    return this.frame.commentsMode;
+  }
+  private get commentCount(): number {
+    return this.frame.commentCounts.get(this.nodeId) ?? 0;
+  }
+  private get binding(): AuthoringBinding | undefined {
+    return this.frame.bindings.get(this.nodeId);
+  }
+  private get catalog(): ToolCatalogEntry[] {
+    return this.frame.catalog;
+  }
+  private get filters(): FilterSpec[] {
+    return this.frame.filters.get(this.nodeId) ?? [];
+  }
   /** Selected as the chat's refine context. */
-  @property({ type: Boolean, reflect: true }) selected = false;
-  /** This widget's OWN captured filters — dimensions its tool accepts that no
-   * sibling does, so the page-level bar has no control for them. */
-  @property({ attribute: false }) filters: FilterSpec[] = [];
+  get selected(): boolean {
+    return this.frame.selected === this.nodeId;
+  }
   @state() private filtersOpen = false;
   /** Bumped to rebuild the filter controls at their captured defaults. */
   @state() private filterGeneration = 0;
@@ -442,11 +475,11 @@ export class WidgetFrame extends LitElement {
   updated(changed: Map<string, unknown>): void {
     super.updated(changed);
     this.setAttribute("role", "region");
-    this.setAttribute("aria-label", messageOf(this.component.title ?? this.component.id));
+    this.setAttribute("aria-label", this.label);
+    this.toggleAttribute("selected", this.selected);
   }
 
   render() {
-    const c = this.component;
     return html`
       <div
         class="bar ${this.editMode ? "editable" : ""}"
@@ -454,11 +487,11 @@ export class WidgetFrame extends LitElement {
         @pointerdown=${this.editMode ? (e: PointerEvent) => this.startDrag(e, "move") : nothing}
         @click=${(e: MouseEvent) => this.onBarClick(e)}
       >
-        ${c.role === "what" ? html`<span class="tag what">${t("PRIMARY")}</span>` : nothing}
+        ${this.widgetRole === "what" ? html`<span class="tag what">${t("PRIMARY")}</span>` : nothing}
         ${this.selected ? html`<span class="selected-tag">${t("IN CHAT")}</span>` : nothing}
-        <h3 class="title">${messageOf(this.component.title ?? this.component.id)}</h3>
+        <h3 class="title">${this.label}</h3>
         ${
-          this.hydration.status === "ready" && this.hydration.repaired
+          this.status?.finding?.code === "repaired" && this.status.state !== "error"
             ? html`<span class="tag repaired" title=${t("The data mapping was auto-repaired after a backend change")}>${t("REPAIRED")}</span>`
             : nothing
         }
@@ -485,7 +518,7 @@ export class WidgetFrame extends LitElement {
               @click=${(e: Event) => {
                 e.stopPropagation();
                 this.dispatchEvent(
-                  new CustomEvent("open-comments", { detail: c.id, bubbles: true, composed: true })
+                  new CustomEvent("open-comments", { detail: this.nodeId, bubbles: true, composed: true })
                 );
               }}
             >💬${this.commentCount > 0 ? html` ${this.commentCount}` : ""}</button>`
@@ -498,7 +531,7 @@ export class WidgetFrame extends LitElement {
                 e.stopPropagation();
                 this.configOpen = !this.configOpen;
               }} @pointerdown=${(e: Event) => e.stopPropagation()}>⚙</button>
-              <button title=${t("Remove")} @pointerdown=${(e: Event) => e.stopPropagation()} @click=${() => this.emitOp({ op: "remove", componentId: c.id })}>✕</button>
+              <button title=${t("Remove")} @pointerdown=${(e: Event) => e.stopPropagation()} @click=${() => this.emitOp({ type: "removeNode", nodeId: this.nodeId })}>✕</button>
             </span>`
             : nothing
         }
@@ -558,11 +591,7 @@ export class WidgetFrame extends LitElement {
     this.filtersOpen = false;
     this.dispatchEvent(
       new CustomEvent("widget-filter-change", {
-        detail: {
-          componentId: this.component.id,
-          opaqueHandle: this.component.opaqueHandle ?? "",
-          params,
-        },
+        detail: { componentId: this.nodeId, opaqueHandle: this.handle ?? "", params },
         bubbles: true,
         composed: true,
       })
@@ -570,76 +599,50 @@ export class WidgetFrame extends LitElement {
   }
 
   private renderBody() {
-    const cfg = this.component.config ?? {};
-    // Static widget (no opaque handle): a declarative A2UI view, an interactive
-    // form (config.form), or inline text (config.text). Never hydrates.
-    if (this.component.opaqueHandle === undefined) {
-      // A user component's render definition (injected server-side): a declarative
-      // A2UI tree or sandboxed code, bound to its static config data.
-      const view = a2uiViewOf(cfg);
-      if (view) return this.renderA2ui(view, cfg.a2uiData ?? {});
-      const code = a2uiCodeOf(cfg);
-      if (code) return this.renderSandbox(code, cfg.a2uiData ?? {});
-      if (cfg.form !== undefined) return this.renderFormComponent();
-      if (cfg.controls !== undefined) return this.renderControlsComponent();
-      const text = typeof cfg.text === "string" ? cfg.text : "";
-      return html`<div style="padding:8px 4px; white-space:pre-wrap; line-height:1.55; color:var(--gx-text);">${text}</div>`;
-    }
-    const h = this.hydration;
-    const label = messageOf(this.component.title ?? this.component.id);
-    // §41: the states nobody looks at while the happy path works are exactly the
-    // ones that stay in English, and the ones a screen reader has nothing to say
-    // about. Both fixed here: localized text, announced politely.
-    if (h.status === "error") {
+    const kind = this.widget.kind;
+    const label = this.label;
+    // genUI's own kinds: no loom-ui element, no data.
+    if (kind === "GenuiForm") return this.renderFormComponent();
+    if (kind === "GenuiControls") return this.renderControlsComponent();
+    const tag = this.tag;
+    if (tag === undefined) return html`<div class="error">${t("unknown widget type")}</div>`;
+    // §41: the states nobody looks at while the happy path works are exactly the ones that stay
+    // in English, and the ones a screen reader has nothing to say about. Localized, announced
+    // politely.
+    const st = this.status;
+    if (st?.state === "error") {
       return html`<div class="error" role="alert">
-        <span aria-hidden="true">⚠</span> ${errorStateText(label)}
-        <span class="detail">${hydrationErrorFor(h, t)}</span>
+        <span aria-hidden="true">⚠</span> ${t("{title} could not be loaded", { title: label })}
+        <span class="detail">${hydrationErrorFor({ errorCode: st.finding?.code, error: st.finding?.message }, t)}</span>
       </div>`;
     }
-    if (h.status === "empty") {
-      return html`<div class="empty" role="status" aria-label=${`${label}: ${emptyStateText()}`}>${emptyStateText()}</div>`;
+    // No upstream rows (Decision 18, gap G5): a result, never an error, never repaired.
+    if (st?.state === "empty") {
+      return html`<div class="empty" role="status" aria-label=${`${label}: ${t("No data")}`}>${t("No data")}</div>`;
     }
-    if (h.status !== "ready") {
-      return html`<div
-        class="skeleton"
-        role="status"
-        aria-live="polite"
-        aria-label=${loadingStateText(label)}
-      ></div>`;
+    // A repair is queued for this handle and there is nothing to show meanwhile.
+    if (st?.state === "stale" && this.value === undefined) {
+      return html`<div class="skeleton" role="status" aria-live="polite" aria-label=${t("{title} is waiting for a repair", { title: label })}></div>`;
     }
-    // Apply the widget's display config to the hydrated data before rendering
-    // (e.g. a deterministic hiddenColumns projection) — no re-fetch, no renderer
-    // change; the underlying data is untouched.
-    const data = projectCanonicalData(h.data, cfg);
-    // Dispatch via the client renderer registry (open, runtime-extensible): a
-    // registered type renders through its custom element; a type with no
-    // renderer but a declarative A2UI view / sandboxed code (a user component)
-    // renders generically; anything else is genuinely unknown.
-    const tag = rendererTag(this.component.type);
-    if (tag) {
-      const el = unsafeStatic(tag);
-      // The title goes IN as well as on the frame: a screen reader reading
-      // the chart needs to know what it is a chart of, and the visible
-      // heading is a sibling it will not necessarily reach first.
-      return staticHtml`<${el} .data=${data} .label=${messageOf(this.component.title ?? this.component.id)}></${el}>`;
+    // A static widget (a Note, a user component carrying its own data) has no binding and never loads.
+    const bound = this.widget.binding !== undefined;
+    if (bound && this.value === undefined) {
+      return html`<div class="skeleton" role="status" aria-live="polite" aria-label=${t("Loading {title}", { title: label })}></div>`;
     }
-    const view = a2uiViewOf(cfg);
-    if (view) return this.renderA2ui(view, data);
-    const code = a2uiCodeOf(cfg);
-    if (code) return this.renderSandbox(code, data);
-    return html`<div class="error">${t("unknown widget type")}</div>`;
-  }
-
-  private renderA2ui(view: A2UIView, data: unknown) {
-    return html`<gx-a2ui-view .view=${view} .data=${data}></gx-a2ui-view>`;
-  }
-
-  private renderSandbox(code: string, data: unknown) {
-    return html`<gx-sandbox .code=${code} .data=${data}></gx-sandbox>`;
+    const props = this.widget.props;
+    // Display projections happen HERE, before delegation: the lu-* element sees the projected value.
+    let value = projectValue(this.value, props);
+    // A static embedded component draws its inline data (`props.data`); the lu-* element reads its
+    // data from `value`, which an unbound widget does not have.
+    if (!bound && (kind === "A2UIView" || kind === "SandboxView")) value = props.data ?? {};
+    // The frame already prints the title; an lu-note would print it again.
+    const widget = kind === "Note" ? { ...this.widget, title: undefined } : this.widget;
+    const el = unsafeStatic(tag);
+    return staticHtml`<${el} .widget=${widget} .value=${value} .status=${st} .onAction=${this.onAction}></${el}>`;
   }
 
   private renderFormComponent() {
-    const cfg = this.component.config as unknown as FormComponentConfig;
+    const cfg = this.widget.props as unknown as FormComponentConfig;
     return html`
       <div class="form-widget">
         ${cfg.form.fields.map((f) => renderField(f, this.formErrors[f.name]))}
@@ -673,7 +676,7 @@ export class WidgetFrame extends LitElement {
   // place. Each field's name is the tool PARAM it sets; submitting dispatches the
   // collected values as an override map (studio + embed call hydration.setParams).
   private renderControlsComponent() {
-    const cfg = this.component.config as unknown as ControlsComponentConfig;
+    const cfg = this.widget.props as unknown as ControlsComponentConfig;
     return html`
       <div class="controls-widget">
         <div class="controls-fields">
@@ -712,7 +715,6 @@ export class WidgetFrame extends LitElement {
   }
 
   private renderConfig() {
-    const c = this.component;
     return html`
       <div class="popover" @pointerdown=${(e: Event) => e.stopPropagation()}>
         ${
@@ -723,7 +725,7 @@ export class WidgetFrame extends LitElement {
             </div>`
             : nothing
         }
-        ${this.binding && this.configTab === "data" ? this.renderDataTab() : this.renderWidgetTab(c)}
+        ${this.binding && this.configTab === "data" ? this.renderDataTab() : this.renderWidgetTab()}
       </div>
     `;
   }
@@ -781,7 +783,7 @@ export class WidgetFrame extends LitElement {
     this.dispatchEvent(
       new CustomEvent("remap", {
         detail: {
-          componentId: this.component.id,
+          componentId: this.nodeId,
           tool: this.remapTool,
           params,
           done: () => {
@@ -795,33 +797,39 @@ export class WidgetFrame extends LitElement {
     );
   }
 
-  private renderWidgetTab(c: UIComponent) {
+  private renderWidgetTab() {
+    const handle = this.handle;
     return html`
         <label>${t("Title")}</label>
         <input
-          .value=${messageOf(c.title ?? "")}
-          @change=${(e: Event) =>
+          .value=${this.widget.title ?? ""}
+          @change=${(e: Event) => {
+            // A retitle is the user's own text: keyed by itself, the SAME rule the server applies
+            // to a legacy retitle (Decision 10, pre-flight P10).
+            const text = (e.target as HTMLInputElement).value;
             this.emitOp({
-              op: "configure",
-              componentId: c.id,
-              config: {},
-              title: (e.target as HTMLInputElement).value,
-            })}
+              type: "setLabel",
+              nodeId: this.nodeId,
+              label: { key: text, fallback: text },
+            });
+          }}
         />
         <label>${t("Hydration priority")}</label>
         <select
-          .value=${c.priority}
-          @change=${(e: Event) =>
+          .value=${this.priority}
+          @change=${(e: Event) => {
+            if (handle === undefined) return;
             this.emitOp({
-              op: "configure",
-              componentId: c.id,
-              config: {},
+              type: "bindProvider",
+              nodeId: this.nodeId,
+              handle,
               priority: (e.target as HTMLSelectElement).value as HydrationPriority,
-            })}
+            });
+          }}
         >
-          <option value="P0" ?selected=${c.priority === "P0"}>${t("P0 — immediate")}</option>
-          <option value="P1" ?selected=${c.priority === "P1"}>${t("P1 — batched")}</option>
-          <option value="P2" ?selected=${c.priority === "P2"}>${t("P2 — lazy (on scroll)")}</option>
+          <option value="P0" ?selected=${this.priority === "P0"}>${t("P0 — immediate")}</option>
+          <option value="P1" ?selected=${this.priority === "P1"}>${t("P1 — batched")}</option>
+          <option value="P2" ?selected=${this.priority === "P2"}>${t("P2 — lazy (on scroll)")}</option>
         </select>
         ${
           this.binding
@@ -831,7 +839,7 @@ export class WidgetFrame extends LitElement {
                 this.configOpen = false;
                 this.dispatchEvent(
                   new CustomEvent("ab-test-widget", {
-                    detail: this.component.id,
+                    detail: this.nodeId,
                     bubbles: true,
                     composed: true,
                   })
@@ -856,11 +864,14 @@ export class WidgetFrame extends LitElement {
   // ── Drag / resize (pointer events + grid snapping) ────────────────────────
 
   private startDrag(e: PointerEvent, kind: DragKind): void {
-    if (!this.editMode || e.button !== 0) return;
+    const host = this.parentElement;
+    const grid = host?.parentElement ?? null;
+    const orig = placementOf(host);
+    // Only a cell placed on a grid is draggable; a flow container's child has no coordinates.
+    if (!this.editMode || e.button !== 0 || orig === undefined || grid === null) return;
     e.preventDefault();
     const start = { x: e.clientX, y: e.clientY };
-    const orig = { ...this.component.position };
-    const { colWidth, rowHeight, gap } = this.cell;
+    const { colWidth, rowHeight, gap, columns } = measureGrid(grid);
     let last: GridPosition = { ...orig };
     this.setAttribute("data-dragging", "");
 
@@ -871,12 +882,12 @@ export class WidgetFrame extends LitElement {
         kind === "move"
           ? {
               ...orig,
-              x: clamp(orig.x + dx, 0, 12 - orig.w),
+              x: clamp(orig.x + dx, 0, columns - orig.w),
               y: Math.max(orig.y + dy, 0),
             }
           : {
               ...orig,
-              w: clamp(orig.w + dx, 2, 12 - orig.x),
+              w: clamp(orig.w + dx, 2, columns - orig.x),
               h: clamp(orig.h + dy, 2, 12),
             };
       if (next.x !== last.x || next.y !== last.y || next.w !== last.w || next.h !== last.h) {
@@ -896,8 +907,15 @@ export class WidgetFrame extends LitElement {
       if (last.x !== orig.x || last.y !== orig.y || last.w !== orig.w || last.h !== orig.h) {
         this.emitOp(
           kind === "move"
-            ? { op: "move", componentId: this.component.id, x: last.x, y: last.y }
-            : { op: "resize", componentId: this.component.id, ...last }
+            ? { type: "setPlacement", nodeId: this.nodeId, column: last.x + 1, row: last.y + 1 }
+            : {
+                type: "setPlacement",
+                nodeId: this.nodeId,
+                column: last.x + 1,
+                span: last.w,
+                row: last.y + 1,
+                rowSpan: last.h,
+              }
         );
       }
     };
@@ -905,7 +923,7 @@ export class WidgetFrame extends LitElement {
     window.addEventListener("pointerup", onUp);
   }
 
-  private emitOp(op: unknown): void {
+  private emitOp(op: Operation): void {
     this.dispatchEvent(new CustomEvent("layout-op", { detail: op, bubbles: true, composed: true }));
   }
 
@@ -913,7 +931,7 @@ export class WidgetFrame extends LitElement {
   private onBarClick(e: MouseEvent): void {
     if ((e.target as HTMLElement).closest("button")) return; // ignore action controls
     this.dispatchEvent(
-      new CustomEvent("select-widget", { detail: this.component.id, bubbles: true, composed: true })
+      new CustomEvent("select-widget", { detail: this.nodeId, bubbles: true, composed: true })
     );
   }
 }

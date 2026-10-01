@@ -757,6 +757,7 @@
   "{status, select, pass {pass} warn {warn} fail {fail} other {{status}}}": "{status, select, pass {pass} warn {warn} fail {fail} other {{status}}}",
   "{s}s": "{s}s",
   "{title} could not be loaded": "{title} could not be loaded",
+  "{title} is waiting for a repair": "{title} is waiting for a repair",
   "{title} — {count, plural, one {# widget} other {# widgets}}": "{title} — {count, plural, one {# widget} other {# widgets}}",
   "{title}: bar chart with {n, plural, one {# bar} other {# bars}}, highest {label} at {value}": "{title}: bar chart with {n, plural, one {# bar} other {# bars}}, highest {label} at {value}",
   "{title}: bar chart, no data": "{title}: bar chart, no data",
