@@ -706,3 +706,106 @@ describe("DashboardStore — no legacy HydrationController", () => {
     expect(store.chat.get()).toHaveLength(1);
   });
 });
+
+describe("DashboardStore — reloadHead (queued head re-read)", () => {
+  const wf = (v: string) => ({
+    blueprint: { id: `d@${v}` },
+    inventory: { experienceId: "d", versionHash: v, handles: [] },
+    dashboard: { title: v },
+  });
+  /** Every patchLayout and getDashboard is held open until the test settles it. */
+  const held = (dashboardId?: string) => {
+    const patches: ((v: unknown) => void)[] = [];
+    const gets: ((v: unknown) => void)[] = [];
+    const order: string[] = [];
+    const client = {
+      patchLayout: () => {
+        order.push("patch");
+        return new Promise((r) => patches.push(r));
+      },
+      getDashboard: () => {
+        order.push("get");
+        return new Promise((r) => gets.push(r));
+      },
+      listCheckpoints: async () => ({ checkpoints: [] }),
+    } as unknown as ConstructorParameters<typeof DashboardStore>[0];
+    return { store: new DashboardStore(client, {} as never, dashboardId), patches, gets, order };
+  };
+
+  it("does not even send the GET until the in-flight write has settled, and lands the head after it", async () => {
+    const { store, patches, gets, order } = held();
+    const write = store.applyOperations("d", [], "edit");
+    await vi.waitFor(() => expect(patches).toHaveLength(1));
+    const reload = store.reloadHead("d");
+    await new Promise((r) => setTimeout(r, 10));
+    expect(order).toEqual(["patch"]); // the re-read is queued behind the write
+    patches[0]({ layout: layout("op"), checkpointId: "c1", ...wf("v2") });
+    await write;
+    await vi.waitFor(() => expect(gets).toHaveLength(1));
+    gets[0]({ layout: layout("head"), meta: {}, access: "owner", ...wf("v3") });
+    await expect(reload).resolves.toBe(true);
+    expect(store.wire.get()).toEqual(wf("v3"));
+    expect(store.layout.get()).toMatchObject({ title: "head" });
+  });
+
+  it("a re-read cannot overwrite a NEWER op result: a write queued behind it wins", async () => {
+    const { store, patches, gets } = held();
+    const reload = store.reloadHead("d");
+    await vi.waitFor(() => expect(gets).toHaveLength(1));
+    const write = store.applyOperations("d", [], "newer"); // queued after the GET
+    gets[0]({ layout: layout("stale"), meta: {}, access: "owner", ...wf("v1") });
+    await expect(reload).resolves.toBe(false); // superseded: not shown
+    expect(store.wire.get()).toBeNull();
+    await vi.waitFor(() => expect(patches).toHaveLength(1));
+    patches[0]({ layout: layout("newer"), checkpointId: "c2", ...wf("v2") });
+    await write;
+    expect(store.wire.get()).toEqual(wf("v2"));
+    expect(store.layout.get()).toMatchObject({ title: "newer" });
+  });
+
+  it("a legacy-only head clears the wire, a refused GET rejects and shows nothing, ifChanged skips the same version", async () => {
+    let call = 0;
+    const client = {
+      getDashboard: async () => {
+        call++;
+        if (call === 1) return { layout: layout("a"), meta: {}, access: "owner", ...wf("v1") };
+        if (call === 2) return { layout: layout("a2"), meta: {}, access: "owner", ...wf("v1") };
+        if (call === 3) return { layout: layout("legacy"), meta: {}, access: "owner" };
+        throw new Error("down");
+      },
+      listCheckpoints: async () => ({ checkpoints: [] }),
+    } as unknown as ConstructorParameters<typeof DashboardStore>[0];
+    const store = new DashboardStore(client, {} as never, "d");
+    await expect(store.reloadHead("d")).resolves.toBe(true);
+    // The very version already shown: nothing to repaint.
+    await expect(store.reloadHead("d", { ifChanged: true })).resolves.toBe(false);
+    expect(store.layout.get()).toMatchObject({ title: "a" });
+    await expect(store.reloadHead("d")).resolves.toBe(true);
+    expect(store.wire.get()).toBeNull();
+    await expect(store.reloadHead("d")).rejects.toThrow("down");
+    expect(store.layout.get()).toMatchObject({ title: "legacy" });
+  });
+
+  it("never shows another dashboard's head", async () => {
+    const { store, gets } = held("current");
+    const reload = store.reloadHead("other");
+    await vi.waitFor(() => expect(gets).toHaveLength(1));
+    gets[0]({ layout: layout("x"), meta: {}, access: "owner", ...wf("v1") });
+    await expect(reload).resolves.toBe(false);
+    expect(store.layout.get()).toBeNull();
+  });
+
+  it("a reload that failed does not wedge the queue", async () => {
+    let fail = true;
+    const client = {
+      getDashboard: async () => {
+        if (fail) throw new Error("down");
+        return { layout: layout("ok"), meta: {}, access: "owner", ...wf("v1") };
+      },
+    } as unknown as ConstructorParameters<typeof DashboardStore>[0];
+    const store = new DashboardStore(client, {} as never);
+    await expect(store.reloadHead("d")).rejects.toThrow("down");
+    fail = false;
+    await expect(store.reloadHead("d")).resolves.toBe(true);
+  });
+});

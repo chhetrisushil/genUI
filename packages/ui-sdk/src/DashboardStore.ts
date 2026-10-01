@@ -187,18 +187,7 @@ export class DashboardStore {
       this.layout.set(fresh);
       // An Operations write that may have landed moved the head: `wire` must describe the same
       // head as `layout`, exactly as the success path keeps them together.
-      if (reconcileWire)
-        this.wire.set(
-          detail.blueprint !== undefined &&
-            detail.inventory !== undefined &&
-            detail.dashboard !== undefined
-            ? {
-                blueprint: detail.blueprint,
-                inventory: detail.inventory,
-                dashboard: detail.dashboard,
-              }
-            : null
-        );
+      if (reconcileWire) this.wire.set(wireOfDetail(detail));
     } catch (e) {
       console.warn("write timed out and the layout re-fetch failed; rolling back", e);
       if (this.pendingWrites === 0 && this.layout.get() === this.lastOptimistic) {
@@ -267,17 +256,36 @@ export class DashboardStore {
     this.settleSuccess(res.layout);
     // A successful response WITHOUT the wire fields is a legacy-only row: `wire` goes to null
     // rather than keep describing the previous head.
-    this.wire.set(
-      res.blueprint !== undefined && res.inventory !== undefined && res.dashboard !== undefined
-        ? { blueprint: res.blueprint, inventory: res.inventory, dashboard: res.dashboard }
-        : null
-    );
+    this.wire.set(wireOfDetail(res));
     try {
       await this.refreshCheckpoints(dashboardId);
     } catch (err) {
       // The ops LANDED; only the history list is stale. Don't report the edit as failed.
       console.warn("applyOperations: checkpoint refresh failed after the ops landed", err);
     }
+  }
+
+  /**
+   * Re-read the head and show it: `layout`, `wire` and the confirmed baseline together. For every
+   * write whose response carries no wire (a display edit, a restore) and for a head that moved
+   * under another surface (SSE).
+   *
+   * The GET is QUEUED behind every earlier write, so a read issued before a write settles can never
+   * land over that write's newer result. It is not shown when the dashboard is not the store's, or
+   * when a later write has queued meanwhile (that write reconciles the display itself), or, with
+   * `ifChanged`, when the head is the very Blueprint version already shown. Resolves to whether the
+   * head was shown; rejects when the GET fails (the caller decides what a stale view means).
+   */
+  async reloadHead(dashboardId: string, opts?: { ifChanged?: boolean }): Promise<boolean> {
+    const detail = await this.enqueue(() => this.client.getDashboard(dashboardId));
+    if (this.isForeign(dashboardId) || this.pendingWrites !== 0) return false;
+    const next = wireOfDetail(detail);
+    if (opts?.ifChanged === true && next !== null && next.blueprint.id === this.wire.get()?.blueprint.id)
+      return false;
+    this.confirmed = detail.layout;
+    this.layout.set(detail.layout);
+    this.wire.set(next);
+    return true;
   }
 
   async refreshCheckpoints(dashboardId: string): Promise<void> {
@@ -389,6 +397,17 @@ export class DashboardStore {
   replayNotifications(list: NotificationInfo[]): void {
     for (const n of [...list].reverse()) this.surfaceNotification(n);
   }
+}
+
+/** The wire a response carries, or null for a legacy-only one (no Experience yet). */
+function wireOfDetail(r: {
+  blueprint?: ExperienceWire["blueprint"];
+  inventory?: ExperienceWire["inventory"];
+  dashboard?: ExperienceWire["dashboard"];
+}): ExperienceWire | null {
+  return r.blueprint !== undefined && r.inventory !== undefined && r.dashboard !== undefined
+    ? { blueprint: r.blueprint, inventory: r.inventory, dashboard: r.dashboard }
+    : null;
 }
 
 /** Pure local mirror of the server's op semantics for optimistic updates. */

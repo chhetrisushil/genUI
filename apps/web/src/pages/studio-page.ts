@@ -366,25 +366,34 @@ export class StudioPage extends LitElement {
     // lands, the wire matches head and the id guard below makes this a no-op anyway.
     if (this.store.busy.get()) return;
     try {
-      const res = await client.getDashboard(this.dashboardId);
-      const next = wireOf(res);
-      // The Blueprint id is `experienceId@versionHash`: equal means the very version we show.
-      if (next === null || next.blueprint.id === this.store.wire.get()?.blueprint.id) return;
-      this.store.layout.set(res.layout);
-      this.store.wire.set(next);
-      await this.store.refreshCheckpoints(this.dashboardId);
+      // Queued behind every write of ours (an older GET must never land over a newer op result),
+      // and a no-op when the head's Blueprint (`experienceId@versionHash`) is the one we show.
+      if (await this.store.reloadHead(this.dashboardId, { ifChanged: true })) {
+        this.legacy = this.store.wire.get() === null;
+        await this.store.refreshCheckpoints(this.dashboardId);
+      }
     } catch {
       /* transient — the next event or a manual reload recovers */
     }
   }
 
-  /** Re-read the head into the store (after a write whose response carries no wire). */
-  private async reloadWire(): Promise<void> {
-    const res = await client.getDashboard(this.dashboardId);
-    this.store.layout.set(res.layout);
-    const next = wireOf(res);
-    this.legacy = next === null;
-    this.store.wire.set(next);
+  /**
+   * Re-read the head after a write that LANDED but whose response carries no wire (a display edit,
+   * a restore, a remap). The write succeeded, so a failed re-read is never reported as a failed
+   * write: the view is merely stale, and the notice says exactly that.
+   */
+  private async reloadWire(): Promise<boolean> {
+    try {
+      if (await this.store.reloadHead(this.dashboardId))
+        this.legacy = this.store.wire.get() === null;
+      return true;
+    } catch {
+      showToast(
+        t("Your change was saved, but this view could not refresh — reload the page to see it."),
+        true
+      );
+      return false;
+    }
   }
 
   /** Land a mutation's response: its wire when it carries one, else re-read the head. */
@@ -888,9 +897,13 @@ export class StudioPage extends LitElement {
    * A deterministic, LLM-free sub-widget display edit: hide/show a table column or
    * a chart series. Matches the instruction against the widget's ACTUAL field
    * names (from its hydrated data); on a confident, unambiguous single match it
-   * applies a config-only projection via the server /edit path — instant
-   * (optimistic), no re-fetch, works when the model is down, and the server records
-   * + broadcasts the chat. Returns false (→ fall back to the LLM refine) whenever
+   * applies a config-only projection via the server /edit path — no LLM, works
+   * when the model is down, and the server records + broadcasts the chat. NOT
+   * instant: the /edit response carries only the legacy layout, so the head's wire is
+   * re-read (queued behind other writes) before the view changes. TODO(spec): send a
+   * `setProps` Operation through `applyOperations` (the wire comes back with it, no
+   * GET) once the server's operation path also records the chat exchange and keeps
+   * `/edit`'s display-key validation. Returns false (→ fall back to the LLM refine) whenever
    * it isn't sure: no target widget, data not ready, or no/ambiguous match.
    */
   private async tryLocalSubWidgetEdit(prompt: string, contextId: string | null): Promise<boolean> {
@@ -917,7 +930,8 @@ export class StudioPage extends LitElement {
       { op: "configure", componentId: widget.id, config },
       summary
     );
-    // The server answers a display edit with the legacy layout only: re-read the head's wire.
+    // The server answers a display edit with the legacy layout only: re-read the head's wire (a
+    // failure here is a stale view, not a failed edit: the edit landed).
     await this.reloadWire();
     return true;
   }
@@ -999,15 +1013,26 @@ export class StudioPage extends LitElement {
   }
 
   private async restore(ckpt: CheckpointDetail): Promise<void> {
-    const res = await client.restoreCheckpoint(this.dashboardId, ckpt.id);
-    this.viewCheckpoint(null);
-    this.store.layout.set(res.layout);
-    // The restore answers with the legacy layout only: re-read the head's wire (the new version's
-    // handles load as the canvas lands it) and re-ask the ones that stayed.
-    await this.reloadWire();
+    let fresh = false;
+    try {
+      await client.restoreCheckpoint(this.dashboardId, ckpt.id);
+      this.viewCheckpoint(null);
+      // The restore answers with the legacy layout only: re-read the head's wire (the new version's
+      // handles load as the canvas lands it) and re-ask the ones that stayed.
+      fresh = await this.reloadWire();
+    } catch (err) {
+      // The restore itself was refused or never reached the server: nothing changed.
+      showToast(writeErrorText(err), true);
+      return;
+    }
     this.hydration.invalidateAll();
-    await this.store.refreshCheckpoints(this.dashboardId);
-    showToast(t("Restored v{seq} as a new checkpoint", { seq: ckpt.seq }));
+    try {
+      await this.store.refreshCheckpoints(this.dashboardId);
+    } catch {
+      /* the restore landed; only the history list is stale */
+    }
+    // A stale-view notice (from the failed re-read) is already up; "Restored" would replace it.
+    if (fresh) showToast(t("Restored v{seq} as a new checkpoint", { seq: ckpt.seq }));
   }
 
   private async fork(ckpt: CheckpointDetail): Promise<void> {
