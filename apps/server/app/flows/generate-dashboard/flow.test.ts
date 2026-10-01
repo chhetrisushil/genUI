@@ -1,15 +1,19 @@
-import { describe, expect, it } from "vitest";
-import { offlineComposeEffects, offlineTools } from "../../../test/fixtures";
-import { buildHarness, fakeMcpInvoke, runFlow } from "../../../test/loomHarness";
-import { registerLlmEffects } from "../../llm/effects";
+import { walk } from "@loom-ui/core";
+import { EXPERIENCE_COMPOSED, putExperience } from "@loom-ui/core/log";
+import { InMemoryContentStore } from "@loom/plugin-content";
+import { afterEach, describe, expect, it } from "vitest";
+import { offlineTools } from "../../../test/fixtures";
+import { buildHarness, runFlow } from "../../../test/loomHarness";
 import { OfflineLlmProvider } from "../../llm/offline";
+import { setPlannerForTests } from "../../planner/instance";
+import { offlinePlanner } from "../../planner/testing.test-support";
 import { GenerateDashboardFlow } from "./flow";
 import type { GenerateInput, GenerateOutput } from "./flow";
 
-// Integration test for generate-dashboard through loom's real orchestration:
-// LLM_GENERATE (offline → the fixed 6-widget plan) → validatePlan (sample each
-// tool via faked mcp.invoke → built-in reshape + one real sandbox script → gate).
-// No DB, no live model.
+// generate-dashboard through loom's real orchestration, over GenuiPlanner: the offline model
+// returns the fixed 6-widget plan, the planner validates it against faked tools (built-in
+// reshape + one real sandbox script) and the flow folds the decided ops into a sealed
+// Experience. No DB, no live model.
 
 const INPUT: GenerateInput = {
   userId: "alice",
@@ -19,20 +23,22 @@ const INPUT: GenerateInput = {
   tools: offlineTools(),
 };
 
-describe("generate-dashboard — offline compose + validate", () => {
-  it("produces a validated 6-widget dashboard with data for every widget", async () => {
-    const h = buildHarness({
-      flows: [GenerateDashboardFlow],
-      registerEffects: offlineComposeEffects,
-    });
+afterEach(() => setPlannerForTests(undefined));
+
+describe("generate-dashboard — compose through GenuiPlanner", () => {
+  it("produces a sealed Experience with six providers, one per data widget", async () => {
+    setPlannerForTests(offlinePlanner().planner);
+    const h = buildHarness({ flows: [GenerateDashboardFlow] });
     const { output } = await runFlow<GenerateOutput>(h, GenerateDashboardFlow, INPUT);
 
     expect(output.ok).toBe(true);
-    expect(output.layout?.components).toHaveLength(6);
-    // Every widget's data wiring validated (built-ins + the one sandbox script).
+    const exp = output.experience;
+    expect(exp?.versionHash).toMatch(/^sha256:[0-9a-f]{64}$/);
+    expect(Object.keys(exp?.providers ?? {})).toHaveLength(6);
     expect(Object.keys(output.data ?? {})).toHaveLength(6);
-    const types = output.layout?.components.map((c) => c.type).sort();
-    expect(types).toEqual(
+    const types: string[] = [];
+    if (exp) walk(exp.root, (n) => n.kind === "semantic" && types.push(n.type));
+    expect(types.sort()).toEqual(
       [
         "bar_chart",
         "data_table",
@@ -42,23 +48,76 @@ describe("generate-dashboard — offline compose + validate", () => {
         "timeseries_chart",
       ].sort()
     );
+    expect(exp?.intent).toEqual({ objective: INPUT.prompt, source: "user" });
+    expect(output.report?.modelId).toBe("offline");
+  });
+
+  it("records EXPERIENCE_COMPOSED whose ref is the address the version store writes", async () => {
+    setPlannerForTests(offlinePlanner().planner);
+    const h = buildHarness({ flows: [GenerateDashboardFlow] });
+    const { output } = await runFlow<GenerateOutput>(
+      h,
+      GenerateDashboardFlow,
+      INPUT,
+      "wf-composed"
+    );
+    expect(output.experience).toBeDefined();
+
+    const events = await h.eventStore.read("wf-composed");
+    const composed = events.filter((e) => e.eventType === EXPERIENCE_COMPOSED);
+    expect(composed).toHaveLength(1);
+    // ONE decision for the whole plan; nothing else was journaled around it.
+    expect(events.filter((e) => e.eventType === "DECISION_RECORDED")).toHaveLength(1);
+    expect(events.some((e) => e.eventType === "STEP_COMPLETED")).toBe(false);
+    const payload = (composed[0] as unknown as { payload: Record<string, unknown> }).payload;
+    // The ref is the address `putExperience` (what `putVersion` calls) returns for the same bytes.
+    const stored = await putExperience(new InMemoryContentStore(), output.experience as never);
+    expect(stored.ok).toBe(true);
+    expect((payload.ref as { __loomContent: string }).__loomContent).toBe(
+      stored.ok ? stored.ref.__loomContent : undefined
+    );
+    expect(payload.parents).toEqual(output.experience?.parents);
+    expect((payload.ops as unknown[]).length).toBeGreaterThan(0);
+  });
+
+  it("a replayed generation calls no model and no tool", async () => {
+    const { planner, provider } = offlinePlanner();
+    setPlannerForTests(planner);
+    const h = buildHarness({ flows: [GenerateDashboardFlow] });
+    const first = await runFlow<GenerateOutput>(h, GenerateDashboardFlow, INPUT, "wf-replay");
+    expect(first.output.ok).toBe(true);
+    const callsAfterFirst = provider.calls;
+    expect(callsAfterFirst).toBeGreaterThan(0);
+
+    // The same execution re-driven from its log (what a crash recovery does): the decision is
+    // served from DECISION_RECORDED, so the planner's model calls and tool samples never run.
+    const again = await (
+      await h.runtime.resumeAs(
+        "wf-replay",
+        "generate-dashboard",
+        { eventType: "Replay", payload: null },
+        { strategy: "operator-ack" }
+      )
+    ).waitForCompletion();
+    expect(again.status).toBe("completed");
+    expect((again.variables._output as GenerateOutput).experience).toEqual(first.output.experience);
+    expect(provider.calls).toBe(callsAfterFirst);
+
+    // Negative: a NEW execution has no recorded decision, so it does call the model.
+    await runFlow<GenerateOutput>(h, GenerateDashboardFlow, INPUT, "wf-replay-2");
+    expect(provider.calls).toBeGreaterThan(callsAfterFirst);
   });
 
   it("fails cleanly (ok=false) when the tools its plan needs don't exist", async () => {
-    // Offline LLM + faked mcp, but an EMPTY tool list → validatePlan's static gate
-    // rejects every dataPlan tool; both attempts fail → a graceful error, no throw.
-    const h = buildHarness({
-      flows: [GenerateDashboardFlow],
-      registerEffects: (fx) => {
-        registerLlmEffects(fx, new OfflineLlmProvider());
-        fakeMcpInvoke({})(fx);
-      },
-    });
+    setPlannerForTests(offlinePlanner(new OfflineLlmProvider()).planner);
+    const h = buildHarness({ flows: [GenerateDashboardFlow] });
     const { output } = await runFlow<GenerateOutput>(h, GenerateDashboardFlow, {
       ...INPUT,
       tools: [],
     });
     expect(output.ok).toBe(false);
-    expect(output.error).toMatch(/couldn't build/i);
+    expect(output.error).toBeTruthy();
+    expect(output.experience).toBeUndefined();
+    expect(output.outcome?.result).toBe("failed");
   });
 });

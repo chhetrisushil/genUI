@@ -1,11 +1,13 @@
 import type { LlmProvider, LlmRequest, LlmResponse } from "@loom/llm";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { DOMAIN_TOOL_RAW, offlineTools } from "../../test/fixtures";
 import { buildHarness, fakeMcpInvoke, runFlow } from "../../test/loomHarness";
 import { GenerateDashboardFlow } from "../flows/generate-dashboard/flow";
 import type { GenerateInput } from "../flows/generate-dashboard/flow";
 import { RefineDashboardFlow } from "../flows/refine-dashboard/flow";
 import type { RefineFlowInput } from "../flows/refine-dashboard/flow";
+import { setPlannerForTests } from "../planner/instance";
+import { plannerOver } from "../planner/testing.test-support";
 import { registerLlmEffects } from "./effects";
 import { OfflineLlmProvider } from "./offline";
 
@@ -50,8 +52,13 @@ const REFINE_INPUT: RefineFlowInput = {
   tools: offlineTools(),
 };
 
+afterEach(() => setPlannerForTests(undefined));
+
 function recordingHarness(flow: typeof GenerateDashboardFlow) {
   const provider = new RecordingProvider();
+  // Generate runs over GenuiPlanner (its model calls are transient, inside the decision), so the
+  // recorder goes under the planner; refine's legacy path still runs the effects on the harness.
+  setPlannerForTests(plannerOver(provider));
   const h = buildHarness({
     flows: [flow],
     registerEffects: (fx) => {

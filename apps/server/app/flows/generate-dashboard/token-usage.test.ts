@@ -1,8 +1,10 @@
 import type { LlmProvider, LlmRequest, LlmResponse } from "@loom/llm";
-import { describe, expect, it } from "vitest";
-import { offlineComposeEffects, offlineTools } from "../../../test/fixtures";
+import { afterEach, describe, expect, it } from "vitest";
+import { offlineTools } from "../../../test/fixtures";
 import { buildHarness, runFlow } from "../../../test/loomHarness";
 import { OfflineLlmProvider } from "../../llm/offline";
+import { setPlannerForTests } from "../../planner/instance";
+import { plannerOver } from "../../planner/testing.test-support";
 import { GenerateDashboardFlow } from "./flow";
 import type { GenerateInput, GenerateOutput } from "./flow";
 
@@ -27,13 +29,12 @@ const INPUT: GenerateInput = {
   tools: offlineTools(),
 };
 
+afterEach(() => setPlannerForTests(undefined));
+
 describe("generate-dashboard — token accounting", () => {
   it("sums the model call's usage into output.tokens", async () => {
-    const h = buildHarness({
-      flows: [GenerateDashboardFlow],
-      registerEffects: (fx) =>
-        offlineComposeEffects(fx, new UsageProvider({ inputTokens: 800, outputTokens: 400 })),
-    });
+    setPlannerForTests(plannerOver(new UsageProvider({ inputTokens: 800, outputTokens: 400 })));
+    const h = buildHarness({ flows: [GenerateDashboardFlow] });
     const { output } = await runFlow<GenerateOutput>(h, GenerateDashboardFlow, INPUT);
 
     expect(output.ok).toBe(true);
@@ -42,10 +43,8 @@ describe("generate-dashboard — token accounting", () => {
   });
 
   it("reports zero tokens when the provider gives no usage (offline)", async () => {
-    const h = buildHarness({
-      flows: [GenerateDashboardFlow],
-      registerEffects: offlineComposeEffects, // plain offline → no usage on the response
-    });
+    setPlannerForTests(plannerOver(new OfflineLlmProvider())); // no usage on the response
+    const h = buildHarness({ flows: [GenerateDashboardFlow] });
     const { output } = await runFlow<GenerateOutput>(h, GenerateDashboardFlow, INPUT);
 
     expect(output.ok).toBe(true);

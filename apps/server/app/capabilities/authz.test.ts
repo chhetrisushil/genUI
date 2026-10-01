@@ -1,3 +1,4 @@
+import type { TransientInvoker } from "@loom-ui/hydration";
 import { EffectRuntime, ToolEffect } from "@loom/effect-runtime";
 import type { EffectContext } from "@loom/effect-runtime";
 import { signDelegation } from "@loom/effect-runtime";
@@ -5,8 +6,9 @@ import { MCP_INVOKE_TOOL_ID } from "@loom/plugin-mcp";
 import { SANDBOX_TOOL_ID } from "@loom/plugin-sandbox";
 import { describe, expect, it } from "vitest";
 import { LLM_GENERATE, LLM_REPAIR } from "../llm/effects";
+import { bindPlannerRuntime, planner } from "../planner/instance";
 import { DELEGATION_SECRET, capabilityAuthorizer } from "./authz";
-import { TRANSIENT_PRINCIPAL } from "./grants";
+import { GRANT_SET, TRANSIENT_PRINCIPAL } from "./grants";
 
 // ── The ring, exercised through a real EffectRuntime ─────────────────────────
 // grants.test.ts proves the TABLE matches the flows. This proves the table is
@@ -68,6 +70,57 @@ describe("the capability ring", () => {
     await expect(invoke(fx, LLM_GENERATE, ctx(TRANSIENT_PRINCIPAL))).rejects.toThrow(
       /Capability denied/
     );
+  });
+});
+
+describe("a planner's transient calls spend their flow's grants", () => {
+  // A planner runs inside ctx.decide, on loom's transient seam, which stamps workflowId
+  // "transient". Each flow's planner names itself in the principal chain (GRANT_SET).
+  const as = (flow: string) => ctx(TRANSIENT_PRINCIPAL, { [GRANT_SET]: flow });
+
+  it("admits the model effect the named flow holds", async () => {
+    await expect(invoke(ring(), LLM_GENERATE, as("generate-dashboard"))).resolves.toBe("ok");
+    await expect(invoke(ring(), MCP_INVOKE_TOOL_ID, as("generate-dashboard"))).resolves.toBe("ok");
+  });
+
+  it("refuses an effect the named flow does not hold", async () => {
+    await expect(invoke(ring(), LLM_REPAIR, as("generate-dashboard"))).rejects.toThrow(
+      /not granted to "generate-dashboard"/
+    );
+  });
+
+  it("refuses a name that is no flow", async () => {
+    await expect(invoke(ring(), LLM_GENERATE, as("not-a-flow"))).rejects.toThrow(/no grants/);
+  });
+
+  it("leaves the read path as narrow as it was when a call names nothing", async () => {
+    await expect(invoke(ring(), LLM_GENERATE, ctx(TRANSIENT_PRINCIPAL))).rejects.toThrow(
+      /Capability denied/
+    );
+    await expect(invoke(ring(), LLM_GENERATE, as(TRANSIENT_PRINCIPAL))).rejects.toThrow(
+      /Capability denied/
+    );
+  });
+
+  it("is honoured on the transient seam only: a durable flow cannot borrow another's row", async () => {
+    await expect(
+      invoke(ring(), LLM_GENERATE, ctx("repair-manifest", { [GRANT_SET]: "generate-dashboard" }))
+    ).rejects.toThrow(/not granted to "repair-manifest"/);
+  });
+
+  it("is what planner() stamps on every call it makes", async () => {
+    const seen: unknown[] = [];
+    bindPlannerRuntime({
+      invokeTransient: (async (_id: string, _in: unknown, opts?: { principal?: unknown }) => {
+        seen.push(opts?.principal);
+        return {};
+      }) as TransientInvoker["invokeTransient"],
+    });
+    const p = planner("refine-dashboard") as unknown as {
+      opts: { invoker: TransientInvoker };
+    };
+    await p.opts.invoker.invokeTransient(LLM_GENERATE, {}, { principal: { actor: "alice" } });
+    expect(seen).toEqual([{ actor: "alice", [GRANT_SET]: "refine-dashboard" }]);
   });
 });
 

@@ -70,6 +70,16 @@ import {
 export const TRANSIENT_PRINCIPAL = "transient";
 
 /**
+ * The principal-chain key by which a transient call names the FLOW whose grants it spends (see
+ * `principalOf` in authz.ts). A planner's model calls, tool samples and sandbox proofs run inside
+ * a `ctx.decide`, on loom's transient seam, which stamps `workflowId: "transient"` — the read
+ * path's row, which holds no model access. Each flow's planner stamps its own flow id here
+ * (`planner/instance.ts`), so the flow's own ceiling applies and the read path stays as narrow
+ * as it was.
+ */
+export const GRANT_SET = "grantSet";
+
+/**
  * flowId → the effect ids that flow may invoke. A flow absent from this table is
  * denied every effect, so all twelve appear, including the four that reach none.
  */
