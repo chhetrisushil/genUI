@@ -131,8 +131,8 @@ describe("dashboard-canvas", () => {
     expect(root.querySelector('[data-widget-id="a"] > widget-frame')).toBe(before);
   });
 
-  it("pages a wizard view through the container renderer and stays on its step across a value-only update", async () => {
-    const { canvas, root } = await mountCanvas(wireOf(wizardBp()));
+  it("pages a wizard view through the container renderer and stays on its step across a value-only update and a recompose that keeps the container", async () => {
+    const { canvas, hydration, root } = await mountCanvas(wireOf(wizardBp()));
     const wizard = root.querySelector('[data-container-role="wizard"]') as HTMLElement;
     expect(wizard).not.toBeNull();
     const shown = () =>
@@ -142,9 +142,27 @@ describe("dashboard-canvas", () => {
     expect(shown()).toEqual(["a"]);
     (wizard.querySelector(".wizard-nav button:last-child") as HTMLButtonElement).click();
     expect(shown()).toEqual(["b"]);
-    canvas.wire = wireOf(wizardBp()); // an equal Blueprint: nothing remounts
+    // A VALUE-only update: the hydrated data of the shown step changes; nothing remounts.
+    const frameB = wizard.querySelector('[data-widget-id="b"] > widget-frame') as WidgetFrame;
+    hydration.seed({ "h-b": { type: "metric", value: 99 } });
+    await vi.waitFor(() => expect(frameB.value).toEqual({ type: "metric", value: 99 }));
+    expect(wizard.querySelector('[data-widget-id="b"] > widget-frame')).toBe(frameB);
+    expect(shown()).toEqual(["b"]);
+    // A recompose that renames the shown step's title keeps the container and the step.
+    const renamed = blueprint$({
+      id: "w@2",
+      title: "Wizard",
+      projections: [HYD],
+      layout: flex({
+        direction: "column",
+        role: "wizard",
+        children: [widget("a"), { ...(widget("b") as object), title: "B2" } as never, note("c")],
+      }),
+    });
+    canvas.wire = wireOf(renamed);
     await canvas.updateComplete;
     expect(shown()).toEqual(["b"]);
+    expect(wizard.querySelector('[data-widget-id="b"] > widget-frame')).toBe(frameB);
   });
 
   it("reports visibility keyed by NODE id, and re-observes after a recompose", async () => {

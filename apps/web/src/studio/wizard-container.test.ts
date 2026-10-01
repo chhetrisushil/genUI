@@ -74,6 +74,36 @@ describe("the wizard container renderer", () => {
     expect(host.querySelector(".wizard-nav")).toBeNull();
   });
 
+  it("moves focus to Next when Back (focused) becomes disabled at the first step", () => {
+    const { host, body, children, layout } = mount(3);
+    wizardContainer(host, { layout, body, children });
+    button(host, "Next").click(); // on s1: Back is enabled
+    button(host, "Back").focus();
+    expect(document.activeElement).toBe(button(host, "Back"));
+    button(host, "Back").click(); // s0: Back disables
+    expect(button(host, "Back").disabled).toBe(true);
+    expect(document.activeElement).toBe(button(host, "Next"));
+  });
+
+  it("moves focus to Back when Next (focused) is hidden at the last step", () => {
+    const { host, body, children, layout } = mount(3);
+    wizardContainer(host, { layout, body, children });
+    button(host, "Next").click();
+    button(host, "Next").focus();
+    button(host, "Next").click(); // s2: Next hides
+    expect(button(host, "Next").hidden).toBe(true);
+    expect(document.activeElement).toBe(button(host, "Back"));
+  });
+
+  it("falls back to the step count when neither button can take focus", () => {
+    const { host, body, children, layout } = mount(2);
+    const handle = wizardContainer(host, { layout, body, children });
+    button(host, "Next").focus();
+    handle.update({ layout, body, children: [children[0]] }); // one step: Back disabled, Next hidden
+    expect(button(host, "Back").disabled && button(host, "Next").hidden).toBe(true);
+    expect(document.activeElement).toBe(host.querySelector(".wcount"));
+  });
+
   it("is registered under the wizard role", () => {
     expect(genuiContainers().get(WIZARD_ROLE)).toBe(wizardContainer);
   });
