@@ -23,8 +23,8 @@ describe("loom-ui is linked and consistent with the linked loom", () => {
   });
 
   it("compiles to the Blueprint IR the linked loom exposes", () => {
-    // loom-ui c8579c1 (usage helpers, per-handle drift samples, compile title
-    // option) still pins loom 9b1b87f, which carries Blueprint IR 2.4.0:
+    // loom-ui 6dd8e42 (G12: handleOfPath / HYDRATION_VALUES_PREFIX) pins loom
+    // 1062441, which carries Blueprint IR 2.4.0 (unchanged since the previous pin):
     // Layout.role (ADR 0099), the `empty` binding state (ADR 0100) and
     // Layout.id (ADR 0101).
     expect(BLUEPRINT_IR_VERSION).toBe("2.4.0");
