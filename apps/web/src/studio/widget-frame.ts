@@ -27,9 +27,6 @@ import { measureGrid, placementOf } from "./grid-geometry.js";
 //   layout-op    {op}                — a committed move/resize/configure/remove
 //   drag-preview {position | null}   — live snapped ghost rect while dragging
 
-/** What a chart gets when its container is not a grid (the old stacked view's fixed chart height). */
-const FLOW_CHART_HEIGHT = 260;
-
 type DragKind = "move" | "resize";
 
 @customElement("widget-frame")
@@ -455,23 +452,32 @@ export class WidgetFrame extends LitElement {
     this.setAttribute("role", "region");
     this.setAttribute("aria-label", this.label);
     this.toggleAttribute("selected", this.selected);
-    // loom-ui's charts take their height from the box they are given (a ResizeObserver on their own
-    // host). A grid cell is a definite box; a flow container's child is auto-height, so a chart
-    // there would re-measure itself without end. The frame owns the size of a flow child.
-    const container = this.parentElement?.parentElement;
-    const flow = container != null && getComputedStyle(container).display !== "grid";
-    this.style.height =
-      flow && (this.widget.kind === "TimeSeries" || this.widget.kind === "BarChart")
-        ? `${FLOW_CHART_HEIGHT}px`
-        : "";
+    // loom-ui's charts take their height from the box they are given. A grid cell is a definite
+    // box; a flow container's child is auto-height, so a chart there would re-measure itself
+    // without end. The canvas's stylesheet gives a chart frame outside a grid a fixed height;
+    // this attribute is the only thing it needs from the frame (no style read on each update).
+    // TODO(loom-ui gap G15): loom-ui's charts should size themselves in an auto-height parent.
+    this.toggleAttribute(
+      "data-chart",
+      this.widget.kind === "TimeSeries" || this.widget.kind === "BarChart"
+    );
+  }
+
+  /**
+   * Only a cell placed on a grid has coordinates to drag; a flow container's (or a wizard's) child
+   * has none, so it neither shows the grab cursor nor takes a drag.
+   */
+  private get placed(): boolean {
+    return placementOf(this.parentElement) !== undefined;
   }
 
   render() {
+    const draggable = this.editMode && this.placed;
     return html`
       <div
-        class="bar ${this.editMode ? "editable" : ""}"
+        class="bar ${draggable ? "editable" : ""}"
         title=${t("Click to reference this widget in chat")}
-        @pointerdown=${this.editMode ? (e: PointerEvent) => this.startDrag(e, "move") : nothing}
+        @pointerdown=${draggable ? (e: PointerEvent) => this.startDrag(e, "move") : nothing}
         @click=${(e: MouseEvent) => this.onBarClick(e)}
       >
         ${this.widgetRole === "what" ? html`<span class="tag what">${t("PRIMARY")}</span>` : nothing}
@@ -529,7 +535,7 @@ export class WidgetFrame extends LitElement {
       </div>
       <div class="body">${this.renderBody()}</div>
       ${
-        this.editMode
+        draggable
           ? html`<div class="handle se" @pointerdown=${(e: PointerEvent) => this.startDrag(e, "resize")}></div>`
           : nothing
       }
@@ -627,6 +633,7 @@ export class WidgetFrame extends LitElement {
     // data from `value`, which an unbound widget does not have.
     if (!bound && (kind === "A2UIView" || kind === "SandboxView")) value = props.data ?? {};
     // The frame already prints the title; an lu-note would print it again.
+    // TODO(loom-ui gap G13): a title-less Note copy — lu-note should accept "no title" itself.
     const widget = kind === "Note" ? { ...this.widget, title: undefined } : this.widget;
     const el = unsafeStatic(tag);
     return staticHtml`<${el} .widget=${widget} .value=${value} .status=${st} .onAction=${this.onAction}></${el}>`;
