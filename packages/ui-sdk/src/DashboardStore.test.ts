@@ -754,11 +754,13 @@ describe("DashboardStore — reloadHead (queued head re-read)", () => {
     await vi.waitFor(() => expect(gets).toHaveLength(1));
     const write = store.applyOperations("d", [], "newer"); // queued after the GET
     gets[0]({ layout: layout("stale"), meta: {}, access: "owner", ...wf("v1") });
-    await expect(reload).resolves.toBe(false); // superseded: not shown
-    expect(store.wire.get()).toBeNull();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(store.wire.get()).toBeNull(); // superseded: the stale GET is not shown
     await vi.waitFor(() => expect(patches).toHaveLength(1));
     patches[0]({ layout: layout("newer"), checkpointId: "c2", ...wf("v2") });
     await write;
+    await expect(reload).resolves.toBe(true); // the write landed a newer wire: nothing to re-read
+    expect(gets).toHaveLength(1);
     expect(store.wire.get()).toEqual(wf("v2"));
     expect(store.layout.get()).toMatchObject({ title: "newer" });
   });
@@ -807,5 +809,120 @@ describe("DashboardStore — reloadHead (queued head re-read)", () => {
     await expect(store.reloadHead("d")).rejects.toThrow("down");
     fail = false;
     await expect(store.reloadHead("d")).resolves.toBe(true);
+  });
+});
+
+describe("DashboardStore — reloadHead resilience", () => {
+  const wf = (v: string) => ({
+    blueprint: { id: `d@${v}` },
+    inventory: { experienceId: "d", versionHash: v, handles: [] },
+    dashboard: { title: v },
+  });
+  const detail = (v: string) => ({ layout: layout(v), meta: {}, access: "owner", ...wf(v) });
+
+  it("a never-settling re-read GET times out and the next queued write still runs", async () => {
+    vi.useFakeTimers();
+    try {
+      let gets = 0;
+      const fetchMock = vi.fn((_url: string, init: { signal?: AbortSignal }) => {
+        gets++;
+        if (gets === 1) {
+          return new Promise((_res, rej) =>
+            init.signal?.addEventListener("abort", () =>
+              rej(new DOMException("aborted", "AbortError"))
+            )
+          );
+        }
+        return Promise.resolve({ ok: true, json: async () => ({ layout: layout("w") }) });
+      });
+      vi.stubGlobal("fetch", fetchMock);
+      const client = new GenUIClient("");
+      client.writeTimeoutMs = 1000;
+      (client as unknown as { listCheckpoints: () => Promise<unknown> }).listCheckpoints =
+        async () => ({ checkpoints: [] });
+      const store = new DashboardStore(client, {} as never, "d");
+      const reload = expect(store.reloadHead("d")).rejects.toBeInstanceOf(WriteTimeoutError);
+      const write = store.applyOperations("d", [], "next");
+      await vi.advanceTimersByTimeAsync(1000);
+      await reload;
+      await write;
+      expect(store.layout.get()).toMatchObject({ title: "w" });
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+
+  it("a re-read superseded by a REFUSED write is re-issued after the queue drains", async () => {
+    const gets: unknown[] = [];
+    let n = 0;
+    const client = {
+      patchLayout: async () => {
+        throw new Error("refused");
+      },
+      getDashboard: async () => {
+        n++;
+        gets.push(n);
+        return detail(n === 1 ? "stale" : "fresh");
+      },
+      listCheckpoints: async () => ({ checkpoints: [] }),
+    } as unknown as ConstructorParameters<typeof DashboardStore>[0];
+    const store = new DashboardStore(client, {} as never, "d");
+    const reload = store.reloadHead("d");
+    const write = store.applyOperations("d", [], "x"); // queued behind the GET, then refused
+    await expect(write).rejects.toThrow("refused");
+    await expect(reload).resolves.toBe(true);
+    expect(gets).toHaveLength(2);
+    expect(store.wire.get()).toEqual(wf("fresh"));
+  });
+
+  it("a re-read superseded by a write that carries NO wire (display edit) ends with the fresh wire", async () => {
+    let n = 0;
+    const client = {
+      deterministicEdit: async () => ({ layout: layout("edited") }),
+      getDashboard: async () => detail(++n === 1 ? "stale" : "fresh"),
+      listCheckpoints: async () => ({ checkpoints: [] }),
+    } as unknown as ConstructorParameters<typeof DashboardStore>[0];
+    const store = new DashboardStore(client, {} as never, "d");
+    store.layout.set(layout("base"));
+    const reload = store.reloadHead("d");
+    const edit = store.applyDisplayEdit("d", "i", { op: "remove", componentId: "z" } as never, "s");
+    await edit;
+    await expect(reload).resolves.toBe(true);
+    expect(store.wire.get()).toEqual(wf("fresh"));
+    expect(n).toBe(2);
+  });
+
+  it("a burst of 5 reloads costs at most 2 GETs and ends fresh; the re-read is not retried forever", async () => {
+    let n = 0;
+    const releases: (() => void)[] = [];
+    const client = {
+      getDashboard: () => {
+        const v = ++n;
+        return new Promise((r) => releases.push(() => r(detail(`v${v}`))));
+      },
+    } as unknown as ConstructorParameters<typeof DashboardStore>[0];
+    const store = new DashboardStore(client, {} as never, "d");
+    const first = store.reloadHead("d", { ifChanged: true });
+    await vi.waitFor(() => expect(releases).toHaveLength(1)); // in flight
+    const burst = [1, 2, 3, 4].map(() => store.reloadHead("d", { ifChanged: true }));
+    releases[0]();
+    await first;
+    await vi.waitFor(() => expect(releases).toHaveLength(2));
+    releases[1]();
+    await Promise.all(burst);
+    expect(n).toBe(2);
+    expect(store.wire.get()).toEqual(wf("v2"));
+  });
+
+  it("a legacy head already shown as legacy is not re-landed under ifChanged", async () => {
+    const client = {
+      getDashboard: async () => ({ layout: layout("l"), meta: {}, access: "owner" }),
+    } as unknown as ConstructorParameters<typeof DashboardStore>[0];
+    const store = new DashboardStore(client, {} as never, "d");
+    await expect(store.reloadHead("d")).resolves.toBe(true);
+    const shown = store.layout.get();
+    await expect(store.reloadHead("d", { ifChanged: true })).resolves.toBe(false);
+    expect(store.layout.get()).toBe(shown);
   });
 });

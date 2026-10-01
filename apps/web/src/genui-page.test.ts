@@ -119,6 +119,29 @@ describe("genui-page document subscriptions", () => {
     expect(subs.filter((s) => !s.released)).toEqual([]);
   });
 
+  it("a load still in flight at disconnect is discarded and creates no hydration", async () => {
+    let release: (r: Response) => void = () => {};
+    (fetch as unknown as ReturnType<typeof vi.fn>).mockImplementation(
+      (url: string) =>
+        new Promise<Response>((r) => {
+          if (url.includes("/hydrate")) r(new Response("{}", { status: 200 }));
+          else release = r;
+        })
+    );
+    const el = document.createElement("genui-page") as GenuiPage;
+    el.token = "tok";
+    document.body.append(el);
+    await vi.waitFor(() => expect(release).not.toBe(undefined));
+    await vi.waitFor(() =>
+      expect((fetch as unknown as { mock: { calls: unknown[] } }).mock.calls.length).toBe(1)
+    );
+    el.remove();
+    release(new Response(JSON.stringify(page), { status: 200 }));
+    await new Promise((r) => setTimeout(r, 20));
+    expect((el as unknown as { hydration: unknown }).hydration).toBeNull();
+    expect((el as unknown as { wire: unknown }).wire).toBeNull();
+  });
+
   it("a locale change after disconnect does not re-fetch the page", async () => {
     const el = await mount();
     const calls = (fetch as unknown as { mock: { calls: unknown[] } }).mock.calls;
@@ -152,7 +175,9 @@ describe("genui-page (the public embed surface)", () => {
       updateComplete: Promise<unknown>;
     };
     await notice.updateComplete;
-    expect(notice.shadowRoot?.textContent).toContain("has not been upgraded yet");
+    // An anonymous reader cannot ask an agent: the studio's call to action must not appear.
+    expect(notice.shadowRoot?.textContent).toContain("not available yet");
+    expect(notice.shadowRoot?.textContent).not.toContain("ask the agent");
   });
 
   it("a missing page is an error message", async () => {

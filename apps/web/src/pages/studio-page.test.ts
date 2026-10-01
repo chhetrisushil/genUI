@@ -192,6 +192,31 @@ describe("studio-page head re-reads", () => {
     expect(store.wire.get()).toBe(before);
   });
 
+  it("a burst of 5 checkpoint_created events costs at most 2 GETs and ends on the fresh head", async () => {
+    const page = await mount();
+    const store = (page as unknown as { store: { wire: { get(): { blueprint: { id: string } } } } })
+      .store;
+    getDashboard.mockClear();
+    getDashboard.mockImplementation(async () => detail("v9"));
+    for (let i = 0; i < 5; i++) sse?.({ kind: "checkpoint_created", dashboardId: "d" });
+    await vi.waitFor(() => expect(store.wire.get().blueprint.id).toBe("d@v9"));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(getDashboard.mock.calls.length).toBeLessThanOrEqual(2);
+  });
+
+  it("a legacy head already shown as legacy does not refresh the history list on every event", async () => {
+    getDashboard.mockResolvedValue(
+      detail("v1", { blueprint: undefined, inventory: undefined, dashboard: undefined })
+    );
+    const page = await mount();
+    await vi.waitFor(() => expect(client.listCheckpoints).toHaveBeenCalled());
+    (client.listCheckpoints as unknown as ReturnType<typeof vi.fn>).mockClear();
+    sse?.({ kind: "checkpoint_created", dashboardId: "d" });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(client.listCheckpoints).not.toHaveBeenCalled();
+    expect(page.shadowRoot?.querySelector("legacy-notice")).not.toBeNull();
+  });
+
   it("an SSE re-read queues behind an in-flight Operation and cannot land over its result", async () => {
     let release: (v: unknown) => void = () => {};
     vi.spyOn(client, "patchLayout").mockImplementation(

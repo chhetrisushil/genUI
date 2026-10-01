@@ -385,9 +385,13 @@ export class StudioPage extends LitElement {
    */
   private async reloadWire(): Promise<boolean> {
     try {
-      if (await this.store.reloadHead(this.dashboardId))
+      if (await this.store.reloadHead(this.dashboardId)) {
         this.legacy = this.store.wire.get() === null;
-      return true;
+        return true;
+      }
+      // Dropped (another dashboard now, or a write kept superseding it): nothing was re-read.
+      if (this.store.dashboardId !== this.dashboardId) return false;
+      throw new Error("head re-read superseded");
     } catch {
       showToast(
         t("Your change was saved, but this view could not refresh — reload the page to see it."),
@@ -749,7 +753,7 @@ export class StudioPage extends LitElement {
             // has no Blueprint): nothing to draw, and the notice says why.
             (this.legacy && !viewing) ||
             (viewing && this.historyHydration !== null && wire === null)
-              ? html`<legacy-notice></legacy-notice>`
+              ? html`<legacy-notice agent></legacy-notice>`
               : html`<dashboard-canvas
             .wire=${wire}
             .hydration=${viewing ? this.historyHydration : this.hydration}

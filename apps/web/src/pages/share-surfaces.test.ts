@@ -121,7 +121,8 @@ describe("shared-page", () => {
     share({ ...wireFields(true) });
     const el = mount();
     const n = await notice(el);
-    expect(n.shadowRoot?.textContent).toContain("has not been upgraded yet");
+    expect(n.shadowRoot?.textContent).toContain("not available yet");
+    expect(n.shadowRoot?.textContent).not.toContain("ask the agent");
     expect(el.shadowRoot?.querySelector("dashboard-canvas")).toBeNull();
   });
 
@@ -159,6 +160,7 @@ describe("experiment-page", () => {
   it("a legacy variant shows the not-converted notice", async () => {
     serve({ ...wireFields(true) });
     const n = await notice(mount());
-    expect(n.shadowRoot?.textContent).toContain("has not been upgraded yet");
+    expect(n.shadowRoot?.textContent).toContain("not available yet");
+    expect(n.shadowRoot?.textContent).not.toContain("ask the agent");
   });
 });
