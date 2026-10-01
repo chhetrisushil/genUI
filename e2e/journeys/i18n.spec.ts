@@ -39,7 +39,7 @@ test("the language picker switches locale and persists the choice", async ({ pag
 
   // The picker is always rendered; here it is enabled, because there is a genuine
   // choice — en plus the generated pseudo-locale.
-  const picker = page.locator("gx-locale-picker select");
+  const picker = page.locator("genui-locale-picker select");
   await expect(picker).toBeEnabled();
   await expect(picker).toBeVisible();
   await picker.selectOption("en-XA");

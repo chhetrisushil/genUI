@@ -160,25 +160,28 @@ test.describe("marks are actually drawn", () => {
  * Bounding boxes for every widget plus the grid that holds them.
  *
  * Read through LOCATORS, not `document.querySelectorAll`. Every widget lives
- * inside `canvas-grid`'s shadow root, so a document-level query finds nothing
+ * inside `dashboard-canvas`'s shadow root, so a document-level query finds nothing
  * and the whole measurement silently comes back empty — which reads as "this
  * dashboard has no widgets" rather than as a broken helper.
  */
 async function layout(page: Page) {
-  const gridBox = (await page.locator("canvas-grid").boundingBox()) ?? { x: 0, width: 0 };
+  const gridBox = (await page.locator("dashboard-canvas").boundingBox()) ?? { x: 0, width: 0 };
   const frames = await page.locator("widget-frame").evaluateAll((els) =>
-    els.map((f) => {
-      const b = f.getBoundingClientRect();
-      const inner = (f.shadowRoot ?? f).querySelector(".body");
-      return {
-        name: f.getAttribute("aria-label") ?? "?",
-        x: Math.round(b.x),
-        y: Math.round(b.y),
-        w: Math.round(b.width),
-        h: Math.round(b.height),
-        overflowX: inner ? inner.scrollWidth - inner.clientWidth : 0,
-      };
-    })
+    // A step a wizard is not showing (its host is \`hidden\`) has no box by design.
+    els
+      .filter((f) => f.closest("[data-widget-id]")?.closest("[hidden]") == null)
+      .map((f) => {
+        const b = f.getBoundingClientRect();
+        const inner = (f.shadowRoot ?? f).querySelector(".body");
+        return {
+          name: f.getAttribute("aria-label") ?? "?",
+          x: Math.round(b.x),
+          y: Math.round(b.y),
+          w: Math.round(b.width),
+          h: Math.round(b.height),
+          overflowX: inner ? inner.scrollWidth - inner.clientWidth : 0,
+        };
+      })
   );
   return { grid: { x: Math.round(gridBox.x), w: Math.round(gridBox.width) }, frames };
 }
@@ -251,4 +254,81 @@ test.describe("geometry survives the plan the model wrote", () => {
 
     expect(second).toEqual(first);
   });
+});
+
+// ── The rendered grid is the Blueprint's grid ────────────────────────────────
+// The geometry tests above prove widgets stay INSIDE the grid; none proves each one sits in the
+// cell the SERVED Blueprint gave it. A renderer that ignored placement would still pass them.
+test.describe("every widget sits where the Blueprint places it", () => {
+  for (const entry of VALID) {
+    test(`${entry.name} lays every widget where the Blueprint places it`, async ({
+      page,
+      request,
+      baseURL,
+    }) => {
+      await generate(page, entry.name);
+      const id = /#\/d\/([^/?]+)/.exec(page.url())?.[1] as string;
+      // The SPA keeps its bearer in memory only; log in over the API (open auth: same user).
+      const { token } = (await (
+        await request.post(`${baseURL}/api/auth/login`, { data: { userId: "alice" } })
+      ).json()) as { token: string };
+      const wire = await (
+        await request.get(`${baseURL}/api/dashboards/${id}`, {
+          headers: { authorization: `Bearer ${token}` },
+        })
+      ).json();
+      type Node = { id?: string; kind?: string; children?: Child[] };
+      type Child = Node & {
+        node?: Node;
+        span?: number;
+        row?: number;
+        rowSpan?: number;
+        column?: number;
+      };
+      const cells = new Map<
+        string,
+        { column: number; span: number; row: number; rowSpan: number }
+      >();
+      // Grid cells ({span,row,rowSpan,column,node}), flex children (a widget or a layout directly)
+      // and nested layouts; only a grid cell with an explicit row is placed.
+      const walk = (layout: { children?: Child[] }): void => {
+        for (const c of layout.children ?? []) {
+          const node: Node = c.node ?? c;
+          if (node.kind !== undefined) {
+            if (c.node !== undefined && node.id !== undefined && c.row !== undefined)
+              cells.set(node.id, {
+                column: c.column ?? 1,
+                span: c.span ?? 1,
+                row: c.row,
+                rowSpan: c.rowSpan ?? 1,
+              });
+          } else walk(node);
+        }
+      };
+      walk(wire.blueprint.layout);
+      // A wizard view is a flow container: nothing in it is placed.
+      if (entry.name === "wizard-view") expect(cells.size).toBe(0);
+      else expect(cells.size).toBeGreaterThan(0);
+      const drawn = await page.locator("[data-widget-id]").evaluateAll((els) =>
+        els.map((el) => {
+          const s = getComputedStyle(el);
+          return {
+            id: (el as HTMLElement).dataset.widgetId,
+            gc: s.gridColumnStart,
+            gce: s.gridColumnEnd,
+            gr: s.gridRowStart,
+            gre: s.gridRowEnd,
+          };
+        })
+      );
+      for (const d of drawn) {
+        const cell = cells.get(d.id as string);
+        if (cell === undefined) continue;
+        expect(d.gc, d.id).toBe(String(cell.column));
+        expect(d.gce, d.id).toBe(`span ${cell.span}`);
+        expect(d.gr, d.id).toBe(String(cell.row));
+        expect(d.gre, d.id).toBe(`span ${cell.rowSpan}`);
+      }
+    });
+  }
 });

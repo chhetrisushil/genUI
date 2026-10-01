@@ -51,9 +51,9 @@ test("charts keep their own orientation inside a mirrored page", async ({ page }
   await page.getByRole("button", { name: "Generate", exact: true }).click();
   await expect(page).toHaveURL(/#\/d\//, { timeout: 30_000 });
 
-  const chart = page.locator("gx-timeseries").first();
+  const chart = page.locator("lu-timeseries").first();
   await expect(chart).toBeVisible({ timeout: 30_000 });
-  await page.locator("gx-locale-picker select").selectOption("ar");
+  await page.locator("genui-locale-picker select").selectOption("ar");
   await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
 
   // PRD §25 behaviour "preserve". A time axis reads left-to-right in data
@@ -69,7 +69,7 @@ test("switching language switches direction without a reload", async ({ page }) 
   await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
   await page.getByRole("button", { name: /Alice/ }).click();
 
-  const picker = page.locator("gx-locale-picker select");
+  const picker = page.locator("genui-locale-picker select");
   await expect(picker).toBeVisible();
   await picker.selectOption("en");
   await expect(page.locator("html")).toHaveAttribute("dir", "ltr");

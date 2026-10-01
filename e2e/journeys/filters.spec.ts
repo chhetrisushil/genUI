@@ -25,7 +25,7 @@ test("a generated dashboard renders its captured filters and applies them", asyn
   await expect(region.locator("option")).toHaveText(["—", "APAC", "EMEA", "LATAM", "NA"]);
 
   // The studio's own top-bar picker stays the single window control.
-  await expect(bar.locator("gx-time-range-picker")).toHaveCount(0);
+  await expect(bar.locator("lu-time-range-picker")).toHaveCount(0);
 
   // Choosing a region re-hydrates every widget that accepts it, in place.
   const filtered = page.waitForRequest(

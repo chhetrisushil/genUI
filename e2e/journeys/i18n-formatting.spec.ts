@@ -22,7 +22,7 @@ async function generated(page: import("@playwright/test").Page, locale: string):
 
 /** The rendered text of every metric card on the page. */
 async function metricValues(page: import("@playwright/test").Page): Promise<string[]> {
-  const cards = page.locator("gx-metric-card");
+  const cards = page.locator("lu-kpi");
   await expect(cards.first()).toBeVisible({ timeout: 30_000 });
   return cards.evaluateAll((els) =>
     els.map((el) => el.shadowRoot?.querySelector(".value")?.textContent?.trim() ?? "")

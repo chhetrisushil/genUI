@@ -1,0 +1,43 @@
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { expect, test } from "@playwright/test";
+
+// ── Providers never leave the server (spec §3.3, gap G3) ─────────────────────
+// Neither the SPA bundle nor the distributable embed may contain provider CONTENT: a domain tool
+// id, a Named reshaper key or a reshape script's source. The browser imports only loom-ui's
+// browser-safe hydration entry, so no server plane ships. It deliberately does NOT grep field
+// names (`executionGraph`, `toolName`, `scriptRef`, `expectedSchemaHash`, `__user`): loom-ui's
+// schemas, loom's plugin-mcp types and genUI's own execution-plan panel legitimately spell them.
+// Responses are guarded by the server's own response tests.
+
+const DIST = path.resolve(__dirname, "../../apps/web/dist");
+
+const bundles = (): string[] => {
+  const out = [path.join(DIST, "genui-page.js")];
+  const assets = path.join(DIST, "assets");
+  for (const f of fs.readdirSync(assets)) if (f.endsWith(".js")) out.push(path.join(assets, f));
+  return out;
+};
+
+const TOOL_ID =
+  /\b(sales\.(summary|revenue_timeseries|revenue_by_region|top_products|forecast)|inventory\.(levels|timeseries)|products\.list|regions\.list)\b/;
+const NAMED_RESHAPER = /\b(sales|inventory|products|regions)\.[a-z_]+\|[a-z_]+\b/;
+const RESHAPE_SCRIPT = /input\.(items|rows|buckets)\b/;
+
+test("no browser bundle contains provider content, and none ships a wasm sandbox", () => {
+  const files = bundles();
+  expect(files.length).toBeGreaterThan(1);
+  for (const file of files) {
+    const text = fs.readFileSync(file, "utf8");
+    for (const [name, re] of [
+      ["a domain tool id", TOOL_ID],
+      ["a Named reshaper key", NAMED_RESHAPER],
+      ["a reshape script's source", RESHAPE_SCRIPT],
+    ] as const) {
+      const hit = re.exec(text);
+      expect(hit, `${path.basename(file)} contains ${name}: ${hit?.[0]}`).toBeNull();
+    }
+  }
+  const wasm = fs.readdirSync(DIST, { recursive: true }).filter((f) => String(f).endsWith(".wasm"));
+  expect(wasm).toEqual([]);
+});

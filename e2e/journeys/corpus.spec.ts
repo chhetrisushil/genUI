@@ -41,13 +41,7 @@ test("renders a plan at the schema's upper bound", async ({ page }) => {
 
   // Every built-in widget type appears, so this is the journey that would catch
   // a type that composes cleanly but has no element registered for it.
-  for (const el of [
-    "gx-timeseries",
-    "gx-bar-chart",
-    "gx-metric-card",
-    "gx-data-table",
-    "gx-status-card",
-  ]) {
+  for (const el of ["lu-timeseries", "lu-bar-chart", "lu-kpi", "lu-table", "lu-status-card"]) {
     await expect(page.locator(el).first()).toBeVisible({ timeout: 30_000 });
   }
 });
@@ -60,8 +54,8 @@ test("keeps a static widget alongside hydrating ones", async ({ page }) => {
   // ever skipped or double-counted it, one of the two data widgets would be
   // asking for a handle the manifest does not have and would render empty.
   await expect(page.getByText(/excludes refunds settled/)).toBeVisible();
-  await expect(page.locator("gx-timeseries")).toBeVisible({ timeout: 30_000 });
-  await expect(page.locator("gx-bar-chart")).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator("lu-timeseries")).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator("lu-bar-chart")).toBeVisible({ timeout: 30_000 });
 });
 
 test("lays out a plan whose widgets all claimed the same cell", async ({ page }) => {
@@ -96,4 +90,24 @@ test("renders right-to-left and over-long generated titles", async ({ page }) =>
     });
     expect(overflow, `widget ${i} title overflows its header`).toBeLessThanOrEqual(1);
   }
+});
+
+test('pages a wizard view one step at a time (Layout role "wizard", loom-ui\'s container seam)', async ({
+  page,
+}) => {
+  await generate(page, "corpus:wizard-view");
+  const wizard = page.locator('[data-container-role="wizard"]');
+  await expect(wizard.locator("[data-widget-id]")).toHaveCount(3, { timeout: 30_000 });
+  await expect(wizard.getByText("Step 1 of 3")).toBeVisible();
+  await expect(wizard.locator('[data-widget-id="headline"]')).toBeVisible();
+  await expect(wizard.locator('[data-widget-id="by_region"]')).toBeHidden();
+  await wizard.getByRole("button", { name: "Next" }).click();
+  await expect(wizard.getByText("Step 2 of 3")).toBeVisible();
+  await expect(wizard.locator('[data-widget-id="headline"]')).toBeHidden();
+  // A hidden step hydrates the first time it is shown.
+  await expect(wizard.locator('[data-widget-id="by_region"] lu-bar-chart')).toBeVisible({
+    timeout: 30_000,
+  });
+  await wizard.getByRole("button", { name: "Back" }).click();
+  await expect(wizard.getByText("Step 1 of 3")).toBeVisible();
 });
