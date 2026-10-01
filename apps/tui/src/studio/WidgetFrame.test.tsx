@@ -177,9 +177,9 @@ describe("bodyLinesOf — host-owned title", () => {
       { id: "t", title: "Orders", kind: "Table" },
       { type: "table", columns: ["Region", "Total"], rows: [["EMEA", 10]] }
     );
-    // loom-ui indents a table's rows four spaces; with the title gone they stay as printed.
-    expect(table[0]).toMatch(/^ {4}Region/);
-    expect(table[1]).toMatch(/^ {4}EMEA/);
+    // Under `chrome: "host"` loom-ui prints a table's rows from column 0 (G18: no hanging
+    // indent once the title is the host's), and they stay exactly as printed.
+    expect(table).toEqual(["Region  Total", "EMEA    10"]);
   });
 
   it("a Kpi's label follows its value, with or without a title", () => {
