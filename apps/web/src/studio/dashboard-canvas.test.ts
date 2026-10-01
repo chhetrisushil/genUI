@@ -216,6 +216,19 @@ describe("dashboard-canvas", () => {
     expect(hydration.store.status("h-b")?.state).toBe("error");
     expect(FakeIO.all).toHaveLength(0);
   });
+  it("sizes a chart frame OUTSIDE a grid by a stylesheet rule (not a style read), and leaves a grid cell its full box", async () => {
+    const { DashboardCanvas: Canvas } = await import("./dashboard-canvas.js");
+    const css = String((Canvas.styles as { cssText?: string }).cssText ?? Canvas.styles);
+    expect(css).toMatch(/\[data-widget-id\] > widget-frame\[data-chart\]\s*\{\s*height: 260px/);
+    expect(css).toMatch(
+      /\[data-layout="grid"\] > \[data-widget-id\] > widget-frame\[data-chart\]\s*\{\s*height: 100%/
+    );
+    // The grid rule comes LATER: at equal specificity the later rule wins inside a grid.
+    expect(css.indexOf('[data-layout="grid"] > [data-widget-id] > widget-frame[data-chart]')).toBeGreaterThan(
+      css.indexOf("[data-widget-id] > widget-frame[data-chart]")
+    );
+  });
+
   describe("wire-derived frame context (every surface, no page wiring)", () => {
     const spec = (name: string, appliesTo: string[], scope: "dashboard" | "widget") =>
       ({
