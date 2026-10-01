@@ -29,6 +29,7 @@ import { watch } from "../lib/signal-controller.js";
 import { go } from "../router.js";
 import { client, session, showToast } from "../state.js";
 import "../studio/dashboard-canvas.js";
+import "../studio/legacy-notice.js";
 import "../studio/chat-panel.js";
 import "../studio/history-drawer.js";
 import "../studio/share-dialog.js";
@@ -744,8 +745,10 @@ export class StudioPage extends LitElement {
               : nothing
           }
           ${
-            this.legacy && !viewing
-              ? html`<div class="missing">${t("This dashboard has not been upgraded yet — ask the agent for a change to convert it.")}</div>`
+            // The head is a legacy row, or the previewed checkpoint is one (its facade is up but it
+            // has no Blueprint): nothing to draw, and the notice says why.
+            (this.legacy && !viewing) || (viewing && this.historyHydration !== null && wire === null)
+              ? html`<legacy-notice></legacy-notice>`
               : html`<dashboard-canvas
             .wire=${wire}
             .hydration=${viewing ? this.historyHydration : this.hydration}

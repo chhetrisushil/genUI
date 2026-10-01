@@ -19,6 +19,7 @@ import { LitElement, css, html } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import "@loom-ui/renderer-lit"; // register the lu-* widget elements (standalone use)
 import "./studio/dashboard-canvas.js";
+import "./studio/legacy-notice.js";
 import { bridgeLoomUiLocale } from "./lib/loom-ui-locale.js";
 import { emptyFrameContext } from "./studio/frame-context.js";
 import { wireOf } from "./studio/wire.js";
@@ -47,23 +48,39 @@ export class GenuiPage extends LitElement {
   @state() private wire: ExperienceWire | null = null;
   @state() private hydration: DashboardHydration | null = null;
   @state() private error: string | null = null;
+  /** The published row predates the Experience model and has no Blueprint to draw. */
+  @state() private legacy = false;
 
   constructor() {
     super();
     localized(this);
-    bridgeLoomUiLocale();
-    // Chrome re-renders from the catalogue in the browser, but the dashboard's own
-    // words are translated server-side — so a locale change has to re-fetch the
-    // page, not just repaint it.
-    onLocaleChange(() => {
-      void this.load();
-    });
   }
 
   private readonly frameCtx = emptyFrameContext();
+  /** Document-level subscriptions: held only while this element is in the document. */
+  private unsubscribers: (() => void)[] = [];
+
+  connectedCallback(): void {
+    super.connectedCallback();
+    this.unsubscribers.push(
+      // loom-ui's widgets format for the reader's locale.
+      bridgeLoomUiLocale(),
+      // Chrome re-renders from the catalogue in the browser, but the dashboard's own
+      // words are translated server-side — so a locale change has to re-fetch the
+      // page, not just repaint it.
+      onLocaleChange(() => {
+        void this.load();
+      })
+    );
+    // Re-attached after a disconnect (which disposed the facade): load again.
+    if (this.hasUpdated && this.token !== "") void this.load();
+  }
 
   disconnectedCallback(): void {
+    for (const unsubscribe of this.unsubscribers) unsubscribe();
+    this.unsubscribers = [];
     this.hydration?.dispose();
+    this.hydration = null;
     super.disconnectedCallback();
   }
 
@@ -83,6 +100,7 @@ export class GenuiPage extends LitElement {
     const base = this.baseUrl;
     const token = this.token;
     this.error = null;
+    this.legacy = false;
     this.wire = null;
     this.hydration?.dispose();
     this.hydration = null;
@@ -123,9 +141,18 @@ export class GenuiPage extends LitElement {
             ...(req.timeRange !== undefined && { timeRange: req.timeRange }),
             ...(req.params !== undefined && { params: req.params }),
           }),
-        }).then((r) => r.json() as Promise<HydrationResponse>);
+        }).then((r) => {
+          // A refused hydrate must reject (each widget then shows its error state), never feed an
+          // error body to the loader as if it were a HydrationResponse.
+          if (!r.ok) throw new Error(`hydrate failed (${r.status})`);
+          return r.json() as Promise<HydrationResponse>;
+        });
       const wire = wireOf(page);
-      if (wire === null) throw new Error(t("page not found"));
+      if (wire === null) {
+        // Not "page not found": the page exists, it just has no Blueprint yet.
+        this.legacy = true;
+        return;
+      }
       this.hydration = createDashboardHydration({ transport, dashboardId: page.dashboardId });
       this.wire = wire;
     } catch (e) {
@@ -150,8 +177,10 @@ export class GenuiPage extends LitElement {
       --gx-radius: 10px;
       /* loom-ui's tokens follow genUI's (declared here so a brand override of --gx-* flows through). */
       --lu-text: var(--gx-text);
-      /* loom-ui dims some captions a further 20% (opacity .8): lift the base so they stay AA. */
-      --lu-text-dim: color-mix(in srgb, var(--gx-text-dim) 70%, #fff);
+      /* loom-ui dims some captions a further 20% (opacity .8): lift the base so they stay AA, by
+         mixing toward the theme's FOREGROUND (lighter on a dark brand, darker on a light one).
+         TODO(loom-ui gap G16): drop this once loom-ui's dim token is AA on its own. */
+      --lu-text-dim: color-mix(in srgb, var(--gx-text-dim) 70%, var(--gx-text));
       --lu-border: var(--gx-border);
       --lu-panel: var(--gx-panel);
       --lu-panel-2: var(--gx-panel-2);
@@ -168,6 +197,7 @@ export class GenuiPage extends LitElement {
 
   render() {
     if (this.error !== null) return html`<div class="msg">${this.error}</div>`;
+    if (this.legacy) return html`<legacy-notice></legacy-notice>`;
     if (this.wire === null || this.hydration === null)
       return html`<div class="msg">${t("Loading…")}</div>`;
     return html`<dashboard-canvas
