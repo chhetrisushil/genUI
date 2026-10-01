@@ -9,6 +9,7 @@ import {
   HydrationStore,
   type SplitControllerOptions,
   SplitHydrationController,
+  handleOfPath,
 } from "@loom-ui/hydration/client";
 import type { Blueprint, Layout, Widget } from "@loom/blueprint-runtime";
 import { InMemoryProjectionRuntime, type ProjectionRuntime } from "@loom/projection-runtime";
@@ -21,13 +22,6 @@ import { InMemoryProjectionRuntime, type ProjectionRuntime } from "@loom/project
 // the wire body from its own copies. The controller is fed ONLY the dashboard filters and the
 // per-handle widget params; the time window is never given to it as params (see `setTimeRange`).
 
-// `@loom-ui/core`'s `HYDRATION_VALUES_PREFIX`, restated: core is CommonJS, so a browser bundle
-// cannot take a NAMED runtime import from it (rollup: "is not exported"), and this is the only
-// value the facade needs. The test asserts it still equals core's constant.
-// TODO(loom-ui gap G12): replace this copy and `handleOfWidget` with the planned
-// `@loom-ui/hydration/client` `handleOfPath` export once it ships.
-export const HYDRATION_VALUES_PREFIX = "values";
-
 interface Meta {
   componentId: string;
   priority: "P0" | "P1" | "P2";
@@ -36,9 +30,7 @@ interface Meta {
 /** The hydration handle a compiled widget is bound to (`values.<handle>`), if any. */
 export function handleOfWidget(w: Widget): string | undefined {
   const path = w.binding?.path;
-  return path?.startsWith(`${HYDRATION_VALUES_PREFIX}.`)
-    ? path.slice(HYDRATION_VALUES_PREFIX.length + 1)
-    : undefined;
+  return path === undefined ? undefined : handleOfPath(path);
 }
 
 function widgets(layout: Layout, out: Widget[] = []): Widget[] {
