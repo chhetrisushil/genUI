@@ -52,13 +52,12 @@ describe("WidgetFrame bodies come from loom-ui's terminal renderers", () => {
     expect(frame.match(/Revenue/g)).toHaveLength(1);
   });
 
-  it("a Kpi's label survives the title being dropped", async () => {
+  it("a Kpi's label is kept beside its value when the title is the frame's", async () => {
     const frame = await frameOf(
       { id: "k", title: "Revenue (30d)", handle: "H", kind: "Kpi" },
       { H: { status: "SUCCESS", data: { type: "metric", value: 7, label: "Gross revenue" } } }
     );
-    expect(frame).toContain("Gross revenue: 7");
-    expect(frame).not.toContain("(Gross revenue)");
+    expect(frame).toContain("7  (Gross revenue)");
     expect(frame.match(/Revenue \(30d\)/g)).toHaveLength(1);
   });
 
@@ -147,9 +146,9 @@ describe("WidgetFrame bodies come from loom-ui's terminal renderers", () => {
   });
 });
 
-// loom-ui's terminal renderers bake `Title: value` into the body (TODO(loom-ui gap G13)); the
-// frame strips that lead and must do so without damaging what the widget really says.
-describe("bodyLinesOf — stripping the renderer's title lead", () => {
+// The frame draws the title in its bar; the registry runs with `chrome: "host"`, so the body is
+// printed without it (loom-ui gap G13) and needs no stripping.
+describe("bodyLinesOf — host-owned title", () => {
   const linesOf = (spec: WidgetSpec, value: unknown): string[] => {
     const wire = testWire([spec]);
     const cell = cellsOf(wire.blueprint, wire.inventory)[0];
@@ -166,7 +165,7 @@ describe("bodyLinesOf — stripping the renderer's title lead", () => {
     expect([...lines, ...note].join("\n")).not.toContain("[object Object]");
   });
 
-  it("dedents only the rows the renderer indented, not text that starts with four spaces", () => {
+  it("keeps a Note's text and a Table's rows exactly as the renderer prints them", () => {
     const note = linesOf(
       { id: "n", title: "About", kind: "Note", props: { text: "    code\n    more" } },
       undefined
@@ -178,19 +177,19 @@ describe("bodyLinesOf — stripping the renderer's title lead", () => {
       { id: "t", title: "Orders", kind: "Table" },
       { type: "table", columns: ["Region", "Total"], rows: [["EMEA", 10]] }
     );
-    expect(table[0]).toMatch(/^Region/);
-    expect(table[1]).toMatch(/^EMEA/);
+    // loom-ui indents a table's rows four spaces; with the title gone they stay as printed.
+    expect(table[0]).toMatch(/^ {4}Region/);
+    expect(table[1]).toMatch(/^ {4}EMEA/);
   });
 
-  it("a Kpi's label reads as 'Label: value', with or without a title", () => {
-    expect(
-      linesOf(
-        { id: "k", title: "Revenue", kind: "Kpi" },
-        { type: "metric", value: 7, label: "Gross" }
-      )
-    ).toEqual(["Gross: 7"]);
+  it("a Kpi's label follows its value, with or without a title", () => {
+    const withTitle = linesOf(
+      { id: "k", title: "Revenue", kind: "Kpi" },
+      { type: "metric", value: 7, label: "Gross" }
+    );
+    expect(withTitle).toEqual(["7  (Gross)"]);
     expect(linesOf({ id: "k", kind: "Kpi" }, { type: "metric", value: 7, label: "Gross" })).toEqual(
-      ["Gross: 7"]
+      withTitle
     );
     expect(
       linesOf({ id: "k", title: "Revenue", kind: "Kpi" }, { type: "metric", value: 7 })

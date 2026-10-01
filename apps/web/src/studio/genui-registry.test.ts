@@ -318,7 +318,7 @@ describe("genuiRegistry", () => {
     });
   });
 
-  it("marks a chart frame (data-chart) so the canvas can size it outside a grid, with no style read", async () => {
+  it("sets no chart-sizing marker on the frame: loom-ui's charts size themselves (G15)", async () => {
     const host = mounted();
     genuiRegistry(ctx()).get("TimeSeries")!(host, {
       widget: widget({ id: "ts", kind: "TimeSeries" }),
@@ -326,13 +326,8 @@ describe("genuiRegistry", () => {
     });
     const frame = frameOf(host);
     await frame.updateComplete;
-    expect(frame.hasAttribute("data-chart")).toBe(true);
+    expect(frame.hasAttribute("data-chart")).toBe(false);
     expect(frame.style.height).toBe("");
-    const host2 = mounted();
-    genuiRegistry(ctx()).get("Kpi")!(host2, { widget: widget(), value: undefined });
-    const kpi = frameOf(host2);
-    await kpi.updateComplete;
-    expect(kpi.hasAttribute("data-chart")).toBe(false);
   });
 
   it("registers every framework kind plus GenuiForm and GenuiControls", () => {
