@@ -6,10 +6,18 @@ import { defineConfig } from "vite";
 // inlined — no externals) that self-registers <genui-page> on load. Emitted into
 // the SPA's dist/ (emptyOutDir:false, run AFTER the SPA build) so the server serves
 // it at /genui-page.js on the same origin as the public API.
-const LOOM_LINKED_CJS = /(?:^|[\\/])loom(?:-ui)?[\\/]packages[\\/].*\.js$/;
+const LOOM_LINKED_CJS = /loom(-ui)?[\\/]packages[\\/].*\.js$/;
 
 export default defineConfig({
-  optimizeDeps: { include: ["@loom/projection-runtime"] },
+  optimizeDeps: {
+    include: [
+      "@loom/projection-runtime",
+      "@loom/blueprint-runtime",
+      "@loom-ui/core",
+      "@loom-ui/hydration/client",
+    ],
+  },
+  resolve: { dedupe: ["lit"] },
   build: {
     target: "es2022",
     outDir: "dist",

@@ -1,6 +1,7 @@
 import { currentLocale, onLocaleChange } from "@genui/i18n/browser";
 import type { UserInfo } from "@genui/shared";
 import { GenUIClient, createSignal } from "@genui/ui-sdk";
+import { setLocale as setLoomUiLocale } from "@loom-ui/renderer-lit";
 
 // App-global session state. One client per tab; login persists per-user token
 // only for the session (switching users re-logs-in — the RBAC demo lever).
@@ -16,8 +17,13 @@ client.locale = currentLocale();
 /** Bumped on every locale change, so views can re-request server-rendered text. */
 export const localeVersion = createSignal(0);
 
+// loom-ui's widgets format numbers and dates for THEIR locale; it follows genUI's. Labels are
+// not the widgets' concern: the server compiles them for the requested locale, and the
+// `localeVersion` remount (app-shell keys every page on it) refetches the Blueprint.
+setLoomUiLocale(currentLocale());
 onLocaleChange((locale) => {
   client.locale = locale;
+  setLoomUiLocale(locale);
   localeVersion.update((n) => n + 1);
 });
 export const session = createSignal<UserInfo | null>(null);

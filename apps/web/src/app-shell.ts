@@ -22,6 +22,7 @@ import "./pages/changelists-page.js";
 import "./pages/experiment-page.js";
 import "./pages/console-page.js";
 import "./pages/console-app-page.js";
+import "./genui-locale-picker.js";
 import "./notifications-bell.js";
 
 @customElement("genui-app")
@@ -213,7 +214,7 @@ export class GenuiApp extends LitElement {
           >${t("Changelists")}</span
         >
         <span class="spacer"></span>
-        <gx-locale-picker></gx-locale-picker>
+        <genui-locale-picker></genui-locale-picker>
         ${keyed(user.id, html`<notifications-bell></notifications-bell>`)}
         <span class="rbac">
           ${t("viewing as")}
