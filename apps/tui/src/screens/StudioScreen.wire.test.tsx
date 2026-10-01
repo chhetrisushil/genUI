@@ -4,6 +4,7 @@ import type {
   ExperienceWire,
   HydrateRequest,
   PublicLayoutSchema,
+  ServerEvent,
   UserInfo,
 } from "@genui/shared";
 import { type GenUIClient, WriteTimeoutError } from "@genui/ui-sdk";
@@ -25,7 +26,7 @@ const layout = {
 const note = (id: string, text: string): Widget =>
   widgetOf({ id, title: id, kind: "Note", props: { text } });
 
-function wireOf(versionHash = "v1", withWizard = false): ExperienceWire {
+function wireOf(versionHash = "v1", withWizard = false, title = "Board"): ExperienceWire {
   return {
     blueprint: {
       _tag: "Blueprint",
@@ -93,7 +94,7 @@ function wireOf(versionHash = "v1", withWizard = false): ExperienceWire {
         { handle: "B", priority: "P0", params: [], revision: "1" },
       ],
     },
-    dashboard: { title: "Board" },
+    dashboard: { title },
   };
 }
 
@@ -107,7 +108,16 @@ const ckpt = (seq: number): CheckpointDetail =>
     layout,
   }) as CheckpointDetail;
 
-function stub(opts: { legacy?: boolean; wizard?: boolean; patch?: () => Promise<unknown> } = {}) {
+function stub(
+  opts: {
+    legacy?: boolean;
+    legacyCheckpoint?: boolean;
+    wizard?: boolean;
+    patch?: () => Promise<unknown>;
+    headTitle?: () => string;
+  } = {}
+) {
+  const listeners = new Set<(e: ServerEvent) => void>();
   const hydrate = vi.fn(async (req: HydrateRequest) => ({
     batchId: req.batchId,
     results: req.requests.map((r) => ({
@@ -117,22 +127,35 @@ function stub(opts: { legacy?: boolean; wizard?: boolean; patch?: () => Promise<
       data: { type: "metric" as const, value: r.opaqueHandle === "A" ? 111 : 222 },
     })),
   }));
-  const getDashboard = vi.fn(async (id: string): Promise<DashboardDetail> => {
-    const head = {
-      layout,
-      meta: { title: "Board" },
-      access: "owner",
-    } as unknown as DashboardDetail;
-    if (opts.legacy) return head;
-    // `?checkpointId=` serves THAT checkpoint's wire; the head otherwise.
-    return { ...head, ...wireOf(id.includes("checkpointId=c0") ? "old" : "v1", opts.wizard) };
-  });
+  const getDashboard = vi.fn(
+    async (_id: string, o?: { checkpointId?: string }): Promise<DashboardDetail> => {
+      const head = {
+        layout,
+        meta: { title: "Board" },
+        access: "owner",
+      } as unknown as DashboardDetail;
+      if (opts.legacy) return head;
+      // A checkpoint id serves THAT checkpoint's wire; the head otherwise.
+      if (o?.checkpointId !== undefined && opts.legacyCheckpoint) return head;
+      return {
+        ...head,
+        ...wireOf(
+          o?.checkpointId === "c0" ? "old" : "v1",
+          opts.wizard,
+          o?.checkpointId === undefined ? (opts.headTitle?.() ?? "Board") : "Board"
+        ),
+      };
+    }
+  );
   const patchLayout = vi.fn(
     opts.patch ?? (async () => ({ layout, checkpointId: "c9", ...wireOf("v2") }))
   );
   const client = {
     closeEvents: () => {},
-    onEvent: () => () => {},
+    onEvent: (l: (e: ServerEvent) => void) => {
+      listeners.add(l);
+      return () => listeners.delete(l);
+    },
     getDashboard,
     listCheckpoints: async () => ({ checkpoints: [ckpt(0), ckpt(1)] }),
     getChat: async () => ({ messages: [] }),
@@ -141,7 +164,10 @@ function stub(opts: { legacy?: boolean; wizard?: boolean; patch?: () => Promise<
     hydrate,
     patchLayout,
   } as unknown as GenUIClient;
-  return { client, hydrate, getDashboard, patchLayout };
+  const emit = (e: ServerEvent): void => {
+    for (const l of listeners) l(e);
+  };
+  return { client, hydrate, getDashboard, patchLayout, emit };
 }
 
 let lastRef: (() => string) | undefined;
@@ -251,7 +277,8 @@ describe("tui studio over a served Experience", () => {
       () => s.hydrate.mock.calls.some(([req]) => req.checkpointId === "c0"),
       "hydrate with checkpointId"
     );
-    expect(s.getDashboard.mock.calls.map((c) => c[0])).toContain("d1?checkpointId=c0");
+    // The client builds the query itself: the id is passed raw, the checkpoint as an option.
+    expect(s.getDashboard.mock.calls).toContainEqual(["d1", { checkpointId: "c0" }]);
   });
 
   it("a legacy row (no Blueprint yet) says so instead of drawing nothing silently", async () => {
@@ -259,5 +286,61 @@ describe("tui studio over a served Experience", () => {
     const { frame } = mount(s);
     await until(() => frame().includes("Not converted"), "legacy notice");
     expect(s.hydrate).not.toHaveBeenCalled();
+    // The canvas says so too, rather than sitting on "Loading dashboard…" forever.
+    await tick();
+    expect(frame()).not.toContain("Loading dashboard…");
+  });
+
+  it("a legacy checkpoint says 'Old version — no preview' and keeps the head on screen", async () => {
+    const s = stub({ legacyCheckpoint: true });
+    const { frame, stdin } = mount(s);
+    await until(() => frame().includes("111"), "first paint");
+    stdin.write("h");
+    await until(() => frame().includes("⏎ preview"), "history rail");
+    stdin.write("\u001B[A");
+    await tick();
+    stdin.write("\r");
+    await until(() => frame().includes("Old version — no preview"), "the no-preview notice");
+    expect(frame()).toContain("111");
+    expect(s.hydrate.mock.calls.some(([req]) => req.checkpointId === "c0")).toBe(false);
+  });
+
+  it("a refused edit shows the server's refusal in the chat", async () => {
+    const s = stub({
+      patch: async () => {
+        throw new Error("placement refused: no such cell");
+      },
+    });
+    const { frame, stdin } = mount(s);
+    await until(() => frame().includes("111"), "first paint");
+    stdin.write("e");
+    await tick();
+    stdin.write("\u001B[C");
+    await until(() => frame().includes("placement refused"), "the refusal in the chat");
+  });
+
+  it("a move on a cell outside a grid says why nothing happened, and sends nothing", async () => {
+    const s = stub({ wizard: true });
+    const { frame, stdin } = mount(s);
+    await until(() => frame().includes("step-three"), "the wizard");
+    stdin.write("e");
+    await tick();
+    stdin.write("\u001B[C");
+    await until(() => frame().includes("not in a grid"), "the hint");
+    expect(s.patchLayout).not.toHaveBeenCalled();
+  });
+
+  it("follows a head whose dashboard fields moved though its version did not", async () => {
+    let title = "Board";
+    const s = stub({ headTitle: () => title });
+    const { frame } = mount(s);
+    await until(() => frame().includes("Board"), "first paint");
+    title = "Renamed board";
+    s.emit({
+      kind: "checkpoint_created",
+      dashboardId: "d1",
+      checkpoint: ckpt(2),
+    } as unknown as ServerEvent);
+    await until(() => frame().includes("Renamed board"), "the new title");
   });
 });

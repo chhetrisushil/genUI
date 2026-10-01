@@ -52,7 +52,9 @@ export class DashboardStore {
 
   constructor(
     private readonly client: GenUIClient,
-    readonly hydration: HydrationController,
+    /** The legacy hydration controller; optional: a surface hydrating through an Experience wire
+     * (the TUI) has none, and nothing in the store reads it. */
+    readonly hydration?: HydrationController,
     /** The dashboard this store's chat belongs to: a repair card is shown only in the chat of
      * the dashboard it repaired (never another's, never one that names none). */
     readonly dashboardId?: string

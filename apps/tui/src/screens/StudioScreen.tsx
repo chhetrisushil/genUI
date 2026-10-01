@@ -3,7 +3,6 @@ import type { CheckpointDetail, ExperienceWire } from "@genui/shared";
 import {
   type DashboardHydration,
   DashboardStore,
-  HydrationController,
   WriteTimeoutError,
   createDashboardHydration,
   createSignal,
@@ -30,7 +29,7 @@ import {
   resizeEdit,
 } from "../studio/edit-ops.js";
 import { type Rect, computeBands, hitTest, nextFocus } from "../studio/grid.js";
-import { fetchCheckpointWire, wireOf } from "../studio/served.js";
+import { wireOf } from "../studio/served.js";
 import { cyclePreset } from "../studio/timerange.js";
 import { theme } from "../theme.js";
 
@@ -56,9 +55,7 @@ export function StudioScreen({ dashboardId }: { dashboardId: string }): React.Re
       transport: (req) => client.hydrate(req),
       dashboardId,
     });
-    // `DashboardStore` still takes (and only stores) the legacy controller; nothing here asks it.
-    const legacy = new HydrationController((req) => client.hydrate(req), dashboardId);
-    const store = new DashboardStore(client, legacy, dashboardId);
+    const store = new DashboardStore(client, undefined, dashboardId);
     return {
       dashboardId,
       store,
@@ -98,6 +95,7 @@ export function StudioScreen({ dashboardId }: { dashboardId: string }): React.Re
         if (!alive) return;
         store.seedChat(messages);
         // The TUI reads Experiences only; a row not yet converted has nothing to draw.
+        ui.legacy.set(!served);
         if (!served) {
           store.addChat({
             author: "system",
@@ -132,7 +130,10 @@ export function StudioScreen({ dashboardId }: { dashboardId: string }): React.Re
     // Every new head wire (our own edit, a refine, another surface's checkpoint) rebinds the
     // facade: it re-asks only the handles whose revision moved, so data stays on screen.
     const unwire = store.wire.subscribe((w) => {
-      if (w) hydration.load(w);
+      if (w) {
+        ui.legacy.set(false);
+        hydration.load(w);
+      }
     });
     void load();
 
@@ -153,13 +154,18 @@ export function StudioScreen({ dashboardId }: { dashboardId: string }): React.Re
           try {
             const res = await client.getDashboard(dashboardId);
             const served = wireOf(res);
-            // The sealed version is the head's identity: unchanged means nothing to repaint.
             // A moved head rebinds through `store.wire`, which re-asks only the handles whose
             // revision changed — never invalidateAll, whose whole-canvas skeleton flickers a
-            // terminal.
+            // terminal. The sealed version identifies the Experience (the tree and its handles),
+            // but the dashboard's own fields (title, time range, filter catalogue) are served
+            // BESIDE it and are not inside that hash (`experienceWire` in the server's
+            // services/experience.ts), so a head can change them with the version unmoved:
+            // follow either.
+            const shown = store.wire.get();
             if (
               served &&
-              served.inventory.versionHash !== store.wire.get()?.inventory.versionHash
+              (served.inventory.versionHash !== shown?.inventory.versionHash ||
+                JSON.stringify(served.dashboard) !== JSON.stringify(shown?.dashboard))
             ) {
               store.layout.set(res.layout);
               store.wire.set(served);
@@ -215,7 +221,9 @@ function StudioBody(): React.ReactElement {
   // facade; otherwise the head's.
   const wire = previewWire ?? headWire;
   const activeHydration = historyHyd ?? hydration;
+  // Computed once here and handed to the canvas: focus, hit-testing and the grid read the same cells.
   const cells = useMemo(() => (wire ? cellsOf(wire.blueprint, wire.inventory) : []), [wire]);
+  const legacy = useSignal(ui.legacy);
 
   // Widget rectangles (relative to canvas origin), reported by CanvasGrid, for
   // mouse hit-testing. A ref (not state) so updating it never re-renders.
@@ -287,7 +295,8 @@ function StudioBody(): React.ReactElement {
       return;
     }
     try {
-      const served = await fetchCheckpointWire(client, dashboardId, ckpt.id);
+      // THAT checkpoint's Experience, never the head's; null when it predates Experiences.
+      const served = wireOf(await client.getDashboard(dashboardId, { checkpointId: ckpt.id }));
       if (seq !== previewSeq.current) return;
       if (!served) {
         store.addChat({
@@ -429,14 +438,24 @@ function StudioBody(): React.ReactElement {
     const focused = cells.find((c) => c.id === focus);
 
     if (mode === "edit" && focused) {
-      if (key.shift && key.leftArrow) return void applyEdit(resizeEdit(focused, "left"));
-      if (key.shift && key.rightArrow) return void applyEdit(resizeEdit(focused, "right"));
-      if (key.shift && key.upArrow) return void applyEdit(resizeEdit(focused, "up"));
-      if (key.shift && key.downArrow) return void applyEdit(resizeEdit(focused, "down"));
-      if (key.leftArrow) return void applyEdit(moveEdit(focused, "left"));
-      if (key.rightArrow) return void applyEdit(moveEdit(focused, "right"));
-      if (key.upArrow) return void applyEdit(moveEdit(focused, "up"));
-      if (key.downArrow) return void applyEdit(moveEdit(focused, "down"));
+      // A cell outside a grid (a wizard's step, a flex column) has no placement to edit: say so
+      // rather than swallow the key.
+      const place = (edit: Edit | undefined): void => {
+        if (edit) void applyEdit(edit);
+        else
+          store.addChat({
+            author: "system",
+            text: t("Can't move this: not in a grid"),
+          });
+      };
+      if (key.shift && key.leftArrow) return place(resizeEdit(focused, "left"));
+      if (key.shift && key.rightArrow) return place(resizeEdit(focused, "right"));
+      if (key.shift && key.upArrow) return place(resizeEdit(focused, "up"));
+      if (key.shift && key.downArrow) return place(resizeEdit(focused, "down"));
+      if (key.leftArrow) return place(moveEdit(focused, "left"));
+      if (key.rightArrow) return place(moveEdit(focused, "right"));
+      if (key.upArrow) return place(moveEdit(focused, "up"));
+      if (key.downArrow) return place(moveEdit(focused, "down"));
       if (input === "x" || key.delete) return void applyEdit(removeEdit(focused));
       if (input === "p") return void applyEdit(cyclePriorityEdit(focused));
       return;
@@ -537,7 +556,7 @@ function StudioBody(): React.ReactElement {
         <Box flexGrow={1} flexDirection="column">
           {wire ? (
             <CanvasGrid
-              wire={wire}
+              cells={cells}
               hydration={activeHydration}
               termCols={cols - CHAT_WIDTH - 2 - (historyOpen ? HISTORY_WIDTH + 2 : 0)}
               focusedId={focus}
@@ -548,7 +567,9 @@ function StudioBody(): React.ReactElement {
             />
           ) : (
             <Box padding={1}>
-              <Text color={theme.dim}>{t("Loading dashboard…")}</Text>
+              <Text color={theme.dim}>
+                {legacy ? t("Not converted — open on the web") : t("Loading dashboard…")}
+              </Text>
             </Box>
           )}
         </Box>

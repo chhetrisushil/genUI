@@ -1,12 +1,11 @@
 import { messageOf } from "@genui/i18n";
-import type { ExperienceWire } from "@genui/shared";
 import type { DashboardHydration } from "@genui/ui-sdk";
 import { Box, Text } from "ink";
 import { useEffect, useMemo } from "react";
 import { t } from "../i18n.js";
 import { theme } from "../theme.js";
 import { WidgetFrame } from "./WidgetFrame.js";
-import { type Cell, cellsOf, groupCells } from "./cells.js";
+import { type Cell, groupCells } from "./cells.js";
 import {
   type Rect,
   bandColumns,
@@ -19,7 +18,8 @@ import {
 } from "./grid.js";
 
 export interface CanvasGridProps {
-  wire: ExperienceWire;
+  /** The served Blueprint's cells, computed once by the screen (it needs them for focus too). */
+  cells: readonly Cell[];
   hydration: DashboardHydration;
   termCols: number;
   focusedId: string | null;
@@ -34,7 +34,7 @@ export interface CanvasGridProps {
 // grid; only structure (the wire) or focus does, and memo() on WidgetFrame scopes a focus change
 // to the two frames involved.
 export function CanvasGrid({
-  wire,
+  cells,
   hydration,
   termCols,
   focusedId,
@@ -42,7 +42,6 @@ export function CanvasGrid({
   onRects,
 }: CanvasGridProps): React.ReactElement {
   const m = gridMetrics(termCols);
-  const cells = useMemo(() => cellsOf(wire.blueprint, wire.inventory), [wire]);
   const groups = useMemo(() => groupCells(cells), [cells]);
   // One untitled group is the plain dashboard: no heading rows, no gaps between groups.
   const plain = groups.length === 1 && groups[0]?.viewTitle === undefined;

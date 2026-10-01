@@ -8,6 +8,7 @@ vi.mock("../i18n.js", () => ({ locale: "de", t: (k: string) => `[de] ${k}` }));
 
 const { CanvasGrid } = await import("./CanvasGrid.js");
 const { testWire, transportOf } = await import("./wire.test-support.js");
+const { cellsOf } = await import("./cells.js");
 
 const wire = testWire([{ id: "c1", title: "Alpha", handle: "A", span: 6 }]);
 
@@ -26,7 +27,7 @@ describe("a widget error in the reader's language (de)", () => {
     hydration.load(wire);
     const { lastFrame } = render(
       <CanvasGrid
-        wire={wire}
+        cells={cellsOf(wire.blueprint, wire.inventory)}
         hydration={hydration}
         termCols={160}
         focusedId="c1"

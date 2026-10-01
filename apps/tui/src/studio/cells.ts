@@ -74,39 +74,80 @@ function enter(ctx: Ctx, layout: Layout, index: number): void {
   walk(layout, { ...ctx, viewId, viewTitle: layout.title });
 }
 
+/**
+ * A grid's cells, placed the way the web's CSS grid places them (the web renders this same
+ * Blueprint, so the two must agree): explicit cells first, then the rest in order, sparse and
+ * row-major — each takes the first spot that fits, scanning forward from where the previous
+ * auto-placed cell landed. A cell with a `row` and no `column` takes the first free columns of
+ * that row; one with a `column` and no `row` takes the first row from the cursor down where it
+ * does not overlap, moving a row down when its column is left of the cursor.
+ */
 function walkGrid(cells: readonly GridCell[], ctx: Ctx): void {
-  // Pass 1: explicit rows. Pass 2: flow cells, auto-placed in lines BELOW everything placed.
-  let bottom = 0;
-  const flow: { cell: GridCell; index: number }[] = [];
+  const taken = new Set<number>(); // y * FIELD_COLUMNS + x, one entry per occupied unit
+  const free = (x: number, y: number, w: number, h: number): boolean => {
+    for (let dy = 0; dy < h; dy++)
+      for (let dx = 0; dx < w; dx++) if (taken.has((y + dy) * FIELD_COLUMNS + x + dx)) return false;
+    return true;
+  };
+  const claim = (x: number, y: number, w: number, h: number): void => {
+    for (let dy = 0; dy < h; dy++)
+      for (let dx = 0; dx < w; dx++) taken.add((y + dy) * FIELD_COLUMNS + x + dx);
+  };
+  // A span wider than the field would never fit; the web clamps the same way.
+  const spanOf = (c: GridCell): number => Math.min(Math.max(1, c.span ?? 1), FIELD_COLUMNS);
+  const heightOf = (c: GridCell): number => Math.max(1, c.rowSpan ?? DEFAULT_H);
+
+  const placed = new Map<number, { x: number; y: number }>();
+  // Pass 1: both coordinates given. Pass 2: a row, no column (first free columns in that row).
+  cells.forEach((cell, index) => {
+    if (!isWidget(cell.node) || cell.row === undefined || cell.column === undefined) return;
+    const x = cell.column - 1;
+    const y = cell.row - 1;
+    claim(x, y, spanOf(cell), heightOf(cell));
+    placed.set(index, { x, y });
+  });
+  cells.forEach((cell, index) => {
+    if (!isWidget(cell.node) || cell.row === undefined || cell.column !== undefined) return;
+    const w = spanOf(cell);
+    const h = heightOf(cell);
+    const y = cell.row - 1;
+    let x = 0;
+    while (x + w <= FIELD_COLUMNS && !free(x, y, w, h)) x++;
+    claim(x, y, w, h);
+    placed.set(index, { x, y });
+  });
+  // Pass 3: auto-placed, in order, from a cursor that only moves forward (sparse packing).
+  let cx = 0;
+  let cy = 0;
+  cells.forEach((cell, index) => {
+    if (!isWidget(cell.node) || cell.row !== undefined) return;
+    const w = spanOf(cell);
+    const h = heightOf(cell);
+    if (cell.column !== undefined) {
+      const x = cell.column - 1;
+      if (x < cx) cy++;
+      while (!free(x, cy, w, h)) cy++;
+      cx = x;
+      claim(x, cy, w, h);
+      placed.set(index, { x, y: cy });
+      return;
+    }
+    for (;;) {
+      if (cx + w > FIELD_COLUMNS) {
+        cx = 0;
+        cy++;
+      } else if (!free(cx, cy, w, h)) cx++;
+      else break;
+    }
+    claim(cx, cy, w, h);
+    placed.set(index, { x: cx, y: cy });
+  });
+
   cells.forEach((cell, index) => {
     if (!isWidget(cell.node)) return enter(ctx, cell.node, index);
-    if (cell.row === undefined) return void flow.push({ cell, index });
-    const box = {
-      x: (cell.column ?? 1) - 1,
-      y: cell.row - 1,
-      w: cell.span ?? 1,
-      h: cell.rowSpan ?? DEFAULT_H,
-    };
-    bottom = Math.max(bottom, box.y + box.h);
-    push(ctx, cell.node, box, true);
+    const at = placed.get(index);
+    if (at) push(ctx, cell.node, { ...at, w: spanOf(cell), h: heightOf(cell) }, true);
   });
-  let col = 0;
-  let lineTop = bottom;
-  let lineH = 0;
-  for (const { cell } of flow) {
-    const span = cell.span ?? 1;
-    const h = cell.rowSpan ?? DEFAULT_H;
-    const x = cell.column !== undefined ? cell.column - 1 : col;
-    if (x + span > FIELD_COLUMNS && lineH > 0) {
-      lineTop += lineH;
-      lineH = 0;
-      col = 0;
-    }
-    const startX = cell.column !== undefined ? cell.column - 1 : col;
-    push(ctx, cell.node as Widget, { x: startX, y: lineTop, w: span, h }, true);
-    col = startX + span;
-    lineH = Math.max(lineH, h);
-  }
 }
 
 function walkFlow(children: readonly (Widget | Layout)[], ctx: Ctx): void {

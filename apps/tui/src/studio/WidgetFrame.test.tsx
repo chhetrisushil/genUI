@@ -1,8 +1,8 @@
 import { createDashboardHydration } from "@genui/ui-sdk";
 import { render } from "ink-testing-library";
-import { describe, expect, it } from "vitest";
-import { WidgetFrame } from "./WidgetFrame.js";
-import { cellsOf } from "./cells.js";
+import { describe, expect, it, vi } from "vitest";
+import { WidgetFrame, bodyLinesOf } from "./WidgetFrame.js";
+import { type Cell, cellsOf } from "./cells.js";
 import { type WidgetSpec, testWire, tick, transportOf } from "./wire.test-support.js";
 
 type Answers = Parameters<typeof transportOf>[0];
@@ -57,7 +57,8 @@ describe("WidgetFrame bodies come from loom-ui's terminal renderers", () => {
       { id: "k", title: "Revenue (30d)", handle: "H", kind: "Kpi" },
       { H: { status: "SUCCESS", data: { type: "metric", value: 7, label: "Gross revenue" } } }
     );
-    expect(frame).toContain("(Gross revenue): 7");
+    expect(frame).toContain("Gross revenue: 7");
+    expect(frame).not.toContain("(Gross revenue)");
     expect(frame.match(/Revenue \(30d\)/g)).toHaveLength(1);
   });
 
@@ -143,5 +144,108 @@ describe("WidgetFrame bodies come from loom-ui's terminal renderers", () => {
       { H: { status: "SUCCESS", data: { type: "metric", value: 42 } } }
     );
     expect(frame).toContain("42");
+  });
+});
+
+// loom-ui's terminal renderers bake `Title: value` into the body (TODO(loom-ui gap G13)); the
+// frame strips that lead and must do so without damaging what the widget really says.
+describe("bodyLinesOf — stripping the renderer's title lead", () => {
+  const linesOf = (spec: WidgetSpec, value: unknown): string[] => {
+    const wire = testWire([spec]);
+    const cell = cellsOf(wire.blueprint, wire.inventory)[0];
+    if (!cell) throw new Error("no cell");
+    return bodyLinesOf(cell, value);
+  };
+
+  it("a non-string title never prints [object Object]", () => {
+    const title = { key: "k", fallback: "Revenue" } as unknown as string;
+    const lines = linesOf({ id: "k", title, kind: "Kpi" }, { type: "metric", value: 7 });
+    expect(lines).toEqual(["7"]);
+    const note = linesOf({ id: "n", title, kind: "Note", props: { text: "hello" } }, undefined);
+    expect(note).toEqual(["hello"]);
+    expect([...lines, ...note].join("\n")).not.toContain("[object Object]");
+  });
+
+  it("dedents only the rows the renderer indented, not text that starts with four spaces", () => {
+    const note = linesOf(
+      { id: "n", title: "About", kind: "Note", props: { text: "    code\n    more" } },
+      undefined
+    );
+    expect(note).toEqual(["    code", "    more"]);
+    const bare = linesOf({ id: "n", kind: "Note", props: { text: "    code" } }, undefined);
+    expect(bare).toEqual(["    code"]);
+    const table = linesOf(
+      { id: "t", title: "Orders", kind: "Table" },
+      { type: "table", columns: ["Region", "Total"], rows: [["EMEA", 10]] }
+    );
+    expect(table[0]).toMatch(/^Region/);
+    expect(table[1]).toMatch(/^EMEA/);
+  });
+
+  it("a Kpi's label reads as 'Label: value', with or without a title", () => {
+    expect(
+      linesOf(
+        { id: "k", title: "Revenue", kind: "Kpi" },
+        { type: "metric", value: 7, label: "Gross" }
+      )
+    ).toEqual(["Gross: 7"]);
+    expect(linesOf({ id: "k", kind: "Kpi" }, { type: "metric", value: 7, label: "Gross" })).toEqual(
+      ["Gross: 7"]
+    );
+    expect(
+      linesOf({ id: "k", title: "Revenue", kind: "Kpi" }, { type: "metric", value: 7 })
+    ).toEqual(["7"]);
+  });
+});
+
+describe("WidgetFrame reports its visibility to the facade", () => {
+  const frameFor = (hydration: ReturnType<typeof createDashboardHydration>, cell: Cell) => (
+    <WidgetFrame
+      cell={cell}
+      hydration={hydration}
+      width={50}
+      height={10}
+      bodyRows={7}
+      focused={false}
+      inChat={false}
+    />
+  );
+
+  it("re-reports visible when the cell's handle changes, and reports hidden on unmount", async () => {
+    const wire = testWire([{ id: "k", title: "Revenue", handle: "H1" }]);
+    const hydration = createDashboardHydration({ transport: transportOf({}), dashboardId: "d" });
+    hydration.load(wire);
+    const visible = vi.spyOn(hydration, "markVisible");
+    const hidden = vi.spyOn(hydration, "markHidden");
+    const cell = cellsOf(wire.blueprint, wire.inventory)[0] as Cell;
+    const { rerender, unmount } = render(frameFor(hydration, cell));
+    await tick(30);
+    expect(visible.mock.calls).toEqual([["k"]]);
+
+    // A recompose rebinds the same node to another handle: the facade dropped it from its visible
+    // set, so the frame must say again that it is on screen.
+    const rebound = { ...cell, handle: "H2" };
+    rerender(frameFor(hydration, rebound));
+    await tick(30);
+    expect(visible.mock.calls).toEqual([["k"], ["k"]]);
+    expect(hidden.mock.calls).toEqual([["k"]]); // the old registration was released first
+
+    unmount();
+    expect(hidden.mock.calls).toEqual([["k"], ["k"]]);
+  });
+
+  it("a static widget (no handle) reports nothing", async () => {
+    const wire = testWire([{ id: "n", title: "About", kind: "Note", props: { text: "x" } }]);
+    const hydration = createDashboardHydration({ transport: transportOf({}), dashboardId: "d" });
+    hydration.load(wire);
+    const visible = vi.spyOn(hydration, "markVisible");
+    const hidden = vi.spyOn(hydration, "markHidden");
+    const { unmount } = render(
+      frameFor(hydration, cellsOf(wire.blueprint, wire.inventory)[0] as Cell)
+    );
+    await tick(30);
+    unmount();
+    expect(visible).not.toHaveBeenCalled();
+    expect(hidden).not.toHaveBeenCalled();
   });
 });

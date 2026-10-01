@@ -2,12 +2,15 @@ import { createDashboardHydration } from "@genui/ui-sdk";
 import { render } from "ink-testing-library";
 import { describe, expect, it } from "vitest";
 import { CanvasGrid } from "./CanvasGrid.js";
+import { cellsOf } from "./cells.js";
 import { testWire, tick, transportOf } from "./wire.test-support.js";
 
 const wire = testWire([
   { id: "c1", title: "Alpha", handle: "A", span: 4, column: 1 },
   { id: "c2", title: "Beta", handle: "B", span: 4, column: 5, row: 1 },
 ]);
+
+const cells = cellsOf(wire.blueprint, wire.inventory);
 
 const metric = (value: number) => ({
   status: "SUCCESS" as const,
@@ -25,7 +28,7 @@ describe("CanvasGrid (Ink bridge over the loom hydration projection)", () => {
     const hydration = mount(transport);
     const { lastFrame } = render(
       <CanvasGrid
-        wire={wire}
+        cells={cells}
         hydration={hydration}
         termCols={120}
         focusedId="c1"
@@ -44,7 +47,7 @@ describe("CanvasGrid (Ink bridge over the loom hydration projection)", () => {
     const hydration = mount(transport);
     const { lastFrame } = render(
       <CanvasGrid
-        wire={wire}
+        cells={cells}
         hydration={hydration}
         termCols={120}
         focusedId="c1"
@@ -63,7 +66,7 @@ describe("CanvasGrid (Ink bridge over the loom hydration projection)", () => {
     const hydration = mount(transportOf({ A: { status: "EMPTY" }, B: metric(22) }));
     const { lastFrame } = render(
       <CanvasGrid
-        wire={wire}
+        cells={cells}
         hydration={hydration}
         termCols={120}
         focusedId="c1"
