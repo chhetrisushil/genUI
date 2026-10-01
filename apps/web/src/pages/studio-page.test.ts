@@ -137,7 +137,9 @@ describe("studio-page head re-reads", () => {
     getDashboard.mockRejectedValue(new Error("GET /api/dashboards/d failed"));
     await refineHide(page);
     await vi.waitFor(() => expect(edit).toHaveBeenCalled());
-    await vi.waitFor(() => expect(toast.get()?.text).toMatch(/saved, but this view could not refresh/));
+    await vi.waitFor(() =>
+      expect(toast.get()?.text).toMatch(/saved, but this view could not refresh/)
+    );
     // Not reported as a failure of the edit: no raw error, no error entry in the chat.
     expect(toast.get()?.text).not.toContain("GET /api");
     const store = (page as unknown as { store: { chat: { get(): { kind?: string }[] } } }).store;
@@ -153,8 +155,9 @@ describe("studio-page head re-reads", () => {
     getDashboard.mockResolvedValue(detail("v2"));
     await refineHide(page);
     await vi.waitFor(() => {
-      const store = (page as unknown as { store: { wire: { get(): { blueprint: { id: string } } } } })
-        .store;
+      const store = (
+        page as unknown as { store: { wire: { get(): { blueprint: { id: string } } } } }
+      ).store;
       expect(store.wire.get().blueprint.id).toBe("d@v2");
     });
     expect(toast.get()).toBeNull();
@@ -236,7 +239,11 @@ describe("studio-page legacy rows", () => {
   });
 
   it("previewing an unconverted CHECKPOINT shows the same notice, not a blank canvas", async () => {
-    const legacy = detail("v0", { blueprint: undefined, inventory: undefined, dashboard: undefined });
+    const legacy = detail("v0", {
+      blueprint: undefined,
+      inventory: undefined,
+      dashboard: undefined,
+    });
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => new Response(JSON.stringify(legacy), { status: 200 }))

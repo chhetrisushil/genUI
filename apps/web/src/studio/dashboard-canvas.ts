@@ -221,8 +221,7 @@ export class DashboardCanvas extends LitElement {
     if (!(changed.has("wire") || changed.has("frozenData") || changed.has("frame"))) return;
     const wire = this.wire;
     const f = this.frame;
-    f.filters =
-      this.frozenData !== null ? new Map() : widgetFilterMap(wire?.dashboard.filters);
+    f.filters = this.frozenData !== null ? new Map() : widgetFilterMap(wire?.dashboard.filters);
     const inventory = new Map((wire?.inventory.handles ?? []).map((h) => [h.handle, h.priority]));
     f.priorities = new Map();
     for (const w of wire ? widgetsOf(wire.blueprint) : []) {

@@ -2,7 +2,9 @@ import { type Blueprint, blueprint$, cell, grid } from "@loom/blueprint-runtime"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // Every subscription any module makes through the i18n hook, so a leak is countable.
-const subs = vi.hoisted(() => [] as { listener: () => void; unsub: () => void; released: boolean }[]);
+const subs = vi.hoisted(
+  () => [] as { listener: () => void; unsub: () => void; released: boolean }[]
+);
 vi.mock("@genui/i18n/browser", async (importOriginal) => {
   const m = await importOriginal<typeof import("@genui/i18n/browser")>();
   return {
@@ -94,13 +96,15 @@ const mount = async (): Promise<GenuiPage> => {
   const el = document.createElement("genui-page") as GenuiPage;
   el.token = "tok";
   document.body.append(el);
-  await vi.waitFor(() => {
-    const root = el.shadowRoot;
-    expect(root?.querySelector("dashboard-canvas, legacy-notice")).not.toBeNull();
-  }).catch(async () => {
-    // An error message is also a settled state.
-    await vi.waitFor(() => expect(el.shadowRoot?.textContent).not.toContain("Loading"));
-  });
+  await vi
+    .waitFor(() => {
+      const root = el.shadowRoot;
+      expect(root?.querySelector("dashboard-canvas, legacy-notice")).not.toBeNull();
+    })
+    .catch(async () => {
+      // An error message is also a settled state.
+      await vi.waitFor(() => expect(el.shadowRoot?.textContent).not.toContain("Loading"));
+    });
   return el;
 };
 

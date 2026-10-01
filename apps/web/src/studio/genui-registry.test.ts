@@ -142,7 +142,9 @@ describe("genuiRegistry", () => {
     genuiRegistry(c).get("Kpi")!(host, { widget: widget(), value: { type: "metric", value: 1 } });
     const frame = frameOf(host);
     await frame.updateComplete;
-    const pin = frame.shadowRoot?.querySelector('button[title="Comment on this widget"]') as HTMLElement;
+    const pin = frame.shadowRoot?.querySelector(
+      'button[title="Comment on this widget"]'
+    ) as HTMLElement;
     expect(pin.textContent).toContain("3");
     const opened: unknown[] = [];
     frame.addEventListener("open-comments", (e) => opened.push((e as CustomEvent).detail));
@@ -150,7 +152,10 @@ describe("genuiRegistry", () => {
     expect(opened).toEqual(["rev"]);
     // Neither comments mode nor comments: no pin.
     const host2 = mounted();
-    genuiRegistry(ctx()).get("Kpi")!(host2, { widget: widget(), value: { type: "metric", value: 1 } });
+    genuiRegistry(ctx()).get("Kpi")!(host2, {
+      widget: widget(),
+      value: { type: "metric", value: 1 },
+    });
     const quiet = frameOf(host2);
     await quiet.updateComplete;
     expect(quiet.shadowRoot?.querySelector('button[title="Comment on this widget"]')).toBeNull();
@@ -180,7 +185,9 @@ describe("genuiRegistry", () => {
     await frame.updateComplete;
     (frame.shadowRoot?.querySelector('button[title="Filter this widget"]') as HTMLElement).click();
     await frame.updateComplete;
-    const input = frame.shadowRoot?.querySelector(".popover.filters [name=tier]") as HTMLInputElement;
+    const input = frame.shadowRoot?.querySelector(
+      ".popover.filters [name=tier]"
+    ) as HTMLInputElement;
     expect(input).not.toBeNull();
     input.value = "gold";
     const changes: { componentId: string; params: unknown }[] = [];
@@ -215,7 +222,13 @@ describe("genuiRegistry", () => {
     const editCtx = () => ({ ...ctx(), editMode: true });
     const press = (el: Element, x: number, y: number) =>
       el.dispatchEvent(
-        new MouseEvent("pointerdown", { button: 0, clientX: x, clientY: y, bubbles: true, composed: true })
+        new MouseEvent("pointerdown", {
+          button: 0,
+          clientX: x,
+          clientY: y,
+          bubbles: true,
+          composed: true,
+        })
       );
     const move = (x: number, y: number) =>
       window.dispatchEvent(new MouseEvent("pointermove", { clientX: x, clientY: y }));
@@ -223,7 +236,10 @@ describe("genuiRegistry", () => {
 
     it("moving a cell snaps to the grid and emits a setPlacement with 1-based coordinates", async () => {
       const host = placed();
-      genuiRegistry(editCtx()).get("Kpi")!(host, { widget: widget(), value: { type: "metric", value: 1 } });
+      genuiRegistry(editCtx()).get("Kpi")!(host, {
+        widget: widget(),
+        value: { type: "metric", value: 1 },
+      });
       const frame = frameOf(host);
       await frame.updateComplete;
       const ops: unknown[] = [];
@@ -242,7 +258,10 @@ describe("genuiRegistry", () => {
 
     it("a drag that ends where it began emits nothing", async () => {
       const host = placed();
-      genuiRegistry(editCtx()).get("Kpi")!(host, { widget: widget(), value: { type: "metric", value: 1 } });
+      genuiRegistry(editCtx()).get("Kpi")!(host, {
+        widget: widget(),
+        value: { type: "metric", value: 1 },
+      });
       const frame = frameOf(host);
       await frame.updateComplete;
       const ops: unknown[] = [];
@@ -255,7 +274,10 @@ describe("genuiRegistry", () => {
 
     it("the corner handle resizes (span and rowSpan, min 2) and keeps the origin", async () => {
       const host = placed();
-      genuiRegistry(editCtx()).get("Kpi")!(host, { widget: widget(), value: { type: "metric", value: 1 } });
+      genuiRegistry(editCtx()).get("Kpi")!(host, {
+        widget: widget(),
+        value: { type: "metric", value: 1 },
+      });
       const frame = frameOf(host);
       await frame.updateComplete;
       const ops: unknown[] = [];
@@ -270,7 +292,10 @@ describe("genuiRegistry", () => {
 
     it("an UNPLACED flow/wizard child shows no grab cursor, no resize handle, and takes no drag", async () => {
       const host = mounted(); // no grid-column/grid-row: a flow child
-      genuiRegistry(editCtx()).get("Kpi")!(host, { widget: widget(), value: { type: "metric", value: 1 } });
+      genuiRegistry(editCtx()).get("Kpi")!(host, {
+        widget: widget(),
+        value: { type: "metric", value: 1 },
+      });
       const frame = frameOf(host);
       await frame.updateComplete;
       const bar = frame.shadowRoot?.querySelector(".bar") as HTMLElement;
@@ -282,7 +307,10 @@ describe("genuiRegistry", () => {
 
     it("preview mode never drags even on a placed cell", async () => {
       const host = placed();
-      genuiRegistry(ctx()).get("Kpi")!(host, { widget: widget(), value: { type: "metric", value: 1 } });
+      genuiRegistry(ctx()).get("Kpi")!(host, {
+        widget: widget(),
+        value: { type: "metric", value: 1 },
+      });
       const frame = frameOf(host);
       await frame.updateComplete;
       expect(frame.shadowRoot?.querySelector(".bar.editable")).toBeNull();
