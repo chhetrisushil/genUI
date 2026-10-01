@@ -171,7 +171,11 @@ export interface ServeDashboardInput {
 export interface ServedDashboard {
   results: HandleLoadResult[];
   drifts: DriftReport[];
-  /** A reshape failure carries no DriftRecord; the head treats it as a repair trigger (spec §3.4). */
+  /**
+   * Every `reshape-*` error finding. An output-caused one ALSO arrives as a drift record (loom-ui
+   * G11), which is what the head repairs from; one no output caused (a wall-clock limit, a
+   * missing script) is only here, for the log — it is not a repair trigger.
+   */
   reshapeFailures: { handle: string; finding: Finding }[];
 }
 

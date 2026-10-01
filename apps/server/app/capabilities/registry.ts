@@ -6,6 +6,7 @@ import { z } from "zod";
 import { GenerateDashboardFlow } from "../flows/generate-dashboard/flow";
 import { RefineDashboardFlow } from "../flows/refine-dashboard/flow";
 import { RemapComponentFlow } from "../flows/remap-component/flow";
+import { RepairExperienceFlow } from "../flows/repair-experience/flow";
 import { RepairManifestFlow } from "../flows/repair-manifest/flow";
 import { llm } from "../wiring";
 
@@ -73,6 +74,18 @@ const CAPABILITIES: GenuiCapability[] = [
       tags: ["repair", "drift", "reshape", "heal", "fix"],
       inputSchema: z.object({}).passthrough(),
       flow: RepairManifestFlow,
+    }),
+  },
+  {
+    produces: "dashboard",
+    definition: capability$({
+      id: "repair-experience",
+      name: "Repair a drifted dashboard head",
+      intent:
+        "Repair every drifted data mapping of a dashboard's head through the planner after a backend tool changed shape (schema drift).",
+      tags: ["repair", "drift", "reshape", "heal", "fix", "experience"],
+      inputSchema: z.object({}).passthrough(),
+      flow: RepairExperienceFlow,
     }),
   },
 ];
