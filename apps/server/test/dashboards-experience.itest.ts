@@ -6,7 +6,7 @@ import type {
   PublicLayoutSchema,
 } from "@genui/shared";
 import type { Experience } from "@loom-ui/core";
-import { putExperience } from "@loom-ui/core/log";
+import { decodeValue, putExperience } from "@loom-ui/core/log";
 import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { PrivateExecutionManifest } from "../app/compose/manifest";
@@ -333,6 +333,58 @@ describe("an Experience dashboard: every writer dual-writes", () => {
       spec.executionGraph.at(-1)?.toolSchemaHash
     );
   });
+});
+
+// Part H1: generation is ONE decision per plan, and the composition event names the version the
+// checkpoint stores. Two generations of the SAME prompt are two executions with two decisions
+// (the dashboard id re-keys the decision), never one served to the other.
+describe("generate: one decision per plan, composed inside the execution", () => {
+  it("generating the same prompt twice records two decisions; EXPERIENCE_COMPOSED names each head's blob", async () => {
+    const ids: string[] = [];
+    for (const requestId of ["dx-twice-a", "dx-twice-b"])
+      ids.push(
+        (
+          await alice.json<GenerateResponse>("POST", "/api/generate", {
+            prompt: "the same prompt, twice",
+            requestId,
+          })
+        ).dashboardId
+      );
+    expect(new Set(ids).size).toBe(2);
+    const decisions: string[] = [];
+    for (const id of ids) {
+      // The generate-dashboard flow runs as a child of the run-workflow spine: find it by the
+      // dashboard id it was started with.
+      const child = await pool.query<{ execution_id: string }>(
+        `SELECT execution_id FROM events
+          WHERE workflow_id = 'generate-dashboard' AND event_type = 'EXECUTION_STARTED'
+            AND payload->'input'->>'blueprintId' = $1`,
+        [id]
+      );
+      expect(child.rows, `${id}: one generate-dashboard execution`).toHaveLength(1);
+      const rows = await pool.query<{ event_type: string; payload: Record<string, unknown> }>(
+        "SELECT event_type, payload FROM events WHERE execution_id = $1 ORDER BY sequence",
+        [child.rows[0]?.execution_id]
+      );
+      const decided = rows.rows.filter((r) => r.event_type === "DECISION_RECORDED");
+      expect(decided, `${id}: one decision for the whole plan`).toHaveLength(1);
+      decisions.push(String(decided[0]?.payload.decisionId));
+      // No per-call steps were journaled for the model or the samples: they ran in the decision.
+      expect(rows.rows.some((r) => r.event_type === "STEP_COMPLETED")).toBe(false);
+      const composed = rows.rows.filter((r) => r.event_type === "EXPERIENCE_COMPOSED");
+      expect(composed).toHaveLength(1);
+      // The recorded ref is the blob `putVersion` wrote for THIS generation's bytes: it is in the
+      // content store and decodes to the head's version. (It is not read back from
+      // `experience_versions.content_ref`: two generations of one prompt are the same version, and
+      // that row keeps the first writer's blob.)
+      const head = await headOf(id);
+      const ref = composed[0]?.payload.ref as { __loomContent: string };
+      const bytes = await new PgContentStore(pool).get(ref);
+      expect(bytes, `${id}: the recorded address is stored`).not.toBeNull();
+      expect((decodeValue(bytes as Uint8Array) as Experience).versionHash).toBe(head.versionHash);
+    }
+    expect(decisions[0]).not.toBe(decisions[1]);
+  }, 90_000);
 });
 
 // Spec §3.4 / Part H2: OUTPUT drift on the head. A reshaping script that no longer produces a value

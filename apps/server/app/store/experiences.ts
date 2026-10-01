@@ -2,6 +2,7 @@ import type { Experience } from "@loom-ui/core";
 import { getExperience, putExperience } from "@loom-ui/core/log";
 import type { ContentRef } from "@loom/plugin-content";
 import { UserFacingError } from "../errors";
+import { canonicalExperience } from "../experience/canonical";
 import { type Queryable, TieredContentStore } from "./content";
 import { appDb } from "./db";
 
@@ -20,7 +21,9 @@ export async function putVersion(
   dashboardId: string,
   exp: Experience
 ): Promise<{ versionHash: string; ref: ContentRef }> {
-  const put = await putExperience(experienceBlobs, exp);
+  // Canonical layout: one byte sequence (so one address) per version, whatever order the keys
+  // arrived in (a flow output read back from the event log is reordered by JSONB).
+  const put = await putExperience(experienceBlobs, canonicalExperience(exp));
   if (!put.ok) {
     throw new UserFacingError(`cannot store the dashboard's artifact: ${put.finding.message}`, 500);
   }
