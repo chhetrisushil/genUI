@@ -12,34 +12,54 @@ plan validation, unchanged in behaviour, wrapped so that:
   the outcome trace) **beside** loom-ui's `PlanResult` (`ops`, `findings`,
   `report`) — **when the caller reaches it through `composeDashboard`/
   `reviseDashboard` directly.** The SPI-level `compose`/`revise` methods (what
-  a generic `Planner` consumer calls, `reviseForDrift` included) return only
-  the narrow `PlanResult` — `revise()` visibly discards `summary`/`fields`/
-  `data`/`scripts` before returning. So on the AUTOMATIC drift-repair path
-  (hydration → `reviseForDrift` → `planner.revise`), those fields are **not**
-  threaded through today: a repaired script is still safely `put` into the
-  content store inside `repair()` regardless of which method the caller used,
-  but the freshly-sampled `data`/updated `fields`/`summary` genUI's own UI
-  would want are lost on that specific path. This is tracked as loom-ui **G10**
-  (a generic result channel for `reviseForDrift`); until it lands, a Part H
-  caller that needs those fields off a repair must call `reviseDashboard`
-  itself rather than go through the generic SPI method;
+  a generic `Planner` consumer calls) return only the narrow `PlanResult`.
+  `reviseForDrift` is generic over its reviser's result (loom-ui **G10**), so
+  the repair flow hands it `driftReviser(flowId)` — `reviseDashboard` — and gets
+  the whole `DashboardRevision` back (`scripts`, `fields`, `data`);
 - `checkPlannerConformance` (loom-ui's conformance kit) passes against it.
 
-**Nothing is wired into a live flow yet.** `generate-dashboard`/`refine-dashboard`
-still call genUI's own generate/refine loops directly, through `durableExecutor`.
-Part H is where a flow is rewritten to call `GenuiPlanner` instead. This
-directory ships the planner, its tests and its conformance proof only.
+**It is the live path (6.1, Part H).** `generate-dashboard`, `refine-dashboard` and
+`repair-experience` are thin flows around it (`../flows/`):
+
+```
+generate  → planner("generate-dashboard").composeDashboard(...)   one decision
+refine    → planner("refine-dashboard").reviseDashboard(...)       one decision
+repair    → reviseForDrift(driftReviser("repair-experience"), …)   one decision
+```
+
+Each flow folds the decided ops onto its base (`composed.ts`), seals, emits
+`EXPERIENCE_COMPOSED` (ref = the content address `putVersion` writes) and returns the sealed
+Experience; the service stores it with `writeCheckpoint` and records usage per dashboard from
+`PlanReport.usage`. The repair uses `driftReviser` rather than the SPI's `revise` so the revision's
+`scripts`/`fields` survive (loom-ui G10). The legacy generate/refine loops stay registered for a head
+the converter refuses and are deleted in 6.3.
 
 ## Files
 
 | File | What it does |
 |---|---|
+| `instance.ts` (H1) | `planner(flowId)` — the per-flow planner over the app's EffectRuntime (handed over by `config.ts` via `bindPlannerRuntime`, so a flow never imports the config), `driftReviser(flowId)`, and `setPlannerForTests`. Every call it makes names its flow in the principal chain (see below). |
+| `composed.ts` (H1) | `foldAndRecord` — replay the decided ops onto the base, lay it out canonically (`../experience/canonical.ts`), seal, emit `EXPERIENCE_COMPOSED` (ref = the address `putVersion` stores it at). |
 | `context.ts` (C3) | `ComposeContext`/`ReviseContext` (zod, with defaults) — what a caller records beside the intent/request; `capabilitiesFromTools`/`toolsFromCapabilities` — genUI's `ToolInfo` ↔ loom-ui's `CapabilityRef`. |
 | `model.ts` (C2) | `GenuiModel` + `transientModel(invoker)` — genUI's `LLM_GENERATE`/`LLM_REFINE`/`LLM_REPAIR` effects, invoked with `invokeTransient` from inside a decision. |
 | `genuiPlanner.ts` (C3/C4) | `GenuiPlanner`: `compose`/`composeDashboard`, `revise`/`reviseDashboard`, `planFromExperience`. |
 | `testing.test-support.ts` (C3) | `recordingContext` (a decide-and-replay fake), `countingProvider` (usage-reporting counter), `offlinePlanner()` — shared by every test file below. |
 | `genuiPlanner.test.ts`, `model.test.ts`, `revise.test.ts`, `conformance.test.ts`, `drift.test.ts` | Unit coverage; see [Testing](#testing) below. |
 | `../compose/executor.ts` (C1) | `PlanExecutor`: `durableExecutor(ctx)` (today's flows) or `transientExecutor(invoker)` (inside a decision) — the one seam `validatePlan` samples tools and proves scripts through. |
+
+## Authority: a planner's calls spend their flow's grants
+
+`compose`/`revise` run their model calls, tool samples and sandbox proofs on loom's transient seam
+(`invokeTransient`), which stamps `workflowId: "transient"` — the read path's grant row, which holds
+**no** model access (and the grants test pins that). Left alone, every planner call from a flow's
+decider would be denied. So `instance.ts` wraps the invoker: each call carries
+`principal: { grantSet: <flowId> }` (`GRANT_SET`, `capabilities/grants.ts`), and
+`capabilities/authz.ts` resolves the grant row from it — **on the transient seam only**, so a
+durable step can never borrow another flow's row, an unknown name is refused like any unlisted
+principal, and a transient call that names nothing (hydration) keeps the read path's two effects.
+`grants.test.ts` derives each flow's effects from its `planner("<flow>").…` call sites
+(`composeDashboard` → `llm.generate`, `reviseDashboard` → `llm.refine`, `reviseForDrift` →
+`llm.repair`), so the row and the code cannot drift.
 
 ## The decision boundary
 
@@ -359,7 +379,9 @@ metering middleware in the stack for either path to be gated by.
 ## loom-ui pin
 
 genUI links `@loom-ui/*` via `pnpm.overrides` → `link:../loom-ui/packages/*`,
-pinned at `c8579c1` (usage helpers `readReportedUsage`/`addUsage`, per-handle
+pinned in CI by `LOOM_UI_REF` (`.github/workflows/ci.yml`; `10c3de7` at Part H, which contains
+G4 — a drifted provider's sample is keyed on the step that drifted — and G10/G11). It was
+`c8579c1` when this planner was written (usage helpers `readReportedUsage`/`addUsage`, per-handle
 drift samples on `ReviseInput.observed`/`DriftContextEntry.stepId`, the
 `compile` title option) — see `a702720` and `dd7fe58`/`819a14d` in this
 branch's history for the switchover from the prior pin's interim

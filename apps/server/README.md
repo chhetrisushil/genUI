@@ -23,6 +23,25 @@ pnpm test    # run the eval
 pnpm gen     # regenerate app/loom.gen.ts after adding flows
 ```
 
+## The request path: compose, refine, repair (6.1, Part H)
+
+Generation, refinement and head repair run through `GenuiPlanner` (`app/planner/`), loom-ui's `Planner` implemented over genUI's prompts and validation. Each is a thin flow around one planner call, and **each planner call is one `ctx.decide`**: every model call, tool sample and sandbox proof runs inside it, so a replayed execution calls no model and no tool.
+
+```
+generate   route → run-workflow → generate-dashboard → GenuiPlanner.composeDashboard (one decision)
+                 → fold ops onto genesis, seal, EXPERIENCE_COMPOSED → writeCheckpoint (kind "generate")
+refine     route → deterministicRefine (no model) → applyLayoutOps
+                 or run-workflow → refine-dashboard → GenuiPlanner.reviseDashboard (one decision)
+                 → fold the prompt op onto the head, seal, EXPERIENCE_COMPOSED → writeCheckpoint (kind "prompt")
+repair     hydrate (owner/editor, head) → repair-experience → reviseForDrift (one decision)
+                 → fold (re-pins + repair), seal, EXPERIENCE_COMPOSED → writeCheckpoint (kind "repair")
+```
+
+- **Token usage** is recorded per dashboard from `PlanReport.usage` (`store.addTokenUsage`); the generation outcome (clean / retried / partial / failed) is genUI's policy over the planner's trace.
+- **`EXPERIENCE_COMPOSED` is emitted inside the execution.** Its `ref.__loomContent` equals the address `putExperience` / `putVersion` writes for the same sealed Experience, so the event needs no store call (asserted in each flow's test, and against the content store in `dashboards-experience.itest.ts`). `versionHash` is key-order independent but a content address is not (`encodeValue` is a plain `JSON.stringify`, and the flow's output comes back from the event log's JSONB with every record's keys reordered), so both sides lay the Experience out canonically first (`experience/canonical.ts`: `foldAndRecord` for the ref, `putVersion` for the stored bytes).
+- **The planner's calls spend the calling flow's grants.** The model calls run on loom's transient seam, which stamps `workflowId: "transient"` (the read path's row, which holds no model access). Each flow's planner therefore names its flow in the principal chain (`GRANT_SET`), and `capabilities/authz.ts` applies that flow's row; the read path stays as narrow as it was. See `capabilities/grants.ts`.
+- **A head the converter refuses** (it stays on the legacy columns until it converts) keeps the pre-6.1 refine loop. The legacy generate/refine model-call paths, `repair-manifest` and `remap-component` stay registered; they leave the generate/refine/repair request paths and are deleted in 6.3.
+
 ## Dashboard storage (6.1)
 
 A dashboard checkpoint is a sealed loom-ui **Experience**. Through 6.1 it is written in **both formats**. The legacy `public_layout` / `private_manifest` columns are still written beside the Experience, projected from it by `experienceToArtifacts`, because MCP Apps, the A2UI egress, codegen, Slack and the i18n content extractor still read them. Those readers are ported in 6.2 and 6.3.
@@ -159,7 +178,7 @@ A load repairs durably only when the **head** is loaded by the **owner or an edi
 Every other load runs with `report-and-proceed` and writes nothing: no repair checkpoint and no `drift_repaired` notification. That covers a checkpoint preview, any review or snapshot share (token in the body or the header), a public page (even when its published checkpoint is the head), and any other viewer.
 
 On the head:
-- **Input drift** is repaired with `remapOperation`.
-- **`output-contract-drift`, and `reshape-*` failures other than the output ceiling,** go to the `repair-manifest` flow, which authors a QuickJS script from the (tainted) sample.
+- **Input drift** is repaired with `remapOperation` (a mechanical re-pin, no model).
+- **Output drift** goes to the `repair-experience` flow: `output-contract-drift`, and a reshaping that failed on the tool's output (loom-ui G11 reports it as a drift record carrying its raw sample), except the output ceiling (`limit-output`: re-authoring a correct script cannot fix a size limit). One `ctx.decide` around `reviseForDrift` over `GenuiPlanner` authors a QuickJS script per drifted handle from **that handle's own** sample (the terminal step's, so a dependent widget repairs too), proves it, and returns one `prompt` operation whose materialized primitives are `remapProvider`s. A reshape failure no output caused (a wall-clock limit, a missing script) is not drift and is not repaired.
 
-The resulting ops fold into a `repair` checkpoint whose parent is the stale version. The handles are served again and answered `REPAIRED`. The owner gets a `drift_repaired` notification and chat line, both with no tool names. Concurrent loads of the same drifting head share one repair (a single flight per dashboard and head): one model spend and one repair checkpoint, and every waiting load is served the repaired handles. A waiting load whose own drifted handles the leader did not cover (split per-widget loads) re-runs once against the repaired head, so its handles get their own repair. A write that still loses to another writer (409), or a blocked projection (422), serves what the load already has. A legacy row (`version_hash IS NULL`) takes the pre-6.1 hydrate under the same rule. For a viewer it runs no repair flow at all (no model spend) and answers a drifted widget `ERROR` while it waits for a repair. It repairs, and persists the repair, only for a `repairsOnLoad` caller.
+The re-pins and the repair fold into ONE new version of the head, written as a `repair` checkpoint whose parent is the stale version. `EXPERIENCE_COMPOSED` for that version is emitted inside the `repair-experience` execution, and its ref is the address the checkpoint's version is stored under. The handles are served again and answered `REPAIRED`. The owner gets a `drift_repaired` notification and chat line, both with no tool names. Concurrent loads of the same drifting head share one repair (a single flight per dashboard and head): one model spend and one repair checkpoint, and every waiting load is served the repaired handles. A waiting load whose own drifted handles the leader did not cover (split per-widget loads) re-runs once against the repaired head, so its handles get their own repair. A write that still loses to another writer (409), or a blocked projection (422), serves what the load already has. A legacy row (`version_hash IS NULL`) takes the pre-6.1 hydrate under the same rule. For a viewer it runs no repair flow at all (no model spend) and answers a drifted widget `ERROR` while it waits for a repair. It repairs, and persists the repair, only for a `repairsOnLoad` caller.
