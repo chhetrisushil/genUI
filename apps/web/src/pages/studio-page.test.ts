@@ -269,9 +269,9 @@ describe("studio-page legacy rows", () => {
       inventory: undefined,
       dashboard: undefined,
     });
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => new Response(JSON.stringify(legacy), { status: 200 }))
+    // The history preview reads the checkpoint through the client's own checkpoint query.
+    getDashboard.mockImplementation(async (_id: string, opts?: { checkpointId?: string }) =>
+      opts?.checkpointId === "c0" ? legacy : detail("v1")
     );
     const page = await mount();
     expect(page.shadowRoot?.querySelector("legacy-notice")).toBeNull(); // the head is fine
