@@ -186,10 +186,6 @@ export class GenuiPage extends LitElement {
       --gx-radius: 10px;
       /* loom-ui's tokens follow genUI's (declared here so a brand override of --gx-* flows through). */
       --lu-text: var(--gx-text);
-      /* loom-ui dims some captions a further 20% (opacity .8): lift the base so they stay AA, by
-         mixing toward the theme's FOREGROUND (lighter on a dark brand, darker on a light one).
-         TODO(loom-ui gap G16): drop this once loom-ui's dim token is AA on its own. */
-      --lu-text-dim: color-mix(in srgb, var(--gx-text-dim) 70%, var(--gx-text));
       --lu-border: var(--gx-border);
       --lu-panel: var(--gx-panel);
       --lu-panel-2: var(--gx-panel-2);
