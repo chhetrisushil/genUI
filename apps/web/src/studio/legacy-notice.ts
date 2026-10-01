@@ -1,7 +1,7 @@
 import { t } from "@genui/i18n/browser";
 import { localized } from "@genui/i18n/lit";
 import { LitElement, css, html } from "lit";
-import { customElement } from "lit/decorators.js";
+import { customElement, property } from "lit/decorators.js";
 
 /**
  * A row from before the Experience model that the server has not converted: it has no Blueprint,
@@ -11,6 +11,10 @@ import { customElement } from "lit/decorators.js";
  */
 @customElement("legacy-notice")
 export class LegacyNotice extends LitElement {
+  /** Set where the reader can ask the agent for a change (the studio). Elsewhere (embed, shared,
+   * experiment) an anonymous reader cannot, so the copy must not tell them to. */
+  @property({ type: Boolean }) agent = false;
+
   constructor() {
     super();
     localized(this);
@@ -29,7 +33,11 @@ export class LegacyNotice extends LitElement {
   `;
 
   render() {
-    return html`<div role="status">${t("This dashboard has not been upgraded yet — ask the agent for a change to convert it.")}</div>`;
+    return html`<div role="status">${
+      this.agent
+        ? t("This dashboard has not been upgraded yet — ask the agent for a change to convert it.")
+        : t("This dashboard is not available yet.")
+    }</div>`;
   }
 }
 

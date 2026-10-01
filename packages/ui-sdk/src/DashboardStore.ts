@@ -47,6 +47,12 @@ export class DashboardStore {
   /** Tail of the layout-write queue: every server-bound layout write runs strictly one at a time. */
   private writeQueue: Promise<unknown> = Promise.resolve();
   private pendingWrites = 0;
+  /** The head re-read waiting in the write queue (not yet started), joined by later callers. */
+  private queuedRead: {
+    dashboardId: string;
+    ifChanged: boolean;
+    promise: Promise<boolean>;
+  } | null = null;
   private confirmed: PublicLayoutSchema | null = null;
   private lastOptimistic: PublicLayoutSchema | null = null;
 
@@ -274,22 +280,64 @@ export class DashboardStore {
    * land over that write's newer result. It is not shown when the dashboard is not the store's, or
    * when a later write has queued meanwhile (that write reconciles the display itself), or, with
    * `ifChanged`, when the head is the very Blueprint version already shown. Resolves to whether the
-   * head was shown; rejects when the GET fails (the caller decides what a stale view means).
+   * display is now at least as fresh as the head (a write landing a newer wire counts); rejects when the GET fails (the caller decides what a stale view means).
    */
   async reloadHead(dashboardId: string, opts?: { ifChanged?: boolean }): Promise<boolean> {
-    const detail = await this.enqueue(() => this.client.getDashboard(dashboardId));
-    if (this.isForeign(dashboardId) || this.pendingWrites !== 0) return false;
-    const next = wireOfDetail(detail);
-    if (
-      opts?.ifChanged === true &&
-      next !== null &&
-      next.blueprint.id === this.wire.get()?.blueprint.id
-    )
-      return false;
-    this.confirmed = detail.layout;
-    this.layout.set(detail.layout);
-    this.wire.set(next);
-    return true;
+    return this.reloadHeadOnce(dashboardId, opts?.ifChanged === true, true);
+  }
+
+  /**
+   * One coalesced, queued re-read. At most one read per dashboard waits in the queue: callers that
+   * arrive while it has not started join it (a burst of N SSE events costs the in-flight GET plus
+   * ONE queued GET, not N). The joined read is `ifChanged` only if every joiner asked for that.
+   * `retry`: a read dropped because a write queued behind it is re-issued once after the queue
+   * drains, unless a write landed a wire meanwhile (then the display is already fresher).
+   */
+  private reloadHeadOnce(
+    dashboardId: string,
+    ifChanged: boolean,
+    retry: boolean
+  ): Promise<boolean> {
+    const slot = this.queuedRead;
+    if (slot !== null && slot.dashboardId === dashboardId) {
+      slot.ifChanged &&= ifChanged;
+      return slot.promise;
+    }
+    const mine: { dashboardId: string; ifChanged: boolean; promise: Promise<boolean> } = {
+      dashboardId,
+      ifChanged,
+      promise: undefined as unknown as Promise<boolean>,
+    };
+    mine.promise = (async () => {
+      const detail = await this.enqueue(() => {
+        // The read starts now: later callers need a fresh one (this GET may predate their event).
+        if (this.queuedRead === mine) this.queuedRead = null;
+        return this.client.getDashboard(dashboardId, { timeoutMs: this.client.writeTimeoutMs });
+      });
+      if (this.isForeign(dashboardId)) return false;
+      if (this.pendingWrites !== 0) {
+        // Superseded: the queued write reconciles the display, but a refused write or one that
+        // carries no wire (display edit) would leave this view stale.
+        if (!retry) return false;
+        const shown = this.wire.get();
+        while (this.pendingWrites !== 0) await this.writeQueue;
+        if (this.wire.get() !== shown) return true; // a write landed a newer wire
+        return this.reloadHeadOnce(dashboardId, mine.ifChanged, false);
+      }
+      const next = wireOfDetail(detail);
+      if (mine.ifChanged) {
+        const shown = this.wire.get();
+        if (next !== null && next.blueprint.id === shown?.blueprint.id) return false;
+        // A legacy head already shown as legacy: nothing to re-land.
+        if (next === null && shown === null) return false;
+      }
+      this.confirmed = detail.layout;
+      this.layout.set(detail.layout);
+      this.wire.set(next);
+      return true;
+    })();
+    this.queuedRead = mine;
+    return mine.promise;
   }
 
   async refreshCheckpoints(dashboardId: string): Promise<void> {

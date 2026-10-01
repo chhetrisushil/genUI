@@ -79,6 +79,7 @@ export class GenuiPage extends LitElement {
   disconnectedCallback(): void {
     for (const unsubscribe of this.unsubscribers) unsubscribe();
     this.unsubscribers = [];
+    this.loadGen++; // a load still in flight is discarded when it lands
     this.hydration?.dispose();
     this.hydration = null;
     super.disconnectedCallback();
@@ -95,8 +96,12 @@ export class GenuiPage extends LitElement {
     }
   }
 
+  /** Bumped by every load and by disconnect: a load that finds it moved was superseded. */
+  private loadGen = 0;
+
   private async load(): Promise<void> {
     if (this.token === "") return;
+    const gen = ++this.loadGen;
     const base = this.baseUrl;
     const token = this.token;
     this.error = null;
@@ -111,6 +116,7 @@ export class GenuiPage extends LitElement {
       });
       if (!res.ok) throw new Error(t("page not found"));
       const page = (await res.json()) as PublicPageResponse;
+      if (gen !== this.loadGen) return; // superseded or disconnected while fetching
       // The page needs a per-viewer token but none was supplied — fail clearly
       // rather than firing hydrate requests that will all 401.
       if (page.requiresViewerToken && viewerToken === "") {
@@ -153,9 +159,15 @@ export class GenuiPage extends LitElement {
         this.legacy = true;
         return;
       }
-      this.hydration = createDashboardHydration({ transport, dashboardId: page.dashboardId });
+      const hydration = createDashboardHydration({ transport, dashboardId: page.dashboardId });
+      if (gen !== this.loadGen) {
+        hydration.dispose();
+        return;
+      }
+      this.hydration = hydration;
       this.wire = wire;
     } catch (e) {
+      if (gen !== this.loadGen) return;
       this.error = e instanceof Error ? e.message : String(e);
     }
   }
