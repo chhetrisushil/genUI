@@ -863,11 +863,13 @@ export class WidgetFrame extends LitElement {
     e.preventDefault();
     const start = { x: e.clientX, y: e.clientY };
     const { colWidth, rowHeight, gap, columns } = measureGrid(grid);
+    // A mirrored grid counts columns from the right: dragging toward the right is toward column 1.
+    const dir = getComputedStyle(grid).direction === "rtl" ? -1 : 1;
     let last: GridPosition = { ...orig };
     this.setAttribute("data-dragging", "");
 
     const onMove = (ev: PointerEvent) => {
-      const dx = Math.round((ev.clientX - start.x) / (colWidth + gap));
+      const dx = Math.round(((ev.clientX - start.x) * dir) / (colWidth + gap));
       const dy = Math.round((ev.clientY - start.y) / (rowHeight + gap));
       const next: GridPosition =
         kind === "move"
