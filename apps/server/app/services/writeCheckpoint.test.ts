@@ -1,4 +1,5 @@
 // apps/server/app/services/writeCheckpoint.test.ts
+import { contentAddress } from "@loom/plugin-content";
 import { describe, expect, it, vi } from "vitest";
 
 // DB-free: nothing may reach the store when the reverse projection is refused.
@@ -8,6 +9,7 @@ vi.mock("../store/experiences", () => ({ getVersion: vi.fn(), putVersion: vi.fn(
 import { artifactsToExperience } from "../experience/convert";
 import { legacyFixtures } from "../experience/fixtures.test-support";
 import { saveCheckpoint } from "../store/dashboards";
+import { scripts } from "../wiring";
 import { LEGACY_PROJECTION_BLOCKED, LegacyProjectionBlocked, writeCheckpoint } from "./experience";
 
 describe("writeCheckpoint — the dual-write gate", () => {
@@ -39,6 +41,67 @@ describe("writeCheckpoint — the dual-write gate", () => {
     expect(LEGACY_PROJECTION_BLOCKED).not.toMatch(/script|step|OPQ_|sha256/);
     expect(String(warn.mock.calls[0]?.[0])).toContain("script-missing");
     expect(saveCheckpoint).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it("releases the script blobs it put before refusing (nothing else would ever collect them)", async () => {
+    const fx = (await legacyFixtures()).find((f) => f.name === "offline-plan")!;
+    const fwd = artifactsToExperience({
+      dashboardId: "d",
+      ownerId: "alice",
+      layout: fx.layout,
+      manifest: fx.manifest,
+      intent: { objective: "x", source: "user" },
+      meta: { author: "alice", createdAt: "2026-09-23T00:00:00Z", sourceKind: "t" },
+    });
+    const source = "(() => 'orphan candidate')()";
+    const released = vi.spyOn(scripts, "delete");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await expect(
+      writeCheckpoint({
+        dashboardId: "d",
+        ownerId: "alice",
+        kind: "visual",
+        label: "edit",
+        experience: fwd.experience!,
+        fields: fwd.fields,
+        scripts: new Map([["ref", source]]),
+      })
+    ).rejects.toBeInstanceOf(LegacyProjectionBlocked);
+    const address = contentAddress(new TextEncoder().encode(source));
+    expect(released).toHaveBeenCalledWith(expect.objectContaining({ __loomContent: address }));
+    expect(await scripts.get({ __loomContent: address })).toBeNull();
+    released.mockRestore();
+    warn.mockRestore();
+  });
+
+  it("a release that fails is logged and the 422 is still what the caller gets", async () => {
+    const fx = (await legacyFixtures()).find((f) => f.name === "offline-plan")!;
+    const fwd = artifactsToExperience({
+      dashboardId: "d",
+      ownerId: "alice",
+      layout: fx.layout,
+      manifest: fx.manifest,
+      intent: { objective: "x", source: "user" },
+      meta: { author: "alice", createdAt: "2026-09-23T00:00:00Z", sourceKind: "t" },
+    });
+    const released = vi.spyOn(scripts, "delete").mockRejectedValue(new Error("db down"));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await expect(
+      writeCheckpoint({
+        dashboardId: "d",
+        ownerId: "alice",
+        kind: "visual",
+        label: "edit",
+        experience: fwd.experience!,
+        fields: fwd.fields,
+        scripts: new Map([["ref", "(() => 1)()"]]),
+      })
+    ).rejects.toMatchObject({ status: 422 });
+    expect(
+      warn.mock.calls.some((c) => String(c[0]).includes("could not release script blob"))
+    ).toBe(true);
+    released.mockRestore();
     warn.mockRestore();
   });
 });

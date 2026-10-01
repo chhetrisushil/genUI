@@ -32,6 +32,7 @@ import {
   handleInventory,
 } from "@loom-ui/hydration";
 import { EXPERIENCE_OP_ACTION, interpretAction, orphanedProviders } from "@loom-ui/planner";
+import type { ContentRef } from "@loom/plugin-content";
 import { widgetEntryFor } from "../compose/catalogue";
 import type { PrivateExecutionManifest } from "../compose/manifest";
 import { UserFacingError } from "../errors";
@@ -386,7 +387,9 @@ export async function writeCheckpoint(input: {
   const experience = seal(input.experience);
   // The scripts go in first: the projection reads them back, and the version must never be
   // written before a script its providers run.
-  for (const [, src] of input.scripts ?? []) await scripts.put(new TextEncoder().encode(src));
+  const putRefs: ContentRef[] = [];
+  for (const [, src] of input.scripts ?? [])
+    putRefs.push(await scripts.put(new TextEncoder().encode(src)));
   let legacy = input.legacy;
   if (legacy === undefined) {
     const sources = new Map([...(input.scripts ?? []), ...(await loadScriptSources(experience))]);
@@ -395,6 +398,20 @@ export async function writeCheckpoint(input: {
     if (blocking.length > 0) {
       console.warn(
         `[experience] ${input.dashboardId}: ${input.kind} refused, the legacy columns cannot carry it: ${blocking.map((f) => `${f.code}: ${f.message}`).join("; ")}`
+      );
+      // Refused BEFORE any version row or reference exists, so nothing records these script
+      // blobs and no retention path would ever collect them (`sweepOrphanVersions` starts from
+      // versions). Release them now: `delete` is reference-aware, so a script some other version
+      // still references is kept. A failure here is logged, never allowed to replace the 422.
+      await Promise.all(
+        putRefs.map((ref) =>
+          scripts.delete(ref).catch((err: unknown) => {
+            console.warn(
+              `[experience] ${input.dashboardId}: could not release script blob ${ref.__loomContent} after a refused write:`,
+              err
+            );
+          })
+        )
       );
       throw new LegacyProjectionBlocked(blocking);
     }

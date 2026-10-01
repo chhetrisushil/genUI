@@ -1,12 +1,12 @@
 import { walk } from "@loom-ui/core";
 import { EXPERIENCE_COMPOSED, putExperience } from "@loom-ui/core/log";
 import { InMemoryContentStore } from "@loom/plugin-content";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { offlineTools } from "../../../test/fixtures";
 import { buildHarness, runFlow } from "../../../test/loomHarness";
 import { OfflineLlmProvider } from "../../llm/offline";
 import { setPlannerForTests } from "../../planner/instance";
-import { offlinePlanner } from "../../planner/testing.test-support";
+import { countToolInvocations, offlinePlanner } from "../../planner/testing.test-support";
 import { GenerateDashboardFlow } from "./flow";
 import type { GenerateInput, GenerateOutput } from "./flow";
 
@@ -81,13 +81,20 @@ describe("generate-dashboard — compose through GenuiPlanner", () => {
   });
 
   it("a replayed generation calls no model and no tool", async () => {
-    const { planner, provider } = offlinePlanner();
+    const { planner, provider, fx } = offlinePlanner();
+    const composed = vi.spyOn(planner, "composeDashboard");
+    const used = countToolInvocations(fx);
     setPlannerForTests(planner);
     const h = buildHarness({ flows: [GenerateDashboardFlow] });
     const first = await runFlow<GenerateOutput>(h, GenerateDashboardFlow, INPUT, "wf-replay");
     expect(first.output.ok).toBe(true);
     const callsAfterFirst = provider.calls;
     expect(callsAfterFirst).toBeGreaterThan(0);
+    // The control: the first run DID sample tools and prove scripts, so zero growth below means something.
+    expect(used.tool).toBeGreaterThan(0);
+    expect(used.sandbox).toBeGreaterThan(0);
+    expect(composed).toHaveBeenCalledTimes(1);
+    const toolsAfterFirst = { ...used };
 
     // The same execution re-driven from its log (what a crash recovery does): the decision is
     // served from DECISION_RECORDED, so the planner's model calls and tool samples never run.
@@ -102,6 +109,10 @@ describe("generate-dashboard — compose through GenuiPlanner", () => {
     expect(again.status).toBe("completed");
     expect((again.variables._output as GenerateOutput).experience).toEqual(first.output.experience);
     expect(provider.calls).toBe(callsAfterFirst);
+    // The runner DID re-run (the planner was called again), yet nothing beneath it executed:
+    // no tool sample, no sandbox proof.
+    expect(composed).toHaveBeenCalledTimes(2);
+    expect(used).toEqual(toolsAfterFirst);
 
     // Negative: a NEW execution has no recorded decision, so it does call the model.
     await runFlow<GenerateOutput>(h, GenerateDashboardFlow, INPUT, "wf-replay-2");

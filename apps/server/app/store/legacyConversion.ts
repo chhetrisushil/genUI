@@ -4,6 +4,7 @@ import { type Experience, type Finding, compile, validateExperience } from "@loo
 import { putExperience, seal } from "@loom-ui/core/log";
 import { HYDRATION_PROJECTION_ID, HYDRATION_PROJECTION_VERSION } from "@loom-ui/hydration";
 import type { PrivateExecutionManifest } from "../compose/manifest";
+import { canonicalExperience } from "../experience/canonical";
 import { catalogFor } from "../experience/catalog";
 import {
   type DashboardFields,
@@ -140,7 +141,8 @@ export async function persistConversion(
 ): Promise<boolean> {
   const store = new PgContentStore(db);
   for (const [, src] of c.scripts) await store.put(new TextEncoder().encode(src));
-  const put = await putExperience(store, c.experience);
+  // Canonical layout, like `putVersion`: ONE byte sequence (one content address) per Experience.
+  const put = await putExperience(store, canonicalExperience(c.experience));
   if (!put.ok) throw new Error(`${row.id}: ${put.finding.message}`);
   await db.query(
     "INSERT INTO app.experience_versions (version_hash, dashboard_id, content_ref, refs_recorded_at) VALUES ($1, $2, $3, now()) ON CONFLICT (version_hash) DO NOTHING",

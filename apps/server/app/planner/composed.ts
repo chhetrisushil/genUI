@@ -10,6 +10,13 @@ import { canonicalExperience } from "../experience/canonical";
 // event needs no store call. Deterministic over the decided ops, so it runs OUTSIDE the decision
 // and re-runs on replay.
 
+// SEMANTICS OF THE EVENT: "composed", NOT "necessarily stored". It is emitted here, inside the
+// execution, before the service writes anything: a 422 (the legacy projection refuses it), a 409
+// head race, or a failed repair write all leave an EXPERIENCE_COMPOSED whose `ref` names a blob
+// that was never put. Consumers must treat `ref` as the address the version WOULD have, and
+// resolve it through the version store before relying on it. The emit stays inside the execution
+// on purpose (it is the log's record of what the model decided); do not move it after the write.
+
 /** The slice of a flow's context this needs (`ctx.emit`). */
 export interface Emitter {
   emit(type: string, payload: unknown): void;

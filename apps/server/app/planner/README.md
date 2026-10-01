@@ -30,7 +30,10 @@ repair    → reviseForDrift(driftReviser("repair-experience"), …)   one decis
 Each flow folds the decided ops onto its base (`composed.ts`), seals, emits
 `EXPERIENCE_COMPOSED` (ref = the content address `putVersion` writes) and returns the sealed
 Experience; the service stores it with `writeCheckpoint` and records usage per dashboard from
-`PlanReport.usage`. The repair uses `driftReviser` rather than the SPI's `revise` so the revision's
+`PlanReport.usage`. `EXPERIENCE_COMPOSED` means *composed*, not *necessarily stored*: it is emitted
+inside the execution, before the service writes, so a 422 (legacy projection refused), a 409 head
+race or a failed repair write leaves an event whose `ref` names a blob that was never put. Resolve
+`ref` through the version store before relying on it; do not move the emit after the write. The repair uses `driftReviser` rather than the SPI's `revise` so the revision's
 `scripts`/`fields` survive (loom-ui G10). The legacy generate/refine loops stay registered for a head
 the converter refuses and are deleted in 6.3.
 

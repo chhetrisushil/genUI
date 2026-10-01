@@ -80,15 +80,29 @@ function effectsIn(src: string): Set<string> {
   for (const [factory, id] of Object.entries(FACTORY)) {
     if (new RegExp(`\\b${factory.replace("$", "\\$")}\\s*[(<]`).test(src)) out.add(id);
   }
-  // A planner call (planner/instance.ts): the model effect runs TRANSIENTLY inside a ctx.decide
-  // under the calling flow's grants (GRANT_SET), so no `llmStep$` names it. The call sites are the
-  // declaration: `planner("<flow>").composeDashboard(` spends llm.generate,
-  // `planner("<flow>").reviseDashboard(` llm.refine, and `reviseForDrift(` llm.repair. Only a
-  // call that NAMES its flow counts — the planner module's own definitions and `driftReviser`
-  // (which takes the flow as a parameter) are not call sites, and every flow imports them.
-  if (/\bplanner\(\s*"[^"]+"\s*\)\s*\.composeDashboard\s*\(/.test(src)) out.add(LLM.LLM_GENERATE);
-  if (/\bplanner\(\s*"[^"]+"\s*\)\s*\.reviseDashboard\s*\(/.test(src)) out.add(LLM.LLM_REFINE);
-  if (/(?<!function )\breviseForDrift\s*\(/.test(src)) out.add(LLM.LLM_REPAIR);
+  // A planner call (planner/instance.ts): the planner's model effect AND its tool samples / sandbox
+  // proofs all run TRANSIENTLY inside a ctx.decide under the calling flow's grants (GRANT_SET), so
+  // no `llmStep$` / `mcpInvoke$` / `sandboxEval$` names them. The call sites are the declaration:
+  // `planner("<flow>").composeDashboard(` spends llm.generate, `.reviseDashboard(` llm.refine,
+  // `reviseForDrift(` llm.repair — and EVERY planner call reaches mcp.invoke and sandbox.eval,
+  // credited here explicitly. They must NOT be left to ride on a legacy executor that happens to
+  // sit in the same import closure: when that is deleted, the "tidy" fix would strip them from
+  // FLOW_GRANTS and deny the planner's tool samples and sandbox proofs in production.
+  // Only a call that NAMES its flow counts — the planner module's own definitions are not call
+  // sites, and every flow imports them.
+  const plannerReach = [MCP_INVOKE_TOOL_ID, SANDBOX_TOOL_ID];
+  if (/\bplanner\(\s*"[^"]+"\s*\)\s*\.composeDashboard\s*\(/.test(src)) {
+    out.add(LLM.LLM_GENERATE);
+    for (const id of plannerReach) out.add(id);
+  }
+  if (/\bplanner\(\s*"[^"]+"\s*\)\s*\.reviseDashboard\s*\(/.test(src)) {
+    out.add(LLM.LLM_REFINE);
+    for (const id of plannerReach) out.add(id);
+  }
+  if (/(?<!function )\breviseForDrift\s*\(/.test(src)) {
+    out.add(LLM.LLM_REPAIR);
+    for (const id of plannerReach) out.add(id);
+  }
   for (const m of src.matchAll(/llmStep\$[^(]*\(\s*[^,]+,\s*(LLM_[A-Z_]+)\s*\)/g)) {
     const hit = LLM_IDS.find(([name]) => name === m[1]);
     // An LLM_* constant we cannot resolve means a new effect exists that this
@@ -136,6 +150,33 @@ function closure(entry: string): Set<string> {
     }
   }
   return effects;
+}
+
+/** Every file in a flow's import closure (stopping at other flows' entries), the entry included. */
+function closureFiles(entry: string): Set<string> {
+  const seen = new Set<string>();
+  const stack = [entry];
+  while (stack.length > 0) {
+    const file = stack.pop() as string;
+    if (seen.has(file) || !fs.existsSync(file)) continue;
+    seen.add(file);
+    if (file !== entry && isFlowEntry(file)) continue;
+    const src = fs.readFileSync(file, "utf-8");
+    for (const m of src.matchAll(/from\s+"([^"]+)"/g)) {
+      const r = resolveImport(file, m[1]);
+      if (r !== undefined) stack.push(r);
+    }
+  }
+  return seen;
+}
+
+/** Every non-test .ts file under the app. */
+function appSources(dir = APP): string[] {
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+    const f = path.join(dir, e.name);
+    if (e.isDirectory()) return e.name === "node_modules" ? [] : appSources(f);
+    return f.endsWith(".ts") && !/\.test(-support)?\.ts$/.test(f) ? [f] : [];
+  });
 }
 
 /** flowId → statically reachable effects, for every flow on disk. */
@@ -230,5 +271,62 @@ describe("FLOW_GRANTS", () => {
         expect(step.effectClass, `step "${step.id}" in "${flowId}"`).toBeDefined();
       }
     }
+  });
+
+  it("credits a planner call with the model effect AND the tool/sandbox reach, on its own", () => {
+    // Simulates compose/executor.ts (the legacy loop) being deleted: a flow whose ONLY evidence is
+    // the planner call must still reach mcp.invoke and sandbox.eval, or the grant row gets
+    // "tidied" and production denies the planner's tool samples and sandbox proofs.
+    const generate = effectsIn('await planner("x").composeDashboard(a, b);');
+    expect([...generate].sort()).toEqual(
+      [LLM.LLM_GENERATE, MCP_INVOKE_TOOL_ID, SANDBOX_TOOL_ID].sort()
+    );
+    const refine = effectsIn('await planner("x").reviseDashboard(a, b);');
+    expect([...refine].sort()).toEqual(
+      [LLM.LLM_REFINE, MCP_INVOKE_TOOL_ID, SANDBOX_TOOL_ID].sort()
+    );
+    const repair = effectsIn('await reviseForDrift(driftReviser("x"), a);');
+    expect([...repair].sort()).toEqual(
+      [LLM.LLM_REPAIR, MCP_INVOKE_TOOL_ID, SANDBOX_TOOL_ID].sort()
+    );
+  });
+
+  it("keeps mcp.invoke and sandbox.eval on the planner-driven flows' rows", () => {
+    for (const flowId of ["generate-dashboard", "refine-dashboard", "repair-experience"]) {
+      expect(FLOW_GRANTS[flowId], flowId).toContain(MCP_INVOKE_TOOL_ID);
+      expect(FLOW_GRANTS[flowId], flowId).toContain(SANDBOX_TOOL_ID);
+    }
+  });
+
+  it('names, in every planner("X") / driftReviser("X") literal, the flow that owns the call', () => {
+    // planner(X) spends flow X's grants at runtime; the static table above derives a flow's reach
+    // from the files IT imports. If a literal sits where flow X does not own it, the two disagree:
+    // the table credits one flow and the runtime spends another's row.
+    const owners = new Map<string, Set<string>>(); // file -> flow dirs whose closure holds it
+    for (const dir of fs.readdirSync(path.join(APP, "flows"))) {
+      const entry = path.join(APP, "flows", dir, "flow.ts");
+      if (!fs.existsSync(entry)) continue;
+      for (const f of closureFiles(entry)) {
+        if (!owners.has(f)) owners.set(f, new Set());
+        owners.get(f)?.add(dir);
+      }
+    }
+    let literals = 0;
+    for (const file of appSources()) {
+      const src = fs.readFileSync(file, "utf-8");
+      for (const m of src.matchAll(/\b(?:planner|driftReviser)\(\s*"([^"]+)"\s*\)/g)) {
+        literals++;
+        const flow = m[1];
+        const underFlow = file.startsWith(path.join(APP, "flows", flow) + path.sep);
+        const onlyThatFlow =
+          [...(owners.get(file) ?? [])].every((d) => d === flow) && owners.has(file);
+        expect(
+          underFlow || onlyThatFlow,
+          `${path.relative(APP, file)} names planner "${flow}" but is not under flows/${flow}/ nor imported only by it`
+        ).toBe(true);
+      }
+    }
+    // Not vacuous: the three planner-driven flows each have a literal.
+    expect(literals).toBeGreaterThanOrEqual(3);
   });
 });
