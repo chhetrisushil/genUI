@@ -186,6 +186,7 @@ export class GenuiPage extends LitElement {
       --gx-radius: 10px;
       /* loom-ui's tokens follow genUI's (declared here so a brand override of --gx-* flows through). */
       --lu-text: var(--gx-text);
+      --lu-text-dim: var(--gx-text-dim); /* also feeds --lu-text-caption */
       --lu-border: var(--gx-border);
       --lu-panel: var(--gx-panel);
       --lu-panel-2: var(--gx-panel-2);

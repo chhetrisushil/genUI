@@ -42,15 +42,20 @@ test("no browser bundle contains provider content, and none ships a wasm sandbox
   expect(wasm).toEqual([]);
 });
 
-// ── The distributable embed has a size ceiling ───────────────────────────────
-// `genui-page.js` is dropped into third-party pages. It measured ~385 kB minified before loom-ui's
-// zod-free `@loom-ui/core/browser` (gap G14) and 285 kB (285,340 bytes) after, on 2026-10-01; the
-// ceiling is that plus ~15%: headroom, not a license to grow. Zod is still in the embed, but from
-// genUI's own `@genui/shared` schemas and `@loom/core`, not from loom-ui, so its absence is not
-// assertable here.
-const EMBED_CEILING_BYTES = 330 * 1000;
+// ── The distributable embed has a size ceiling and ships no zod ──────────────
+// `genui-page.js` is dropped into third-party pages. It measured 313 kB before `@genui/shared`
+// declared `"sideEffects": false` (which let the bundler drop the barrel's top-level zod
+// schemas) and 228,216 bytes after, on 2026-10-01; the ceiling is that plus ~15%: headroom, not a
+// license to grow. Zod is gone from the embed entirely, so that IS assertable: `ZodError` is a
+// string zod always carries, and its return means a schema module is being pulled in again.
+const EMBED_CEILING_BYTES = 262 * 1000;
 
 test("the distributable embed bundle stays under its size ceiling", () => {
   const size = fs.statSync(path.join(DIST, "genui-page.js")).size;
   expect(size, `genui-page.js is ${size} bytes`).toBeLessThan(EMBED_CEILING_BYTES);
+});
+
+test("the distributable embed bundle contains no zod", () => {
+  const text = fs.readFileSync(path.join(DIST, "genui-page.js"), "utf8");
+  expect(text.includes("ZodError"), "genui-page.js contains zod (ZodError)").toBe(false);
 });

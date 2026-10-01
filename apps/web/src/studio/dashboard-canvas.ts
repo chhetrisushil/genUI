@@ -82,6 +82,14 @@ export class DashboardCanvas extends LitElement {
     [data-container-role] [data-widget-id] {
       min-height: ${ROW_HEIGHT}px;
     }
+    /* An auto-height flow or wizard child has no definite height, so a chart sizes by aspect ratio
+       of the container width. loom-ui's 16 / 9 default is ~560px at 1000px wide and ~790px at
+       1400px; 3 / 1 gives ~333px and ~467px, near the old fixed height without a runaway on
+       wide screens. Grid cells have a definite height and ignore this. */
+    [data-layout="flex"] > [data-widget-id],
+    [data-container-role] [data-widget-id] {
+      --lu-chart-aspect: 3 / 1;
+    }
     [data-widget-id][hidden] {
       display: none;
     }
