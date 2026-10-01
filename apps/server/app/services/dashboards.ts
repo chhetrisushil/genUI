@@ -25,7 +25,7 @@ import {
   validateForm,
 } from "@genui/shared";
 import { type Experience, type Finding, type Operation, apply, walk } from "@loom-ui/core";
-import { executeProvider, remapOperation } from "@loom-ui/hydration";
+import { type DriftRecord, executeProvider, remapOperation } from "@loom-ui/hydration";
 import type { LoomApp } from "@loom/app";
 import { unwrapTainted } from "@loom/classify";
 import { contentAddress } from "@loom/plugin-content";
@@ -49,6 +49,7 @@ import { UserFacingError } from "../errors";
 import type { GenerateOutput } from "../flows/generate-dashboard/flow";
 import type { RefineFlowOutput } from "../flows/refine-dashboard/flow";
 import type { RemapOutput } from "../flows/remap-component/flow";
+import type { RepairExperienceOutput } from "../flows/repair-experience/flow";
 import type { RepairFlowOutput } from "../flows/repair-manifest/flow";
 import type { RunWorkflowInput, RunWorkflowOutput } from "../flows/run-workflow/flow";
 import { RunWorkflowFlow } from "../flows/run-workflow/flow";
@@ -66,7 +67,7 @@ import {
 import { transientHydrate } from "../hydrate/transient";
 import { WIZARD_SYSTEM } from "../llm/prompts";
 import { type ContextRequirements, contextRequirementsOf } from "../mcp/context";
-import { tryDeterministicRefine } from "../refine/deterministic";
+import { deterministicRefine, tryDeterministicRefine } from "../refine/deterministic";
 import { getApplicationGuide } from "../store/applications";
 import * as store from "../store/dashboards";
 import { appDb, newId } from "../store/db";
@@ -993,9 +994,18 @@ export async function refineDashboard(
       durationMs: Date.now() - startedAt,
     });
 
-  // Fast path: mechanical tweaks (resize/move/remove/rename/priority) map to
-  // layout ops and need NO LLM. A clicked widget resolves "this"/"it".
-  const mechanical = tryDeterministicRefine(head.layout, instruction, targetComponentId);
+  // The head's Experience (a legacy head is converted on the spot); undefined only for a head the
+  // converter refuses, which keeps the pre-6.1 legacy path below until it converts.
+  const ownerId = dash?.ownerId ?? userId;
+  const ce = await ensureExperience(head);
+
+  // Fast path: mechanical tweaks (resize/move/remove/rename/priority) need NO LLM. Matched over
+  // the head's Experience nodes and emitted as operations; a head that stayed legacy matches the
+  // layout and emits layout ops, as before. A clicked widget resolves "this"/"it".
+  const mechanical =
+    ce !== undefined
+      ? deterministicRefine(ce.experience, instruction, targetComponentId)
+      : tryDeterministicRefine(head.layout, instruction, targetComponentId);
   if (mechanical) {
     const applied = await applyLayoutOps(
       dashboardId,
@@ -1018,21 +1028,25 @@ export async function refineDashboard(
     };
   }
 
-  // Scope the instruction to the clicked widget for the LLM.
-  const scopedInstruction = targetComponent
-    ? `The user selected the "${targetComponent.title ?? targetComponent.id}" widget (component id: ${targetComponent.id}) as the subject. Apply this to that widget: ${instruction}`
-    : instruction;
-
   const tools = await listToolInfo();
   const executionId = `refine-${dashboardId}-${head.seq + 1}-${newId("x")}`;
   trackExecution(executionId, userId, requestId);
   try {
-    const spec = singleStepSpec(scopedInstruction, "refine-dashboard", {
+    if (ce === undefined)
+      return await refineLegacyHead(
+        { dashboardId, userId, ownerId, head, brandGuide, targetComponent, instruction },
+        { tools, executionId, recordAgent }
+      );
+    // The Experience path: the revision is one decision on the head, folded to the next version.
+    const spec = singleStepSpec(instruction, "refine-dashboard", {
       userId,
       blueprintId: dashboardId,
-      title: head.layout.title,
-      instruction: scopedInstruction,
-      currentPlanJson: JSON.stringify(planFromCheckpoint(head)),
+      instruction,
+      // The clicked widget scopes the revision to its node.
+      ...(targetComponentId !== undefined && { scopeNodeIds: [targetComponentId] }),
+      experience: ce.experience,
+      fields: ce.fields,
+      scripts: Object.fromEntries(await loadScriptSources(ce.experience)),
       nowIso: new Date().toISOString(),
       tools,
       ...(brandGuide !== undefined && { brandGuide }),
@@ -1040,34 +1054,30 @@ export async function refineDashboard(
     const result = await runWorkflowSpec(spec, {}, executionId);
     if (result.status !== "completed") throw new UserFacingError("refine did not complete");
     const out = stepOutput<RefineFlowOutput>(result.output);
-    if (out === undefined || !out.ok || !out.layout || !out.manifest) {
+    if (out === undefined || !out.ok || !out.experience || !out.fields) {
       throw new UserFacingError(out?.error ?? result.output.error ?? "refine failed");
     }
-    // Re-derive the default window (a refine may have changed the widgets' spans).
-    const refined = withDefaultRange(out.layout, out.manifest);
-    const ownerId = dash?.ownerId ?? userId;
-    const ce = await ensureExperience(head);
-    const { info: ckpt, layout } = await saveArtifacts({
+    const written = await writeCheckpoint({
       dashboardId,
       ownerId,
-      base: ce,
       kind: "prompt",
       // The instruction is the refiner's own words: editor-only (user ruling).
       label: REFINED_LABEL,
       editorLabel: instruction,
-      layout: refined,
-      manifest: out.manifest,
-      intent: await intentOf(ce, head),
+      experience: out.experience,
+      fields: out.fields,
+      scripts: new Map(Object.entries(out.scripts ?? {})),
       parentCheckpointId: head.id,
       expectedHeadId: head.id,
     });
-    notifyCheckpoint(userId, dashboardId, ckpt, instruction);
+    notifyCheckpoint(userId, dashboardId, written.info, instruction);
+    // This refine's spend, from the planner's report (summed over every model call).
     const tokens = out.tokens ?? { input: 0, output: 0 };
     const totalTokens = await store.addTokenUsage(dashboardId, tokens);
     await recordAgent(out.summary ?? "Updated.");
     return {
-      layout,
-      checkpointId: ckpt.id,
+      layout: written.layout,
+      checkpointId: written.info.id,
       agentSummary: out.summary ?? "Updated.",
       data: out.data ?? {},
       tokens,
@@ -1076,6 +1086,78 @@ export async function refineDashboard(
   } finally {
     untrackExecution(executionId);
   }
+}
+
+/**
+ * The pre-6.1 refine, verbatim, for a head the converter refuses (it stays legacy until it
+ * converts, pre-flight P16): the refine model call and validation run in the legacy flow loop,
+ * and the new artifacts are saved legacy-only. Deleted in 6.3 with the legacy flow loop.
+ */
+async function refineLegacyHead(
+  a: {
+    dashboardId: string;
+    userId: string;
+    ownerId: string;
+    head: store.CheckpointRecord;
+    brandGuide: string | undefined;
+    targetComponent: PublicLayoutSchema["components"][number] | undefined;
+    instruction: string;
+  },
+  run: {
+    tools: Awaited<ReturnType<typeof listToolInfo>>;
+    executionId: string;
+    recordAgent: (text: string) => Promise<ChatMessage>;
+  }
+): Promise<RefineResponse & { data: Record<string, CanonicalDataShape> }> {
+  const { dashboardId, userId, ownerId, head, brandGuide, targetComponent, instruction } = a;
+  // Scope the instruction to the clicked widget for the LLM.
+  const scopedInstruction = targetComponent
+    ? `The user selected the "${targetComponent.title ?? targetComponent.id}" widget (component id: ${targetComponent.id}) as the subject. Apply this to that widget: ${instruction}`
+    : instruction;
+  const spec = singleStepSpec(scopedInstruction, "refine-dashboard", {
+    userId,
+    blueprintId: dashboardId,
+    title: head.layout.title,
+    instruction: scopedInstruction,
+    currentPlanJson: JSON.stringify(planFromCheckpoint(head)),
+    nowIso: new Date().toISOString(),
+    tools: run.tools,
+    ...(brandGuide !== undefined && { brandGuide }),
+  });
+  const result = await runWorkflowSpec(spec, {}, run.executionId);
+  if (result.status !== "completed") throw new UserFacingError("refine did not complete");
+  const out = stepOutput<RefineFlowOutput>(result.output);
+  if (out === undefined || !out.ok || !out.layout || !out.manifest) {
+    throw new UserFacingError(out?.error ?? result.output.error ?? "refine failed");
+  }
+  // Re-derive the default window (a refine may have changed the widgets' spans).
+  const refined = withDefaultRange(out.layout, out.manifest);
+  const { info: ckpt, layout } = await saveArtifacts({
+    dashboardId,
+    ownerId,
+    base: undefined,
+    kind: "prompt",
+    // The instruction is the refiner's own words: editor-only (user ruling).
+    label: REFINED_LABEL,
+    editorLabel: instruction,
+    layout: refined,
+    manifest: out.manifest,
+    intent: await intentOf(undefined, head),
+    parentCheckpointId: head.id,
+    expectedHeadId: head.id,
+  });
+  notifyCheckpoint(userId, dashboardId, ckpt, instruction);
+  const tokens = out.tokens ?? { input: 0, output: 0 };
+  const totalTokens = await store.addTokenUsage(dashboardId, tokens);
+  await run.recordAgent(out.summary ?? "Updated.");
+  return {
+    layout,
+    checkpointId: ckpt.id,
+    agentSummary: out.summary ?? "Updated.",
+    data: out.data ?? {},
+    tokens,
+    totalTokens,
+  };
 }
 
 // ── Hydration + the drift-repair loop ────────────────────────────────────────
@@ -1126,8 +1208,19 @@ async function repairHead(
   ownerId: string,
   dashboardOwner: string | undefined
 ): Promise<{ experience: Experience; handles: Set<string> } | undefined> {
-  const { ops, scripts: repairScripts } = await repairOperations(ce, served, ownerId);
-  const applied = ops.length > 0 ? applyProviderOps(ce.experience, ops) : undefined;
+  const {
+    ops,
+    scripts: repairScripts,
+    experience: composed,
+  } = await repairOperations(ce, served, ownerId, checkpoint.dashboardId);
+  // The flow's own sealed result when the model ran (the address EXPERIENCE_COMPOSED recorded);
+  // otherwise the mechanical re-pins folded here.
+  const applied =
+    composed !== undefined
+      ? ({ ok: true, experience: composed } as const)
+      : ops.length > 0
+        ? applyProviderOps(ce.experience, ops)
+        : undefined;
   if (!applied?.ok) return undefined;
   let ckpt: CheckpointInfo;
   try {
@@ -1206,7 +1299,9 @@ export async function hydrate(
   };
   const served = await serveDashboard({ ...same, experience: ce.experience, body: req });
   const repaired = new Set<string>();
-  if (!readOnly && (served.drifts.length > 0 || served.reshapeFailures.length > 0)) {
+  // A reshaping that failed on the tool's OUTPUT arrives as a drift record too (loom-ui G11), with
+  // its raw sample; a failure no output caused (a wall-clock limit, a missing script) is not one.
+  if (!readOnly && served.drifts.length > 0) {
     // Single flight per (dashboard, head): concurrent loads of the same drifting head share ONE
     // repair (one model spend, one repair checkpoint); a follower waits for the leader's
     // outcome and is served the repaired handles too, instead of paying again and losing 409.
@@ -1227,10 +1322,7 @@ export async function hydrate(
     // A follower whose OWN drifted handles the leader did not cover (split per-widget loads ask
     // for different handles) re-runs once against the repaired head: its handles get their own
     // repair (a new flight on the new head) instead of being left broken.
-    const mine = new Set([
-      ...served.drifts.map((d) => d.handle),
-      ...served.reshapeFailures.map((f) => f.handle),
-    ]);
+    const mine = new Set(served.drifts.map((d) => d.handle));
     const covered = outcome?.handles ?? new Set<string>();
     if (!leader && outcome !== undefined && !followUp && [...mine].some((h) => !covered.has(h)))
       return hydrate(req, viewerId, locale, access, true);
@@ -1297,117 +1389,88 @@ function applyProviderOps(
 }
 
 /** An output-size ceiling is a limit, not drift: re-authoring the same correct script cannot fix it. */
-const isOutputCeilingFinding = (f: Finding): boolean =>
-  f.code === "reshape-limitExceeded" && f.message.includes('"kind":"output"');
+const isOutputCeiling = (d: DriftRecord): boolean => d.reshapeFailureKind === "limit-output";
 
 /**
- * The head's repair, as provider operations. Input drift (a tool's schema pin moved) is a
- * mechanical re-pin (`remapOperation`). Output drift and reshape failures re-author the
- * reshaping through the durable `repair-manifest` flow — the same agent the legacy path runs —
- * against the raw sample the load captured (or a fresh one), and re-point the provider at the
- * proven script. Handles whose repair fails are left as they are (the load's error stands).
+ * The head's repair. Input drift (a tool's schema pin moved) is a mechanical re-pin
+ * (`remapOperation`, no model). Output drift — a reshaped value that no longer satisfies its
+ * widget's contract, or a reshaping that failed on the tool's output (loom-ui G11), each carrying
+ * the raw sample the load captured — is re-authored through the durable `repair-experience`
+ * flow: ONE decision around `reviseForDrift` over GenuiPlanner, whose revision folds (with the
+ * re-pins) onto the head as ONE new version. Handles whose repair fails are left as they are
+ * (the load's error stands).
+ *
+ * `ops` are the provider operations (the re-pins, then the repair's materialized
+ * `remapProvider`s), `scripts` the ones the repair introduced; `experience` is the flow's own
+ * sealed result — the version whose address EXPERIENCE_COMPOSED recorded — when the model ran.
  */
 async function repairOperations(
   ce: CheckpointExperience,
   served: ServedDashboard,
-  ownerId: string
-): Promise<{ ops: RemapProviderOp[]; scripts: Map<string, string>; tools: string[] }> {
+  ownerId: string,
+  dashboardId: string
+): Promise<{
+  ops: RemapProviderOp[];
+  scripts: Map<string, string>;
+  tools: string[];
+  experience?: Experience;
+}> {
   const exp = ce.experience;
-  const ops: RemapProviderOp[] = [];
-  const scripts = new Map<string, string>();
+  const pins: RemapProviderOp[] = [];
+  const drift: DriftRecord[] = [];
   const tools = new Set<string>();
   const done = new Set<string>();
   const specOf = (handle: string) =>
     Object.hasOwn(exp.providers, handle) ? exp.providers[handle] : undefined;
   const toolOf = (handle: string) => specOf(handle)?.executionGraph.at(-1)?.toolName ?? handle;
 
-  // Input drift: a pin move, remapped mechanically.
-  const reshapeWork: { handle: string; sample?: unknown }[] = [];
   for (const report of served.drifts) {
     if (done.has(report.handle)) continue;
     const input = report.drift.filter((d) => d.kind === "input");
-    const output = report.drift.find((d) => d.kind === "output");
+    const output = report.drift.filter((d) => d.kind === "output" && !isOutputCeiling(d));
     if (input.length > 0) {
       const r = remapOperation(report.spec, input);
       if (r.ok && r.op.type === "remapProvider") {
-        ops.push(r.op);
+        pins.push(r.op);
         tools.add(toolOf(report.handle));
         done.add(report.handle);
       }
-    } else if (output !== undefined) {
+    } else if (output.length > 0) {
       done.add(report.handle);
-      reshapeWork.push({
-        handle: report.handle,
-        ...(output.observedSample !== undefined && {
-          sample: unwrapTainted(output.observedSample),
-        }),
-      });
+      drift.push(...output);
     }
   }
-  for (const { handle, finding } of served.reshapeFailures) {
-    if (done.has(handle) || isOutputCeilingFinding(finding)) continue;
-    done.add(handle);
-    reshapeWork.push({ handle });
-  }
-  if (reshapeWork.length === 0) return { ops, scripts, tools: [...tools] };
+  if (drift.length === 0) return { ops: pins, scripts: new Map(), tools: [...tools] };
 
-  const sources = await loadScriptSources(exp);
-  const typeOf = new Map<string, string>();
-  for (const n of bindersOf(exp)) if (!typeOf.has(n.handle)) typeOf.set(n.handle, n.type);
-  const invoker = requireEffectRuntime();
-  const repairs = await Promise.all(
-    reshapeWork.map(async ({ handle, sample }) => {
-      const spec = specOf(handle);
-      if (spec === undefined) return undefined;
-      let rawSample = sample;
-      if (rawSample === undefined) {
-        // No sample rode the failure: fetch the RAW terminal output once (a whole-output path, unchecked).
-        const raw = await executeProvider(
-          {
-            ...spec,
-            reshaping: { engine: "JSONPath", scriptRef: "" },
-            outputCheck: undefined,
-            outputShapeHash: "",
-          },
-          { invoker, argumentHook: genuiArgumentHook(ownerId, undefined) }
-        );
-        if (!raw.ok) return undefined;
-        rawSample = raw.value;
-      }
-      const tool = toolOf(handle);
-      const result = await runWorkflowSpec(
-        singleStepSpec(`repair ${tool}`, "repair-manifest", {
-          tool,
-          componentType: typeOf.get(handle) ?? "data_table",
-          oldScript:
-            spec.reshaping.engine === "QuickJS"
-              ? (sources.get(spec.reshaping.scriptRef) ?? "")
-              : "",
-          rawSample,
-          nowIso: new Date().toISOString(),
-          ownerId,
-        }),
-        {},
-        `rep-${newId("x")}`
-      );
-      const repair =
-        result.status === "completed" ? stepOutput<RepairFlowOutput>(result.output) : undefined;
-      if (repair?.ok !== true || repair.reshapeScript === undefined) return undefined;
-      const scriptRef = contentAddress(new TextEncoder().encode(repair.reshapeScript));
-      return { handle, tool, spec, script: repair.reshapeScript, scriptRef };
-    })
+  const result = await runWorkflowSpec(
+    singleStepSpec("repair drifted data mappings", "repair-experience", {
+      userId: ownerId,
+      blueprintId: dashboardId,
+      experience: exp,
+      fields: ce.fields,
+      scripts: Object.fromEntries(await loadScriptSources(exp)),
+      drift,
+      pins,
+      tools: await listToolInfo(),
+      nowIso: new Date().toISOString(),
+    }),
+    {},
+    `rep-${newId("x")}`
   );
-  for (const r of repairs) {
-    if (r === undefined) continue;
-    scripts.set(r.scriptRef, r.script);
-    tools.add(r.tool);
-    ops.push({
-      type: "remapProvider",
-      handle: r.handle,
-      spec: { ...r.spec, reshaping: { engine: "QuickJS", scriptRef: r.scriptRef } },
-    });
-  }
-  return { ops, scripts, tools: [...tools] };
+  const repair =
+    result.status === "completed" ? stepOutput<RepairExperienceOutput>(result.output) : undefined;
+  if (repair?.unrepaired?.length)
+    console.warn(`[repair] ${dashboardId}: left as they were: ${repair.unrepaired.join("; ")}`);
+  // Nothing was authored: the re-pins (if any) still stand on their own.
+  if (repair?.ok !== true || repair.experience === undefined)
+    return { ops: pins, scripts: new Map(), tools: [...tools] };
+  for (const o of repair.ops ?? []) tools.add(toolOf(o.handle));
+  return {
+    ops: [...pins, ...(repair.ops ?? [])],
+    scripts: new Map(Object.entries(repair.scripts ?? {})),
+    tools: [...tools],
+    experience: repair.experience,
+  };
 }
 
 /** Every bound semantic node: its handle and widget type (the repair's contract). */

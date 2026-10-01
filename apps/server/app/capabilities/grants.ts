@@ -43,7 +43,7 @@ import {
 // `grants.test.ts`: from each flow module, follow relative imports and collect
 // every step-factory call and `step$` id found along the way. Traversal stops at
 // another flow's module — `run-workflow` imports the capability registry, which
-// imports all four capability flows, but those effects run in the CHILD's own
+// imports all five capability flows, but those effects run in the CHILD's own
 // execution under its own workflowId, so they are not this flow's authority.
 //
 // That closure over-approximates (a module may be imported for one export while
@@ -81,7 +81,7 @@ export const GRANT_SET = "grantSet";
 
 /**
  * flowId → the effect ids that flow may invoke. A flow absent from this table is
- * denied every effect, so all twelve appear, including the four that reach none.
+ * denied every effect, so every flow appears, including the three that reach none.
  */
 export const FLOW_GRANTS: Record<string, readonly string[]> = {
   // Capability flows — the four `awaitChild` spawns, and the only entries also
@@ -90,6 +90,9 @@ export const FLOW_GRANTS: Record<string, readonly string[]> = {
   "refine-dashboard": [LLM_REFINE, MCP_INVOKE_TOOL_ID, SANDBOX_TOOL_ID],
   "remap-component": [LLM_RESHAPE, MCP_INVOKE_TOOL_ID, SANDBOX_TOOL_ID],
   "repair-manifest": [LLM_REPAIR, SANDBOX_TOOL_ID],
+  // The planner's repair: the model call, its sample/proof calls and the script proofs run
+  // transiently inside one ctx.decide under THIS row (GRANT_SET), not as journaled steps.
+  "repair-experience": [LLM_REPAIR, MCP_INVOKE_TOOL_ID, SANDBOX_TOOL_ID],
 
   // The spine: dispatches tool steps directly, and runs the ReAct loop in its own
   // runner body (ADR 0087) — so the model call and every agent tool are ITS

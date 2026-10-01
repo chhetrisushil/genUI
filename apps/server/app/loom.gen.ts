@@ -9,17 +9,20 @@ import * as _f5 from "./flows/presubmit/flow";
 import * as _f6 from "./flows/refine-blueprint/flow";
 import * as _f7 from "./flows/refine-dashboard/flow";
 import * as _f8 from "./flows/remap-component/flow";
-import * as _f9 from "./flows/repair-manifest/flow";
-import * as _f10 from "./flows/run-workflow/flow";
-import * as _f11 from "./flows/tool-watch/flow";
+import * as _f9 from "./flows/repair-experience/flow";
+import * as _f10 from "./flows/repair-manifest/flow";
+import * as _f11 from "./flows/run-workflow/flow";
+import * as _f12 from "./flows/tool-watch/flow";
 
-export const flowModules = [_f0, _f1, _f2, _f3, _f4, _f5, _f6, _f7, _f8, _f9, _f10, _f11];
+export const flowModules = [_f0, _f1, _f2, _f3, _f4, _f5, _f6, _f7, _f8, _f9, _f10, _f11, _f12];
 
 import * as _a0 from "./agents/analyst";
 import * as _a1 from "./agents/execute";
-import * as _a2 from "./agents/tools";
+import * as _a2 from "./agents/ids";
+import * as _a3 from "./agents/loop";
+import * as _a4 from "./agents/tools";
 
-export const agentModules = [_a0, _a1, _a2];
+export const agentModules = [_a0, _a1, _a2, _a3, _a4];
 
 export const toolModules = [];
 

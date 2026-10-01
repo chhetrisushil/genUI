@@ -1,7 +1,8 @@
 import type { TransientInvoker } from "@loom-ui/hydration";
+import type { DriftReviser } from "@loom-ui/planner";
 import { GRANT_SET } from "../capabilities/grants";
 import { activeModelLabel, scripts } from "../wiring";
-import { GenuiPlanner } from "./genuiPlanner";
+import { type DashboardRevision, GenuiPlanner } from "./genuiPlanner";
 import { transientModel } from "./model";
 
 // The process's planners. Their own module, not part of `wiring.ts`: `genuiPlanner.ts` imports
@@ -58,4 +59,13 @@ export function planner(flowId: string): GenuiPlanner {
 /** Test seam: serve `p` from `planner()` (undefined restores). Flow unit tests run their own EffectRuntime, not the app's. */
 export function setPlannerForTests(p: GenuiPlanner | undefined): void {
   override = p;
+}
+
+/**
+ * `reviseForDrift`'s reviser over `flowId`'s planner. It resolves to genUI's own revision (the
+ * scripts and fields the repair introduced), not the narrowed `PlanResult` that `Planner.revise`
+ * returns — loom-ui G10.
+ */
+export function driftReviser(flowId: string): DriftReviser<DashboardRevision> {
+  return { revise: (input, ctx) => planner(flowId).reviseDashboard(input, ctx) };
 }

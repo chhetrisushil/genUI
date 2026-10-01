@@ -1,6 +1,10 @@
 import type { PublicLayoutSchema } from "@genui/shared";
+import { type Experience, apply } from "@loom-ui/core";
 import { describe, expect, it } from "vitest";
-import { tryDeterministicRefine } from "./deterministic";
+import { artifactsToExperience, blockingFindings } from "../experience/convert";
+import { legacyFixtures } from "../experience/fixtures.test-support";
+import { layoutOpsToOperations } from "../services/experience";
+import { deterministicRefine, tryDeterministicRefine } from "./deterministic";
 
 const layout: PublicLayoutSchema = {
   blueprintId: "d",
@@ -138,4 +142,102 @@ describe("deterministic refine — whole-widget ops still fast-path", () => {
       expect(r!.ops[0].componentId).toBe(cid);
     });
   }
+});
+
+// ── The Experience spelling: matched over the nodes, emitted as operations ────
+// The same instructions, read off a sealed Experience (`label.fallback`, `type`, placement) and
+// emitted as loom-ui operations. Parity with the legacy spelling is the contract: the layout-op
+// path mapped through `layoutOpsToOperations` and this one must say the same thing.
+
+describe("deterministic refine — over the Experience", () => {
+  async function head(): Promise<{ exp: Experience; layout: PublicLayoutSchema }> {
+    const fx = (await legacyFixtures()).find((f) => f.name === "offline-plan")!;
+    const r = artifactsToExperience({
+      dashboardId: "dash_1",
+      ownerId: "alice",
+      layout: fx.layout,
+      manifest: fx.manifest,
+      intent: { objective: "x", source: "user" },
+      meta: { author: "alice", createdAt: "2026-09-23T00:00:00Z", sourceKind: "t" },
+    });
+    if (r.experience === undefined || blockingFindings(r.findings).length > 0)
+      throw new Error("fixture did not convert");
+    return { exp: r.experience, layout: fx.layout };
+  }
+
+  const cases: [string, string | undefined][] = [
+    ["remove the stockout risk table", undefined],
+    ["make the revenue trend bigger", undefined],
+    ["make the revenue region chart full width", undefined],
+    ["move the top products table to the top", undefined],
+    ["rename Stockout risk to Low stock watch", undefined],
+    ["make the revenue trend load lazily", undefined],
+    ["load the revenue region chart first", undefined],
+    ["make it smaller", "low_stock"],
+  ];
+  for (const [instr, target] of cases) {
+    it(`says what the legacy spelling says for "${instr}"`, async () => {
+      const { exp, layout } = await head();
+      const legacy = tryDeterministicRefine(layout, instr, target);
+      const next = deterministicRefine(exp, instr, target);
+      expect(legacy, "legacy handles it").not.toBeNull();
+      expect(next, "the Experience form handles it").not.toBeNull();
+      expect(next!.summary).toBe(legacy!.summary);
+      expect(next!.ops).toEqual(layoutOpsToOperations(exp, legacy!.ops).ops);
+    });
+  }
+
+  it("emits the operation itself, 1-based on the grid", async () => {
+    const { exp } = await head();
+    // revenue_trend sits at x 0, y 0, 8 wide, 4 tall (0-based) = column 1, row 1.
+    expect(deterministicRefine(exp, "make the revenue trend bigger")!.ops).toEqual([
+      { type: "setPlacement", nodeId: "revenue_trend", span: 10, row: 1, rowSpan: 5, column: 1 },
+    ]);
+    expect(deterministicRefine(exp, "remove the stockout risk table")!.ops).toEqual([
+      { type: "removeNode", nodeId: "low_stock" },
+    ]);
+  });
+
+  it("matches a node by its label's fallback text", async () => {
+    const { exp } = await head();
+    const r = deterministicRefine(exp, "rename top products to best sellers");
+    expect(r!.ops).toEqual([expect.objectContaining({ type: "setLabel", nodeId: "top_products" })]);
+    expect(r!.summary).toBe('Renamed "Top products (30d)" to "best sellers".');
+  });
+
+  it("defers what the legacy spelling defers", async () => {
+    const { exp } = await head();
+    for (const instr of [
+      "add an average order value metric",
+      "remove the revenue column from the stockout risk table",
+      "hide the top products table",
+      "why is revenue down",
+    ])
+      expect(deterministicRefine(exp, instr), instr).toBeNull();
+  });
+
+  it("will not resize or move a node that is not placed on the grid", async () => {
+    const { exp } = await head();
+    const cleared = apply(exp, {
+      type: "setPlacement",
+      nodeId: "low_stock",
+      row: null,
+      rowSpan: null,
+      column: null,
+    });
+    expect(cleared.ok).toBe(true);
+    if (!cleared.ok) return;
+    expect(deterministicRefine(cleared.value, "make the stockout risk table bigger")).toBeNull();
+    // A whole-widget remove needs no placement.
+    expect(deterministicRefine(cleared.value, "remove the stockout risk table")).not.toBeNull();
+  });
+
+  it("will not re-prioritise a node with no data to schedule", async () => {
+    const { exp } = await head();
+    const unbound = apply(exp, { type: "removeNode", nodeId: "low_stock" });
+    expect(unbound.ok).toBe(true);
+    // No node left to match: the instruction falls to the LLM.
+    if (unbound.ok)
+      expect(deterministicRefine(unbound.value, "load the stockout risk table first")).toBeNull();
+  });
 });

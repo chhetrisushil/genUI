@@ -81,12 +81,13 @@ function effectsIn(src: string): Set<string> {
     if (new RegExp(`\\b${factory.replace("$", "\\$")}\\s*[(<]`).test(src)) out.add(id);
   }
   // A planner call (planner/instance.ts): the model effect runs TRANSIENTLY inside a ctx.decide
-  // under the calling flow's grants (GRANT_SET), so no `llmStep$` names it. The call sites are
-  // the declaration: `.composeDashboard(` spends llm.generate, `.reviseDashboard(` llm.refine and
-  // `reviseForDrift(` llm.repair. `this.` calls and definitions inside the planner itself are not
-  // call sites (every flow imports that module).
-  if (/(?<!\bthis)\.composeDashboard\s*\(/.test(src)) out.add(LLM.LLM_GENERATE);
-  if (/(?<!\bthis)\.reviseDashboard\s*\(/.test(src)) out.add(LLM.LLM_REFINE);
+  // under the calling flow's grants (GRANT_SET), so no `llmStep$` names it. The call sites are the
+  // declaration: `planner("<flow>").composeDashboard(` spends llm.generate,
+  // `planner("<flow>").reviseDashboard(` llm.refine, and `reviseForDrift(` llm.repair. Only a
+  // call that NAMES its flow counts — the planner module's own definitions and `driftReviser`
+  // (which takes the flow as a parameter) are not call sites, and every flow imports them.
+  if (/\bplanner\(\s*"[^"]+"\s*\)\s*\.composeDashboard\s*\(/.test(src)) out.add(LLM.LLM_GENERATE);
+  if (/\bplanner\(\s*"[^"]+"\s*\)\s*\.reviseDashboard\s*\(/.test(src)) out.add(LLM.LLM_REFINE);
   if (/(?<!function )\breviseForDrift\s*\(/.test(src)) out.add(LLM.LLM_REPAIR);
   for (const m of src.matchAll(/llmStep\$[^(]*\(\s*[^,]+,\s*(LLM_[A-Z_]+)\s*\)/g)) {
     const hit = LLM_IDS.find(([name]) => name === m[1]);
@@ -125,7 +126,7 @@ function closure(entry: string): Set<string> {
     seen.add(file);
     // Another flow's module: those effects run in ITS execution under ITS
     // workflowId, so they are not this flow's authority. run-workflow imports the
-    // capability registry, which imports all four capability flows.
+    // capability registry, which imports all five capability flows.
     if (file !== entry && isFlowEntry(file)) continue;
     const src = fs.readFileSync(file, "utf-8");
     for (const e of effectsIn(src)) effects.add(e);

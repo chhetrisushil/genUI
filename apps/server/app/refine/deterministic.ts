@@ -1,5 +1,7 @@
 import { messageOf } from "@genui/i18n";
-import type { LayoutOp, PublicLayoutSchema, UIComponent } from "@genui/shared";
+import type { LayoutOp, PublicLayoutSchema } from "@genui/shared";
+import { type Experience, type Operation, walk } from "@loom-ui/core";
+import { toLocalizedText } from "../experience/text";
 
 // ── Deterministic (no-LLM) refine ────────────────────────────────────────────
 // Many refine instructions are mechanical — resize, move, remove, rename,
@@ -9,10 +11,40 @@ import type { LayoutOp, PublicLayoutSchema, UIComponent } from "@genui/shared";
 // caller falls back to the LLM refine flow. Conservative by design: anything
 // that adds widgets, changes data/filters, or is ambiguous → null.
 
+/** The legacy form: layout ops over a `PublicLayoutSchema` (a head that has not converted yet). */
 export interface DeterministicRefine {
   ops: LayoutOp[];
   summary: string;
 }
+
+/** The Experience form: loom-ui operations over a sealed Experience's semantic nodes. */
+export interface DeterministicOperations {
+  ops: Operation[];
+  summary: string;
+}
+
+/**
+ * What the matcher needs of a widget, whichever artifact it was read from: its id, type, display
+ * title and (when the artifact places it on the 12-column grid) its 0-based cell. `priority` is
+ * only present for a widget with data to schedule.
+ */
+interface Widget {
+  id: string;
+  type: string;
+  title: string;
+  position?: { x: number; y: number; w: number; h: number };
+  priority?: string;
+  /** Experience form only: the provider handle `bindProvider` re-pins a priority on. */
+  handle?: string;
+}
+
+/** What a confident mechanical instruction asks for, before it is spelled in either artifact. */
+type Mechanical =
+  | { kind: "remove"; widget: Widget; summary: string }
+  | { kind: "rename"; widget: Widget; title: string; summary: string }
+  | { kind: "priority"; widget: Widget; priority: "P0" | "P2"; summary: string }
+  | { kind: "resize"; widget: Widget; x: number; y: number; w: number; h: number; summary: string }
+  | { kind: "move"; widget: Widget; x: number; y: number; summary: string };
 
 const TYPE_WORDS: Record<string, string[]> = {
   timeseries_chart: ["chart", "graph", "trend", "line", "timeseries", "time series"],
@@ -23,17 +55,17 @@ const TYPE_WORDS: Record<string, string[]> = {
 };
 
 /** Score how well a component matches the instruction's target phrase. */
-function matchComponent(components: UIComponent[], instruction: string): UIComponent | null {
+function matchComponent(components: Widget[], instruction: string): Widget | null {
   const words = instruction
     .toLowerCase()
     .replace(/[^a-z0-9 ]/g, " ")
     .split(/\s+/)
     .filter(Boolean);
   const wordSet = new Set(words);
-  let best: UIComponent | null = null;
+  let best: Widget | null = null;
   let bestScore = 0;
   for (const c of components) {
-    const titleWords = messageOf(c.title ?? c.id)
+    const titleWords = c.title
       .toLowerCase()
       .replace(/[^a-z0-9 ]/g, " ")
       .split(/\s+/)
@@ -113,13 +145,14 @@ function looksLikeDataOrAddChange(instr: string): boolean {
 
 const MAX_ROW = 60;
 
-export function tryDeterministicRefine(
-  layout: PublicLayoutSchema,
+/** The mechanical edit `instruction` asks for over `components`, or null (the LLM's job). */
+function planMechanical(
+  components: Widget[],
   instruction: string,
   /** A widget the user clicked as context — the default target for mechanical
    * ops, so "make it bigger" / "remove this" resolve without naming it. */
   targetComponentId?: string
-): DeterministicRefine | null {
+): Mechanical | null {
   const instr = instruction.trim().toLowerCase();
   if (instr.length === 0) return null;
   // Questions ("why is revenue down", "what changed") are analysis → LLM.
@@ -137,13 +170,12 @@ export function tryDeterministicRefine(
   // widget instead of changing its internals.
   if (targetsWidgetInternals(instr)) return null;
 
-  const components = layout.components;
   const preferred = targetComponentId
     ? (components.find((c) => c.id === targetComponentId) ?? null)
     : null;
   // With an explicit clicked widget, it is the target for mechanical ops unless
   // the instruction clearly names a different one.
-  const pick = (i: string): UIComponent | null => matchComponent(components, i) ?? preferred;
+  const pick = (i: string): Widget | null => matchComponent(components, i) ?? preferred;
 
   // ── REMOVE ──────────────────────────────────────────────────────────────
   // NB: "hide" is deliberately NOT here. Removing a widget also prunes its data
@@ -152,10 +184,7 @@ export function tryDeterministicRefine(
   if (/\b(remove|delete|drop|get rid of|take out)\b/.test(instr)) {
     const target = pick(instr);
     if (!target) return null;
-    return {
-      ops: [{ op: "remove", componentId: target.id }],
-      summary: `Removed "${target.title ?? target.id}".`,
-    };
+    return { kind: "remove", widget: target, summary: `Removed "${target.title}".` };
   }
 
   // ── RENAME ──────────────────────────────────────────────────────────────
@@ -167,8 +196,10 @@ export function tryDeterministicRefine(
     const newTitle = renameM[1].trim().replace(/["“”]/g, "");
     if (!target || newTitle.length === 0 || newTitle.length > 80) return null;
     return {
-      ops: [{ op: "configure", componentId: target.id, config: {}, title: newTitle }],
-      summary: `Renamed "${target.title ?? target.id}" to "${newTitle}".`,
+      kind: "rename",
+      widget: target,
+      title: newTitle,
+      summary: `Renamed "${target.title}" to "${newTitle}".`,
     };
   }
 
@@ -183,8 +214,10 @@ export function tryDeterministicRefine(
         : null;
     if (!priority) return null;
     return {
-      ops: [{ op: "configure", componentId: target.id, config: {}, priority }],
-      summary: `Set "${target.title ?? target.id}" to load ${priority === "P0" ? "immediately" : "lazily"}.`,
+      kind: "priority",
+      widget: target,
+      priority,
+      summary: `Set "${target.title}" to load ${priority === "P0" ? "immediately" : "lazily"}.`,
     };
   }
 
@@ -197,7 +230,7 @@ export function tryDeterministicRefine(
     );
   if (bigger || smaller || fullWidth) {
     const target = pick(instr);
-    if (!target) return null;
+    if (!target?.position) return null;
     const p = { ...target.position };
     if (fullWidth) {
       p.x = 0;
@@ -213,8 +246,10 @@ export function tryDeterministicRefine(
     if (p.w === target.position.w && p.h === target.position.h && p.x === target.position.x)
       return null;
     return {
-      ops: [{ op: "resize", componentId: target.id, x: p.x, y: p.y, w: p.w, h: p.h }],
-      summary: `Made "${target.title ?? target.id}" ${fullWidth ? "full-width" : bigger ? "larger" : "smaller"}.`,
+      kind: "resize",
+      widget: target,
+      ...p,
+      summary: `Made "${target.title}" ${fullWidth ? "full-width" : bigger ? "larger" : "smaller"}.`,
     };
   }
 
@@ -223,24 +258,116 @@ export function tryDeterministicRefine(
   // analytical phrasing ("why is revenue down"), which must go to the LLM.
   if (/\b(move|place|put|shift|reposition|relocate|send|drag|bring)\b/.test(instr)) {
     const target = pick(instr);
-    if (!target) return null;
+    if (!target?.position) return null;
     const p = { ...target.position };
     if (/\btop\b/.test(instr)) p.y = 0;
     else if (/\bbottom\b/.test(instr))
-      p.y = Math.min(MAX_ROW, Math.max(0, ...components.map((c) => c.position.y + c.position.h)));
+      p.y = Math.min(
+        MAX_ROW,
+        Math.max(0, ...components.map((c) => (c.position?.y ?? 0) + (c.position?.h ?? 0)))
+      );
     else if (/\bup\b/.test(instr)) p.y = Math.max(0, p.y - 2);
     else if (/\bdown\b/.test(instr)) p.y = p.y + 2;
     else if (/\bleft\b/.test(instr)) p.x = Math.max(0, p.x - 3);
     else if (/\bright\b/.test(instr)) p.x = Math.min(12 - p.w, p.x + 3);
     else return null;
     if (p.x === target.position.x && p.y === target.position.y) return null;
-    return {
-      ops: [{ op: "move", componentId: target.id, x: p.x, y: p.y }],
-      summary: `Moved "${target.title ?? target.id}".`,
-    };
+    return { kind: "move", widget: target, x: p.x, y: p.y, summary: `Moved "${target.title}".` };
   }
 
   return null;
+}
+
+/** The legacy spelling: layout ops over a `PublicLayoutSchema` (a head the converter refused). */
+export function tryDeterministicRefine(
+  layout: PublicLayoutSchema,
+  instruction: string,
+  targetComponentId?: string
+): DeterministicRefine | null {
+  const widgets: Widget[] = layout.components.map((c) => ({
+    id: c.id,
+    type: c.type,
+    title: messageOf(c.title ?? c.id),
+    position: c.position,
+    priority: c.priority,
+  }));
+  const m = planMechanical(widgets, instruction, targetComponentId);
+  if (m === null) return null;
+  const id = m.widget.id;
+  const op: LayoutOp =
+    m.kind === "remove"
+      ? { op: "remove", componentId: id }
+      : m.kind === "rename"
+        ? { op: "configure", componentId: id, config: {}, title: m.title }
+        : m.kind === "priority"
+          ? { op: "configure", componentId: id, config: {}, priority: m.priority }
+          : m.kind === "resize"
+            ? { op: "resize", componentId: id, x: m.x, y: m.y, w: m.w, h: m.h }
+            : { op: "move", componentId: id, x: m.x, y: m.y };
+  return { ops: [op], summary: m.summary };
+}
+
+/** The widgets of an Experience: its semantic nodes, placed ones with their 0-based grid cell. */
+function widgetsOf(exp: Experience): Widget[] {
+  const out: Widget[] = [];
+  walk(exp.root, (n) => {
+    if (n.kind !== "semantic") return;
+    // A node with a `row` sits on a grid cell (`column` defaults to 1, `rowSpan` to 1, as the
+    // legacy projection reads them); one without is stacked or in a flow container.
+    const { row } = n;
+    out.push({
+      id: n.id,
+      type: n.type,
+      title: n.label?.fallback ?? n.id,
+      ...(row !== undefined && {
+        position: { x: (n.column ?? 1) - 1, y: row - 1, w: n.span, h: n.rowSpan ?? 1 },
+      }),
+      ...(n.binding !== undefined && { priority: n.binding.priority, handle: n.binding.handle }),
+    });
+  });
+  return out;
+}
+
+/**
+ * The Experience spelling: the same mechanical edits, read off the Experience's nodes
+ * (`label.fallback`, `type`, placement) and emitted as loom-ui `Operation`s — the grid is
+ * 1-based in the Experience, 0-based in the matcher. A widget that is not placed on the grid
+ * (a flow container's child) cannot be resized or moved mechanically: that is the LLM's.
+ */
+export function deterministicRefine(
+  exp: Experience,
+  instruction: string,
+  targetNodeId?: string
+): DeterministicOperations | null {
+  const m = planMechanical(widgetsOf(exp), instruction, targetNodeId);
+  if (m === null) return null;
+  const nodeId = m.widget.id;
+  const op = ((): Operation | null => {
+    switch (m.kind) {
+      case "remove":
+        return { type: "removeNode", nodeId };
+      case "rename":
+        // The user's own text, keyed by itself (spec §4.4).
+        return { type: "setLabel", nodeId, label: toLocalizedText(m.title) };
+      case "priority":
+        // A widget with no data has nothing to schedule: nothing mechanical to do.
+        return m.widget.handle === undefined
+          ? null
+          : { type: "bindProvider", nodeId, handle: m.widget.handle, priority: m.priority };
+      case "resize":
+        return {
+          type: "setPlacement",
+          nodeId,
+          span: Math.min(m.w, 12 - m.x),
+          row: m.y + 1,
+          rowSpan: m.h,
+          column: m.x + 1,
+        };
+      case "move":
+        return { type: "setPlacement", nodeId, row: m.y + 1, column: m.x + 1 };
+    }
+  })();
+  return op === null ? null : { ops: [op], summary: m.summary };
 }
 
 function clamp(v: number, min: number, max: number): number {

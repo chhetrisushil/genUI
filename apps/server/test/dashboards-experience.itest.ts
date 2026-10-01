@@ -335,6 +335,83 @@ describe("an Experience dashboard: every writer dual-writes", () => {
   });
 });
 
+// Spec §3.4 / Part H2: OUTPUT drift on the head. A reshaping script that no longer produces a value
+// the widget's contract accepts is re-authored by the durable `repair-experience` flow (one
+// decision around `reviseForDrift` over GenuiPlanner) and folded into a `repair` checkpoint. (The
+// DEPENDENT-widget case, G4, is proved against the real planner in repair-experience/flow.test.ts:
+// the offline model's canned repair for `inventory.levels` is a table, which a status widget's
+// contract rejects, so it cannot repair that widget end to end.)
+describe("output drift on the head repairs through repair-experience", () => {
+  // A Kpi widget's script returning a BARS value: it fails the Kpi contract.
+  const WRONG_SHAPE =
+    '(() => ({ type: "bars", unit: "USD", bars: [{ label: "Gross", value: input.gross_cents / 100 }] }))()';
+  let dashboardId: string;
+
+  beforeAll(async () => {
+    dashboardId = (
+      await alice.json<GenerateResponse>("POST", "/api/generate", {
+        prompt: "output drift repair",
+        requestId: "dx-output-drift",
+      })
+    ).dashboardId;
+  }, 60_000);
+
+  it("a widget whose script returns the wrong shape is REPAIRED into a repair checkpoint, and then serves", async () => {
+    const head = await headOf(dashboardId);
+    const exp = await getVersion(head.versionHash as string);
+    const component = head.layout.components.find((c) => c.id === "revenue_summary");
+    const handle = component?.opaqueHandle;
+    if (handle === undefined) throw new Error("the offline plan has no revenue_summary widget");
+    const spec = exp.providers[handle] as Experience["providers"][string];
+
+    const wrongRef = await new PgContentStore(pool).put(new TextEncoder().encode(WRONG_SHAPE));
+    const drifting: Experience = {
+      ...exp,
+      versionHash: "",
+      parents: [exp.versionHash],
+      providers: {
+        ...exp.providers,
+        [handle]: {
+          ...spec,
+          reshaping: { engine: "QuickJS", scriptRef: wrongRef.__loomContent },
+        },
+      },
+    };
+    const wrongCkpt = await saveCheckpoint({
+      dashboardId,
+      kind: "visual",
+      label: "wrong-shape script",
+      layout: head.layout,
+      manifest: head.manifest,
+      experience: drifting,
+      fields: head.fields,
+      parentCheckpointId: head.id,
+      expectedHeadId: head.id,
+    });
+    const wrongHash = await versionHashOf(wrongCkpt.id);
+
+    const owned = await hydrate(dashboardId, head.layout);
+    expect(owned.results.find((r) => r.opaqueHandle === handle)?.status).toBe("REPAIRED");
+    const repaired = await headOf(dashboardId);
+    expect(repaired.kind).toBe("repair");
+    const rexp = await getVersion(repaired.versionHash as string);
+    // ONE new version of the drifting head, whose provider now runs a different (proven) script.
+    expect(rexp.parents).toEqual([wrongHash]);
+    const repairedRef = rexp.providers[handle]?.reshaping.scriptRef;
+    expect(repairedRef).toBeDefined();
+    expect(repairedRef).not.toBe(wrongRef.__loomContent);
+    // The repair ran as the durable repair-experience flow: one decision, one composition event.
+    const events = await pool.query<{ event_type: string }>(
+      `SELECT event_type FROM events WHERE workflow_id = 'repair-experience'
+        AND event_type IN ('DECISION_RECORDED', 'EXPERIENCE_COMPOSED')`
+    );
+    expect(events.rows.map((r) => r.event_type).sort()).toContain("EXPERIENCE_COMPOSED");
+    // And the repaired head serves.
+    const again = await hydrate(dashboardId, head.layout);
+    expect(again.results.find((r) => r.opaqueHandle === handle)?.status).toBe("SUCCESS");
+  }, 60_000);
+});
+
 // Decision 12 (binding ruling): only the head loaded by the OWNER or an EDITOR repairs. Any review or
 // snapshot share (however its token arrives), a public page (even of the head), a preview — none
 // writes a repair checkpoint or notifies; each proceeds past the drift.
