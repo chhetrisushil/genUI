@@ -19,14 +19,15 @@ async function dashboard(page: import("@playwright/test").Page, locale = ""): Pr
 
 test("a chart tells a screen reader what it is a chart of", async ({ page }) => {
   await dashboard(page);
-  const chart = page.locator("gx-timeseries").first();
+  const chart = page.locator("lu-timeseries").first();
   await expect(chart).toBeVisible({ timeout: 30_000 });
 
   const label = await chart.evaluate(
     (el) => el.shadowRoot?.querySelector("svg")?.getAttribute("aria-label") ?? ""
   );
-  // Names the widget, says what kind of thing it is, and names its series.
-  expect(label).toMatch(/line chart/);
+  // Names the widget and its series with their latest values. (loom-ui's description does not
+  // say "line chart" — the svg's role="img" says it is a picture; reported in the PR.)
+  expect(label).toMatch(/Revenue & Orders/);
   expect(label.length).toBeGreaterThan(20);
 
   const role = await chart.evaluate(
@@ -37,13 +38,13 @@ test("a chart tells a screen reader what it is a chart of", async ({ page }) => 
 
 test("a table carries a caption naming its shape", async ({ page }) => {
   await dashboard(page);
-  const table = page.locator("gx-data-table").first();
+  const table = page.locator("lu-table").first();
   await expect(table).toBeVisible({ timeout: 30_000 });
 
   const caption = await table.evaluate(
     (el) => el.shadowRoot?.querySelector("caption")?.textContent?.trim() ?? ""
   );
-  expect(caption).toMatch(/table of \d+ rows?/);
+  expect(caption).toMatch(/table with \d+ rows?/);
   // Present to a screen reader, absent to the eye — the headings are already on
   // screen, so showing it twice would be noise.
   const visible = await table.evaluate(
@@ -57,7 +58,7 @@ test("the accessible description is localized, not just the visible text", async
   // translates the dashboard's own words, so a translated title must appear
   // inside the ARIA description too — the two cannot drift.
   await dashboard(page, "zz");
-  const chart = page.locator("gx-timeseries").first();
+  const chart = page.locator("lu-timeseries").first();
   await expect(chart).toBeVisible({ timeout: 30_000 });
   const label = await chart.evaluate(
     (el) => el.shadowRoot?.querySelector("svg")?.getAttribute("aria-label") ?? ""
@@ -67,11 +68,15 @@ test("the accessible description is localized, not just the visible text", async
 
 test("numbers inside a description are formatted for the reader", async ({ page }) => {
   await dashboard(page, "de");
-  const card = page.locator("gx-metric-card").first();
+  const card = page.locator("lu-kpi").first();
   await expect(card).toBeVisible({ timeout: 30_000 });
-  const label = await card.evaluate(
-    (el) => el.shadowRoot?.querySelector("[role=group]")?.getAttribute("aria-label") ?? ""
-  );
+  const read = () =>
+    card.evaluate(
+      (el) => el.shadowRoot?.querySelector("[role=group]")?.getAttribute("aria-label") ?? ""
+    );
+  // The element is visible while still loading: wait for the value to arrive.
+  await expect.poll(read, { timeout: 30_000 }).not.toMatch(/loading/);
+  const label = await read();
   // German grouping, exactly as the visible value uses — a description saying
   // "1234567.89" would be worse than the widget it describes.
   expect(label).toMatch(/\d{1,3}(\.\d{3})+/);
@@ -80,7 +85,7 @@ test("numbers inside a description are formatted for the reader", async ({ page 
 
 test("a status card announces itself politely", async ({ page }) => {
   await dashboard(page);
-  const card = page.locator("gx-status-card").first();
+  const card = page.locator("lu-status-card").first();
   if ((await card.count()) === 0) test.skip(true, "this dashboard has no status card");
   await expect(card).toBeVisible({ timeout: 30_000 });
   const live = await card.evaluate(

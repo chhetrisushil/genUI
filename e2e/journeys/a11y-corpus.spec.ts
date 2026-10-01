@@ -62,9 +62,9 @@ async function generate(
  *
  * Every genUI component uses an open shadow root, and a plain `include`
  * selector does not cross one — axe takes an ARRAY of selectors as a path
- * instead. Written out rather than guessed: `canvas-grid` sits two roots deep.
+ * instead. Written out rather than guessed: `dashboard-canvas` sits two roots deep.
  */
-const DASHBOARD = ["genui-app", "studio-page", "canvas-grid"];
+const DASHBOARD = ["genui-app", "studio-page", "dashboard-canvas"];
 
 /** Serious + critical findings inside the generated dashboard. */
 async function scanDashboard(page: Page) {
@@ -176,7 +176,7 @@ test.describe("the app chrome", () => {
    * Five elements sit below the WCAG AA ratio today:
    *
    *   studio-page .active                  the active segmented button
-   *   gx-time-range-picker .active         the active range button
+   *   lu-time-range-picker .active         the active range button
    *   studio-page .primary                 the Share button
    *   chat-panel .user                     the reader's own chat bubble
    *   widget-frame .tag                    the PRIMARY badge on a "what" widget

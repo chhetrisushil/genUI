@@ -40,7 +40,7 @@ async function home(page: import("@playwright/test").Page, locale: string): Prom
   await page.getByRole("button", { name: /Alice/ }).click();
   // A stable anchor in every locale: the demo identity is DATA and never
   // translated, so it does not need a per-locale selector.
-  await expect(page.locator("gx-locale-picker")).toBeVisible();
+  await expect(page.locator("genui-locale-picker")).toBeVisible();
 }
 
 for (const locale of LOCALES) {
@@ -68,8 +68,8 @@ test("a generated dashboard holds together in a longer language", async ({ page 
   await page.getByPlaceholder(/Show me sales trends/).fill("sales and inventory overview");
   await page.getByRole("button", { name: "Generate", exact: true }).click();
   await expect(page).toHaveURL(/#\/d\//, { timeout: 30_000 });
-  await expect(page.locator("gx-metric-card").first()).toBeVisible({ timeout: 30_000 });
-  await page.locator("gx-locale-picker select").selectOption("en-XA");
+  await expect(page.locator("lu-kpi").first()).toBeVisible({ timeout: 30_000 });
+  await page.locator("genui-locale-picker select").selectOption("en-XA");
 
   const findings = await probe(page);
   expect(findings, `\n  ${summarize(findings)}\n`).toEqual([]);
@@ -82,9 +82,9 @@ test("a generated dashboard holds together mirrored", async ({ page }) => {
   await page.getByPlaceholder(/Show me sales trends/).fill("sales and inventory overview");
   await page.getByRole("button", { name: "Generate", exact: true }).click();
   await expect(page).toHaveURL(/#\/d\//, { timeout: 30_000 });
-  await expect(page.locator("gx-metric-card").first()).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator("lu-kpi").first()).toBeVisible({ timeout: 30_000 });
 
-  await page.locator("gx-locale-picker select").selectOption("ar");
+  await page.locator("genui-locale-picker select").selectOption("ar");
   await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
 
   const findings = await probe(page);
