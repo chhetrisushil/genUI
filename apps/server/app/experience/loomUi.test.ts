@@ -23,7 +23,7 @@ describe("loom-ui is linked and consistent with the linked loom", () => {
   });
 
   it("compiles to the Blueprint IR the linked loom exposes", () => {
-    // loom-ui aa98a3e (G18; its LOOM_REF is unchanged since 6dd8e42) pins loom
+    // loom-ui 0acf878 (G19; its LOOM_REF is unchanged since 6dd8e42) pins loom
     // 1062441, which carries Blueprint IR 2.4.0 (unchanged since the previous pin):
     // Layout.role (ADR 0099), the `empty` binding state (ADR 0100) and
     // Layout.id (ADR 0101).

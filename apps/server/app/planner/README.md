@@ -42,7 +42,7 @@ the converter refuses and are deleted in 6.3.
 | File | What it does |
 |---|---|
 | `instance.ts` (H1) | `planner(flowId)` — the per-flow planner over the app's EffectRuntime (handed over by `config.ts` via `bindPlannerRuntime`, so a flow never imports the config), `driftReviser(flowId)`, and `setPlannerForTests`. Every call it makes names its flow in the principal chain (see below). |
-| `composed.ts` (H1) | `foldAndRecord` — replay the decided ops onto the base, lay it out canonically (`../experience/canonical.ts`), seal, emit `EXPERIENCE_COMPOSED` (ref = the address `putVersion` stores it at). |
+| `composed.ts` (H1) | `foldAndRecord` — replay the decided ops onto the base, seal (canonical key order, loom-ui G19), emit `EXPERIENCE_COMPOSED` (ref = the address `putVersion` stores it at). |
 | `context.ts` (C3) | `ComposeContext`/`ReviseContext` (zod, with defaults) — what a caller records beside the intent/request; `capabilitiesFromTools`/`toolsFromCapabilities` — genUI's `ToolInfo` ↔ loom-ui's `CapabilityRef`. |
 | `model.ts` (C2) | `GenuiModel` + `transientModel(invoker)` — genUI's `LLM_GENERATE`/`LLM_REFINE`/`LLM_REPAIR` effects, invoked with `invokeTransient` from inside a decision. |
 | `genuiPlanner.ts` (C3/C4) | `GenuiPlanner`: `compose`/`composeDashboard`, `revise`/`reviseDashboard`, `planFromExperience`. |
