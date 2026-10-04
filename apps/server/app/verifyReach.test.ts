@@ -3,6 +3,7 @@ import path from "node:path";
 import { genesis } from "@loom-ui/core";
 import { executeProvider } from "@loom-ui/hydration";
 import { reviseForDrift } from "@loom-ui/planner";
+import { type PluginState, transformFile } from "@loom/compiler";
 import { EffectRuntime } from "@loom/effect-runtime";
 import type { LlmProvider, LlmResponse } from "@loom/llm";
 import { awaitChild, fanout$ } from "@loom/orchestration";
@@ -10,6 +11,7 @@ import { MCP_INVOKE_TOOL_ID, mcpInvoke$ } from "@loom/plugin-mcp";
 import { SANDBOX_TOOL_ID, sandboxEval$ } from "@loom/plugin-sandbox";
 import { assertReachMatches, readReachDeclaration, recordReach } from "@loom/verify";
 import type { ExecutionContext } from "@loom/workflow-runtime";
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { offlineTools } from "../test/fixtures";
 import { AGENT_EFFECT_IDS, AGENT_MODEL_TOOL_ID } from "./agents/ids";
@@ -88,6 +90,7 @@ describe("the planner's declared reach matches what the real planner calls", () 
     );
     expect(rec.recorded.transient).toContain(LLM_GENERATE);
     expect(rec.recorded.transient).toContain(MCP_INVOKE_TOOL_ID);
+    expect(rec.recorded.transient).toContain(SANDBOX_TOOL_ID);
     assertReachMatches(decl(COMPOSE), rec.recorded);
     // The point of one entry per entry point: compose must NOT claim the refine/repair models.
     expect(decl(COMPOSE).transient).not.toContain(LLM_REFINE);
@@ -110,7 +113,7 @@ describe("the planner's declared reach matches what the real planner calls", () 
     );
   });
 
-  it("reviseDashboard (plain refine): llm.refine, never llm.repair", async () => {
+  it("reviseDashboard (plain refine): llm.refine + mcp.invoke + sandbox.eval, never llm.repair", async () => {
     const { planner, rec, ctx } = recorded();
     const { conv, exp } = await head();
     await planner.reviseDashboard(
@@ -130,6 +133,8 @@ describe("the planner's declared reach matches what the real planner calls", () 
       ctx
     );
     expect(rec.recorded.transient).toContain(LLM_REFINE);
+    expect(rec.recorded.transient).toContain(MCP_INVOKE_TOOL_ID);
+    expect(rec.recorded.transient).toContain(SANDBOX_TOOL_ID);
     expect(rec.recorded.transient).not.toContain(LLM_REPAIR);
     assertReachMatches(decl(REFINE), rec.recorded);
   });
@@ -257,11 +262,29 @@ describe("genUI's readings of loom 1P hand-offs (loom L34 not yet adopted)", () 
   });
 
   it("every genUI fanout$ call site hands it mcpInvoke$ or sandboxEval$", () => {
+    // AST scan: handles `fanout$<T>(…)`, and a non-literal factory (a variable, a call result)
+    // is recorded as "<non-literal>" so it fails the allow-list instead of slipping past.
     const seen: string[] = [];
     for (const f of appSources()) {
-      for (const m of fs.readFileSync(f, "utf-8").matchAll(/\bfanout\$\(\s*\w+,\s*(\w+\$?)/g)) {
-        seen.push(m[1]);
-      }
+      const sf = ts.createSourceFile(f, fs.readFileSync(f, "utf-8"), ts.ScriptTarget.Latest, true);
+      const visit = (n: ts.Node): void => {
+        if (
+          ts.isCallExpression(n) &&
+          ts.isIdentifier(n.expression) &&
+          n.expression.text === "fanout$"
+        ) {
+          const factory = n.arguments[1];
+          seen.push(
+            factory !== undefined &&
+              ts.isCallExpression(factory) &&
+              ts.isIdentifier(factory.expression)
+              ? factory.expression.text
+              : "<non-literal>"
+          );
+        }
+        ts.forEachChild(n, visit);
+      };
+      visit(sf);
     }
     expect(seen.length).toBeGreaterThanOrEqual(3); // not vacuous: hydrate-blueprint x2 + executor x2
     for (const factory of seen) expect(["mcpInvoke$", "sandboxEval$"]).toContain(factory);
@@ -287,35 +310,41 @@ describe("genUI's readings of loom 1P hand-offs (loom L34 not yet adopted)", () 
 });
 
 describe("every ctx hand-off in a flow has a declaration", () => {
-  it("keys each planner call site and each named hand-off helper", () => {
-    const flowsDir = path.join(__dirname, "flows");
-    const files = fs
-      .readdirSync(flowsDir)
-      .map((d) => path.join(flowsDir, d, "flow.ts"))
-      .filter((f) => fs.existsSync(f));
-    const need = new Set<string>();
-    for (const f of files) {
-      const src = fs.readFileSync(f, "utf-8");
-      for (const m of src.matchAll(/\bplanner\(\s*"[^"]+"\s*\)\s*\.(\w+)\s*\(/g)) {
-        need.add(m[0].replace(/\s*\($/, "").replace(/\s+/g, ""));
-      }
-      for (const name of [
-        "reviseForDrift",
-        "foldAndRecord",
-        "durableExecutor",
-        "runAgentLoop",
-        "awaitChild",
-        "fanout\\$",
-      ]) {
-        if (new RegExp(`(?<!function )\\b${name}\\(`).test(src)) need.add(name.replace("\\", ""));
-      }
-    }
-    expect(need.size).toBeGreaterThanOrEqual(8); // not vacuous
-    for (const key of need) {
-      expect(Object.hasOwn(VERIFY_REACH, key), `verify.reach has no entry for "${key}"`).toBe(true);
+  // The expected set is DERIVED from the real loom compiler (the same `transformFile` pass
+  // `loom-compile` runs to build loom-manifest.json), not from a hand-written list of names: a new
+  // helper `newHelper(ctx)` or a new planner method would otherwise keep this green while
+  // `loom verify` only warns. The matching is the one @loom/verify applies: the callee's text,
+  // else its leftmost identifier.
+  it("every escape the compiler finds resolves to a readable verify.reach declaration", () => {
+    const state: PluginState = {
+      chunks: new Map(),
+      steps: new Map(),
+      stepsByVarName: new Map(),
+      flows: new Map(),
+      skills: new Map(),
+      skillsByVarName: new Map(),
+      projections: new Map(),
+    };
+    for (const f of appSources()) transformFile(fs.readFileSync(f, "utf-8"), f, state);
+    const escapes = [...state.flows.values()].flatMap((fl) =>
+      (fl.runnerReach?.escapes ?? []).map((e) => ({ flow: fl.id, ...e }))
+    );
+    // not vacuous: the analysis ran and found the known hand-offs
+    expect(state.flows.size).toBeGreaterThanOrEqual(5);
+    expect(escapes.length).toBeGreaterThanOrEqual(8);
+    const callees = new Set(escapes.map((e) => e.callee));
+    for (const known of ['planner("generate-dashboard").composeDashboard', "reviseForDrift"])
+      expect(callees, `compiler no longer reports ${known}`).toContain(known);
+    for (const e of escapes) {
+      const key = Object.hasOwn(VERIFY_REACH, e.callee)
+        ? e.callee
+        : e.root !== undefined && Object.hasOwn(VERIFY_REACH, e.root)
+          ? e.root
+          : undefined;
+      expect(key, `flow "${e.flow}" hands ctx to ${e.callee}: no verify.reach entry`).toBeDefined();
       expect(
-        readReachDeclaration(VERIFY_REACH[key]),
-        `"${key}" carries no declaration`
+        readReachDeclaration(VERIFY_REACH[key as string]),
+        `verify.reach["${key}"] (for ${e.callee} in "${e.flow}") carries no declaration`
       ).toBeDefined();
     }
   });

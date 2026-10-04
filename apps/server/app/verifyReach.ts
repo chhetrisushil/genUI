@@ -14,6 +14,8 @@ import { COMPOSE_REACH, REFINE_REACH, REPAIR_REACH } from "./planner/reach";
 // The map is a CLAIM about each callee; `verifyReach.test.ts` runs each one under `recordReach`
 // and fails on an under-declaration, and fails on a flow call site with no key.
 
+// There is deliberately no bare `planner` key (see planner/reach.ts) even though loom's warn hint
+// for an unkeyed planner call suggests `verify.reach["planner"]`: key the exact call-site text.
 export const VERIFY_REACH: Readonly<Record<string, unknown>> = {
   // The planner — one entry per (flow, entry point). See planner/reach.ts for why not one union.
   'planner("generate-dashboard").composeDashboard': COMPOSE_REACH,
