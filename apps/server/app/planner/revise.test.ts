@@ -2,7 +2,13 @@
 import { type Experience, replay, validateExperience } from "@loom-ui/core";
 import type { DriftRecord } from "@loom-ui/hydration";
 import { terminalSteps } from "@loom-ui/hydration";
-import { driftCapabilities, driftContext, driftRequest, observedSamples } from "@loom-ui/planner";
+import {
+  driftCapabilities,
+  driftContext,
+  driftRequest,
+  observedSamples,
+  reviseForDrift,
+} from "@loom-ui/planner";
 import { tainted, unwrapTainted } from "@loom/classify";
 import type { LlmRequest, LlmResponse } from "@loom/llm";
 import { InMemoryContentStore } from "@loom/plugin-content";
@@ -17,7 +23,7 @@ import { ensureScript, scripts as wiringScripts } from "../wiring";
 import { capabilitiesFromTools } from "./context";
 import { GenuiPlanner } from "./genuiPlanner";
 import { transientModel } from "./model";
-import { offlinePlanner, recordingContext } from "./testing.test-support";
+import { failSandbox, namedError, offlinePlanner, recordingContext } from "./testing.test-support";
 
 const INTENT = { objective: "sales & inventory overview", source: "user" as const };
 const META = { author: "alice", createdAt: "2026-09-23T00:00:00Z", sourceKind: "genui.dashboard" };
@@ -542,6 +548,46 @@ describe("GenuiPlanner.revise — drift repair", () => {
       "script crashed in the sandbox; see the flagged detail above for why"
     );
   });
+
+  it.each([["CapabilityDeniedError"], ["ExecutionCancelledError"]])(
+    "a %s from the sandbox proof rejects the repair and records no decision (control plane, not a script crash)",
+    async (name) => {
+      const provider = scriptedRepair(() => STATUS_SCRIPT);
+      const { fx } = offlinePlanner(provider);
+      failSandbox(fx, () => namedError(name));
+      const planner = new GenuiPlanner({
+        model: transientModel(fx),
+        invoker: fx,
+        scripts: wiringScripts,
+        modelId: "offline",
+      });
+      const { exp, fields } = await head();
+      const handle = handleOf(exp, "stock_status");
+      const ctx = recordingContext();
+      const drift = [outputDrift(exp, handle, DOMAIN_TOOL_RAW["inventory.levels"])];
+      const input = repairInput(exp, fields, drift);
+      await expect(planner.reviseDashboard(input, ctx)).rejects.toMatchObject({ name });
+      expect(ctx.decisions.size).toBe(0);
+      // no retry: one model call, not maxAttempts
+      expect(provider.tools).toHaveLength(1);
+      // reviseForDrift hands the same input through the same decider
+      const ctx2 = recordingContext();
+      await expect(
+        reviseForDrift(
+          planner,
+          {
+            experience: exp,
+            drift,
+            catalog: input.catalog,
+            capabilities: capabilitiesFromTools(offlineTools()),
+            context: input.context.caller,
+          },
+          ctx2
+        )
+      ).rejects.toMatchObject({ name });
+      expect(ctx2.decisions.size).toBe(0);
+    }
+  );
 
   it("a partial repair ships the repaired handle; the unrepaired one is a warning, not a block", async () => {
     // Both drifted handles end in inventory.levels; the scripted model answers a status script

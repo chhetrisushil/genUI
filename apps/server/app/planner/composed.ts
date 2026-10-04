@@ -5,7 +5,7 @@ import { contentAddress } from "@loom/plugin-content";
 // The step every planner-backed flow ends with: fold the decided ops onto the base, seal, and
 // record the result as the app's userspace event. The ref is the content address of the sealed
 // bytes — the address `putVersion` writes when the service stores the same Experience (both lay
-// it out canonically, experience/canonical.ts) — so the
+// it out canonically, via loom-ui's `canonicalBytes`) — so the
 // event needs no store call. Deterministic over the decided ops, so it runs OUTSIDE the decision
 // and re-runs on replay.
 

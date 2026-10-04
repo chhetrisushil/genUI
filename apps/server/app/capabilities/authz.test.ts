@@ -133,7 +133,7 @@ describe("a planner's calls run as the deciding flow (L30), not as the read path
     const inv = plannerInvoker(fx, scopeOf(fx, "generate-dashboard"));
     await expect(
       inv.invokeTransient(LLM_GENERATE, {}, { principal: { actor: "mallory" } })
-    ).rejects.toThrow();
+    ).rejects.toThrow(/option "principal" is fixed by the decide scope/);
   });
 
   it("applies a NARROWER delegation to a planner call (was: dropped, issue #182)", async () => {

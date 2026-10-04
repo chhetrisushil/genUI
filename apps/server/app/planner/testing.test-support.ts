@@ -124,3 +124,28 @@ export function countToolInvocations(fx: EffectRuntime): { tool: number; sandbox
   };
   return counts;
 }
+
+/** An error that is a control-plane refusal by NAME, the way loom's errors cross a package boundary. */
+export function namedError(name: string, message = `${name} (test)`): Error {
+  const e = new Error(message);
+  e.name = name;
+  return e;
+}
+
+/**
+ * Make every `sandbox.eval` through `fx.invokeTransient` fail with `fail(n)` (n = 0-based call
+ * index); everything else passes through. `n` lets a test fail the batch with a plain crash and
+ * the per-script re-run with the control-plane error.
+ */
+export function failSandbox(fx: EffectRuntime, fail: (n: number) => Error): { calls: number } {
+  const state = { calls: 0 };
+  const real = fx.invokeTransient.bind(fx) as (...a: unknown[]) => Promise<unknown>;
+  (fx as unknown as { invokeTransient: unknown }).invokeTransient = (
+    toolId: string,
+    ...rest: unknown[]
+  ) => {
+    if (toolId === SANDBOX_TOOL_ID) return Promise.reject(fail(state.calls++));
+    return real(toolId, ...rest);
+  };
+  return state;
+}
