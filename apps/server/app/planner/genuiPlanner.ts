@@ -50,6 +50,7 @@ import { planFromCheckpoint } from "../compose/publicLayout";
 import { deriveDefaultRange } from "../compose/timeRange";
 import { CanonicalDataShapeSchema, type ComposePlan, type LlmParsed } from "../compose/validate";
 import { type PlanValidationResult, validatePlan } from "../compose/validatePlan";
+import { rethrowIfControl } from "../errors";
 import {
   type DashboardFields,
   artifactsToExperience,
@@ -967,6 +968,7 @@ export class GenuiPlanner implements Planner {
           attempts.push(trace(true, []));
           done = true;
         } catch (e) {
+          rethrowIfControl(e);
           // A sandbox exception's message is free text a script can construct however it
           // likes from the sample it crashed on — never safe to interpolate directly. Sent
           // back to the model as its OWN tainted message, exactly like the sample itself.

@@ -1,3 +1,4 @@
+import { isControlPlaneError } from "@loom-ui/planner";
 import { SuspendError, TypedFailure } from "@loom/core";
 
 // Errors that are safe to surface to the client verbatim (with their HTTP
@@ -31,6 +32,19 @@ export class UserFacingError extends Error {
  */
 export function rethrowIfSuspension(err: unknown): void {
   if (err instanceof SuspendError) throw err;
+}
+
+/**
+ * `rethrowIfSuspension` plus the control plane: a refusal by loom itself (capability or
+ * delegation denied, quota, cancel/deadline, closed decide scope, egress, safety, tainted
+ * content) is not a fault of the script or model call it interrupted. A `catch` that degrades
+ * a SANDBOX failure into a per-component reshapeCrashed would turn it into a recorded
+ * partial/failed plan; instead it must reach the flow, which fails with the real error and
+ * re-decides on a re-run after the fix. Call this FIRST in any `catch` around a decider effect.
+ */
+export function rethrowIfControl(err: unknown): void {
+  rethrowIfSuspension(err);
+  if (isControlPlaneError(err)) throw err;
 }
 
 /** One-line description of an effect failure, typed channel or plain crash. */

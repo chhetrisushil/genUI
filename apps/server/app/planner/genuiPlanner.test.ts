@@ -13,7 +13,7 @@ import { scripts } from "../wiring";
 import { capabilitiesFromTools } from "./context";
 import { GenuiPlanner } from "./genuiPlanner";
 import { transientModel } from "./model";
-import { offlinePlanner, recordingContext } from "./testing.test-support";
+import { failSandbox, namedError, offlinePlanner, recordingContext } from "./testing.test-support";
 
 const INTENT = { objective: "sales & inventory overview", source: "user" as const };
 const META = { author: "alice", createdAt: "2026-09-23T00:00:00Z", sourceKind: "genui.dashboard" };
@@ -379,3 +379,43 @@ class ParseFailsOnce extends OfflineLlmProvider {
     return super.complete(req);
   }
 }
+
+// A control-plane refusal inside a decider must propagate (loom-ui `isControlPlaneError`): no retry,
+// no recorded failed plan. The flow fails with the real error and a re-run after the fix re-decides.
+describe("GenuiPlanner.compose: a control-plane refusal during the sandbox proof", () => {
+  const input = {
+    intent: INTENT,
+    catalog: catalogFor("alice"),
+    capabilities: capabilitiesFromTools(offlineTools()),
+    context: CONTEXT,
+  };
+
+  it.each([
+    ["CapabilityDeniedError", (_n: number) => namedError("CapabilityDeniedError")],
+    ["ExecutionCancelledError", (_n: number) => namedError("ExecutionCancelledError")],
+    // the batch fails plainly; the per-script re-run is the one that is refused
+    [
+      "CapabilityDeniedError on the per-script re-run",
+      (n: number) =>
+        n === 0 ? new Error("batch crash") : namedError("CapabilityDeniedError", "per-script"),
+    ],
+  ])("%s rejects compose and records no decision", async (_label, fail) => {
+    const { planner, fx } = offlinePlanner();
+    failSandbox(fx, fail);
+    const ctx = recordingContext();
+    await expect(planner.composeDashboard(input, ctx)).rejects.toMatchObject({
+      name: expect.stringMatching(/CapabilityDeniedError|ExecutionCancelledError/),
+    });
+    expect(ctx.decisions.size).toBe(0);
+  });
+
+  it("a plain sandbox crash keeps degrading to a per-component reshapeCrashed (not a refusal)", async () => {
+    const { planner, fx } = offlinePlanner();
+    failSandbox(fx, () => new Error("script bug"));
+    const ctx = recordingContext();
+    const plan = await planner.composeDashboard(input, ctx);
+    expect(ctx.decisions.size).toBe(1);
+    expect(plan.outcome.failureKinds).toContain("reshapeCrashed");
+    expect(plan.outcome.result).toBe("partial");
+  });
+});

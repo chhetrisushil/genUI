@@ -1,6 +1,6 @@
 import type { CanonicalDataShape } from "@genui/shared";
 import { TypedFailure } from "@loom/core";
-import { describeEffectFailure, rethrowIfSuspension } from "../errors";
+import { describeEffectFailure, rethrowIfControl } from "../errors";
 import type { ToolInfo } from "../wiring";
 import { ensureScript } from "../wiring";
 import { shapeFor } from "./catalogue";
@@ -153,7 +153,7 @@ export async function validatePlan(
       // Everything EXCEPT loom's suspension signal: a bare `catch` here would also
       // swallow the SuspendError a durable executor's `ctx.run` throws to park an in-doubt effect, and the
       // run would carry on with `undefined` instead of waiting to be resolved.
-      rethrowIfSuspension(err);
+      rethrowIfControl(err);
       // The batch aborts on the FIRST failing script, losing the results of
       // siblings that DID succeed — so re-run each script in isolation. An
       // LLM-authored script can fail two ways: a TYPED outcome (limitExceeded /
@@ -169,7 +169,7 @@ export async function validatePlan(
         try {
           scriptShaped[i] = await exec.sandboxOne(scriptInputs[i], `vshape${attemptTag}#${i}`);
         } catch (evalErr) {
-          rethrowIfSuspension(evalErr);
+          rethrowIfControl(evalErr);
           scriptShaped[i] = undefined;
           failComponent(
             "reshapeCrashed",
