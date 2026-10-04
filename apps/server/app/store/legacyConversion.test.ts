@@ -2,7 +2,6 @@ import type { Experience } from "@loom-ui/core";
 import { putExperience, seal } from "@loom-ui/core/log";
 import { InMemoryContentStore } from "@loom/plugin-content";
 import { describe, expect, it } from "vitest";
-import { canonicalExperience } from "../experience/canonical";
 import { artifactsToExperience, blockingFindings } from "../experience/convert";
 import { legacyFixtures } from "../experience/fixtures.test-support";
 import { type Conversion, persistConversion } from "./legacyConversion";
@@ -53,15 +52,9 @@ describe("persistConversion — one byte layout per Experience", () => {
 
     const versionInsert = queries.find((q) => q.sql.includes("app.experience_versions"));
     const stored = versionInsert?.params[2];
-    // What putVersion would store for the same Experience (canonical layout).
-    const expected = await putExperience(
-      new InMemoryContentStore(),
-      canonicalExperience(experience)
-    );
+    // What putVersion stores for the same Experience, in ANY key order (canonical bytes, G19).
+    const expected = await putExperience(new InMemoryContentStore(), seal(r.experience));
     expect(expected.ok).toBe(true);
     expect(stored).toBe(expected.ok ? expected.ref.__loomContent : undefined);
-    // Control: the plain (non-canonical) layout would have landed elsewhere.
-    const plain = await putExperience(new InMemoryContentStore(), experience);
-    expect(plain.ok && stored !== plain.ref.__loomContent).toBe(true);
   });
 });
