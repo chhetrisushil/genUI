@@ -3,6 +3,7 @@ import type { TransientInvokeOptions } from "@loom/effect-runtime";
 import { fanout$ } from "@loom/orchestration";
 import { MCP_INVOKE_TOOL_ID, mcpInvoke$ } from "@loom/plugin-mcp";
 import { SANDBOX_TOOL_ID, sandboxEval$ } from "@loom/plugin-sandbox";
+import { declareReach } from "@loom/verify";
 import type { ExecutionContext } from "@loom/workflow-runtime";
 
 // ── How a plan's sample calls run ───────────────────────────────────────────
@@ -38,6 +39,11 @@ export function durableExecutor(ctx: ExecutionContext): PlanExecutor {
     sandboxOne: (input, tag) => ctx.run(sandboxEval$(tag), input),
   };
 }
+
+// Declared reach (loom L32): a flow that calls `durableExecutor(ctx)` hands its ctx to these three
+// RECORDED steps and nothing else (`ctx.run` / `fanout$` over `mcpInvoke$` and `sandboxEval$`).
+// Pinned against the real executor in `verifyReach.test.ts`.
+declareReach(durableExecutor, { run: [MCP_INVOKE_TOOL_ID, SANDBOX_TOOL_ID] });
 
 /**
  * Bounded, order-preserving map: at most `limit` calls in flight, results by input index.

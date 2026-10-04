@@ -124,6 +124,9 @@ importers:
       '@loom/snapshot-runtime':
         specifier: link:../../../loom/packages/snapshot-runtime
         version: link:../../../loom/packages/snapshot-runtime
+      '@loom/verify':
+        specifier: link:../../../loom/packages/verify
+        version: link:../../../loom/packages/verify
       '@loom/workflow-runtime':
         specifier: link:../../../loom/packages/workflow-runtime
         version: link:../../../loom/packages/workflow-runtime

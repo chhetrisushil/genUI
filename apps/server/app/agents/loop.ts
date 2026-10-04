@@ -4,6 +4,7 @@ import { tainted } from "@loom/classify";
 import { ToolEffect } from "@loom/effect-runtime";
 import type { EffectContext, EffectRuntime } from "@loom/effect-runtime";
 import type { LlmProvider } from "@loom/llm";
+import { declareReach } from "@loom/verify";
 import type { ExecutionContext } from "@loom/workflow-runtime";
 import { resolveTimeToken } from "../compose/manifest";
 import { agentSurfaceId, answerToView } from "../surface/agentSurface";
@@ -210,3 +211,10 @@ export async function runAgentLoop(
   }
   return result;
 }
+
+// Declared reach (loom L32): `runAgentLoop(ctx, …)` runs the ReAct loop with the flow's ctx. The
+// model call and every agent tool are `ctx.execute` frames, dispatched by NAME from the agent's
+// tool menu (a data table, which no source scan sees) — so the declaration is the same
+// `AGENT_EFFECT_IDS` the run-workflow grant row is built from. It declares `run`, not
+// `transient`: nothing here goes through a decide scope. Pinned in `verifyReach.test.ts`.
+declareReach(runAgentLoop, { run: AGENT_EFFECT_IDS });

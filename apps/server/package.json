@@ -51,6 +51,7 @@
     "@loom/plugin-sandbox": "link:../../../loom/plugins/sandbox",
     "@loom/projection-runtime": "link:../../../loom/packages/projection-runtime",
     "@loom/snapshot-runtime": "link:../../../loom/packages/snapshot-runtime",
+    "@loom/verify": "link:../../../loom/packages/verify",
     "@loom/workflow-runtime": "link:../../../loom/packages/workflow-runtime",
     "@resvg/resvg-js": "^2.6.2",
     "pg": "^8.13.1",

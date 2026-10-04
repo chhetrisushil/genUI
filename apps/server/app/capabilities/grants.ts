@@ -52,6 +52,13 @@ import {
 // confines a child. The test asserts this table EQUALS the closure, so a new
 // `ctx.run` anywhere in a flow's reachable source fails the build.
 
+// WHY THIS DERIVATION STAYS now that `checks.verify.reach` exists (verifyReach.ts): loom's
+// capability-compat checks that what a flow reaches is GRANTED (needed ⊆ granted) — including the
+// planner's declared tools. It cannot see an EXCESS grant, a step factory with a template id
+// (still "unresolved"), or a planner call that is not keyed. This table is asserted EQUAL to the
+// closure, and `grants.test.ts` cross-checks the planner half against the verify declarations, so
+// each side is the other's negative control.
+
 // A NOTE ON `checks.verify.effectClasses` (ADR 0084), which would be the natural
 // static companion to this table: it is a NO-OP for genUI and is deliberately not
 // wired. loom builds a flow's effect list from `FlowDefinition.steps`, and eleven

@@ -27,6 +27,7 @@ import { PROFILE_ENABLED, bindWriteProfiler } from "./profile";
 import { env, loomDb } from "./store/db";
 import { INSTANCE_ID } from "./store/instance";
 import { handleAgentSurfacePatch } from "./surface/agentSurface";
+import { VERIFY_REACH } from "./verifyReach";
 import { SANDBOX_LIMITS, SANDBOX_WORKERS, agentLlm, llm, mcpClient, scripts } from "./wiring";
 
 // The composition root: durable Postgres event log (branching on, for forks
@@ -97,6 +98,10 @@ export const app = defineConfig({
       // effect set from `FlowDefinition.steps`, and ours were all empty, so the
       // rule reported clean over flows it had never examined.
       effectClasses: EFFECT_CLASSES,
+      // L32/L36 — what each place a flow hands its `ctx` to reaches (the planner, the agent loop,
+      // fan-out, child orchestration, genUI's fold). Without it every hand-off is an unresolved
+      // warn and the tools behind it are never checked against FLOW_GRANTS. See verifyReach.ts.
+      reach: VERIFY_REACH,
     },
   },
   security: {

@@ -2,11 +2,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { MCP_INVOKE_TOOL_ID } from "@loom/plugin-mcp";
 import { SANDBOX_TOOL_ID } from "@loom/plugin-sandbox";
+import { readReachDeclaration } from "@loom/verify";
 import { describe, expect, it } from "vitest";
 import { AGENT_EFFECT_IDS } from "../agents/ids";
 import { SCAN_TOOLS_STEP_ID } from "../flows/tool-watch/ids";
 import * as LLM from "../llm/effects";
 import { flowModules } from "../loom.gen";
+import { VERIFY_REACH } from "../verifyReach";
 import { FLOW_GRANTS, TRANSIENT_PRINCIPAL } from "./grants";
 
 // ── The grant table must equal what each flow can statically reach ───────────
@@ -292,6 +294,25 @@ describe("FLOW_GRANTS", () => {
     );
   });
 
+  it("agrees with the planner reach declared to @loom/verify (two independent statements)", () => {
+    // The regexes above are this file's own account of what a planner call spends; `verify.reach`
+    // (verifyReach.ts) is the account loom's capability-compat checks against FLOW_GRANTS, and
+    // verifyReach.test.ts pins it against the real planner. They were written separately on
+    // purpose: if they diverge, one of them is wrong about what the planner calls.
+    const declared = (key: string) =>
+      [...(readReachDeclaration(VERIFY_REACH[key])?.transient ?? [])].sort();
+    const derived = (src: string) => [...effectsIn(src)].sort();
+    expect(declared('planner("generate-dashboard").composeDashboard')).toEqual(
+      derived('await planner("x").composeDashboard(a, b);')
+    );
+    expect(declared('planner("refine-dashboard").reviseDashboard')).toEqual(
+      derived('await planner("x").reviseDashboard(a, b);')
+    );
+    expect(declared("reviseForDrift")).toEqual(
+      derived('await reviseForDrift(driftReviser("x"), a);')
+    );
+  });
+
   it("keeps mcp.invoke and sandbox.eval on the planner-driven flows' rows", () => {
     for (const flowId of ["generate-dashboard", "refine-dashboard", "repair-experience"]) {
       expect(FLOW_GRANTS[flowId], flowId).toContain(MCP_INVOKE_TOOL_ID);
@@ -314,6 +335,8 @@ describe("FLOW_GRANTS", () => {
     }
     let literals = 0;
     for (const file of appSources()) {
+      // verifyReach.ts holds callee-TEXT keys for verify.reach, not call sites.
+      if (path.basename(file) === "verifyReach.ts") continue;
       const src = fs.readFileSync(file, "utf-8");
       for (const m of src.matchAll(/\b(?:planner|driftReviser)\(\s*"([^"]+)"\s*\)/g)) {
         literals++;

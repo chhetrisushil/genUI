@@ -1,6 +1,7 @@
 import { type Experience, type Finding, type Operation, replay } from "@loom-ui/core";
 import { EXPERIENCE_COMPOSED, encodeValue, seal } from "@loom-ui/core/log";
 import { contentAddress } from "@loom/plugin-content";
+import { declareReach } from "@loom/verify";
 
 // The step every planner-backed flow ends with: fold the decided ops onto the base, seal, and
 // record the result as the app's userspace event. The ref is the content address of the sealed
@@ -40,3 +41,9 @@ export function foldAndRecord(
   });
   return { ok: true, experience };
 }
+
+// Declared reach (loom L32): `foldAndRecord(ctx, …)` hands the flow's ctx here, and the verifier
+// cannot see into it. It reaches NO tool: it replays pure ops and calls `ctx.emit` once (an
+// event, not an effect). `{ run: [], transient: [] }` is the explicit "reaches nothing" — `{}`
+// would read as undeclared. Pinned against what it really does in `verifyReach.test.ts`.
+declareReach(foldAndRecord, { run: [], transient: [] });
