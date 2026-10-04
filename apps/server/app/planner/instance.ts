@@ -1,11 +1,10 @@
 import type { TransientInvoker } from "@loom-ui/hydration";
-import type { DriftReviser } from "@loom-ui/planner";
-import { GRANT_SET } from "../capabilities/grants";
+import { type DriftReviser, scopeInvoker } from "@loom-ui/planner";
 import { activeModelLabel, scripts } from "../wiring";
 import { type DashboardRevision, GenuiPlanner } from "./genuiPlanner";
 import { transientModel } from "./model";
 
-// The process's planners. Their own module, not part of `wiring.ts`: `genuiPlanner.ts` imports
+// The process's planner. Its own module, not part of `wiring.ts`: `genuiPlanner.ts` imports
 // `formatToolDocs` from `wiring.ts`, so a singleton there would be an import cycle, and
 // `effectRuntime` is only set inside `config.ts`'s `defineConfig` (pre-flight P30).
 //
@@ -13,47 +12,40 @@ import { transientModel } from "./model";
 // `defineConfig` — Postgres migrations — at import, so a flow that imported it would need a
 // database in every unit test. `config.ts` hands the runtime over instead (`bindPlannerRuntime`).
 
-let runtime: TransientInvoker | undefined;
+let bound = false;
 let override: GenuiPlanner | undefined;
-const planners = new Map<string, GenuiPlanner>();
+let shared: GenuiPlanner | undefined;
 
-/** Called once from `config.ts`'s `registerEffects`, with the app's EffectRuntime. */
-export function bindPlannerRuntime(fx: TransientInvoker): void {
-  runtime = fx;
-  planners.clear();
-}
-
-/** `fx`, with every transient call attributed to `flowId`'s grants (never to the read path's). */
-function attributedTo(fx: TransientInvoker, flowId: string): TransientInvoker {
-  return {
-    invokeTransient: (toolId, input, opts) =>
-      fx.invokeTransient(toolId, input, {
-        ...opts,
-        principal: { ...opts?.principal, [GRANT_SET]: flowId },
-      }),
-  };
+/**
+ * Called once from `config.ts`'s `registerEffects`. The planner's calls no longer go through the
+ * runtime handed over here: they go through the DECIDER'S SCOPE (loom L30), so they run as the
+ * deciding execution. The binding survives only as the boot-order guard `planner()` enforces.
+ */
+export function bindPlannerRuntime(_fx: TransientInvoker): void {
+  bound = true;
+  shared = undefined;
 }
 
 /**
- * The planner a flow runs: built on first use (after boot — `effectRuntime` is set inside
- * defineConfig), over an invoker that spends `flowId`'s grants.
+ * The planner a flow runs. Every model call, tool sample and sandbox proof is made through the
+ * `ctx.decide` scope (`scopeInvoker`), so it is authorised, delegated and metered as the flow that
+ * asked: no principal is stamped here, and the scope is the only identity.
+ *
+ * `_flowId` names the flow that owns the call site. It has no runtime effect (the scope carries
+ * the real workflowId); it is the static anchor `capabilities/grants.test.ts` derives each flow's
+ * reach and ownership from.
  */
-export function planner(flowId: string): GenuiPlanner {
+export function planner(_flowId: string): GenuiPlanner {
   if (override !== undefined) return override;
-  let p = planners.get(flowId);
-  if (p === undefined) {
-    if (runtime === undefined)
-      throw new Error("planner() called before the effect runtime was configured");
-    const invoker = attributedTo(runtime, flowId);
-    p = new GenuiPlanner({
-      model: transientModel(invoker),
-      invoker,
-      scripts,
-      modelId: activeModelLabel(),
-    });
-    planners.set(flowId, p);
-  }
-  return p;
+  if (!bound) throw new Error("planner() called before the effect runtime was configured");
+  shared ??= new GenuiPlanner({
+    // PER DECIDER: a wrapper built over one scope is never shared with another execution.
+    model: (scope) => transientModel(scopeInvoker(scope)),
+    invoker: (scope) => scopeInvoker(scope),
+    scripts,
+    modelId: activeModelLabel(),
+  });
+  return shared;
 }
 
 /** Test seam: serve `p` from `planner()` (undefined restores). Flow unit tests run their own EffectRuntime, not the app's. */
@@ -62,8 +54,8 @@ export function setPlannerForTests(p: GenuiPlanner | undefined): void {
 }
 
 /**
- * `reviseForDrift`'s reviser over `flowId`'s planner. It resolves to genUI's own revision (the
- * scripts and fields the repair introduced), not the narrowed `PlanResult` that `Planner.revise`
+ * `reviseForDrift`'s reviser over the planner. It resolves to genUI's own revision (the scripts
+ * and fields the repair introduced), not the narrowed `PlanResult` that `Planner.revise`
  * returns — loom-ui G10.
  */
 export function driftReviser(flowId: string): DriftReviser<DashboardRevision> {

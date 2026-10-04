@@ -41,7 +41,7 @@ the converter refuses and are deleted in 6.3.
 
 | File | What it does |
 |---|---|
-| `instance.ts` (H1) | `planner(flowId)` — the per-flow planner over the app's EffectRuntime (handed over by `config.ts` via `bindPlannerRuntime`, so a flow never imports the config), `driftReviser(flowId)`, and `setPlannerForTests`. Every call it makes names its flow in the principal chain (see below). |
+| `instance.ts` (H1) | `planner(flowId)` — the process's planner (the boot guard is set by `config.ts` via `bindPlannerRuntime`, so a flow never imports the config), `driftReviser(flowId)`, and `setPlannerForTests`. Every call it makes goes through the decider's scope (see below). |
 | `composed.ts` (H1) | `foldAndRecord` — replay the decided ops onto the base, seal (canonical key order, loom-ui G19), emit `EXPERIENCE_COMPOSED` (ref = the address `putVersion` stores it at). |
 | `context.ts` (C3) | `ComposeContext`/`ReviseContext` (zod, with defaults) — what a caller records beside the intent/request; `capabilitiesFromTools`/`toolsFromCapabilities` — genUI's `ToolInfo` ↔ loom-ui's `CapabilityRef`. |
 | `model.ts` (C2) | `GenuiModel` + `transientModel(invoker)` — genUI's `LLM_GENERATE`/`LLM_REFINE`/`LLM_REPAIR` effects, invoked with `invokeTransient` from inside a decision. |
@@ -50,16 +50,19 @@ the converter refuses and are deleted in 6.3.
 | `genuiPlanner.test.ts`, `model.test.ts`, `revise.test.ts`, `conformance.test.ts`, `drift.test.ts` | Unit coverage; see [Testing](#testing) below. |
 | `../compose/executor.ts` (C1) | `PlanExecutor`: `durableExecutor(ctx)` (today's flows) or `transientExecutor(invoker)` (inside a decision) — the one seam `validatePlan` samples tools and proves scripts through. |
 
-## Authority: a planner's calls spend their flow's grants
+## Authority: a planner's calls run as the deciding flow
 
-`compose`/`revise` run their model calls, tool samples and sandbox proofs on loom's transient seam
-(`invokeTransient`), which stamps `workflowId: "transient"` — the read path's grant row, which holds
-**no** model access (and the grants test pins that). Left alone, every planner call from a flow's
-decider would be denied. So `instance.ts` wraps the invoker: each call carries
-`principal: { grantSet: <flowId> }` (`GRANT_SET`, `capabilities/grants.ts`), and
-`capabilities/authz.ts` resolves the grant row from it — **on the transient seam only**, so a
-durable step can never borrow another flow's row, an unknown name is refused like any unlisted
-principal, and a transient call that names nothing (hydration) keeps the read path's two effects.
+`compose`/`revise` make their model calls, tool samples and sandbox proofs through the
+`ctx.decide` **scope** (`scope.invokeTransient`, loom L30), adapted by loom-ui's
+`scopeInvoker(scope)`. The scope runs each call AS the deciding execution: its real `workflowId` /
+`executionId`, its full principal (actor and delegation token), composed cancellation and budget
+admission. So `capabilities/authz.ts` needs no special case: the flow's own row is the ceiling and
+a narrower delegation binds a planner call exactly as it binds the same child calling directly.
+`instance.ts` builds the invoker (and the model over it) **per decider**, so nothing built on a
+scope is shared across executions; `planner(flowId)` takes no identity from its argument (the
+flow id is the static anchor `grants.test.ts` reads). A caller-supplied `principal` / `as` /
+`resources` is refused by `scopeInvoker`. A read-path call that names nothing (hydration) is still
+`workflowId: "transient"` and keeps its two effects.
 `grants.test.ts` derives each flow's effects from its `planner("<flow>").…` call sites
 (`composeDashboard` → `llm.generate`, `reviseDashboard` → `llm.refine`, `reviseForDrift` →
 `llm.repair`), so the row and the code cannot drift.

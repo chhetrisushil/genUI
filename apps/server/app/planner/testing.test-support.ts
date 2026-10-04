@@ -1,4 +1,5 @@
-import type { DecideContext } from "@loom-ui/planner";
+import type { TransientInvoker } from "@loom-ui/hydration";
+import { type DecideContext, type DecideScope, scopeInvoker } from "@loom-ui/planner";
 import { EffectRuntime } from "@loom/effect-runtime";
 import type { LlmProvider, LlmRequest, LlmResponse } from "@loom/llm";
 import { MCP_INVOKE_TOOL_ID } from "@loom/plugin-mcp";
@@ -12,18 +13,60 @@ import { transientModel } from "./model";
 // Test support shared by every planner suite (a *.test-support.ts, so importing it does not
 // re-run another suite's tests).
 
+/** The scope of a context that was given none: any call through it fails loudly. */
+const closedScope: DecideScope = {
+  invokeTransient: () => Promise.reject(new Error("this test context carries no decide scope")),
+};
+
 /** A recording decide context: the first call runs the decider, the second is served. */
-export function recordingContext(): DecideContext & { decisions: Map<string, unknown> } {
+export function recordingContext(
+  scope: DecideScope = closedScope
+): DecideContext & { decisions: Map<string, unknown> } {
   const decisions = new Map<string, unknown>();
   return {
     decisions,
-    async decide<T>(id: string, decider: () => T | Promise<T>): Promise<T> {
+    async decide<T>(id: string, decider: (s: DecideScope) => T | Promise<T>): Promise<T> {
       if (decisions.has(id)) return JSON.parse(JSON.stringify(decisions.get(id))) as T;
-      const v = await decider();
+      const v = await decider(scope);
       decisions.set(id, JSON.parse(JSON.stringify(v)));
       return v;
     },
   };
+}
+
+/**
+ * A scope shaped like loom's (L30): every call runs on `fx` AS `executionId` (workflowId + callKey
+ * stamped, exactly the `as` the real scope builds), and is recorded with that identity.
+ */
+export function stampingScope(
+  fx: TransientInvoker & { invokeTransient: EffectRuntime["invokeTransient"] },
+  executionId: string,
+  workflowId = "generate-dashboard"
+): DecideScope & { calls: { identity: string; toolId: string }[] } {
+  const calls: { identity: string; toolId: string }[] = [];
+  return {
+    calls,
+    invokeTransient: (toolId, input, o) => {
+      calls.push({ identity: executionId, toolId });
+      return fx.invokeTransient(toolId, input, {
+        as: { workflowId, executionId, callKey: `decide:d:${calls.length - 1}` },
+        ...(o?.signal !== undefined && { signal: o.signal }),
+      });
+    },
+  };
+}
+
+/** A planner whose model AND tool calls are built per decider from the scope, as production's is. */
+export function scopedPlanner(provider: LlmProvider): { planner: GenuiPlanner; fx: EffectRuntime } {
+  const fx = new EffectRuntime();
+  offlineComposeEffects(fx, provider);
+  const planner = new GenuiPlanner({
+    model: (scope) => transientModel(scopeInvoker(scope)),
+    invoker: (scope) => scopeInvoker(scope),
+    scripts,
+    modelId: "offline",
+  });
+  return { planner, fx };
 }
 
 /** Counts model calls and reports usage like a live provider does. */
