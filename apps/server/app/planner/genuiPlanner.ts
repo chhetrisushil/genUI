@@ -22,6 +22,7 @@ import {
   type AttemptTrace,
   type ComposeInput,
   type DecideContext,
+  type DecideScope,
   type DriftContextEntry,
   type PlanReport,
   type PlanResult,
@@ -90,9 +91,17 @@ export const GENUI_PLANNER_POLICY = { id: "genui.generate", version: "1.0.0" } a
  *   non-blocking (e.g. `unresolved-template`, reported per load by hydration).
  */
 export interface GenuiPlannerOptions {
-  model: GenuiModel;
-  /** Samples tools and proves scripts (mcp.invoke / sandbox.eval), transiently. */
-  invoker: TransientInvoker;
+  /**
+   * The model. A factory is called PER DECIDER with that decision's scope, so the model calls run
+   * AS the deciding execution (loom L30); a plain model ignores the scope (tests).
+   */
+  model: GenuiModel | ((scope: DecideScope) => GenuiModel);
+  /**
+   * Samples tools and proves scripts (mcp.invoke / sandbox.eval), transiently. A factory is called
+   * PER DECIDER with that decision's scope (production: `scopeInvoker(scope)`), so a wrapper built
+   * on it is never shared across executions; a plain invoker ignores the scope (tests).
+   */
+  invoker: TransientInvoker | ((scope: DecideScope) => TransientInvoker);
   /** The content store the invoker's sandbox resolves scriptRefs from (production: `wiring.scripts`): a repaired script is put here before it is proved, and a refine reads missing script sources from it. */
   scripts: ContentStore;
   modelId: string;
@@ -252,6 +261,27 @@ export class GenuiPlanner implements Planner {
     this.maxAttempts = Math.max(1, opts.maxAttempts ?? 2);
   }
 
+  /** The model and invoker THIS decider uses: built from its scope, never shared across decisions. */
+  private runtimeOf(scope: DecideScope | undefined): {
+    model: GenuiModel;
+    invoker: TransientInvoker;
+  } {
+    const { model, invoker } = this.opts;
+    const need = (what: string): never => {
+      throw new Error(`GenuiPlanner: ${what} is scope-built but the decider received no scope`);
+    };
+    return {
+      model:
+        typeof model !== "function" ? model : scope === undefined ? need("model") : model(scope),
+      invoker:
+        typeof invoker !== "function"
+          ? invoker
+          : scope === undefined
+            ? need("invoker")
+            : invoker(scope),
+    };
+  }
+
   private report(decisionId: string, attempts: AttemptTrace[]): PlanReport {
     const usage = totalUsage(attempts);
     return {
@@ -275,19 +305,24 @@ export class GenuiPlanner implements Planner {
 
   composeDashboard(input: ComposeInput, ctx: DecideContext): Promise<DashboardPlan> {
     const decisionId = planDecisionId("compose", input);
-    return ctx.decide(decisionId, () => this.generate(decisionId, input), {
+    return ctx.decide(decisionId, (scope) => this.generate(decisionId, input, scope), {
       source: GENUI_PLANNER_SOURCE,
       policy: GENUI_PLANNER_POLICY,
       context: { kind: "compose", catalogId: input.catalog.id, tools: input.capabilities.length },
     });
   }
 
-  private async generate(decisionId: string, input: ComposeInput): Promise<DashboardPlan> {
+  private async generate(
+    decisionId: string,
+    input: ComposeInput,
+    scope: DecideScope | undefined
+  ): Promise<DashboardPlan> {
+    const { model, invoker } = this.runtimeOf(scope);
     const attempts: AttemptTrace[] = [];
     const genuiTrace: GenuiAttempt[] = [];
     const meter = usageMeter();
     const call = async (genInput: GenerateLlmInput) => {
-      const res = await this.opts.model.generate(genInput);
+      const res = await model.generate(genInput);
       return { res, trace: meter(res) };
     };
     const failed = (findings: Finding[], outcome?: GenerationOutcome): DashboardPlan => ({
@@ -332,7 +367,7 @@ export class GenuiPlanner implements Planner {
       ownerId: c.ownerId,
       ...(c.brandGuide !== undefined && { brandGuide: c.brandGuide }),
     };
-    const exec = transientExecutor(this.opts.invoker);
+    const exec = transientExecutor(invoker);
     let lastError = "";
     for (let attempt = 0; attempt < this.maxAttempts; attempt++) {
       const genInput: GenerateLlmInput =
@@ -501,7 +536,7 @@ export class GenuiPlanner implements Planner {
           ),
         ])
       );
-    return ctx.decide(decisionId, () => this.refineOrRepair(decisionId, input), {
+    return ctx.decide(decisionId, (scope) => this.refineOrRepair(decisionId, input, scope), {
       source: GENUI_PLANNER_SOURCE,
       policy: GENUI_REVISE_POLICY,
       context: {
@@ -533,7 +568,11 @@ export class GenuiPlanner implements Planner {
     };
   }
 
-  private async refineOrRepair(decisionId: string, input: ReviseInput): Promise<DashboardRevision> {
+  private async refineOrRepair(
+    decisionId: string,
+    input: ReviseInput,
+    scope: DecideScope | undefined
+  ): Promise<DashboardRevision> {
     // `reviseForDrift` nests the caller's context under `caller` and adds `drift`; a plain refine
     // passes the caller's context flat.
     const raw = input.context as { drift?: unknown; caller?: unknown } | undefined;
@@ -543,7 +582,7 @@ export class GenuiPlanner implements Planner {
       return this.failedRevision(decisionId, [
         err("context-invalid", `revise context: ${parsed.error.issues[0]?.message ?? "invalid"}`),
       ]);
-    if (!isRepair) return this.refine(decisionId, input, parsed.data);
+    if (!isRepair) return this.refine(decisionId, input, parsed.data, scope);
     const drift = DriftEntries.safeParse(raw.drift);
     if (!drift.success)
       return this.failedRevision(decisionId, [
@@ -556,7 +595,8 @@ export class GenuiPlanner implements Planner {
       decisionId,
       input,
       parsed.data,
-      drift.data as unknown as DriftContextEntry[]
+      drift.data as unknown as DriftContextEntry[],
+      scope
     );
   }
 
@@ -608,8 +648,10 @@ export class GenuiPlanner implements Planner {
   private async refine(
     decisionId: string,
     input: ReviseInput,
-    c: ReviseContext
+    c: ReviseContext,
+    decideScope: DecideScope | undefined
   ): Promise<DashboardRevision> {
+    const { model, invoker } = this.runtimeOf(decideScope);
     const tools = toolsFromCapabilities(input.capabilities);
     const sources = await this.sourcesOf(input.experience, c.scripts);
     const projected = projectPlan(input.experience, c.fields, (ref) => sources.get(ref));
@@ -636,7 +678,7 @@ export class GenuiPlanner implements Planner {
     // Components whose data wiring the model did NOT touch: validation failures there are
     // pre-existing breakage (backend drift) — not blocking; the head's repair path heals them.
     const currentPlans = new Map(current.components.map((x) => [x.id, JSON.stringify(x.dataPlan)]));
-    const exec = transientExecutor(this.opts.invoker);
+    const exec = transientExecutor(invoker);
     const meter = usageMeter();
     const attempts: AttemptTrace[] = [];
     const title = messageOf(c.fields.title);
@@ -644,12 +686,12 @@ export class GenuiPlanner implements Planner {
     for (let attempt = 0; attempt < this.maxAttempts; attempt++) {
       const llmInput: RefineInput =
         attempt === 0 ? base : { ...base, previousError: { error: lastError, raw: "" } };
-      let res = await this.opts.model.refine(llmInput);
+      let res = await model.refine(llmInput);
       let trace = meter(res);
       if (!res.ok) {
         // The parse retry is its OWN model call, so its own attempt.
         attempts.push(trace(false, [err("model-output-invalid", res.error)]));
-        res = await this.opts.model.refine({
+        res = await model.refine({
           ...llmInput,
           previousError: { error: res.error, raw: res.raw },
         });
@@ -762,8 +804,10 @@ export class GenuiPlanner implements Planner {
     decisionId: string,
     input: ReviseInput,
     c: ReviseContext,
-    drift: readonly DriftContextEntry[]
+    drift: readonly DriftContextEntry[],
+    scope: DecideScope | undefined
   ): Promise<DashboardRevision> {
+    const { model, invoker } = this.runtimeOf(scope);
     const handles = [...new Set(drift.map((d) => d.handle))];
     const stepIdsOf = (h: string) => drift.filter((d) => d.handle === h).map((d) => d.stepId);
     const providerOf = (h: string) =>
@@ -777,7 +821,7 @@ export class GenuiPlanner implements Planner {
     });
     if (missing.length > 0) return this.failedRevision(decisionId, missing);
 
-    const exec = transientExecutor(this.opts.invoker);
+    const exec = transientExecutor(invoker);
     const kindsByHandle = handleKinds(input.experience, input.catalog, input.surface ?? "web");
     const meter = usageMeter();
     const attempts: AttemptTrace[] = [];
@@ -844,7 +888,7 @@ export class GenuiPlanner implements Planner {
       let lastFailureMessage = "";
       let done = false;
       for (let attempt = 0; attempt < this.maxAttempts && !done; attempt++) {
-        const res = await this.opts.model.repair(
+        const res = await model.repair(
           attempt === 0
             ? req
             : {

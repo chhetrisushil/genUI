@@ -70,16 +70,6 @@ import {
 export const TRANSIENT_PRINCIPAL = "transient";
 
 /**
- * The principal-chain key by which a transient call names the FLOW whose grants it spends (see
- * `principalOf` in authz.ts). A planner's model calls, tool samples and sandbox proofs run inside
- * a `ctx.decide`, on loom's transient seam, which stamps `workflowId: "transient"` — the read
- * path's row, which holds no model access. Each flow's planner stamps its own flow id here
- * (`planner/instance.ts`), so the flow's own ceiling applies and the read path stays as narrow
- * as it was.
- */
-export const GRANT_SET = "grantSet";
-
-/**
  * flowId → the effect ids that flow may invoke. A flow absent from this table is
  * denied every effect, so every flow appears, including the three that reach none.
  */
@@ -91,7 +81,8 @@ export const FLOW_GRANTS: Record<string, readonly string[]> = {
   "remap-component": [LLM_RESHAPE, MCP_INVOKE_TOOL_ID, SANDBOX_TOOL_ID],
   "repair-manifest": [LLM_REPAIR, SANDBOX_TOOL_ID],
   // The planner's repair: the model call, its sample/proof calls and the script proofs run
-  // transiently inside one ctx.decide under THIS row (GRANT_SET), not as journaled steps.
+  // transiently inside one ctx.decide, AS this flow (loom L30: the decide scope carries the real
+  // workflowId), so THIS row applies — not as journaled steps.
   "repair-experience": [LLM_REPAIR, MCP_INVOKE_TOOL_ID, SANDBOX_TOOL_ID],
 
   // The spine: dispatches tool steps directly, and runs the ReAct loop in its own

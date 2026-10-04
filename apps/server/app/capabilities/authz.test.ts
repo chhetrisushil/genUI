@@ -1,4 +1,5 @@
 import type { TransientInvoker } from "@loom-ui/hydration";
+import type { DecideScope } from "@loom-ui/planner";
 import { EffectRuntime, ToolEffect } from "@loom/effect-runtime";
 import type { EffectContext } from "@loom/effect-runtime";
 import { signDelegation } from "@loom/effect-runtime";
@@ -8,7 +9,7 @@ import { describe, expect, it } from "vitest";
 import { LLM_GENERATE, LLM_REPAIR } from "../llm/effects";
 import { bindPlannerRuntime, planner } from "../planner/instance";
 import { DELEGATION_SECRET, capabilityAuthorizer } from "./authz";
-import { GRANT_SET, TRANSIENT_PRINCIPAL } from "./grants";
+import { TRANSIENT_PRINCIPAL } from "./grants";
 
 // ── The ring, exercised through a real EffectRuntime ─────────────────────────
 // grants.test.ts proves the TABLE matches the flows. This proves the table is
@@ -73,75 +74,94 @@ describe("the capability ring", () => {
   });
 });
 
-describe("a planner's transient calls spend their flow's grants", () => {
-  // A planner runs inside ctx.decide, on loom's transient seam, which stamps workflowId
-  // "transient". Each flow's planner names itself in the principal chain (GRANT_SET).
-  const as = (flow: string) => ctx(TRANSIENT_PRINCIPAL, { [GRANT_SET]: flow });
+/**
+ * A `DecideScope` shaped exactly like loom's `WorkflowContext.decide` builds it (L30): the call
+ * runs AS the deciding execution — its real workflowId/executionId and full principal.
+ */
+function scopeOf(
+  fx: EffectRuntime,
+  workflowId: string,
+  principal?: EffectContext["principal"]
+): DecideScope {
+  return {
+    invokeTransient: (toolId, input, o) =>
+      fx.invokeTransient(toolId, input, {
+        as: { workflowId, executionId: `x-${workflowId}`, callKey: "decide:d:0" },
+        ...(o?.signal !== undefined && { signal: o.signal }),
+        ...(principal !== undefined && { principal }),
+      }),
+  };
+}
 
-  it("admits the model effect the named flow holds", async () => {
-    await expect(invoke(ring(), LLM_GENERATE, as("generate-dashboard"))).resolves.toBe("ok");
-    await expect(invoke(ring(), MCP_INVOKE_TOOL_ID, as("generate-dashboard"))).resolves.toBe("ok");
-  });
-
-  it("refuses an effect the named flow does not hold", async () => {
-    await expect(invoke(ring(), LLM_REPAIR, as("generate-dashboard"))).rejects.toThrow(
-      /not granted to "generate-dashboard"/
-    );
-  });
-
-  it("refuses a name that is no flow", async () => {
-    await expect(invoke(ring(), LLM_GENERATE, as("not-a-flow"))).rejects.toThrow(/no grants/);
-  });
-
-  it("leaves the read path as narrow as it was when a call names nothing", async () => {
-    await expect(invoke(ring(), LLM_GENERATE, ctx(TRANSIENT_PRINCIPAL))).rejects.toThrow(
-      /Capability denied/
-    );
-    await expect(invoke(ring(), LLM_GENERATE, as(TRANSIENT_PRINCIPAL))).rejects.toThrow(
-      /Capability denied/
-    );
-  });
-
-  it("is honoured on the transient seam only: a durable flow cannot borrow another's row", async () => {
-    await expect(
-      invoke(ring(), LLM_GENERATE, ctx("repair-manifest", { [GRANT_SET]: "generate-dashboard" }))
-    ).rejects.toThrow(/not granted to "repair-manifest"/);
-  });
-
-  it("is what planner() stamps on every call it makes", async () => {
-    const seen: unknown[] = [];
-    bindPlannerRuntime({
-      invokeTransient: (async (_id: string, _in: unknown, opts?: { principal?: unknown }) => {
-        seen.push(opts?.principal);
-        return {};
-      }) as TransientInvoker["invokeTransient"],
-    });
-    const p = planner("refine-dashboard") as unknown as {
-      opts: { invoker: TransientInvoker };
+describe("a planner's calls run as the deciding flow (L30), not as the read path", () => {
+  /** The invoker `planner()` builds for a decider running under `scope`. */
+  function plannerInvoker(fx: EffectRuntime, scope: DecideScope): TransientInvoker {
+    bindPlannerRuntime(fx);
+    const p = planner("generate-dashboard") as unknown as {
+      opts: { invoker: (s: DecideScope) => TransientInvoker };
     };
-    await p.opts.invoker.invokeTransient(LLM_GENERATE, {}, { principal: { actor: "alice" } });
-    expect(seen).toEqual([{ actor: "alice", [GRANT_SET]: "refine-dashboard" }]);
+    return p.opts.invoker(scope);
+  }
+
+  it("admits the effects the deciding flow's own row holds, under its real workflowId", async () => {
+    const fx = ring();
+    const inv = plannerInvoker(fx, scopeOf(fx, "generate-dashboard"));
+    await expect(inv.invokeTransient(LLM_GENERATE, {})).resolves.toBe("ok");
+    await expect(inv.invokeTransient(MCP_INVOKE_TOOL_ID, {})).resolves.toBe("ok");
   });
 
-  it("KNOWN LIMITATION: a narrower delegation is NOT applied to planner calls", async () => {
-    // planner() stamps only GRANT_SET: it carries no actor and no delegation token, because the
-    // transient seam has no decider attribution (loom follow-up: decider-attributed transient
-    // invocation). So DelegationAuthorizer falls through to the flow's FULL row. Harmless today
-    // (the delegated set equals FLOW_GRANTS); this pins the gap so a narrower conferred set is not
-    // assumed to bind a planner. Contrast: the same child, calling directly, IS narrowed.
-    const narrow = signDelegation(DELEGATION_SECRET, "child-exec-1", [SANDBOX_TOOL_ID]);
+  it("DENIES a planner call from a flow lacking the grant, naming that flow", async () => {
+    const fx = ring();
+    const inv = plannerInvoker(fx, scopeOf(fx, "repair-manifest"));
+    await expect(inv.invokeTransient(LLM_GENERATE, {})).rejects.toThrow(
+      /not granted to "repair-manifest"/
+    );
+  });
+
+  it("denies a flow with no row, and leaves the read path as narrow as it was", async () => {
     const fx = ring();
     await expect(
-      invoke(
-        fx,
-        LLM_GENERATE,
-        ctx("generate-dashboard", { actor: "child-exec-1", delegation: narrow })
-      )
-    ).rejects.toThrow(/not in the delegated grant set/);
-    // The planner's call for that same flow carries no token, so llm.generate is admitted.
+      plannerInvoker(fx, scopeOf(fx, "not-a-flow")).invokeTransient(LLM_GENERATE, {})
+    ).rejects.toThrow(/no grants/);
+    await expect(invoke(fx, LLM_GENERATE, ctx(TRANSIENT_PRINCIPAL))).rejects.toThrow(
+      /Capability denied/
+    );
+  });
+
+  it("refuses a caller-supplied identity: the scope IS the identity", async () => {
+    const fx = ring();
+    const inv = plannerInvoker(fx, scopeOf(fx, "generate-dashboard"));
     await expect(
-      invoke(fx, LLM_GENERATE, ctx(TRANSIENT_PRINCIPAL, { [GRANT_SET]: "generate-dashboard" }))
-    ).resolves.toBe("ok");
+      inv.invokeTransient(LLM_GENERATE, {}, { principal: { actor: "mallory" } })
+    ).rejects.toThrow();
+  });
+
+  it("applies a NARROWER delegation to a planner call (was: dropped, issue #182)", async () => {
+    // The planner's call now carries the deciding execution's actor + delegation token, so
+    // DelegationAuthorizer intersects the conferred subset with the row — exactly as it does for
+    // the same child calling directly.
+    const narrow = signDelegation(DELEGATION_SECRET, "child-exec-1", [SANDBOX_TOOL_ID]);
+    const held = { actor: "child-exec-1", delegation: narrow };
+    const fx = ring();
+    await expect(invoke(fx, LLM_GENERATE, ctx("generate-dashboard", held))).rejects.toThrow(
+      /not in the delegated grant set/
+    );
+    const inv = plannerInvoker(fx, scopeOf(fx, "generate-dashboard", held));
+    await expect(inv.invokeTransient(LLM_GENERATE, {})).rejects.toThrow(
+      /not in the delegated grant set/
+    );
+    // ...and an effect inside the token AND the row is still admitted.
+    await expect(inv.invokeTransient(SANDBOX_TOOL_ID, {})).resolves.toBe("ok");
+  });
+
+  it("refuses a forged delegation token on a planner call", async () => {
+    const forged = signDelegation("a-secret-we-did-not-issue", "child-exec-1", [LLM_GENERATE]);
+    const fx = ring();
+    const inv = plannerInvoker(
+      fx,
+      scopeOf(fx, "generate-dashboard", { actor: "child-exec-1", delegation: forged })
+    );
+    await expect(inv.invokeTransient(LLM_GENERATE, {})).rejects.toThrow(/signature invalid/);
   });
 });
 

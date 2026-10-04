@@ -81,7 +81,8 @@ function effectsIn(src: string): Set<string> {
     if (new RegExp(`\\b${factory.replace("$", "\\$")}\\s*[(<]`).test(src)) out.add(id);
   }
   // A planner call (planner/instance.ts): the planner's model effect AND its tool samples / sandbox
-  // proofs all run TRANSIENTLY inside a ctx.decide under the calling flow's grants (GRANT_SET), so
+  // proofs all run TRANSIENTLY inside a ctx.decide, AS the calling flow (the decide scope carries its
+  // real workflowId, loom L30), so
   // no `llmStep$` / `mcpInvoke$` / `sandboxEval$` names them. The call sites are the declaration:
   // `planner("<flow>").composeDashboard(` spends llm.generate, `.reviseDashboard(` llm.refine,
   // `reviseForDrift(` llm.repair — and EVERY planner call reaches mcp.invoke and sandbox.eval,
@@ -299,7 +300,7 @@ describe("FLOW_GRANTS", () => {
   });
 
   it('names, in every planner("X") / driftReviser("X") literal, the flow that owns the call', () => {
-    // planner(X) spends flow X's grants at runtime; the static table above derives a flow's reach
+    // planner(X) runs as flow X at runtime (the decide scope); the static table above derives a flow's reach
     // from the files IT imports. If a literal sits where flow X does not own it, the two disagree:
     // the table credits one flow and the runtime spends another's row.
     const owners = new Map<string, Set<string>>(); // file -> flow dirs whose closure holds it
