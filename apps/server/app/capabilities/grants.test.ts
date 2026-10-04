@@ -295,10 +295,12 @@ describe("FLOW_GRANTS", () => {
   });
 
   it("agrees with the planner reach declared to @loom/verify (two independent statements)", () => {
-    // The regexes above are this file's own account of what a planner call spends; `verify.reach`
-    // (verifyReach.ts) is the account loom's capability-compat checks against FLOW_GRANTS, and
-    // verifyReach.test.ts pins it against the real planner. They were written separately on
-    // purpose: if they diverge, one of them is wrong about what the planner calls.
+    // Scope of this check: it compares two HAND-MAINTAINED tables — the regex derivation above and
+    // the declarations in verifyReach.ts — and catches only a DIVERGENCE between them (someone
+    // edits one and not the other). It says nothing about whether either matches the code. That is
+    // covered by verifyReach.test.ts, which records what the real planner calls (`recordReach`) and
+    // fails on an under-declaration, and by its compiler-derived scan that every ctx hand-off in a
+    // flow has a declaration.
     const declared = (key: string) =>
       [...(readReachDeclaration(VERIFY_REACH[key])?.transient ?? [])].sort();
     const derived = (src: string) => [...effectsIn(src)].sort();

@@ -19,6 +19,12 @@ import { LLM_GENERATE, LLM_REFINE, LLM_REPAIR } from "../llm/effects";
 // here. There is deliberately NO bare `planner` key: a new, unlisted planner call stays an
 // unresolved warn naming it, rather than silently inheriting a guess.
 //
+// HOW TO KEY A NEW CALL SITE: loom's unresolved-warn hint for an unkeyed planner call says
+// `add verify.reach["planner"]`. Do NOT do that here — a bare `planner` key would silently cover
+// every entry point and flow. Key the EXACT call-site text the compiler reports (the escape's
+// `callee`, i.e. the factory call plus the method name) in verifyReach.ts, and declare it with
+// one of the constants below (or a new one).
+//
 // Every list is an UPPER BOUND (a tool never called is allowed); only an under-declaration is a
 // finding, and `verifyReach.test.ts` records the real planner against each one.
 
