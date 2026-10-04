@@ -76,6 +76,11 @@ async function mapLimit<T, R>(
     }
   };
   await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, worker));
+  // Only the FIRST error of a wave is kept. A control-plane refusal (denial/quota) that lands
+  // after a sibling's plain TypedFailure would be reported as that failure, but a refusal applies
+  // to the whole tool, so every call of the wave is refused together — practically unreachable.
+  // Not "preferring" a control-plane error later is deliberate: once we abort the wave, in-flight
+  // siblings reject with an AbortError WE caused, which must not replace the real first error.
   if (errored) throw firstError;
   return results;
 }
