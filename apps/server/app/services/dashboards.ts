@@ -1050,7 +1050,6 @@ export async function refineDashboard(
       );
     // The Experience path: the revision is one decision on the head, folded to the next version.
     const spec = singleStepSpec(instruction, "refine-dashboard", {
-      userId,
       blueprintId: dashboardId,
       instruction,
       // The clicked widget scopes the revision to its node.
@@ -1062,7 +1061,7 @@ export async function refineDashboard(
       tools,
       ...(brandGuide !== undefined && { brandGuide }),
     });
-    const result = await runWorkflowSpec(spec, {}, executionId);
+    const result = await runWorkflowSpec(spec, { userId }, executionId);
     if (result.status !== "completed") throw new UserFacingError("refine did not complete");
     const out = stepOutput<RefineFlowOutput>(result.output);
     if (out === undefined || !out.ok || !out.experience || !out.fields) {
@@ -1126,7 +1125,6 @@ async function refineLegacyHead(
     ? `The user selected the "${targetComponent.title ?? targetComponent.id}" widget (component id: ${targetComponent.id}) as the subject. Apply this to that widget: ${instruction}`
     : instruction;
   const spec = singleStepSpec(scopedInstruction, "refine-dashboard", {
-    userId,
     blueprintId: dashboardId,
     title: head.layout.title,
     instruction: scopedInstruction,
@@ -1135,7 +1133,7 @@ async function refineLegacyHead(
     tools: run.tools,
     ...(brandGuide !== undefined && { brandGuide }),
   });
-  const result = await runWorkflowSpec(spec, {}, run.executionId);
+  const result = await runWorkflowSpec(spec, { userId }, run.executionId);
   if (result.status !== "completed") throw new UserFacingError("refine did not complete");
   const out = stepOutput<RefineFlowOutput>(result.output);
   if (out === undefined || !out.ok || !out.layout || !out.manifest) {
@@ -1471,7 +1469,6 @@ async function repairOperations(
 
   const result = await runWorkflowSpec(
     singleStepSpec("repair drifted data mappings", "repair-experience", {
-      userId: ownerId,
       blueprintId: dashboardId,
       experience: exp,
       fields: ce.fields,
@@ -1481,7 +1478,7 @@ async function repairOperations(
       tools: await listToolInfo(),
       nowIso: new Date().toISOString(),
     }),
-    {},
+    { userId: ownerId },
     `rep-${newId("x")}`
   );
   const repair =

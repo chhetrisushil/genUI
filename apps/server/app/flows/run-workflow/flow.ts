@@ -54,14 +54,22 @@ export interface RunWorkflowOutput {
 
 /**
  * Identity keys a step's (spec-authored, template-resolved) inputs may never set: the caller's identity
- * comes only from the server-built `context`. Today every spec is server-authored, but a capability child
- * or a domain tool trusts these fields for RBAC, so a step input must not be able to impersonate anyone.
+ * comes only from the server-built `context`. A capability child or a domain tool trusts these fields for
+ * RBAC, so a step input must not be able to impersonate anyone. Every spec is server-authored, so an
+ * identity key in a step's inputs is a programming error: refuse it loudly rather than drop it (a silent
+ * drop hides a caller that put the identity in the wrong place and runs it as nobody).
  */
-const IDENTITY_KEYS = new Set(["userId", "__user"]);
-function withoutIdentity(inputs: Record<string, unknown>): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(inputs)) if (!IDENTITY_KEYS.has(k)) out[k] = v;
-  return out;
+const IDENTITY_KEYS = ["userId", "__user"] as const;
+function refuseIdentity(
+  step: WorkflowStep,
+  inputs: Record<string, unknown>
+): Record<string, unknown> {
+  for (const k of IDENTITY_KEYS)
+    if (Object.hasOwn(inputs, k))
+      throw new TypeError(
+        `step "${step.id}": inputs may not set "${k}"; pass the caller's identity as context.userId`
+      );
+  return inputs;
 }
 
 async function runStep(
@@ -87,8 +95,8 @@ async function runStep(
       return awaitChild(ctx, {
         key: step.id,
         flowId,
-        // Identity always comes from `context`: a step input cannot override `userId`.
-        input: { ...context, ...withoutIdentity(inputs) },
+        // Identity always comes from `context`: a step input that sets `userId` is refused.
+        input: { ...context, ...refuseIdentity(step, inputs) },
         ...(grants !== undefined && { grants }),
       });
     }
@@ -99,7 +107,7 @@ async function runStep(
       return ctx.run(mcpInvoke$(`tool:${step.id}`), {
         toolName: step.ref,
         args: {
-          ...withoutIdentity(inputs),
+          ...refuseIdentity(step, inputs),
           ...(typeof context.userId === "string" && { __user: context.userId }),
         },
       });
