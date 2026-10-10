@@ -1,3 +1,4 @@
+import { EffectRuntime, ToolEffect } from "@loom/effect-runtime";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DOMAIN_TOOL_RAW, offlineComposeEffects } from "../../../test/fixtures";
 import { buildHarness, fakeMcpInvoke, runFlow } from "../../../test/loomHarness";
@@ -19,6 +20,7 @@ describe("remap-component — built-in reshaper fast path", () => {
       tool: "sales.top_products",
       componentType: "data_table",
       expectedSchemaHash: "hash-sales.top_products",
+      userId: "u_alice",
       args: { from: "$now-30d", to: "$now", limit: 8 },
     };
     const { output } = await runFlow<RemapOutput>(h, RemapComponentFlow, input);
@@ -37,6 +39,7 @@ describe("remap-component — built-in reshaper fast path", () => {
       tool: "nonexistent.tool",
       componentType: "data_table",
       expectedSchemaHash: "h",
+      userId: "u_alice",
       args: {},
     };
     const { output } = await runFlow<RemapOutput>(h, RemapComponentFlow, input);
@@ -69,6 +72,7 @@ describe("remap-component — owner-scoped user component contract", () => {
     tool: "sales.top_products",
     componentType: "fancy_gauge",
     expectedSchemaHash: "hash-sales.top_products",
+    userId: "u_alice",
     args: { from: "$now-30d", to: "$now", limit: 8 },
   };
 
@@ -96,5 +100,51 @@ describe("remap-component — owner-scoped user component contract", () => {
     const { output } = await runFlow<RemapOutput>(h, RemapComponentFlow, mismatch);
     expect(output.ok).toBe(true);
     expect(output.data?.type).toBe("table");
+  });
+});
+
+describe("remap-component — identity", () => {
+  const capture = () => {
+    const seen: Record<string, unknown>[] = [];
+    return {
+      seen,
+      register: (fx: EffectRuntime) =>
+        fx.register(
+          "mcp.invoke",
+          new ToolEffect(async (input: unknown) => {
+            const { toolName, args } = input as { toolName: string; args: Record<string, unknown> };
+            seen.push(args);
+            return DOMAIN_TOOL_RAW[toolName];
+          })
+        ),
+    };
+  };
+
+  it("samples the tool as the caller (userId), not as an __user carried in args", async () => {
+    const { seen, register } = capture();
+    const h = buildHarness({ flows: [RemapComponentFlow], registerEffects: register });
+    const { output } = await runFlow<RemapOutput>(h, RemapComponentFlow, {
+      tool: "sales.top_products",
+      componentType: "data_table",
+      expectedSchemaHash: "hash-sales.top_products",
+      args: { limit: 8, __user: "mallory" },
+      userId: "u_alice",
+    });
+    expect(output.ok).toBe(true);
+    expect(seen).toEqual([{ limit: 8, __user: "u_alice" }]);
+  });
+
+  it("refuses without the caller's identity and never calls the tool", async () => {
+    const { seen, register } = capture();
+    const h = buildHarness({ flows: [RemapComponentFlow], registerEffects: register });
+    const { output } = await runFlow<RemapOutput>(h, RemapComponentFlow, {
+      tool: "sales.top_products",
+      componentType: "data_table",
+      expectedSchemaHash: "hash-sales.top_products",
+      args: { __user: "mallory" },
+    } as unknown as RemapInput);
+    expect(output.ok).toBe(false);
+    expect(output.error).toMatch(/identity/);
+    expect(seen).toHaveLength(0);
   });
 });

@@ -2229,7 +2229,7 @@ export async function remapComponent(
       args,
       ...(ownerId !== undefined && { ownerId }),
     }),
-    {},
+    { userId },
     `remap-${newId("x")}`
   );
   const out =
@@ -2316,7 +2316,7 @@ export async function buildWidgetVariantCheckpoint(
         expectedSchemaHash: toolInfo.schemaHash,
         args,
       }),
-      {},
+      { userId },
       `variant-${newId("x")}`
     );
     const out =

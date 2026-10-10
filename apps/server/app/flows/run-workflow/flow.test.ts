@@ -125,6 +125,20 @@ describe("run-workflow — capability step via awaitChild", () => {
     }
   });
 
+  it("refuses a step input that collides with a context key", async () => {
+    const out = await run(
+      {
+        goal: "g",
+        steps: [
+          { id: "a", kind: "capability", ref: "echo-cap", inputs: { dashboardId: "d_other" } },
+        ],
+      },
+      { userId: "u", dashboardId: "d1" }
+    );
+    expect(out.ok).toBe(false);
+    expect(out.steps[0].error).toMatch(/"dashboardId" collides/);
+  });
+
   it("a single-step spec carries the caller's identity from context to the child", async () => {
     const out = await run(singleStepSpec("refine", "echo-cap", { blueprintId: "d1" }), {
       userId: "alice",
@@ -194,6 +208,18 @@ describe("run-workflow — tool step identity", () => {
     expect(seen).toHaveLength(1);
     const args = (seen[0] as { args: Record<string, unknown> }).args;
     expect(args).toEqual({ region: "NA", __user: "u_alice" });
+  });
+
+  it("refuses a tool step with no caller identity, without calling the tool", async () => {
+    const { seen, fx } = recorder();
+    const out = await run(
+      { goal: "g", steps: [{ id: "t", kind: "tool", ref: "sales.summary", inputs: {} }] },
+      {},
+      fx
+    );
+    expect(out.ok).toBe(false);
+    expect(out.steps[0].error).toMatch(/needs the caller's identity/);
+    expect(seen).toHaveLength(0);
   });
 
   it("refuses a tool step whose inputs set __user, without calling the tool", async () => {

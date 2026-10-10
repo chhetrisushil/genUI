@@ -27,8 +27,10 @@ export interface RemapInput {
   tool: string;
   componentType: string;
   expectedSchemaHash: string;
-  /** Already-resolved args (time tokens expanded, __user injected). */
+  /** Already-resolved args (time tokens expanded). Any `__user` here is replaced by {@link userId}. */
   args: Record<string, unknown>;
+  /** The caller, from run-workflow's server-built context: the tool sample runs as this user (`__user`). */
+  userId: string;
   /** Dashboard owner — resolves the widget's contract against the owner's catalogue
    * (built-ins PLUS the owner's own registered components), not built-ins only. */
   ownerId?: string;
@@ -42,6 +44,9 @@ export interface RemapOutput {
 }
 
 const runner: FlowRunner<RemapInput, RemapOutput> = async (ctx, input) => {
+  // The domain tools' RBAC reads `__user`: take it from the caller's identity, never from the args.
+  if (typeof input.userId !== "string" || input.userId === "")
+    return { ok: false, error: "remap-component needs the caller's identity (userId)" };
   const entry = widgetEntryFor(input.ownerId, input.componentType);
   const shapeName = entry?.canonicalShape || undefined;
   const contract = entry?.shape ?? `a CanonicalDataShape with "type": "${shapeName}"`;
@@ -51,7 +56,7 @@ const runner: FlowRunner<RemapInput, RemapOutput> = async (ctx, input) => {
   try {
     rawSample = await ctx.run(mcpInvoke$("remap-sample"), {
       toolName: input.tool,
-      args: input.args,
+      args: { ...input.args, __user: input.userId },
       expectedSchemaHash: input.expectedSchemaHash,
     });
   } catch (err) {
