@@ -54,7 +54,7 @@ import {
   localizeLayout,
 } from "../services/translate";
 import * as userComponents from "../services/userComponents";
-import { chatFor, checkpointLabel } from "../services/viewerText";
+import { chatFor, checkpointLabel, notificationsFor } from "../services/viewerText";
 import {
   createApplication,
   getApplication,
@@ -973,12 +973,10 @@ export function createApiRouter(
     if (method === "GET" && path === "/api/notifications") {
       return handle(async () =>
         json(res, 200, {
-          // A repair notice written before the provider-privacy ruling named its tools: drop them.
-          notifications: (await listNotifications(userId)).map((n) => {
-            if (n.type !== "drift_repaired" || !Object.hasOwn(n.payload, "tools")) return n;
-            const { tools: _tools, ...payload } = n.payload;
-            return { ...n, payload };
-          }),
+          notifications: notificationsFor(
+            await listNotifications(userId),
+            await access.isViewerRequest(userId, shareToken)
+          ),
         })
       );
     }

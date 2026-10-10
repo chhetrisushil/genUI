@@ -603,7 +603,15 @@ describe("every viewer-reachable route, as a viewer (fix round 1)", () => {
     assertPrivate("GET /api/notifications (viewer)", notes);
     const ownerNotes = await (await alice("GET", "/api/notifications")).text();
     expect(ownerNotes).toContain('"drift_repaired"'); // not vacuous
-    assertPrivate("GET /api/notifications (owner)", ownerNotes);
+    // The tool-CATALOGUE notices are the authoring side's news (documented exemption above) and
+    // are broadcast, so a shared dev DB may hold some from a live tool-watch: the owner's feed is
+    // checked without them. A viewer's feed (above) is checked as served, catalogue notices and all.
+    const ownerFeed = (JSON.parse(ownerNotes) as { notifications: { type: string }[] })
+      .notifications;
+    assertPrivate(
+      "GET /api/notifications (owner)",
+      JSON.stringify(ownerFeed.filter((n) => !n.type.startsWith("tool_")))
+    );
   });
 
   it("a fork needs edit rights: a review share, a snapshot share and a stranger get 403 with no provider bytes", async () => {
