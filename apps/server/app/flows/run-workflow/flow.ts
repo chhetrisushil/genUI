@@ -52,6 +52,18 @@ export interface RunWorkflowOutput {
   error?: string;
 }
 
+/**
+ * Identity keys a step's (spec-authored, template-resolved) inputs may never set: the caller's identity
+ * comes only from the server-built `context`. Today every spec is server-authored, but a capability child
+ * or a domain tool trusts these fields for RBAC, so a step input must not be able to impersonate anyone.
+ */
+const IDENTITY_KEYS = new Set(["userId", "__user"]);
+function withoutIdentity(inputs: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(inputs)) if (!IDENTITY_KEYS.has(k)) out[k] = v;
+  return out;
+}
+
 async function runStep(
   ctx: ExecutionContext,
   step: WorkflowStep,
@@ -75,13 +87,22 @@ async function runStep(
       return awaitChild(ctx, {
         key: step.id,
         flowId,
-        input: { ...context, ...inputs },
+        // Identity always comes from `context`: a step input cannot override `userId`.
+        input: { ...context, ...withoutIdentity(inputs) },
         ...(grants !== undefined && { grants }),
       });
     }
     case "tool":
       if (step.ref === undefined) throw new Error(`tool step "${step.id}" requires a ref`);
-      return ctx.run(mcpInvoke$(`tool:${step.id}`), { toolName: step.ref, args: inputs });
+      // The domain tools' RBAC reads `__user`: set it from the caller's context (as the agent leaf
+      // does), never from the step's inputs.
+      return ctx.run(mcpInvoke$(`tool:${step.id}`), {
+        toolName: step.ref,
+        args: {
+          ...withoutIdentity(inputs),
+          ...(typeof context.userId === "string" && { __user: context.userId }),
+        },
+      });
     case "agent": {
       // ReAct leaf: a bounded agent turn with live tool-calling. The task/goal is
       // the step's inputs.prompt (template-resolvable from prior outputs).
