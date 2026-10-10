@@ -52,6 +52,18 @@ export function placeholderAliasKey(): Buffer {
   return PLACEHOLDER_KEY;
 }
 
+// The shared secret between genUI's own McpClient and its in-process domain MCP server
+// (`domain/mcpServer.ts`), derived under its own label so it never doubles as a token-signing key.
+// Client and server derive it from the same SECRET, so they agree whether it is configured or the
+// per-boot ephemeral one. A second process borrowing the server (boot-tools, a dev server) needs
+// GENUI_AUTH_SECRET set so both derive the same value.
+const DOMAIN_MCP_SECRET = createHmac("sha256", SECRET).update("genui.domain-mcp").digest("hex");
+
+/** The header secret genUI's McpClient presents to the domain MCP server. */
+export function domainMcpSecret(): string {
+  return DOMAIN_MCP_SECRET;
+}
+
 /** The keyed-hash key for handle revisions (a client cannot confirm a guessed provider offline). */
 export function hydrationRevisionKey(): Buffer {
   return HYDRATION_REVISION_KEY;

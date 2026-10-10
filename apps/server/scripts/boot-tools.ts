@@ -61,12 +61,14 @@ export async function openToolSession(): Promise<ToolSession> {
     const { domainDb } = await import("../app/store/db");
     const { cachedAllowedRegions } = await import("../app/store/users");
     const { composeRegionResolver } = await import("../app/store/viewerScope");
-    const { MCP_PORT } = await import("../app/wiring");
+    const { MCP_HOST, MCP_PORT } = await import("../app/wiring");
+    const { domainMcpSecret } = await import("../app/http/auth");
 
     const mcp = await startDomainMcpServer(
       domainDb,
       composeRegionResolver(cachedAllowedRegions),
-      MCP_PORT
+      MCP_PORT,
+      { secret: domainMcpSecret(), host: MCP_HOST }
     );
     await mcpClient.connect();
 
