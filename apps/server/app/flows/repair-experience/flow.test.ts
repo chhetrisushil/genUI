@@ -1,7 +1,6 @@
 import type { Experience } from "@loom-ui/core";
 import { executeProvider } from "@loom-ui/hydration";
-import { unwrapTainted } from "@loom/classify";
-import type { LlmRequest, LlmResponse } from "@loom/llm";
+import { type LlmRequest, type LlmResponse, textOf } from "@loom/llm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { offlineTools } from "../../../test/fixtures";
 import { buildHarness, runFlow } from "../../../test/loomHarness";
@@ -39,7 +38,7 @@ function scriptedRepair() {
     repairs,
     complete: async (req: LlmRequest): Promise<LlmResponse> => {
       if (/schema-drift repair agent/.test(req.system ?? "")) {
-        const user = req.messages.map((m) => String(unwrapTainted(m.content))).join("\n");
+        const user = req.messages.map((m) => textOf(m.content)).join("\n");
         repairs.push({ tool: /(?:TARGET )?TOOL:\s*([^\n]+)/.exec(user)?.[1]?.trim() ?? "", user });
         return {
           content: JSON.stringify({ reshapeScript: STATUS_SCRIPT }),

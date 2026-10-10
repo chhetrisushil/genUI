@@ -1,4 +1,18 @@
-import type { LlmProvider, LlmRequest, LlmResponse, LlmStreamChunk, LlmToolCall } from "@loom/llm";
+import {
+  type LlmCapabilities,
+  type LlmMediaPart,
+  type LlmMessage,
+  type LlmProvider,
+  type LlmRequest,
+  type LlmResponse,
+  type LlmResultPart,
+  type LlmStreamChunk,
+  type LlmToolCall,
+  assertRequestSupported,
+  fenceUntrustedMedia,
+  inlineData,
+  textOf,
+} from "@loom/llm";
 
 // A Gemini provider with JSON mode. Loom's own GeminiProvider doesn't set
 // generationConfig.responseMimeType (its buildBody is private), so this is the
@@ -30,6 +44,85 @@ export interface GeminiJsonProviderConfig {
    * models (Gemini rejects `thinkingConfig` there). The dominant latency lever for
    * the ReAct agent — capped, not zeroed, to keep reasoning accuracy. */
   thinkingBudget?: number;
+  /**
+   * Override the declared modalities (`{}` = text only). Default: an ALLOWLIST by
+   * model family, and nothing at all on a non-default `baseUrl` (the model id says
+   * nothing about what is behind a mock/proxy) — loom's rule for its own providers.
+   */
+  capabilities?: LlmCapabilities;
+}
+
+/** Media types Gemini's `inlineData` takes, declared only for families known to take media. */
+const GEMINI_CAPABILITIES: LlmCapabilities = {
+  image: ["image/png", "image/jpeg", "image/webp", "image/heic", "image/heif"],
+  audio: ["audio/wav", "audio/mp3", "audio/mpeg", "audio/aac", "audio/ogg", "audio/flac"],
+  file: ["application/pdf", "text/plain"],
+};
+/** Gemini 1.5 and later, and the `-latest` aliases. Anything else is text only. */
+const GEMINI_MEDIA_MODELS = [/^gemini-(1\.5|[2-9])/, /^gemini-(flash|pro)(-lite)?-latest$/];
+const GEMINI_DEFAULT_URL = "https://generativelanguage.googleapis.com";
+
+const inlineBlock = (p: LlmMediaPart): Record<string, unknown> => ({
+  inlineData: { mimeType: p.mediaType, data: inlineData(p) },
+});
+
+/**
+ * Loom messages -> Gemini `contents`. Content is `string | parts` (loom R5): a parts
+ * message must be walked, never stringified. Text and media (inline bytes) map to
+ * `text` / `inlineData`; `tool_use` / `tool_result` map to `functionCall` /
+ * `functionResponse` (matched by NAME, recovered from the earlier `tool_use`).
+ * Untrusted media is bracketed with the same fence tags as untrusted text.
+ * Exported for tests.
+ */
+export function mapContents(messages: readonly LlmMessage[]): Record<string, unknown>[] {
+  const names = new Map<string, string>();
+  const out: Record<string, unknown>[] = [];
+  for (const m of messages) {
+    if (m.role === "system") continue;
+    const role = m.role === "assistant" ? "model" : "user";
+    if (typeof m.content === "string") {
+      out.push({ role, parts: [{ text: m.content }] });
+      continue;
+    }
+    const parts: Record<string, unknown>[] = [];
+    const trailing: Record<string, unknown>[] = [];
+    for (const p of fenceUntrustedMedia(m.content)) {
+      switch (p.type) {
+        case "text":
+          parts.push({ text: p.text });
+          break;
+        case "image":
+        case "audio":
+        case "file":
+          parts.push(inlineBlock(p));
+          break;
+        case "tool_use":
+          names.set(p.id, p.name);
+          parts.push({ functionCall: { name: p.name, args: p.input ?? {} } });
+          break;
+        case "tool_result": {
+          const items: LlmResultPart[] =
+            typeof p.content === "string" ? [{ type: "text", text: p.content }] : p.content;
+          const text = items.flatMap((r) => (r.type === "text" ? [r.text] : [])).join("\n");
+          parts.push({
+            functionResponse: {
+              name: names.get(p.toolUseId) ?? p.toolUseId,
+              response: p.isError === true ? { error: text } : { output: text },
+            },
+          });
+          for (const r of items) {
+            if (r.type === "text") continue;
+            for (const q of fenceUntrustedMedia<LlmResultPart>([r])) {
+              trailing.push(q.type === "text" ? { text: q.text } : inlineBlock(q));
+            }
+          }
+          break;
+        }
+      }
+    }
+    out.push({ role, parts: [...parts, ...trailing] });
+  }
+  return out;
 }
 
 interface GeminiPart {
@@ -113,6 +206,7 @@ export class GeminiJsonProvider implements LlmProvider {
   private readonly maxTotalWaitMs: number;
   private readonly requestTimeoutMs: number;
   private readonly thinkingBudget: number | undefined;
+  readonly capabilities: LlmCapabilities;
 
   constructor(config: GeminiJsonProviderConfig = {}) {
     this.apiKey = config.apiKey ?? process.env.GEMINI_API_KEY ?? process.env.GOOGLE_API_KEY ?? "";
@@ -127,6 +221,11 @@ export class GeminiJsonProvider implements LlmProvider {
     this.requestTimeoutMs =
       config.requestTimeoutMs ?? Number(process.env.GENUI_LLM_TIMEOUT_MS ?? 60_000);
     this.thinkingBudget = config.thinkingBudget;
+    this.capabilities =
+      config.capabilities ??
+      (this.baseUrl === GEMINI_DEFAULT_URL && GEMINI_MEDIA_MODELS.some((re) => re.test(this.model))
+        ? GEMINI_CAPABILITIES
+        : {});
   }
 
   get modelName(): string {
@@ -154,16 +253,13 @@ export class GeminiJsonProvider implements LlmProvider {
    * default changed in the other).
    */
   private buildBody(request: LlmRequest): string {
+    // Refuse a modality this model/endpoint did not declare, before any network call.
+    assertRequestSupported(request, this.capabilities, "GeminiJsonProvider");
     const systemText = [
-      ...request.messages.filter((m) => m.role === "system").map((m) => m.content),
+      ...request.messages.filter((m) => m.role === "system").map((m) => textOf(m.content)),
       ...(request.system !== undefined ? [request.system] : []),
     ].join("\n\n");
-    const contents = request.messages
-      .filter((m) => m.role !== "system")
-      .map((m) => ({
-        role: m.role === "assistant" ? "model" : "user",
-        parts: [{ text: m.content }],
-      }));
+    const contents = mapContents(request.messages);
     // Tool-calling mode: when the caller supplies tools (the ReAct agent path),
     // Gemini rejects generationConfig.responseMimeType:"application/json" together
     // with functionDeclarations — the two are mutually exclusive. So the tool
