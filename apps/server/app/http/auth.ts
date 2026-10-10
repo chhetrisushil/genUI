@@ -21,18 +21,33 @@ import { publish } from "./bus";
 
 const TTL_SECONDS = Number(process.env.GENUI_AUTH_TTL_SECONDS ?? 12 * 60 * 60);
 
-const SECRET = (() => {
-  const fromEnv = process.env.GENUI_AUTH_SECRET;
+/**
+ * The signing secret. Production (NODE_ENV=production) REFUSES to start without a configured
+ * GENUI_AUTH_SECRET (>= 16 chars): every key derived from it (tokens, revisions, the loom-ui
+ * placeholder alias key) would otherwise be a random per-process value, which makes the
+ * "require a placeholder key in prod" guard vacuous and differs per replica. Dev falls back to an
+ * ephemeral per-boot secret and warns once. Exported for tests.
+ */
+export function resolveAuthSecret(
+  env: NodeJS.ProcessEnv,
+  warn: (msg: string) => void = console.warn
+): string {
+  const fromEnv = env.GENUI_AUTH_SECRET;
   if (fromEnv && fromEnv.length >= 16) return fromEnv;
-  // Dev fallback: an ephemeral per-boot secret (tokens invalidate on restart).
-  // Production must set GENUI_AUTH_SECRET so tokens stay valid across restarts
-  // and across a fleet.
-  console.warn(
+  if (env.NODE_ENV === "production") {
+    throw new Error(
+      "[auth] GENUI_AUTH_SECRET is required in production (>= 16 chars): tokens, handle revisions " +
+        "and the placeholder alias key are derived from it and must agree across restarts and replicas."
+    );
+  }
+  warn(
     "[auth] GENUI_AUTH_SECRET not set (or too short) — using an ephemeral secret; " +
       "tokens will not survive a restart. Set GENUI_AUTH_SECRET in production."
   );
   return randomBytes(32).toString("hex");
-})();
+}
+
+const SECRET = resolveAuthSecret(process.env);
 
 // The key a handle inventory's revisions are HMACed under (`services/experience.ts` revisionOf):
 // derived from SECRET under its own label, so it never doubles as a token-signing key. An
