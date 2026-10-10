@@ -87,7 +87,8 @@ describe("MCP JSON-RPC contract", () => {
     try {
       const res = await fetch(mcp.url, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        // Authenticated: the shared-secret gate runs before the body bound, so without the header this 401s.
+        headers: { "content-type": "application/json", [DOMAIN_MCP_SECRET_HEADER]: SECRET },
         body: "x".repeat(5 * 1024 * 1024), // > 4MB
       });
       expect(res.status).toBe(413);
