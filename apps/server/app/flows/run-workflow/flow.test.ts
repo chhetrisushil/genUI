@@ -1,7 +1,8 @@
 import { capability$ } from "@loom/capability";
-import { EffectRuntime } from "@loom/effect-runtime";
+import { EffectRuntime, ToolEffect } from "@loom/effect-runtime";
 import { InMemoryAsyncEventStore } from "@loom/event-runtime";
 import { type ChildSupervisor, superviseChildren } from "@loom/orchestration";
+import { MCP_INVOKE_TOOL_ID } from "@loom/plugin-mcp";
 import { InMemoryAsyncSnapshotStore } from "@loom/snapshot-runtime";
 import { type FlowRunner, type RegisteredFlow, WorkflowRuntime } from "@loom/workflow-runtime";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -47,12 +48,12 @@ beforeAll(() => {
   );
 });
 
-function build(): WorkflowRuntime {
+function build(effectRuntime: EffectRuntime = new EffectRuntime()): WorkflowRuntime {
   const holder: { supervisor?: ChildSupervisor } = {};
   const runtime = new WorkflowRuntime({
     eventStore: new InMemoryAsyncEventStore(),
     snapshotStore: new InMemoryAsyncSnapshotStore(),
-    effectRuntime: new EffectRuntime(),
+    effectRuntime,
     onEvent: (e) => holder.supervisor?.onEvent(e),
   });
   runtime.registerFlow(RunWorkflowFlow.definition, RunWorkflowFlow.runner);
@@ -61,8 +62,12 @@ function build(): WorkflowRuntime {
   return runtime;
 }
 
-async function run(spec: unknown, context: Record<string, unknown>): Promise<RunWorkflowOutput> {
-  const runtime = build();
+async function run(
+  spec: unknown,
+  context: Record<string, unknown>,
+  effectRuntime?: EffectRuntime
+): Promise<RunWorkflowOutput> {
+  const runtime = build(effectRuntime);
   const executionId = `wf-${Math.random().toString(36).slice(2)}`;
   await runtime.start(
     RunWorkflowFlow as unknown as Parameters<WorkflowRuntime["start"]>[0],
@@ -97,6 +102,25 @@ describe("run-workflow — capability step via awaitChild", () => {
     expect(out.steps[0].output).toEqual({ userId: "u", msg: "hi" });
   });
 
+  it("a step input cannot override the caller's identity (userId comes only from context)", async () => {
+    const out = await run(
+      {
+        goal: "g",
+        steps: [
+          {
+            id: "a",
+            kind: "capability",
+            ref: "echo-cap",
+            inputs: { userId: "mallory", __user: "mallory", msg: "hi" },
+          },
+        ],
+      },
+      { userId: "u" }
+    );
+    expect(out.ok).toBe(true);
+    expect(out.steps[0].output).toEqual({ userId: "u", msg: "hi" });
+  });
+
   it("resolves a cross-step dependency template and orders dependents after deps", async () => {
     const out = await run(
       {
@@ -127,5 +151,38 @@ describe("run-workflow — capability step via awaitChild", () => {
     expect(out.ok).toBe(false);
     expect(out.steps[0].status).toBe("ERROR");
     expect(out.steps[0].error).toMatch(/unknown capability/);
+  });
+});
+
+describe("run-workflow — tool step identity", () => {
+  it("sends the caller's __user from context and ignores any identity in the step's inputs", async () => {
+    const seen: unknown[] = [];
+    const fx = new EffectRuntime();
+    fx.register(
+      MCP_INVOKE_TOOL_ID,
+      new ToolEffect(async (input) => {
+        seen.push(input);
+        return { ok: true };
+      })
+    );
+    const out = await run(
+      {
+        goal: "g",
+        steps: [
+          {
+            id: "t",
+            kind: "tool",
+            ref: "sales.summary",
+            inputs: { region: "NA", __user: "mallory", userId: "mallory" },
+          },
+        ],
+      },
+      { userId: "u_alice" },
+      fx
+    );
+    expect(out.ok).toBe(true);
+    expect(seen).toHaveLength(1);
+    const args = (seen[0] as { args: Record<string, unknown> }).args;
+    expect(args).toEqual({ region: "NA", __user: "u_alice" });
   });
 });
