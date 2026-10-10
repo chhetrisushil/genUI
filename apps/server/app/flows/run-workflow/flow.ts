@@ -72,6 +72,23 @@ function refuseIdentity(
   return inputs;
 }
 
+/**
+ * A capability child's input is the shared context plus the step's inputs. The context is the caller's
+ * (server-built) word on `dashboardId`, `nowIso`, `tools` and the like, so a step input that names the
+ * same key is refused rather than silently overriding it (or being overridden by it).
+ */
+function capabilityInput(
+  step: WorkflowStep,
+  inputs: Record<string, unknown>,
+  context: Record<string, unknown>
+): Record<string, unknown> {
+  refuseIdentity(step, inputs);
+  for (const k of Object.keys(inputs))
+    if (Object.hasOwn(context, k))
+      throw new TypeError(`step "${step.id}": input "${k}" collides with the caller's context`);
+  return { ...context, ...inputs };
+}
+
 async function runStep(
   ctx: ExecutionContext,
   step: WorkflowStep,
@@ -95,22 +112,24 @@ async function runStep(
       return awaitChild(ctx, {
         key: step.id,
         flowId,
-        // Identity always comes from `context`: a step input that sets `userId` is refused.
-        input: { ...context, ...refuseIdentity(step, inputs) },
+        // Identity and the other context keys come only from `context` (see capabilityInput).
+        input: capabilityInput(step, inputs, context),
         ...(grants !== undefined && { grants }),
       });
     }
-    case "tool":
+    case "tool": {
       if (step.ref === undefined) throw new Error(`tool step "${step.id}" requires a ref`);
       // The domain tools' RBAC reads `__user`: set it from the caller's context (as the agent leaf
-      // does), never from the step's inputs.
+      // does), never from the step's inputs. With no caller there is no one to run as: refuse (as
+      // the agent leaf does) rather than send a call RBAC would quietly answer with nothing.
+      const user = context.userId;
+      if (typeof user !== "string" || user === "")
+        throw new TypeError(`tool step "${step.id}" needs the caller's identity (context.userId)`);
       return ctx.run(mcpInvoke$(`tool:${step.id}`), {
         toolName: step.ref,
-        args: {
-          ...refuseIdentity(step, inputs),
-          ...(typeof context.userId === "string" && { __user: context.userId }),
-        },
+        args: { ...refuseIdentity(step, inputs), __user: user },
       });
+    }
     case "agent": {
       // ReAct leaf: a bounded agent turn with live tool-calling. The task/goal is
       // the step's inputs.prompt (template-resolvable from prior outputs).
