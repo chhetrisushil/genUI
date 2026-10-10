@@ -2,7 +2,6 @@ import {
   type ChatMessage,
   type CheckpointKind,
   GENERATED_LABEL,
-  type NotificationInfo,
   REFINED_LABEL,
   REMAP_LABEL,
   REPAIR_CHAT,
@@ -23,9 +22,7 @@ import {
 // - `GET /authoring` and `POST /components/:id/remap` (the developer view and its remap) name
 //   providers — edit rights only (`canEdit`); a viewer gets 403.
 // - Tool-CATALOGUE notifications (tool_discovered / tool_changed / tool_removed) name tools: they
-//   are the authoring side's news (an editor hears of new backend capabilities), so a request
-//   made AS A VIEWER (a share link that does not grant edit) never receives them
-//   (`notificationsFor`).
+//   describe the catalogue every signed-in user can list, not any dashboard's providers.
 // - An analyst answer (`/ask` → `/respond`) is model prose over the viewer's own question; no
 //   redaction can cover free text, so a model that names a tool in its answer is a known limit.
 //   (The reply to an AUTHORING turn — generate / refine / edit — is the editor's, like the
@@ -121,35 +118,4 @@ export function chatFor(
       return read(m, UPDATED_REPLY);
     return read(m, m.text);
   });
-}
-
-/**
- * The notification feed as a reader may see it. An editor (or an owner, or a request with no
- * share link) reads every notification as stored. A VIEWER — a request through a share link
- * that does not grant edit — reads only the kinds known to carry no provider detail, with only
- * the payload keys those kinds are known to carry; any other kind (the tool-catalogue notices, a
- * kind added later) is dropped. Fail closed: a kind not listed here never reaches a viewer.
- * A repair notice written before the ruling named its tools; that key is dropped for everyone.
- */
-const VIEWER_SAFE_PAYLOAD: Partial<Record<NotificationInfo["type"], readonly string[]>> = {
-  comment_added: ["dashboardId", "componentId", "by"],
-  drift_repaired: ["dashboardId", "checkpointId"],
-};
-
-export function notificationsFor(
-  list: readonly NotificationInfo[],
-  isViewer: boolean
-): NotificationInfo[] {
-  const out: NotificationInfo[] = [];
-  for (const n of list) {
-    const keys = VIEWER_SAFE_PAYLOAD[n.type];
-    if (isViewer && keys === undefined) continue; // not known viewer-safe: dropped
-    const drop = (k: string) =>
-      isViewer ? !keys?.includes(k) : n.type === "drift_repaired" && k === "tools";
-    out.push({
-      ...n,
-      payload: Object.fromEntries(Object.entries(n.payload).filter(([k]) => !drop(k))),
-    });
-  }
-  return out;
 }

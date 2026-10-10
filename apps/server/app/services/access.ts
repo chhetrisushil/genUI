@@ -68,19 +68,6 @@ export function canManage(a: AccessLevel): boolean {
   return a === "owner";
 }
 
-/**
- * Whether a request reads AS A VIEWER: it carries a share link and that link does not give the
- * user edit rights on its dashboard. A link that resolves to nothing (revoked, unknown, a
- * snapshot the user's regions do not cover) is a viewer too — fail closed. A request with no
- * share link is the user's own and is not a viewer.
- */
-export async function isViewerRequest(userId: string, shareToken?: string): Promise<boolean> {
-  if (shareToken === undefined) return false;
-  const share = await getShare(shareToken);
-  if (!share) return true;
-  return !canEdit(await resolveAccess(userId, share.dashboardId, shareToken));
-}
-
 export function requireAccess(
   cond: boolean,
   message = "you don't have access to this dashboard"
