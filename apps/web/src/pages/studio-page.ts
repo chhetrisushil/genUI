@@ -22,7 +22,7 @@ import {
 } from "@genui/ui-sdk";
 import type { Operation } from "@loom-ui/core";
 import type { Widget } from "@loom/blueprint-runtime";
-import "@loom-ui/renderer-lit"; // the top bar's lu-time-range-picker
+import "@loom-ui/renderer-lit/elements/lu-time-range-picker"; // the top bar's lu-time-range-picker
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { watch } from "../lib/signal-controller.js";

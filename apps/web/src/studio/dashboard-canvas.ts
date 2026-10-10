@@ -3,7 +3,7 @@ import { localized } from "@genui/i18n/lit";
 import type { ExperienceWire, FilterValue, GridPosition, TimeRange } from "@genui/shared";
 import { type DashboardHydration, handleOfWidget } from "@genui/ui-sdk";
 import { type DomRenderHandle, renderBlueprintDom } from "@loom-ui/renderer-lit/dom";
-import "@loom-ui/renderer-lit"; // registers the lu-* elements (the filter bar's time picker too)
+import "@loom-ui/renderer-lit/register"; // registers the lu-* elements (the filter bar's time picker too)
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import "./filter-bar.js";

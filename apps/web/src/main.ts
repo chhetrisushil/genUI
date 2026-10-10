@@ -1,5 +1,5 @@
 import { initLocale, startLocalizationReporting } from "@genui/i18n/browser";
-import "@loom-ui/renderer-lit";
+import "@loom-ui/renderer-lit/register";
 import "./app-shell.js";
 
 // Resolve and load the locale before the shell paints. It costs one request (none

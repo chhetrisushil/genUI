@@ -5,7 +5,7 @@ import { filterFields, filterParams, paramFilters, timeRangeFilter } from "@genu
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { repeat } from "lit/directives/repeat.js";
-import "@loom-ui/renderer-lit"; // lu-time-range-picker
+import "@loom-ui/renderer-lit/elements/lu-time-range-picker"; // defines <lu-time-range-picker>
 import { collectFieldValues, formFieldStyles, renderField } from "./form-fields.js";
 
 // The dashboard's page-level filter bar: the rendered half of the filter
