@@ -42,6 +42,16 @@ const HYDRATION_REVISION_KEY = createHmac("sha256", SECRET)
   .update("genui.hydration.revision")
   .digest();
 
+// loom-ui U10c: a restricted placeholder (and a collapsed container) is emitted under an opaque alias
+// keyed by a HOST secret, so a node's lexical id never leaks and aliases/fingerprints agree across
+// replicas and restarts. Its own label, so it never doubles as the revision or token-signing key.
+const PLACEHOLDER_KEY = createHmac("sha256", SECRET).update("genui.compile.placeholder").digest();
+
+/** The `compile({ placeholderKey })` secret (stable across replicas when GENUI_AUTH_SECRET is set). */
+export function placeholderAliasKey(): Buffer {
+  return PLACEHOLDER_KEY;
+}
+
 /** The keyed-hash key for handle revisions (a client cannot confirm a guessed provider offline). */
 export function hydrationRevisionKey(): Buffer {
   return HYDRATION_REVISION_KEY;

@@ -46,7 +46,7 @@ import {
   fieldsOf,
 } from "../experience/convert";
 import { toLocalizedText } from "../experience/text";
-import { hydrationRevisionKey } from "../http/auth";
+import { hydrationRevisionKey, placeholderAliasKey } from "../http/auth";
 import * as store from "../store/dashboards";
 import type { CheckpointRecord } from "../store/dashboards";
 import { appDb } from "../store/db";
@@ -160,6 +160,9 @@ function compileWith(
     hydrationProjectionVersion: HYDRATION_PROJECTION_VERSION,
     resolveLabel,
     title,
+    placeholderKey: placeholderAliasKey(),
+    // Production never falls back to a random per-process alias key (it would differ per replica).
+    requirePlaceholderKey: process.env.NODE_ENV === "production",
   });
 }
 

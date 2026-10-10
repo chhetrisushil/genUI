@@ -228,7 +228,12 @@ export interface ToolInfo {
 }
 
 export async function listToolInfo(): Promise<ToolInfo[]> {
-  const tools = await mcpClient.listTools();
+  // loom R4b: `listTools` skips (with a process warning) any tool whose name is not provider-safe,
+  // `^[A-Za-z0-9_-]{1,64}$`, because it assumes the list is handed to a model as tool declarations.
+  // genUI's domain tools are dotted (`sales.summary`), and this list is only prompt TEXT for the
+  // composer plus the schema pins `mcpInvoke$` re-checks: no provider ever sees a name as a tool
+  // declaration, so keep every tool the server offers.
+  const tools = await mcpClient.listTools({ anyToolName: true });
   return tools.map((t) => ({
     name: t.definition.id,
     description: t.definition.description,

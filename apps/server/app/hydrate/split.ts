@@ -2,7 +2,7 @@
 import type { LocaleContext } from "@genui/i18n";
 import type { CanonicalDataShape, HydrateRequest, HydrationResponse } from "@genui/shared";
 import { hydrationErrorText } from "@genui/shared";
-import type { Experience, Finding } from "@loom-ui/core";
+import type { ContentRefTable, Experience, Finding } from "@loom-ui/core";
 import {
   type ArgumentHook,
   type DriftReport,
@@ -166,6 +166,8 @@ export interface ServeDashboardInput {
   invoker: TransientInvoker;
   now: Date;
   toolContext?: (toolName: string) => ContextRequirements | undefined;
+  /** The marked content-reference tool arguments (loom-ui U9b), from the tools' input schemas; `"none"` only where there are no tools. */
+  contentRefArgs: ContentRefTable | "none";
   onFinding?: (handle: string, finding: Finding) => void;
 }
 export interface ServedDashboard {
@@ -186,6 +188,7 @@ export async function serveDashboard(input: ServeDashboardInput): Promise<Served
   const results = await serveHandles(input.experience, requests, {
     invoker: input.invoker,
     now: input.now.getTime(),
+    contentRefArgs: input.contentRefArgs,
     outputKinds: { catalog: catalogFor(input.ownerId), surface: "web" },
     reshapers: namedReshapers,
     argumentHook: genuiArgumentHook(input.viewerId, input.locale, input.toolContext, range),

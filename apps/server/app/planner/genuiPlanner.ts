@@ -18,6 +18,7 @@ import {
   walk,
 } from "@loom-ui/core";
 import { type TransientInvoker, terminalSteps } from "@loom-ui/hydration";
+import { contentRefArgsFrom } from "@loom-ui/planner";
 import {
   type AttemptTrace,
   type ComposeInput,
@@ -445,7 +446,11 @@ export class GenuiPlanner implements Planner {
       });
       const findings: Finding[] = [...conv.findings];
       if (conv.experience !== undefined)
-        findings.push(...validateExperience(conv.experience, input.catalog, surface).findings);
+        findings.push(
+          ...validateExperience(conv.experience, input.catalog, surface, {
+            contentRefArgs: contentRefArgsFrom(input.capabilities),
+          }).findings
+        );
       const blocking = blockingFindings(findings);
       const validated = dropped > 0 ? diagnosticFindings(result) : [];
       if (conv.experience === undefined || blocking.length > 0) {
@@ -620,7 +625,11 @@ export class GenuiPlanner implements Planner {
   private prove(input: ReviseInput, op: Operation): Finding[] {
     const via = replay(input.experience, [op]);
     if (!via.ok) return [via.finding];
-    return [...validateExperience(via.value, input.catalog, input.surface ?? "web").findings];
+    return [
+      ...validateExperience(via.value, input.catalog, input.surface ?? "web", {
+        contentRefArgs: contentRefArgsFrom(input.capabilities),
+      }).findings,
+    ];
   }
 
   /** Every QuickJS source the base needs: the caller's map first, then the sandbox's own store (compose's validatePlan already put them there — pre-flight P5). */
