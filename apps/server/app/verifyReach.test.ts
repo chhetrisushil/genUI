@@ -252,13 +252,17 @@ describe("genUI-owned helpers declare what they really reach", () => {
   });
 });
 
-describe("genUI's readings of loom 1P hand-offs (loom L34 not yet adopted)", () => {
+describe("genUI's readings of loom 1P hand-offs (declared by loom L34; genUI names them in verify.reach)", () => {
   it("fanout$ runs exactly the steps it is handed", async () => {
     const rec = recordReach();
     const ctx = rec.ctx({ parallel: async (pairs: unknown[]) => pairs.map(() => ({})) });
     await fanout$(ctx as never, mcpInvoke$("a"), [{} as never], { limit: 4 });
     await fanout$(ctx as never, sandboxEval$("b"), [{} as never], { limit: 4 });
-    assertReachMatches(decl("fanout$"), rec.recorded, { exact: true });
+    // The declaration is loom's own (`stepArgs`): the steps it was handed count as reached.
+    assertReachMatches(decl("fanout$"), rec.recorded, {
+      exact: true,
+      passedSteps: [MCP_INVOKE_TOOL_ID, SANDBOX_TOOL_ID],
+    });
   });
 
   it("every genUI fanout$ call site hands it mcpInvoke$ or sandboxEval$", () => {

@@ -1,5 +1,4 @@
-import { MCP_INVOKE_TOOL_ID } from "@loom/plugin-mcp";
-import { SANDBOX_TOOL_ID } from "@loom/plugin-sandbox";
+import { awaitChild, fanout$ } from "@loom/orchestration";
 import { runAgentLoop } from "./agents/loop";
 import { durableExecutor } from "./compose/executor";
 import { foldAndRecord } from "./planner/composed";
@@ -27,16 +26,13 @@ export const VERIFY_REACH: Readonly<Record<string, unknown>> = {
   durableExecutor,
   runAgentLoop,
 
-  // LOOM 1P libraries that have not declared their own reach yet (loom L34). These two entries are
-  // genUI's reading of how genUI CALLS them, not a claim on loom's behalf — each is pinned by a
-  // test that runs the real library and by a scan of every call site.
-  //
-  // fanout$ over a step runs the step it is handed once per item. Every genUI call site hands
-  // it `mcpInvoke$(…)` or `sandboxEval$(…)` (scanned in verifyReach.test.ts), so those are the
-  // `ctx.parallel` tools it reaches HERE.
-  fanout$: { run: [MCP_INVOKE_TOOL_ID, SANDBOX_TOOL_ID] },
-  // awaitChild(ctx, spec) = `ctx.decide` (a closure with no scope call: it only records the spawn
-  // intent) + `ctx.suspend`. It runs no tool in THIS execution; the child's effects run in the
-  // child's own execution under the child's own grants (K12.4).
-  awaitChild: { run: [], transient: [] },
+  // LOOM 1P libraries that declare their own reach (loom L34, ADR 0086 amendment 2026-10-10). The
+  // library carries the declaration on the function; the app still has to NAME the callee here for
+  // verify to read it (loom does not discover declarations through imports).
+  // fanout$ declares `stepArgs: [1]`: it runs the step it is handed, so verify reads that step off
+  // the hand-off (mcpInvoke$ -> mcp.invoke, sandboxEval$ -> sandbox.eval).
+  fanout$,
+  // awaitChild declares an empty reach: it records a spawn intent and suspends; the child's effects
+  // run in the child's own execution under the child's own grants (K12.4).
+  awaitChild,
 };
