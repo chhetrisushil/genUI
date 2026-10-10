@@ -1,4 +1,4 @@
-import type { ChatMessage } from "@genui/shared";
+import type { ChatMessage, NotificationInfo } from "@genui/shared";
 import { describe, expect, it } from "vitest";
 import {
   GENERATED_LABEL,
@@ -11,6 +11,7 @@ import {
   chatFor,
   chatVariants,
   checkpointLabel,
+  notificationsFor,
 } from "./viewerText";
 
 // User ruling (provider privacy): labels, chat and live events carry NO tool names for anyone,
@@ -182,5 +183,39 @@ describe("chat", () => {
 
   it("the PRD marker (no prompt text in it) stays as written for a viewer", () => {
     expect(chatFor([msg({ text: PRD_CHAT })], false, new Set())[0].text).toBe(PRD_CHAT);
+  });
+});
+
+describe("notificationsFor", () => {
+  const n = (
+    type: NotificationInfo["type"],
+    payload: Record<string, unknown>
+  ): NotificationInfo => ({
+    id: `ntf_${type}`,
+    type,
+    payload,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    read: false,
+  });
+  const feed = [
+    n("tool_removed", { tool: "sales.summary" }),
+    n("tool_changed", { tool: "sales.top_products" }),
+    n("drift_repaired", { dashboardId: "d1", checkpointId: "c1", tools: ["sales.summary"] }),
+    n("comment_added", { dashboardId: "d1", componentId: null, by: "Bob", tool: "sales.summary" }),
+    n("no_such_kind" as NotificationInfo["type"], { tool: "sales.summary" }),
+  ];
+
+  it("a viewer gets no tool name, and only the kinds known to be viewer-safe (fail closed)", () => {
+    const out = notificationsFor(feed, true);
+    expect(JSON.stringify(out)).not.toContain("sales.");
+    expect(out.map((x) => x.type)).toEqual(["drift_repaired", "comment_added"]);
+    expect(out[0].payload).toEqual({ dashboardId: "d1", checkpointId: "c1" });
+  });
+
+  it("an editor still reads the catalogue notices; only the legacy repair tools are dropped", () => {
+    const out = notificationsFor(feed, false);
+    expect(out.map((x) => x.type)).toHaveLength(5);
+    expect(out[0].payload).toEqual({ tool: "sales.summary" });
+    expect(out[2].payload).toEqual({ dashboardId: "d1", checkpointId: "c1" });
   });
 });
