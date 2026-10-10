@@ -1,4 +1,4 @@
-import { EffectRuntime, ToolEffect } from "@loom/effect-runtime";
+import { type EffectRuntime, ToolEffect } from "@loom/effect-runtime";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DOMAIN_TOOL_RAW, offlineComposeEffects } from "../../../test/fixtures";
 import { buildHarness, fakeMcpInvoke, runFlow } from "../../../test/loomHarness";
