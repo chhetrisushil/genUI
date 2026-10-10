@@ -102,9 +102,9 @@ export async function bindToolProvider(input: {
   if (required.includes("granularity")) rawArgs.granularity = "week";
 
   // Resolve args for the one-shot sample the remap flow takes now (time tokens
-  // expanded, viewer injected) — the node keeps the unresolved form.
+  // expanded) — the node keeps the unresolved form. The flow samples as `userId`.
   const now = new Date();
-  const sampleArgs: Record<string, unknown> = { __user: input.author };
+  const sampleArgs: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(rawArgs)) sampleArgs[k] = resolveTimeToken(v, now);
 
   // Reuse the studio's no-code remap: try the built-in reshaper, else the LLM
@@ -115,6 +115,7 @@ export async function bindToolProvider(input: {
     componentType,
     expectedSchemaHash: tool.schemaHash,
     args: sampleArgs,
+    userId: input.author,
     ownerId: input.author,
   };
   const out = await runFlow<RemapOutput>(RemapComponentFlow, remapInput, "authoring-remap");
