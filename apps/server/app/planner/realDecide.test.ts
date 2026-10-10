@@ -47,6 +47,24 @@ function rig() {
     eventStore: new InMemoryAsyncEventStore(),
     snapshotStore: new InMemoryAsyncSnapshotStore(),
     effectRuntime: fx,
+    // loom R3k (ADR 0111): the kernel records a principal's delegation as a DIGEST, never the
+    // token, so a start that carries one needs something that can restore it after a park or a
+    // crash. Production never starts a flow with a delegation (the supervisor mints children's);
+    // this rig does, so it re-mints the same narrowed grant from the actor alone, the way an app's
+    // own grant table would.
+    principalResolver: {
+      resolve: (record) =>
+        record.delegation === undefined
+          ? record.identity === undefined
+            ? undefined
+            : { ...record.identity }
+          : {
+              ...record.identity,
+              delegation: signDelegation(DELEGATION_SECRET, record.identity?.actor ?? "", [
+                SANDBOX_TOOL_ID,
+              ]),
+            },
+    },
   });
   // The PRODUCTION definition (id "generate-dashboard", so it holds that flow's grant row) with a
   // probe runner: no second flow$ declaration for the compiler to analyse.

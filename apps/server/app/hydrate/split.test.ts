@@ -77,6 +77,7 @@ describe("serveDashboard", () => {
     const now = new Date("2026-01-15T00:00:00.000Z");
     const served = await serveDashboard({
       experience: exp,
+      contentRefArgs: "none",
       ownerId: "alice",
       viewerId: "alice",
       body: { requests: allRequests(layout) },
@@ -98,6 +99,7 @@ describe("serveDashboard", () => {
       reshapers: namedReshapers,
       argumentHook: genuiArgumentHook("alice", undefined),
       batchWindowMs: 0,
+      contentRefArgs: "none",
     });
     ctrl.load(exp);
     for (const h of Object.keys(exp.providers)) ctrl.markVisible(h);
@@ -118,6 +120,7 @@ describe("serveDashboard", () => {
     const { fx, calls } = runtime();
     await serveDashboard({
       experience: exp,
+      contentRefArgs: "none",
       ownerId: "alice",
       viewerId: "alice",
       body: { requests: allRequests(layout) },
@@ -134,6 +137,7 @@ describe("serveDashboard", () => {
     const { fx, calls } = runtime();
     await serveDashboard({
       experience: exp,
+      contentRefArgs: "none",
       ownerId: "alice",
       viewerId: "bob",
       body: {
@@ -151,6 +155,7 @@ describe("serveDashboard", () => {
     calls.length = 0;
     await serveDashboard({
       experience: exp,
+      contentRefArgs: "none",
       ownerId: "alice",
       viewerId: "bob",
       body: { requests: allRequests(layout) },
@@ -192,6 +197,7 @@ describe("serveDashboard", () => {
     const { fx, calls } = runtime();
     await serveDashboard({
       experience: exp,
+      contentRefArgs: "none",
       ownerId: "alice",
       viewerId: "alice",
       body: { requests: allRequests(layout), params: { limit: 3 } },
@@ -215,6 +221,7 @@ describe("serveDashboard", () => {
     const full: { handle: string; finding: Finding }[] = [];
     const served = await serveDashboard({
       experience: exp,
+      contentRefArgs: "none",
       ownerId: "alice",
       viewerId: "alice",
       body: { requests: allRequests(layout) },
@@ -252,6 +259,7 @@ describe("serveDashboard", () => {
     const full: Finding[] = [];
     const served = await serveDashboard({
       experience: exp,
+      contentRefArgs: "none",
       ownerId: "alice",
       viewerId: "viewer-zq9",
       body: { requests: allRequests(layout), params: { limit: 7 } },
@@ -306,6 +314,7 @@ describe("serveDashboard", () => {
       tool === "sales.summary" ? { locale: true, timezone: true, currency: true } : undefined;
     const { fx, calls } = runtime();
     const base = {
+      contentRefArgs: "none" as const,
       experience: exp,
       ownerId: "alice",
       viewerId: "alice",
@@ -351,6 +360,7 @@ describe("serveDashboard", () => {
     const { fx } = runtime();
     const served = await serveDashboard({
       experience: exp,
+      contentRefArgs: "none",
       ownerId: "alice",
       viewerId: "alice",
       body: { requests: reqs },
@@ -376,6 +386,7 @@ describe("serveDashboard", () => {
     });
     const served = await serveDashboard({
       experience: exp,
+      contentRefArgs: "none",
       ownerId: "alice",
       viewerId: "alice",
       body: { requests: allRequests(layout) },
@@ -420,6 +431,7 @@ describe("serveDashboard", () => {
     });
     const served = await serveDashboard({
       experience: exp,
+      contentRefArgs: "none",
       ownerId: "alice",
       viewerId: "alice",
       body: { requests: allRequests(layout) },
@@ -527,6 +539,7 @@ describe("serveDashboard", () => {
     registerSandboxEval(drifting, scripts, { limits: SANDBOX_LIMITS });
     const ro = await serveDashboard({
       experience: exp,
+      contentRefArgs: "none",
       ownerId: "alice",
       viewerId: "alice",
       body: { requests: allRequests(layout) },
@@ -538,6 +551,7 @@ describe("serveDashboard", () => {
     expect(ro.drifts.length).toBeGreaterThan(0);
     const head = await serveDashboard({
       experience: exp,
+      contentRefArgs: "none",
       ownerId: "alice",
       viewerId: "alice",
       body: { requests: allRequests(layout) },
@@ -657,6 +671,7 @@ describe("serveDashboard", () => {
     const { fx, calls } = runtime();
     await serveDashboard({
       experience: exp,
+      contentRefArgs: "none",
       ownerId: "alice",
       viewerId: "alice",
       body: { requests: one, timeRange: WINDOW },

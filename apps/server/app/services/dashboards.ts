@@ -24,8 +24,16 @@ import {
   pruneFilterCatalogue,
   validateForm,
 } from "@genui/shared";
-import { type Experience, type Finding, type Operation, apply, walk } from "@loom-ui/core";
+import {
+  type ContentRefTable,
+  type Experience,
+  type Finding,
+  type Operation,
+  apply,
+  walk,
+} from "@loom-ui/core";
 import { type DriftRecord, executeProvider, remapOperation } from "@loom-ui/hydration";
+import { contentRefArgsFrom } from "@loom-ui/planner";
 import type { LoomApp } from "@loom/app";
 import { unwrapTainted } from "@loom/classify";
 import { contentAddress } from "@loom/plugin-content";
@@ -67,6 +75,7 @@ import {
 import { transientHydrate } from "../hydrate/transient";
 import { WIZARD_SYSTEM } from "../llm/prompts";
 import { type ContextRequirements, contextRequirementsOf } from "../mcp/context";
+import { capabilitiesFromTools } from "../planner/context";
 import { deterministicRefine, tryDeterministicRefine } from "../refine/deterministic";
 import { getApplicationGuide } from "../store/applications";
 import * as store from "../store/dashboards";
@@ -1296,6 +1305,7 @@ export async function hydrate(
     invoker: requireEffectRuntime(),
     now: new Date(),
     toolContext: await toolContextResolver(),
+    contentRefArgs: await contentRefArgsResolver(),
     onFinding: (handle: string, f: Finding) =>
       hydrateFindings.report(checkpoint.dashboardId, handle, f),
   };
@@ -1358,20 +1368,35 @@ function requireEffectRuntime(): NonNullable<typeof effectRuntime> {
   return effectRuntime;
 }
 
-/** Each tool's declared locale-context needs, from its input schema; memoised for 5 s. */
-let toolContextMemo:
-  | { at: number; resolve: (name: string) => ContextRequirements | undefined }
+/**
+ * Per-tool facts read from the registered tools' input schemas, memoised for 5 s: the locale-context
+ * needs, and the loom-ui U9b content-reference table (`x-content-ref` markers) hydration's required
+ * `contentRefArgs` is built from. Both come from one listing so they never disagree.
+ */
+let toolFactsMemo:
+  | {
+      at: number;
+      resolve: (name: string) => ContextRequirements | undefined;
+      contentRefArgs: ContentRefTable;
+    }
   | undefined;
-async function toolContextResolver(): Promise<(name: string) => ContextRequirements | undefined> {
+async function toolFacts(): Promise<NonNullable<typeof toolFactsMemo>> {
   const now = Date.now();
-  if (toolContextMemo !== undefined && now - toolContextMemo.at < 5_000)
-    return toolContextMemo.resolve;
-  const byName = new Map(
-    (await listToolInfo()).map((t) => [t.name, contextRequirementsOf(t.inputSchema)] as const)
-  );
-  const resolve = (name: string) => byName.get(name);
-  toolContextMemo = { at: now, resolve };
-  return resolve;
+  if (toolFactsMemo !== undefined && now - toolFactsMemo.at < 5_000) return toolFactsMemo;
+  const tools = await listToolInfo();
+  const byName = new Map(tools.map((t) => [t.name, contextRequirementsOf(t.inputSchema)] as const));
+  toolFactsMemo = {
+    at: now,
+    resolve: (name) => byName.get(name),
+    contentRefArgs: contentRefArgsFrom(capabilitiesFromTools(tools)),
+  };
+  return toolFactsMemo;
+}
+async function toolContextResolver(): Promise<(name: string) => ContextRequirements | undefined> {
+  return (await toolFacts()).resolve;
+}
+async function contentRefArgsResolver(): Promise<ContentRefTable> {
+  return (await toolFacts()).contentRefArgs;
 }
 
 type RemapProviderOp = Extract<Operation, { type: "remapProvider" }>;
@@ -1716,6 +1741,7 @@ export async function hydrateAll(
       invoker: requireEffectRuntime(),
       now: new Date(),
       toolContext: await toolContextResolver(),
+      contentRefArgs: await contentRefArgsResolver(),
       body: {
         requests: handles.map((h) => ({ componentId: h, opaqueHandle: h, priority: "P1" })),
       },

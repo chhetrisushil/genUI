@@ -29,7 +29,7 @@ export async function healthCheck(): Promise<HealthReport> {
   const [db, domain, mcp] = await Promise.all([
     probe(() => appDb.query("SELECT 1")),
     probe(() => domainDb.query("SELECT 1")),
-    probe(() => mcpClient.listTools()),
+    probe(() => mcpClient.listTools({ anyToolName: true })),
   ]);
   return {
     status: db && domain && mcp ? "ok" : "degraded",

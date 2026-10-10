@@ -12,7 +12,19 @@ import { describe, expect, it } from "vitest";
 // widget that will not mount.
 describe("loom-ui is linked and consistent with the linked loom", () => {
   it("resolves every loom-ui package the server uses", () => {
-    expect(FRAMEWORK_KINDS).toHaveLength(8);
+    // loom-ui grows this list (U9 media, U8 chat/input): pin the kinds genUI renders, not the count.
+    expect(FRAMEWORK_KINDS).toEqual(
+      expect.arrayContaining([
+        "TimeSeries",
+        "BarChart",
+        "Kpi",
+        "Table",
+        "StatusCard",
+        "Note",
+        "A2UIView",
+        "SandboxView",
+      ])
+    );
     expect(GRID_COLUMNS).toBe(12);
     expect(EXPERIENCE_COMPOSED).toBe("EXPERIENCE_COMPOSED");
     expect(typeof seal).toBe("function");

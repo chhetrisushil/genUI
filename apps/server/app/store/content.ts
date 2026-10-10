@@ -118,7 +118,7 @@ export class TieredContentStore implements ContentStore {
   async get(ref: ContentRef): Promise<Uint8Array | null> {
     const hit = this.memory.get(ref.__loomContent);
     if (hit !== undefined) {
-      this.touch(ref.__loomContent, hit);
+      this.promote(ref.__loomContent, hit);
       return hit;
     }
     const cold = await this.durable?.get(ref);
@@ -132,7 +132,7 @@ export class TieredContentStore implements ContentStore {
     await this.durable?.delete(ref);
   }
 
-  private touch(address: string, bytes: Uint8Array): void {
+  private promote(address: string, bytes: Uint8Array): void {
     this.memory.delete(address);
     this.memory.set(address, bytes);
   }
@@ -145,7 +145,7 @@ export class TieredContentStore implements ContentStore {
       return;
     }
     if (this.memory.has(address)) {
-      this.touch(address, this.memory.get(address) as Uint8Array);
+      this.promote(address, this.memory.get(address) as Uint8Array);
       return;
     }
     this.memory.set(address, bytes);
