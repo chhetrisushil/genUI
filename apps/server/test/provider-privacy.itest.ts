@@ -28,8 +28,9 @@ import { type ApiClient, apiClient, login, startTestServer } from "./server";
 // see it; a viewer (a review share, any snapshot share) or a stranger gets 403 and no provider
 // bytes; no session is 401; the public plane has no route to it.
 // Not covered here, by ruling (see app/services/viewerText.ts): tool-CATALOGUE notifications
-// (tool_discovered/changed/removed) name tools — the catalogue, not a dashboard's providers; and
-// an analyst answer is model prose over the viewer's own question, which no redaction can cover.
+// (tool_discovered/changed/removed) name tools every signed-in account can already list (GET
+// /api/authoring/tools) — the catalogue, not a dashboard's providers; the notifications test pins
+// that exemption and scans the rest of the feed; and an analyst answer is model prose over the viewer's own question, which no redaction can cover.
 
 /** Distinctive, so its absence from every response means something. */
 const PROMPT = "sales & inventory overview for the privacy walrus audit";
@@ -599,17 +600,25 @@ describe("every viewer-reachable route, as a viewer (fix round 1)", () => {
       },
     });
     assertPrivate("POST /api/a2ui/dashboards/:id/action (viewer)", await action.text());
+    // The tool-CATALOGUE notices (tool_discovered/changed/removed) are the documented exemption:
+    // they are broadcast and name tools every signed-in account can already list. Pin it: seed one
+    // here (the shared dev DB may also hold real ones from a live tool-watch), and expect a viewer
+    // request to carry it while still carrying no DASHBOARD provider detail in anything else.
+    const CATALOGUE_TOOL = "catalogue.exemption_probe";
+    await addNotification({ type: "tool_discovered", payload: { tool: CATALOGUE_TOOL } });
     const notes = await (await asBob("GET", "/api/notifications")).text();
-    assertPrivate("GET /api/notifications (viewer)", notes);
+    const viewerFeed = (JSON.parse(notes) as { notifications: { type: string }[] }).notifications;
+    expect(notes).toContain(CATALOGUE_TOOL); // the exemption, intended: not a leak, not accidental
+    assertPrivate(
+      "GET /api/notifications (viewer, catalogue notices excluded)",
+      JSON.stringify(viewerFeed.filter((n) => !n.type.startsWith("tool_")))
+    );
     const ownerNotes = await (await alice("GET", "/api/notifications")).text();
     expect(ownerNotes).toContain('"drift_repaired"'); // not vacuous
-    // The tool-CATALOGUE notices are the authoring side's news (documented exemption above) and
-    // are broadcast, so a shared dev DB may hold some from a live tool-watch: the owner's feed is
-    // checked without them. A viewer's feed (above) is checked as served, catalogue notices and all.
     const ownerFeed = (JSON.parse(ownerNotes) as { notifications: { type: string }[] })
       .notifications;
     assertPrivate(
-      "GET /api/notifications (owner)",
+      "GET /api/notifications (owner, catalogue notices excluded)",
       JSON.stringify(ownerFeed.filter((n) => !n.type.startsWith("tool_")))
     );
   });

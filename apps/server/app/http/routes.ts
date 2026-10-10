@@ -54,7 +54,7 @@ import {
   localizeLayout,
 } from "../services/translate";
 import * as userComponents from "../services/userComponents";
-import { chatFor, checkpointLabel, notificationsFor } from "../services/viewerText";
+import { chatFor, checkpointLabel } from "../services/viewerText";
 import {
   createApplication,
   getApplication,
@@ -973,10 +973,12 @@ export function createApiRouter(
     if (method === "GET" && path === "/api/notifications") {
       return handle(async () =>
         json(res, 200, {
-          notifications: notificationsFor(
-            await listNotifications(userId),
-            await access.isViewerRequest(userId, shareToken)
-          ),
+          // A repair notice written before the provider-privacy ruling named its tools: drop them.
+          notifications: (await listNotifications(userId)).map((n) => {
+            if (n.type !== "drift_repaired" || !Object.hasOwn(n.payload, "tools")) return n;
+            const { tools: _tools, ...payload } = n.payload;
+            return { ...n, payload };
+          }),
         })
       );
     }
@@ -1357,7 +1359,9 @@ export function createApiRouter(
           body,
         });
         const dash = await store.getDashboard(dashboardId);
-        pushEvent(dash?.ownerId ?? null, { kind: "comment_added", dashboardId, comment });
+        // A missing dashboard has no owner to tell: never fall back to a broadcast (pushEvent(null)
+        // reaches EVERY connected account, and this frame carries the comment body).
+        if (dash) pushEvent(dash.ownerId, { kind: "comment_added", dashboardId, comment });
         if (dash && dash.ownerId !== userId) {
           const n = await addNotification({
             userId: dash.ownerId,
