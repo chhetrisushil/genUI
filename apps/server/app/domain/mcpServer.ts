@@ -48,7 +48,14 @@ export function startDomainMcpServer(
   opts: DomainMcpOptions
 ): Promise<DomainMcpServer> {
   if (!opts.secret) throw new Error("startDomainMcpServer: a non-empty secret is required");
-  const host = opts.host ?? "127.0.0.1";
+  const host = opts.host || "127.0.0.1"; // an empty host would bind every interface
+  if (!["127.0.0.1", "::1", "localhost"].includes(host)) {
+    // The secret is still enforced, but it travels as a replayable bearer header over plain HTTP,
+    // and `__user` RBAC trusts an authenticated caller: anyone who can sniff it can read any user's data.
+    console.warn(
+      `[mcp] domain MCP server bound to non-loopback host ${JSON.stringify(host)}: use TLS or a private network`
+    );
+  }
   const tools = new Map<string, DomainTool>(makeDomainTools().map((t) => [t.name, t]));
   const calls = new Map<string, number>();
   let summaryDrifted = false;

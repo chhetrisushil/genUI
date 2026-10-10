@@ -18,12 +18,12 @@ import { env } from "./store/db";
 export const HTTP_PORT = Number(env("GENUI_HTTP_PORT", "8787"));
 export const MCP_PORT = Number(env("GENUI_MCP_PORT", "8788"));
 /**
- * The domain MCP server is internal-only: it binds loopback (GENUI_MCP_HOST is an
- * explicit override for a deployment that splits client and server across hosts)
- * and the client dials that same address. Not "localhost": Node may resolve that
- * to ::1 while the server listens on 127.0.0.1.
+ * The domain MCP server is internal-only: it binds loopback and the in-process client
+ * dials that same address (GENUI_MCP_HOST overrides the interface, e.g. a container
+ * interface; an empty value falls back to loopback, never "every interface"). Not
+ * "localhost": Node may resolve that to ::1 while the server listens on 127.0.0.1.
  */
-export const MCP_HOST = env("GENUI_MCP_HOST", "127.0.0.1");
+export const MCP_HOST = env("GENUI_MCP_HOST", "127.0.0.1") || "127.0.0.1";
 export const MCP_URL = `http://${MCP_HOST.includes(":") ? `[${MCP_HOST}]` : MCP_HOST}:${MCP_PORT}`;
 
 // ── genUI as an MCP Apps server (outbound: any MCP host renders our dashboards) ─
