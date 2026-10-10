@@ -8,6 +8,7 @@ import { type FlowRunner, type RegisteredFlow, WorkflowRuntime } from "@loom/wor
 import { beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { catalog } from "../../capabilities/registry";
+import { singleStepSpec } from "../../compose/workflow";
 import type { RunWorkflowOutput } from "./flow";
 import { RunWorkflowFlow } from "./flow";
 
@@ -102,23 +103,34 @@ describe("run-workflow — capability step via awaitChild", () => {
     expect(out.steps[0].output).toEqual({ userId: "u", msg: "hi" });
   });
 
-  it("a step input cannot override the caller's identity (userId comes only from context)", async () => {
-    const out = await run(
-      {
-        goal: "g",
-        steps: [
-          {
-            id: "a",
-            kind: "capability",
-            ref: "echo-cap",
-            inputs: { userId: "mallory", __user: "mallory", msg: "hi" },
-          },
-        ],
-      },
-      { userId: "u" }
-    );
+  it("refuses a step whose inputs set an identity key (identity comes only from context)", async () => {
+    for (const key of ["userId", "__user"]) {
+      const out = await run(
+        {
+          goal: "g",
+          steps: [
+            {
+              id: "a",
+              kind: "capability",
+              ref: "echo-cap",
+              inputs: { [key]: "mallory", msg: "hi" },
+            },
+          ],
+        },
+        { userId: "u" }
+      );
+      expect(out.ok).toBe(false);
+      expect(out.steps[0].status).toBe("ERROR");
+      expect(out.steps[0].error).toMatch(new RegExp(`may not set "${key}"`));
+    }
+  });
+
+  it("a single-step spec carries the caller's identity from context to the child", async () => {
+    const out = await run(singleStepSpec("refine", "echo-cap", { blueprintId: "d1" }), {
+      userId: "alice",
+    });
     expect(out.ok).toBe(true);
-    expect(out.steps[0].output).toEqual({ userId: "u", msg: "hi" });
+    expect(out.steps[0].output).toEqual({ userId: "alice", blueprintId: "d1" });
   });
 
   it("resolves a cross-step dependency template and orders dependents after deps", async () => {
@@ -155,7 +167,7 @@ describe("run-workflow — capability step via awaitChild", () => {
 });
 
 describe("run-workflow — tool step identity", () => {
-  it("sends the caller's __user from context and ignores any identity in the step's inputs", async () => {
+  const recorder = () => {
     const seen: unknown[] = [];
     const fx = new EffectRuntime();
     fx.register(
@@ -165,17 +177,15 @@ describe("run-workflow — tool step identity", () => {
         return { ok: true };
       })
     );
+    return { seen, fx };
+  };
+
+  it("sends the caller's __user from context", async () => {
+    const { seen, fx } = recorder();
     const out = await run(
       {
         goal: "g",
-        steps: [
-          {
-            id: "t",
-            kind: "tool",
-            ref: "sales.summary",
-            inputs: { region: "NA", __user: "mallory", userId: "mallory" },
-          },
-        ],
+        steps: [{ id: "t", kind: "tool", ref: "sales.summary", inputs: { region: "NA" } }],
       },
       { userId: "u_alice" },
       fx
@@ -184,5 +194,27 @@ describe("run-workflow — tool step identity", () => {
     expect(seen).toHaveLength(1);
     const args = (seen[0] as { args: Record<string, unknown> }).args;
     expect(args).toEqual({ region: "NA", __user: "u_alice" });
+  });
+
+  it("refuses a tool step whose inputs set __user, without calling the tool", async () => {
+    const { seen, fx } = recorder();
+    const out = await run(
+      {
+        goal: "g",
+        steps: [
+          {
+            id: "t",
+            kind: "tool",
+            ref: "sales.summary",
+            inputs: { region: "NA", __user: "mallory" },
+          },
+        ],
+      },
+      { userId: "u_alice" },
+      fx
+    );
+    expect(out.ok).toBe(false);
+    expect(out.steps[0].error).toMatch(/may not set "__user"/);
+    expect(seen).toHaveLength(0);
   });
 });
