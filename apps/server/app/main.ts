@@ -3,13 +3,14 @@ import { migratePostgresStores } from "@loom/plugin-postgres";
 import { Pool } from "pg";
 import { startDomainMcpServer } from "./domain/mcpServer";
 import { applyRevocation, initAuth } from "./http/auth";
+import { domainMcpSecret } from "./http/auth";
 import { startBus, stopBus } from "./http/bus";
 import { applyRemoteSse, closeAllClients } from "./http/sse";
 import { clusteredRule, singleNodeRule, startOrphanSweeper } from "./orphans";
 import { DOMAIN_DB_URL, LOOM_DB_URL, appDb, closePools, domainDb } from "./store/db";
 import { cachedAllowedRegions } from "./store/users";
 import { composeRegionResolver } from "./store/viewerScope";
-import { MCP_PORT, SANDBOX_WORKERS, gemini, mcpClient } from "./wiring";
+import { MCP_HOST, MCP_PORT, SANDBOX_WORKERS, gemini, mcpClient } from "./wiring";
 
 // Boot order matters:
 //   1. migrate loom's store tables (events/snapshots/refs/timers/…)
@@ -183,7 +184,8 @@ async function main(): Promise<void> {
   const mcp = await startDomainMcpServer(
     domainDb,
     composeRegionResolver(cachedAllowedRegions),
-    MCP_PORT
+    MCP_PORT,
+    { secret: domainMcpSecret(), host: MCP_HOST }
   );
   console.log(`[genui] MCP domain server on ${mcp.url}`);
   await mcpClient.connect();

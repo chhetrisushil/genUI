@@ -2,6 +2,8 @@ import { cpus } from "node:os";
 import { TypedFailure } from "@loom/core";
 import type { LlmProvider } from "@loom/llm";
 import { McpClient } from "@loom/plugin-mcp";
+import { DOMAIN_MCP_SECRET_HEADER } from "./domain/mcpServer";
+import { domainMcpSecret } from "./http/auth";
 import { CorpusLlmProvider, corpusDirFromEnv } from "./llm/corpus";
 import { FallbackProvider, OfflineLlmProvider } from "./llm/offline";
 import { GeminiJsonProvider } from "./llm/provider";
@@ -15,7 +17,14 @@ import { env } from "./store/db";
 
 export const HTTP_PORT = Number(env("GENUI_HTTP_PORT", "8787"));
 export const MCP_PORT = Number(env("GENUI_MCP_PORT", "8788"));
-export const MCP_URL = `http://localhost:${MCP_PORT}`;
+/**
+ * The domain MCP server is internal-only: it binds loopback (GENUI_MCP_HOST is an
+ * explicit override for a deployment that splits client and server across hosts)
+ * and the client dials that same address. Not "localhost": Node may resolve that
+ * to ::1 while the server listens on 127.0.0.1.
+ */
+export const MCP_HOST = env("GENUI_MCP_HOST", "127.0.0.1");
+export const MCP_URL = `http://${MCP_HOST.includes(":") ? `[${MCP_HOST}]` : MCP_HOST}:${MCP_PORT}`;
 
 // ── genUI as an MCP Apps server (outbound: any MCP host renders our dashboards) ─
 // Distinct from MCP_PORT above, which is genUI's INBOUND domain-tool server.
@@ -44,7 +53,11 @@ export const SLACK_PRINCIPAL = process.env.GENUI_SLACK_PRINCIPAL || undefined;
 /** Public origin for the "Open live dashboard" button, e.g. https://genui.example. */
 export const PUBLIC_ORIGIN = process.env.GENUI_PUBLIC_ORIGIN || undefined;
 
-export const mcpClient = new McpClient({ transport: "http", url: MCP_URL });
+export const mcpClient = new McpClient({
+  transport: "http",
+  url: MCP_URL,
+  headers: { [DOMAIN_MCP_SECRET_HEADER]: domainMcpSecret() },
+});
 
 /**
  * The sandbox's content-addressed script store. Legacy manifests carry scripts

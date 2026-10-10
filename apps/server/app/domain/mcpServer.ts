@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from "node:crypto";
 import * as http from "node:http";
 import type { Pool } from "pg";
 import { type DomainTool, type RegionResolver, makeDomainTools, makeForecastTool } from "./tools";
@@ -14,23 +15,60 @@ import { type DomainTool, type RegionResolver, makeDomainTools, makeForecastTool
 
 export interface DomainMcpServer {
   url: string;
+  /** The bound socket address (for asserting the interface). */
+  address: { address: string; port: number };
   calls: Map<string, number>;
   addForecastTool: () => boolean;
   driftSummaryTool: () => boolean;
   close: () => Promise<void>;
 }
 
+/** Header genUI's own McpClient sends; the server refuses any request without it. */
+export const DOMAIN_MCP_SECRET_HEADER = "x-genui-mcp-secret";
+
+/** Constant-time compare (hash both sides so length never leaks or throws). */
+function secretMatches(given: string | string[] | undefined, expected: string): boolean {
+  if (typeof given !== "string") return false;
+  const a = createHash("sha256").update(given).digest();
+  const b = createHash("sha256").update(expected).digest();
+  return timingSafeEqual(a, b);
+}
+
+export interface DomainMcpOptions {
+  /** Shared secret every request must present in {@link DOMAIN_MCP_SECRET_HEADER}. */
+  secret: string;
+  /** Interface to bind. Default loopback: this server is internal-only and trusts `__user`. */
+  host?: string;
+}
+
 export function startDomainMcpServer(
   pool: Pool,
   regions: RegionResolver,
-  port: number
+  port: number,
+  opts: DomainMcpOptions
 ): Promise<DomainMcpServer> {
+  if (!opts.secret) throw new Error("startDomainMcpServer: a non-empty secret is required");
+  const host = opts.host ?? "127.0.0.1";
   const tools = new Map<string, DomainTool>(makeDomainTools().map((t) => [t.name, t]));
   const calls = new Map<string, number>();
   let summaryDrifted = false;
 
   const MAX_MCP_BODY = 4 * 1024 * 1024; // JSON-RPC payloads are small; bound memory
   const server = http.createServer((req, res) => {
+    // Authenticate BEFORE reading or running anything. RBAC in tools.ts trusts the
+    // caller-supplied `args.__user`; that is only sound because the caller is
+    // authenticated as genUI itself (which injects the executing viewer's id).
+    if (!secretMatches(req.headers[DOMAIN_MCP_SECRET_HEADER], opts.secret)) {
+      res.writeHead(401, { "content-type": "application/json", connection: "close" });
+      res.end(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: null,
+          error: { code: -32001, message: "unauthorized" },
+        })
+      );
+      return;
+    }
     const chunks: Uint8Array[] = [];
     let size = 0;
     let tooBig = false;
@@ -128,12 +166,16 @@ export function startDomainMcpServer(
         reject(err);
       }
     });
-    server.listen(port, () => {
+    server.listen(port, host, () => {
       settled = true;
       const addr = server.address();
       const actualPort = addr !== null && typeof addr === "object" ? addr.port : port;
       resolve({
-        url: `http://localhost:${actualPort}`,
+        address: {
+          address: addr !== null && typeof addr === "object" ? addr.address : host,
+          port: actualPort,
+        },
+        url: `http://${host.includes(":") ? `[${host}]` : host}:${actualPort}`,
         calls,
         addForecastTool: () => {
           if (tools.has("sales.forecast")) return false;

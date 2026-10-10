@@ -106,12 +106,14 @@ beforeAll(async () => {
   const { domainDb } = await import("../app/store/db");
   const { cachedAllowedRegions } = await import("../app/store/users");
   const { composeRegionResolver } = await import("../app/store/viewerScope");
-  const { MCP_PORT, mcpClient } = await import("../app/wiring");
+  const { MCP_HOST, MCP_PORT, mcpClient } = await import("../app/wiring");
+  const { domainMcpSecret } = await import("../app/http/auth");
   try {
     mcp = await startDomainMcpServer(
       domainDb,
       composeRegionResolver(cachedAllowedRegions),
-      MCP_PORT
+      MCP_PORT,
+      { secret: domainMcpSecret(), host: MCP_HOST }
     );
   } catch (err) {
     if ((err as { code?: string }).code !== "EADDRINUSE") throw err;

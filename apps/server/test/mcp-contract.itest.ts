@@ -1,6 +1,10 @@
 import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { type DomainMcpServer, startDomainMcpServer } from "../app/domain/mcpServer";
+import {
+  DOMAIN_MCP_SECRET_HEADER,
+  type DomainMcpServer,
+  startDomainMcpServer,
+} from "../app/domain/mcpServer";
 import type { RegionResolver } from "../app/domain/tools";
 import { seedDomainDb } from "./db";
 
@@ -11,6 +15,7 @@ import { seedDomainDb } from "./db";
 
 const ALL_REGIONS: RegionResolver = async () => ["NA", "EMEA", "APAC", "LATAM"];
 
+const SECRET = "contract-test-secret";
 let pool: Pool;
 let mcp: DomainMcpServer;
 
@@ -22,7 +27,7 @@ async function rpc(
 ): Promise<{ status: number; body: RpcBody }> {
   const res = await fetch(mcp.url, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", [DOMAIN_MCP_SECRET_HEADER]: SECRET },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
   });
   return { status: res.status, body: await res.json() };
@@ -30,7 +35,7 @@ async function rpc(
 
 beforeAll(async () => {
   pool = await seedDomainDb();
-  mcp = await startDomainMcpServer(pool, ALL_REGIONS, 0); // port 0 → OS-assigned
+  mcp = await startDomainMcpServer(pool, ALL_REGIONS, 0, { secret: SECRET }); // port 0 → OS-assigned
 });
 
 afterAll(async () => {
