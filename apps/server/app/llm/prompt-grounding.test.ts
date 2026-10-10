@@ -1,4 +1,4 @@
-import type { LlmProvider, LlmRequest, LlmResponse } from "@loom/llm";
+import { type LlmProvider, type LlmRequest, type LlmResponse, textOf } from "@loom/llm";
 import { afterEach, describe, expect, it } from "vitest";
 import { DOMAIN_TOOL_RAW, offlineTools } from "../../test/fixtures";
 import { buildHarness, fakeMcpInvoke, runFlow } from "../../test/loomHarness";
@@ -31,7 +31,7 @@ const GUIDE = "Voice: terse and numeric. Always lead with the single headline nu
 
 function userContent(req: LlmRequest): string {
   const msg = req.messages.find((m) => m.role === "user");
-  return typeof msg?.content === "string" ? msg.content : JSON.stringify(msg?.content);
+  return msg === undefined ? "" : textOf(msg.content);
 }
 
 const GEN_INPUT: GenerateInput = {

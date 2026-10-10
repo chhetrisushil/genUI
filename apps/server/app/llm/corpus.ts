@@ -1,6 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { LlmRequest, LlmResponse } from "@loom/llm";
+import { type LlmRequest, type LlmResponse, textOf } from "@loom/llm";
 import { z } from "zod";
 import { OfflineLlmProvider } from "./offline";
 
@@ -131,7 +131,7 @@ export class CorpusLlmProvider extends OfflineLlmProvider {
   async complete(request: LlmRequest): Promise<LlmResponse> {
     if (!request.tools?.length) {
       const system = [
-        ...request.messages.filter((m) => m.role === "system").map((m) => m.content),
+        ...request.messages.filter((m) => m.role === "system").map((m) => textOf(m.content)),
         request.system ?? "",
       ].join("\n");
       if (/complete dashboard plan|Turn the user's request/.test(system)) {
@@ -139,7 +139,7 @@ export class CorpusLlmProvider extends OfflineLlmProvider {
         // the catalogue names every widget type and would match nearly anything.
         const requestPart = request.messages
           .filter((m) => m.role !== "system")
-          .map((m) => m.content)
+          .map((m) => textOf(m.content))
           .join("\n")
           .split(/WIDGET CATALOGUE/i)[0];
         const hit = this.select(requestPart);

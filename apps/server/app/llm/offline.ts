@@ -1,4 +1,10 @@
-import type { LlmProvider, LlmRequest, LlmResponse, LlmStreamChunk } from "@loom/llm";
+import {
+  type LlmProvider,
+  type LlmRequest,
+  type LlmResponse,
+  type LlmStreamChunk,
+  textOf,
+} from "@loom/llm";
 import { isQuotaError } from "./provider";
 
 // ── Offline fallback provider ────────────────────────────────────────────────
@@ -196,12 +202,12 @@ export class OfflineLlmProvider implements LlmProvider {
     }
 
     const system = [
-      ...request.messages.filter((m) => m.role === "system").map((m) => m.content),
+      ...request.messages.filter((m) => m.role === "system").map((m) => textOf(m.content)),
       request.system ?? "",
     ].join("\n");
     const user = request.messages
       .filter((m) => m.role !== "system")
-      .map((m) => m.content)
+      .map((m) => textOf(m.content))
       .join("\n");
 
     // Wizard planner → a generic multi-step wizard plan (offline stand-in for

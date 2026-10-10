@@ -9,8 +9,8 @@ import {
   observedSamples,
   reviseForDrift,
 } from "@loom-ui/planner";
-import { tainted, unwrapTainted } from "@loom/classify";
-import type { LlmRequest, LlmResponse } from "@loom/llm";
+import { tainted } from "@loom/classify";
+import { type LlmRequest, type LlmResponse, textOf } from "@loom/llm";
 import { InMemoryContentStore } from "@loom/plugin-content";
 import { describe, expect, it } from "vitest";
 import { DOMAIN_TOOL_RAW, offlineTools } from "../../test/fixtures";
@@ -87,7 +87,7 @@ function scriptedRepair(reply: (tool: string, user: string) => string) {
     complete: async (req: LlmRequest): Promise<LlmResponse> => {
       requests.push(req);
       if (/schema-drift repair agent/.test(req.system ?? "")) {
-        const user = req.messages.map((m) => String(unwrapTainted(m.content))).join("\n");
+        const user = req.messages.map((m) => textOf(m.content)).join("\n");
         const tool = /(?:TARGET )?TOOL:\s*([^\n]+)/.exec(user)?.[1]?.trim() ?? "";
         tools.push(tool);
         return {
@@ -531,15 +531,13 @@ describe("GenuiPlanner.revise — drift repair", () => {
     expect(res.ops).toHaveLength(1);
 
     const retryReq = provider.requests[1];
-    const fenced = retryReq.messages.filter(
-      (m) => typeof m.content === "string" && m.content.includes("<untrusted-input")
-    );
-    const fencedText = fenced.map((m) => String(m.content)).join("\n");
+    const fenced = retryReq.messages.filter((m) => textOf(m.content).includes("<untrusted-input"));
+    const fencedText = fenced.map((m) => textOf(m.content)).join("\n");
     expect(fencedText).toContain(CRASH_MARKER);
     expect(fencedText).toContain("crash-item-marker");
     const instructionText = retryReq.messages
       .filter((m) => !fenced.includes(m))
-      .map((m) => String(m.content))
+      .map((m) => textOf(m.content))
       .join("\n");
     expect(instructionText).not.toContain(CRASH_MARKER);
     expect(instructionText).not.toContain("crash-item-marker");
@@ -677,9 +675,7 @@ describe("GenuiPlanner.revise — drift repair", () => {
         ["B-3", 1],
       ],
     });
-    const sent = provider.requests.map((r) =>
-      r.messages.map((m) => String(unwrapTainted(m.content))).join("\n")
-    );
+    const sent = provider.requests.map((r) => r.messages.map((m) => textOf(m.content)).join("\n"));
     expect(sent.some((u) => u.includes("A-1") && !u.includes("B-1"))).toBe(true);
     expect(sent.some((u) => u.includes("B-1") && !u.includes("A-1"))).toBe(true);
     expect(res.summary).toMatch(/2 of 2/);

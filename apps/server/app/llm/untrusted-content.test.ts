@@ -1,6 +1,6 @@
 import { tainted } from "@loom/classify";
 import { EffectRuntime } from "@loom/effect-runtime";
-import type { LlmProvider, LlmRequest, LlmResponse } from "@loom/llm";
+import { type LlmProvider, type LlmRequest, type LlmResponse, textOf } from "@loom/llm";
 import { describe, expect, it } from "vitest";
 import { LLM_REPAIR, LLM_RESHAPE, registerLlmEffects } from "./effects";
 
@@ -40,7 +40,7 @@ const REPAIR_INPUT = { ...RESHAPE_INPUT, oldScript: "return input.rows" };
 
 /** Every user message, flattened — the prompt as the model receives it. */
 function prompt(req: LlmRequest): string {
-  return req.messages.map((m) => (typeof m.content === "string" ? m.content : "")).join("\n");
+  return req.messages.map((m) => textOf(m.content)).join("\n");
 }
 
 describe.each([
@@ -63,9 +63,7 @@ describe.each([
     await fx.invokeTransient(toolId, input);
 
     const req = provider.requests[0];
-    const fenced = req.messages.filter(
-      (m) => typeof m.content === "string" && m.content.includes("<untrusted-input")
-    );
+    const fenced = req.messages.filter((m) => textOf(m.content).includes("<untrusted-input"));
     // Exactly one message carries it, and that message carries nothing else —
     // this separation is the whole mechanism. If a future edit re-interpolates the
     // sample into the instruction string, the fence would still appear somewhere
@@ -73,7 +71,7 @@ describe.each([
     expect(fenced).toHaveLength(1);
     const instructions = req.messages.filter((m) => !fenced.includes(m));
     for (const m of instructions) {
-      expect(String(m.content)).not.toContain(INJECTION);
+      expect(textOf(m.content)).not.toContain(INJECTION);
     }
   });
 
@@ -100,18 +98,16 @@ describe.each([
     });
 
     const req = provider.requests[0];
-    const fenced = req.messages.filter(
-      (m) => typeof m.content === "string" && m.content.includes("<untrusted-input")
-    );
+    const fenced = req.messages.filter((m) => textOf(m.content).includes("<untrusted-input"));
     // Two fenced messages now: the sample and the retry detail.
     expect(fenced.length).toBeGreaterThanOrEqual(2);
-    expect(fenced.map((m) => String(m.content)).join("\n")).toContain(INJECTION);
+    expect(fenced.map((m) => textOf(m.content)).join("\n")).toContain(INJECTION);
     const instructions = req.messages.filter((m) => !fenced.includes(m));
     for (const m of instructions) {
-      expect(String(m.content)).not.toContain(INJECTION);
+      expect(textOf(m.content)).not.toContain(INJECTION);
     }
     // `error` (fixed vocabulary) DOES reach the instruction verbatim — that's the point of it.
-    expect(instructions.map((m) => String(m.content)).join("\n")).toContain(
+    expect(instructions.map((m) => textOf(m.content)).join("\n")).toContain(
       "script crashed in the sandbox; see the flagged detail above for why"
     );
   });
