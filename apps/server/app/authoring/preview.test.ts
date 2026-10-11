@@ -76,6 +76,30 @@ describe("withPreviewBindings (the authoring preview's samples)", () => {
     expect(withPreviewBindings(e, "alice").samples).toEqual(a.samples);
   });
 
+  it("never collides with a real handle: a declared provider or a binding named preview_<id> keeps it, the sample takes a free one", () => {
+    const real = previewHandleOf("kpi");
+    const clash = exp([
+      widget("kpi", "metric_card", "Revenue"),
+      widget("other", "bar_chart", "Bars", { handle: real, priority: "P1" }),
+    ]);
+    const { experience, samples } = withPreviewBindings(clash, "alice");
+    const bound: Record<string, string | undefined> = {};
+    walk(experience.root, (n) => {
+      if (n.kind === "semantic") bound[n.id] = n.binding?.handle;
+    });
+    expect(bound.other).toBe(real);
+    expect(bound.kpi).not.toBe(real);
+    expect(Object.keys(samples)).toEqual([bound.kpi]);
+    expect(samples[real]).toBeUndefined();
+    // a declared provider counts too, even with no node bound to it
+    const spec = { id: "x" } as unknown as Experience["providers"][string];
+    const withProvider = {
+      ...exp([widget("kpi", "metric_card", "Revenue")]),
+      providers: { [real]: spec },
+    };
+    expect(Object.keys(withPreviewBindings(withProvider, "alice").samples)).not.toContain(real);
+  });
+
   it("a synthetic handle has no dot (a binding path is `values.<handle>`)", () => {
     expect(previewHandleOf("n_ab12")).not.toContain(".");
   });

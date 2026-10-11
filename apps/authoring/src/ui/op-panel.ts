@@ -57,7 +57,9 @@ export class OpPanel extends LitElement {
 
   private toolsFor = "";
 
-  updated() {
+  // willUpdate, not updated(): the tool list is state derived from the selection, and setting
+  // state after an update completed schedules a second update (Lit's change-in-update warning).
+  willUpdate() {
     const sel = this.selected;
     if (sel?.kind === "semantic" && sel.type !== this.toolsFor) {
       this.toolsFor = sel.type;

@@ -1,6 +1,6 @@
 // apps/server/app/authoring/preview.ts
 import { type CanonicalDataShape, sampleDataFor } from "@genui/shared";
-import { type Experience, type ExperienceNode, rebuild } from "@loom-ui/core";
+import { type Experience, type ExperienceNode, rebuild, walk } from "@loom-ui/core";
 import { widgetEntryFor } from "../compose/catalogue";
 
 // ── The authoring preview's sample data (slice 6.2 / A5) ─────────────────────
@@ -31,15 +31,36 @@ export interface PreviewBinding {
   samples: Record<string, CanonicalDataShape>;
 }
 
+/**
+ * Every handle the version already names (a declared provider or ANY node's binding), so a
+ * synthetic handle can never collide with a real `opaqueHandle` such as `preview_X`.
+ */
+function usedHandles(exp: Experience): Set<string> {
+  const used = new Set<string>(Object.keys(exp.providers));
+  walk(exp.root, (n) => {
+    if (n.kind === "semantic" && n.binding !== undefined) used.add(n.binding.handle);
+  });
+  return used;
+}
+
+/** `previewHandleOf(nodeId)`, suffixed with `_` until no real handle (or earlier sample) has it. */
+export function freePreviewHandle(nodeId: string, used: Set<string>): string {
+  let handle = previewHandleOf(nodeId);
+  while (used.has(handle)) handle += "_";
+  used.add(handle);
+  return handle;
+}
+
 export function withPreviewBindings(exp: Experience, ownerId: string): PreviewBinding {
   const samples: Record<string, CanonicalDataShape> = {};
+  const used = usedHandles(exp);
   const root = rebuild(exp.root, (n: ExperienceNode) => {
     if (n.kind !== "semantic" || n.binding !== undefined || n.projection !== undefined) return n;
     const entry = widgetEntryFor(ownerId, n.type);
     // A static widget (a note, a form) takes no data; a type the registry does not know cannot
     // be sampled (the compile reports it).
     if (entry === undefined || entry.static === true) return n;
-    const handle = previewHandleOf(n.id);
+    const handle = freePreviewHandle(n.id, used);
     samples[handle] = sampleDataFor(
       SAMPLE_COMPONENT[entry.canonicalShape] ?? n.type,
       n.label?.fallback ?? ""

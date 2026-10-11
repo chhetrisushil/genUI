@@ -384,6 +384,64 @@ describe("a clean store: the routes, and who may call them", () => {
     expect(await count("SELECT count(*) AS n FROM app.blueprint_lineages")).toBe(lineagesBefore);
   });
 
+  it("two authors appending after the same last sibling (a fork and its parent) mint salted keys: no ties after the merge, one deterministic order", async () => {
+    const parent = await create(alice, `Salt ${RUN}`);
+    await op(alice, parent.id, { op: insertOp("base", "a0", "Base") });
+    const fork = (
+      await alice.json<{ lineage: View["lineage"] }>(
+        "POST",
+        `/api/authoring/blueprints/${parent.id}/fork`,
+        { title: "salt-fork" }
+      )
+    ).lineage;
+    // The client's key is only a POSITION hint: both authors send the SAME unsalted key ("b0",
+    // what orderKeyAfterAll(["a0"]) gives), after the same last sibling.
+    const mine = await alice.json<{ ok: boolean; versionHash: string }>(
+      "POST",
+      `/api/authoring/blueprints/${parent.id}/op`,
+      { op: insertOp("by-alice", "b0", "Alice") }
+    );
+    expect(mine.ok).toBe(true);
+    // the fork is bob's for his edit (the principal is the author), then alice's again to merge
+    await sql("UPDATE app.blueprint_lineages SET owner_id = 'bob' WHERE id = $1", [fork.id]);
+    const theirs = await bob.json<{ ok: boolean; versionHash: string }>(
+      "POST",
+      `/api/authoring/blueprints/${fork.id}/op`,
+      { op: insertOp("by-bob", "b0", "Bob") }
+    );
+    expect(theirs.ok).toBe(true);
+    await sql("UPDATE app.blueprint_lineages SET owner_id = 'alice' WHERE id = $1", [fork.id]);
+
+    const keysOf = async (id: string): Promise<{ id: string; order: string }[]> => {
+      const head = (await view(alice, id)).head;
+      return (head.root as { children: { id: string; order: string }[] }).children.map((c) => ({
+        id: c.id,
+        order: c.order,
+      }));
+    };
+    const [a] = (await keysOf(parent.id)).filter((c) => c.id === "by-alice");
+    const [b] = (await keysOf(fork.id)).filter((c) => c.id === "by-bob");
+    expect(a?.order).not.toBe(b?.order); // the unsalted hint would have been identical
+    expect(a?.order > "a0" && b?.order > "a0").toBe(true); // both still land AFTER the sibling
+
+    const merged = await alice.json<{ ok: boolean; blueprintId: string }>(
+      "POST",
+      "/api/authoring/merge",
+      { ourVersion: mine.versionHash, theirVersion: theirs.versionHash }
+    );
+    expect(merged.ok).toBe(true);
+    expect(JSON.stringify(merged)).not.toContain("tied-order");
+    const children = await keysOf(merged.blueprintId);
+    const orders = children.map((c) => c.order);
+    expect(new Set(orders).size).toBe(orders.length); // no tied keys
+    expect([...orders].sort()).toEqual(orders); // stored in key order
+    const first = children.map((c) => c.id);
+    expect(first[0]).toBe("base");
+    expect(first.slice(1).sort()).toEqual(["by-alice", "by-bob"]);
+    // deterministic: re-reading yields the same order
+    expect((await keysOf(merged.blueprintId)).map((c) => c.id)).toEqual(first);
+  }, 60_000);
+
   it("fork / scrub / rebase / merge: the fork fix, replay, conflicts and a clean merge", async () => {
     const root = await create(alice, `VCS ${RUN}`);
     await op(alice, root.id, { op: insertOp("n", "a0", "Base") });
@@ -721,7 +779,16 @@ describe("a clean store: the routes, and who may call them", () => {
     expect(wire).toContain(`values.${bound.handle}`);
     expect(wire).not.toContain("values.preview_note"); // a static widget takes no data
     // never a provider, tool or script in the payload
-    expect(JSON.stringify(p)).not.toMatch(/sales\.summary|scriptRef|reshaping/);
+    // (the same regex and key set the public payload is held to in e2e/journeys/authoring.spec.ts)
+    const payloadText = JSON.stringify(p);
+    expect(payloadText).not.toMatch(/sales\.summary|scriptRef|reshaping|"providers"/);
+    expect(Object.keys(p).sort()).toEqual([
+      "blueprint",
+      "inventory",
+      "samples",
+      "title",
+      "versionHash",
+    ]);
     // nothing persisted: the head, its op log and its providers are untouched
     const after = await view(alice, h.id);
     expect(after.head.versionHash).toBe(before.head.versionHash);
