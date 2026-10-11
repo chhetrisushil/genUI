@@ -264,6 +264,7 @@ describe("a clean store: the routes, and who may call them", () => {
       ["POST", "/publish", {}],
       ["POST", "/bind-tool", { nodeId: "w1", toolName: "sales.summary" }],
       ["POST", "/hydrate", {}],
+      ["GET", "/preview"],
     ];
     const opsBefore = (await view(alice, A.id)).operations.length;
     for (const [method, sub, body] of routes) {
@@ -688,6 +689,59 @@ describe("a clean store: the routes, and who may call them", () => {
     ).toBe(400);
     expect((await view(alice, h.id)).operations).toHaveLength(opsBefore);
   }, 90_000);
+
+  it("preview: the compiled canvas payload — samples for UNBOUND data nodes under preview-only handles, a bound node left to hydrate, nothing persisted", async () => {
+    const h = await create(alice, `Preview ${RUN}`);
+    await op(alice, h.id, { op: insertOp("kpi", "a0", "Revenue", "metric_card") });
+    await op(alice, h.id, { op: insertOp("tbl", "b0", "Orders", "data_table") });
+    await op(alice, h.id, { op: insertOp("note", "c0", "About", "note") });
+    const bound = await alice.json<{ ok: boolean; handle: string }>(
+      "POST",
+      `/api/authoring/blueprints/${h.id}/bind-tool`,
+      { nodeId: "kpi", toolName: "sales.summary" }
+    );
+    const before = await view(alice, h.id);
+
+    interface Preview {
+      versionHash: string;
+      title: string;
+      blueprint: { layout: unknown };
+      inventory: { handles: { handle: string }[] };
+      samples: Record<string, { type: string }>;
+    }
+    const p = await alice.json<Preview>("GET", `/api/authoring/blueprints/${h.id}/preview`);
+    expect(p.versionHash).toBe(before.head.versionHash);
+    expect(p.title).toBe(`Preview ${RUN}`);
+    // the bound node's handle is the real inventory; the sample is for the UNBOUND data node only
+    expect(p.inventory.handles.map((x) => x.handle)).toEqual([bound.handle]);
+    expect(Object.keys(p.samples)).toEqual(["preview_tbl"]);
+    expect(p.samples.preview_tbl?.type).toBe("table");
+    const wire = JSON.stringify(p.blueprint);
+    expect(wire).toContain("values.preview_tbl");
+    expect(wire).toContain(`values.${bound.handle}`);
+    expect(wire).not.toContain("values.preview_note"); // a static widget takes no data
+    // never a provider, tool or script in the payload
+    expect(JSON.stringify(p)).not.toMatch(/sales\.summary|scriptRef|reshaping/);
+    // nothing persisted: the head, its op log and its providers are untouched
+    const after = await view(alice, h.id);
+    expect(after.head.versionHash).toBe(before.head.versionHash);
+    expect(after.operations).toHaveLength(before.operations.length);
+    expect(Object.keys(after.head.providers)).toEqual([bound.handle]);
+
+    // an older version of the lineage previews (scrub / inspect); a hash outside the history is the 404
+    const first = before.versions[0] as { versionHash: string };
+    const old = await alice.json<Preview>(
+      "GET",
+      `/api/authoring/blueprints/${h.id}/preview?version=${encodeURIComponent(first.versionHash)}`
+    );
+    expect(old.versionHash).toBe(first.versionHash);
+    expect(Object.keys(old.samples)).toEqual([]);
+    const ghost = await alice(
+      "GET",
+      `/api/authoring/blueprints/${h.id}/preview?version=sha256:${"0".repeat(64)}`
+    );
+    expect(ghost.status).toBe(404);
+  }, 60_000);
 });
 
 // ═════════════════════════════════════════════════════════════════════════════════════════════

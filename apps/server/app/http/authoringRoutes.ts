@@ -7,6 +7,7 @@ import { UserFacingError } from "../errors";
 import { authoringAccess as access } from "../services/authoringAccess";
 import * as authoring from "../services/authoringBlueprints";
 import { refineBlueprint } from "../services/authoringRefine";
+import { authoringPreviewWire } from "../services/experience";
 import * as governance from "../services/governance";
 import * as authhydrate from "../services/hydrate";
 import * as ingest from "../services/ingest";
@@ -43,6 +44,8 @@ export interface AuthoringHttp {
   method: string;
   /** The authenticated principal. */
   userId: string;
+  /** The request's resolved locale (`?locale=` outranks `Accept-Language`). */
+  locale: string;
   json: (res: http.ServerResponse, status: number, body: unknown) => void;
   parseBody: (req: http.IncomingMessage) => Promise<unknown>;
   /** The router's error boundary (UserFacingError -> its status, anything else -> 500 + errorId). */
@@ -93,7 +96,7 @@ export async function publicAuthoringPage(
 
 /** Handle one `/api/authoring/*` request; false when no route matches (the router 404s). */
 export async function routeAuthoring(h: AuthoringHttp): Promise<boolean> {
-  const { req, res, url, path, method, userId, json, parseBody, handle } = h;
+  const { req, res, url, path, method, userId, locale, json, parseBody, handle } = h;
   if (!path.startsWith("/api/authoring/")) return false;
   // THE BOOT GUARD, once, before anything else: no route below can be reached while the authoring
   // data is not migrated (or any lineage is quarantined). `handle` answers the 503 itself.
@@ -235,7 +238,7 @@ export async function routeAuthoring(h: AuthoringHttp): Promise<boolean> {
   }
 
   const bpMatch =
-    /^\/api\/authoring\/blueprints\/([^/]+)(\/op|\/refine|\/fork|\/scrub|\/rebase|\/presubmit|\/governance|\/approvals|\/promote|\/rollback|\/publish|\/bind-tool|\/hydrate|\/release-locales)?$/.exec(
+    /^\/api\/authoring\/blueprints\/([^/]+)(\/op|\/refine|\/fork|\/scrub|\/rebase|\/presubmit|\/governance|\/approvals|\/promote|\/rollback|\/publish|\/bind-tool|\/hydrate|\/release-locales|\/preview)?$/.exec(
       path
     );
   if (!bpMatch) return false;
@@ -255,6 +258,21 @@ export async function routeAuthoring(h: AuthoringHttp): Promise<boolean> {
     return route(async () => {
       await access.ownedLineage(userId, id);
       json(res, 200, await viewOf(id));
+    });
+  }
+  // The canvas payload: the version compiled for the PUBLIC audience in `locale` (what the
+  // published page will show), the handles `POST …/hydrate` serves, and a deterministic sample for
+  // every unbound data node under a preview-only synthetic handle. Nothing is persisted.
+  if (method === "GET" && sub === "/preview") {
+    return route(async () => {
+      const lineage = await access.ownedLineage(userId, id);
+      const versionHash = await subjectVersion(url.searchParams.get("version") ?? undefined);
+      const version = await getAuthoringVersion(versionHash);
+      if (version === undefined) return json(res, 404, { error: msg("version not found") });
+      json(res, 200, {
+        versionHash,
+        ...authoringPreviewWire(version, lineage.ownerId, locale, lineage.title),
+      });
     });
   }
   if (method === "POST" && sub === "/op") {

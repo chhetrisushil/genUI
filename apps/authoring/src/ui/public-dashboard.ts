@@ -1,22 +1,17 @@
 import { currentLocale, onLocaleChange, t } from "@genui/i18n/browser";
 import { localized } from "@genui/i18n/lit";
-import type { Blueprint, CanonicalDataShape } from "@genui/shared";
 import { LitElement, css, html } from "lit";
 import { customElement, state } from "lit/decorators.js";
+import type { PublicPayload } from "../api.js";
+import type { CanvasData } from "./preview-canvas.js";
 import { tokens } from "./tokens.js";
 import "./preview-canvas.js";
 
-interface PublicPayload {
-  title: string;
-  versionHash: string;
-  layout: Blueprint["layout"];
-  data: Record<string, CanonicalDataShape>;
-}
-
 // The published dashboard: a login-free render of a blueprint's PRODUCTION
-// version. Reads its token from /a/:token, fetches the public payload (layout +
-// data hydrated under the publisher — no private provider details), and renders
-// with the same preview-canvas the authoring editor uses.
+// version. Reads its token from /a/:token, fetches the public payload (the COMPILED
+// Blueprint for the visitor's language, the public handle inventory and data hydrated
+// under the publisher — never a provider, tool name or script), and renders it with
+// the same preview-canvas the authoring editor uses.
 @customElement("public-dashboard")
 export class PublicDashboard extends LitElement {
   static styles = [
@@ -44,14 +39,22 @@ export class PublicDashboard extends LitElement {
     localized(this);
   }
 
+  private offLocale?: () => void;
+
   connectedCallback(): void {
     super.connectedCallback();
     void this.load();
     // The page's generated text comes back translated from the server, so a
     // language change is a re-fetch rather than a repaint.
-    onLocaleChange(() => {
+    this.offLocale = onLocaleChange(() => {
       void this.load();
     });
+  }
+
+  disconnectedCallback(): void {
+    this.offLocale?.();
+    this.offLocale = undefined;
+    super.disconnectedCallback();
   }
 
   private get token(): string {
@@ -80,6 +83,12 @@ export class PublicDashboard extends LitElement {
     }
   }
 
+  /** The payload's data as the canvas takes it: a handle with no value yet is "no data", not pending. */
+  private canvasData(p: PublicPayload): CanvasData {
+    const empty = p.inventory.handles.map((h) => h.handle).filter((h) => !(h in p.data));
+    return { values: p.data, empty };
+  }
+
   render() {
     if (this.loading) return html`<div class="msg">Loading…</div>`;
     if (this.error || !this.payload)
@@ -92,7 +101,7 @@ export class PublicDashboard extends LitElement {
         <span class="brand">GenUI · published dashboard</span>
       </header>
       <main>
-        <preview-canvas .root=${this.payload.layout} .hydrated=${this.payload.data}></preview-canvas>
+        <preview-canvas .blueprint=${this.payload.blueprint} .scope=${this.token} .data=${this.canvasData(this.payload)}></preview-canvas>
       </main>
     `;
   }

@@ -17,11 +17,30 @@ function publicDevRoute(): Plugin {
   };
 }
 
+// The browser bundle imports linked loom-family entries — @loom/projection-runtime (the
+// InMemoryProjectionRuntime behind the canvas's HydrationStore), @loom/blueprint-runtime and
+// loom-ui's renderer — that ship CommonJS and resolve OUTSIDE node_modules through pnpm `link:`.
+// So (a) esbuild must pre-bundle them in dev and (b) @rollup/plugin-commonjs's scope is widened
+// to the linked real path, exactly as apps/web does. Only browser-safe entries are imported
+// (`@loom-ui/core/browser`, `@loom-ui/hydration/client`); `scripts/assert-build.mjs` fails the
+// build if the output ever carries the main entry's `node:crypto`.
+const LOOM_LINKED_CJS = /loom(-ui)?[\\/]packages[\\/].*\.js$/;
+
 // The authoring app is a separate deployable from the end-user studio (apps/web).
 // It shares the same backend: /api/* is proxied to the server in dev. Distinct
 // port (5174) so both apps can run side by side.
 export default defineConfig({
   plugins: [publicDevRoute()],
+  // genUI's Lit and loom-ui's would otherwise both ship.
+  resolve: { dedupe: ["lit"] },
+  optimizeDeps: {
+    include: [
+      "@loom/projection-runtime",
+      "@loom/blueprint-runtime",
+      "@loom-ui/core/browser",
+      "@loom-ui/hydration/client",
+    ],
+  },
   server: {
     port: 5174,
     proxy: {
@@ -33,7 +52,15 @@ export default defineConfig({
   },
   build: {
     target: "es2022",
+    commonjsOptions: { include: [/node_modules/, LOOM_LINKED_CJS] },
     rollupOptions: {
+      // A Node builtin reaching the browser bundle (`node:crypto` through `@loom-ui/core`'s main
+      // entry) is a Vite WARNING and a runtime failure: fail the build on it instead.
+      onwarn(warning, defaultHandler) {
+        if (/externalized for browser compatibility/.test(warning.message))
+          throw new Error(`the authoring bundle must be browser-clean: ${warning.message}`);
+        defaultHandler(warning);
+      },
       // Two entries: the authoring shell and the chrome-less public page (/a/:token).
       input: {
         main: resolve(__dirname, "index.html"),
