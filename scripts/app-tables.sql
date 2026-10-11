@@ -28,7 +28,8 @@ CREATE TABLE IF NOT EXISTS app.dashboards (
 
 -- One row per checkpoint. The content is the Experience it points at (version_hash + fields, added
 -- by migrateAppTables); the pre-6.1 public_layout / private_manifest columns were dropped by
--- the 6.3 drop migration (migrate:drop-legacy) and a fresh database never has them.
+-- the one-time 6.3 drop (history in README.md) and a fresh database never has them; the boot
+-- guard (store/legacyGuard.ts) refuses a database that still does.
 CREATE TABLE IF NOT EXISTS app.checkpoints (
   id                   text PRIMARY KEY,
   dashboard_id         text NOT NULL REFERENCES app.dashboards(id) ON DELETE CASCADE,

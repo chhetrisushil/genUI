@@ -4,8 +4,9 @@ import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
 // ── Slice 6.3 fitness guards: deleted packages stay deleted (G-B), no gx-* elements (G-C), the legacy
-// model is declared nowhere but the frozen `store/migrations/legacy/` (G-A), nothing outside the
-// migrations imports it (G-F), and `v_` hashes are minted in one place only (G-H, code half) ───────
+// model is declared NOWHERE (G-A), `store/migrations/**` is gone and nothing imports it (G-F/G-F2),
+// and no `v_` hash is minted or recognised by live code (G-H, code half). Since F5 (the legacy drop
+// ran and the frozen code was deleted) the legacy model exists nowhere in this repo. ─────────────
 // `widgets-lit` and `renderer-terminal` were deleted in G1a, `ui-sdk` in C2. The loom-ui renderers own drawing now;
 // genUI defines no `gx-*` custom element. Deleted names must not creep back as a directory, a
 // dependency, a lockfile entry, or an element definition.
@@ -213,7 +214,7 @@ describe("G-C: no gx-* custom element", () => {
 // D1c turned the planner's artifact model into an INTERNAL plan IR (`planner/plan.ts`: PlanLayout,
 // PlanManifest, PlanStep). E1 deleted the last declarations (`@genui/shared`'s blueprint.ts and
 // layout.ts) and vendored what the migrations still READ under `store/migrations/legacy/`, as
-// `Legacy*` (frozen, plan Part 5 / U-M). Imports are not flagged, only DECLARATIONS.
+// `Legacy*`; F5 deleted that copy with the migrations. Imports are not flagged, only DECLARATIONS.
 
 /** Declarations (interface / type / class / enum / variable) named in `banned`, in a source string. */
 function bannedDeclarations(source: string, banned: ReadonlySet<string>): string[] {
@@ -277,7 +278,7 @@ const LEGACY_DECLS: ReadonlySet<string> = new Set([
   "WidgetNode",
 ]);
 
-/** The vendored legacy model: declared ONLY in `store/migrations/legacy/`, with exactly these counts. */
+/** The names the frozen `Legacy*` copy declared (F5 deleted it): they are declared nowhere now. */
 const LEGACY_MODEL_NAMES: ReadonlySet<string> = new Set([
   "LegacyBlueprint",
   "LegacyLayoutNode",
@@ -294,12 +295,6 @@ const LEGACY_MODEL_NAMES: ReadonlySet<string> = new Set([
   "LegacyUIComponent",
   "LegacyActionToken",
 ]);
-const LEGACY_DIR = "apps/server/app/store/migrations/legacy/";
-const LEGACY_MODEL_DECLARED_IN: Record<string, number> = {
-  // A zod schema is a `const` AND a `type` of the same name, so each schema counts twice.
-  "apps/server/app/store/migrations/legacy/model.ts": 17, // 3 interfaces/aliases of the tree + 7 schema pairs + OpResult
-  "apps/server/app/store/migrations/legacy/layout.ts": 3, // LegacyActionToken, LegacyUIComponent, LegacyPublicLayoutSchema (types only)
-};
 
 /** The layout symbols of @genui/shared: what the planner side may not import. */
 const LAYOUT_SYMBOLS: ReadonlySet<string> = new Set([
@@ -371,14 +366,18 @@ describe("G-A (D1c): the legacy artifact model is not declared; the planner spea
     expect(actual).toEqual([]);
   });
 
-  it("the vendored Legacy* model is declared only under store/migrations/legacy/, with exact counts", () => {
+  it("the Legacy* model is declared nowhere - not in a live package, not in the server (F5)", () => {
     const actual: Record<string, number> = {};
-    for (const f of repoFiles()) {
-      const hits = bannedDeclarations(fs.readFileSync(f, "utf8"), LEGACY_MODEL_NAMES).length;
+    const files = repoFiles();
+    for (const f of files) {
+      const src = fs.readFileSync(f, "utf8");
+      if (f.endsWith("noLegacyWorld.test.ts")) continue;
+      const hits = bannedDeclarations(src, LEGACY_MODEL_NAMES).length;
       if (hits > 0) actual[path.relative(REPO, f)] = hits;
     }
-    expect(actual).toEqual(LEGACY_MODEL_DECLARED_IN);
-    for (const f of Object.keys(actual)) expect(f.startsWith(LEGACY_DIR), f).toBe(true);
+    expect(actual).toEqual({});
+    // ...and the directory that held them is gone.
+    expect(fs.existsSync(path.join(REPO, "apps/server/app/store/migrations"))).toBe(false);
   });
 
   it("packages/shared declares no legacy name (banned or Legacy*) and the retired modules are gone", () => {
@@ -447,7 +446,7 @@ describe("G-A (D1c): the legacy artifact model is not declared; the planner spea
     expect(leaked).toEqual([]);
   });
 
-  it("only the planner and the legacy-row identity proof project an Experience back to the IR", () => {
+  it("only the planner projects an Experience back to the IR", () => {
     const importers = repoFiles()
       .filter((f) => !/\.(test|itest)\.ts$/.test(f))
       .filter((f) => /\bexperienceToIr\b/.test(fs.readFileSync(f, "utf8")))
@@ -456,7 +455,6 @@ describe("G-A (D1c): the legacy artifact model is not declared; the planner spea
     expect(importers).toEqual([
       "apps/server/app/experience/convert.ts", // the definition
       "apps/server/app/planner/genuiPlanner.ts", // the revise prompt's "current dashboard"
-      "apps/server/app/store/migrations/legacy/legacyIdentity.ts", // the migration's identity proof (frozen in E1, deleted with the legacy model after X1)
     ]);
   });
 
@@ -523,27 +521,10 @@ describe("G-A (D1c): the legacy artifact model is not declared; the planner spea
   });
 });
 
-// ── G-F: the import fence around the frozen legacy model ─────────────────────────────────────────
-// `store/migrations/legacy/` is importable ONLY from `store/migrations/**` and from the migration
-// integration tests. A runtime module that imports it would keep the old model alive in production
-// code; the frozen directory exists so that nothing live can name it (ruling U-M).
-//
-// SCOPE: the fence is DIRECT-import only. Live boot code reaches the legacy model TRANSITIVELY:
-// `store/schemaGeneration.ts` -> `migrations/dashboardsVerify` -> `legacy/legacyConversion`. That is
-// allowed; it is removed at X1 with the legacy model. The second fence below (G-F2) is what keeps
-// that transitive reach from growing: only `schemaGeneration.ts`, the migration CLIs/scripts and tests
-// may import `store/migrations/**` from outside it.
+// ── G-F / G-F2: `store/migrations/**` (the frozen legacy model, the rehash and drop migrations, the
+// readiness tooling) is deleted; nothing imports it, however it spells the import (F5) ─────────────
 
-const FENCED_DIR = "apps/server/app/store/migrations/legacy";
-const FENCE_INSIDE = "apps/server/app/store/migrations/";
-/** The migration itests, by pattern; plus reasoned exceptions by name. */
-const FENCE_MIGRATE_ITESTS = /^apps\/server\/test\/migrate-[\w-]+\.itest\.ts$/;
-const FENCE_EXCEPTIONS: Record<string, string> = {
-  "apps/server/test/db.ts":
-    "migrateLoomDb({ legacy: true }): the migrations' own itests ask for the pre-6.3 objects (legacy/ddl.ts) a fresh database no longer has",
-  "apps/server/test/authoring.itest.ts":
-    "seeds a LEGACY authoring world (legacySeed.test-support) to prove the unmigrated-database 503 boot guard on the real routes",
-};
+const MIGRATIONS_DIR = "apps/server/app/store/migrations";
 
 /** Every module specifier a source string imports, re-exports, dynamically imports or mocks. */
 function moduleSpecifiers(source: string): string[] {
@@ -579,108 +560,84 @@ function moduleSpecifiers(source: string): string[] {
   return out;
 }
 
-/** Specifiers in `source` (a file at repo-relative `fileRel`) that resolve into the fenced directory. */
-function fenceViolations(source: string, fileRel: string): string[] {
-  if (fileRel.startsWith(FENCE_INSIDE)) return [];
-  if (FENCE_MIGRATE_ITESTS.test(fileRel) || fileRel in FENCE_EXCEPTIONS) return [];
+/** Specifiers in `source` (a file at repo-relative `fileRel`) that resolve into the deleted `store/migrations/**`. */
+function migrationsImportViolations(source: string, fileRel: string): string[] {
   const dir = path.posix.dirname(fileRel);
   return moduleSpecifiers(source)
     .filter((spec) => {
-      if (!spec.startsWith(".")) return /(^|\/)store\/migrations\/legacy(\/|$)/.test(spec);
+      if (!spec.startsWith(".")) return /(^|\/)store\/migrations(\/|$)/.test(spec);
       const resolved = path.posix.normalize(path.posix.join(dir, spec));
-      return resolved === FENCED_DIR || resolved.startsWith(`${FENCED_DIR}/`);
+      return resolved === MIGRATIONS_DIR || resolved.startsWith(`${MIGRATIONS_DIR}/`);
     })
     .map((spec) => `${fileRel} imports ${spec}`);
 }
 
-describe("G-F: nothing outside store/migrations/** imports the frozen legacy directory", () => {
+describe("G-F / G-F2: store/migrations/** is gone and nothing imports it", () => {
   const scanned = (): string[] => [
     ...sourceRoots().flatMap((r) => walk(r)),
     ...walk(path.join(REPO, "apps/server/test")),
   ];
 
-  it("no module outside the migrations (and the migrate itests) reaches legacy/", () => {
+  it("the directory does not exist, and no module in the repo imports it", () => {
+    expect(fs.existsSync(path.join(REPO, MIGRATIONS_DIR))).toBe(false);
     const files = scanned().filter((f) => /\.tsx?$/.test(f));
-    expect(files.length).toBeGreaterThan(200); // not vacuous
+    expect(files.length).toBeGreaterThan(300); // not vacuous
     const bad = files.flatMap((f) =>
-      fenceViolations(fs.readFileSync(f, "utf8"), path.relative(REPO, f))
+      migrationsImportViolations(fs.readFileSync(f, "utf8"), path.relative(REPO, f))
     );
     expect(bad).toEqual([]);
   });
 
-  it("the fence is not vacuous: the migrations really do import legacy/, and so do the named itests", () => {
-    const importers = scanned()
+  it("is not vacuous: the scan really reads import specifiers", () => {
+    const total = scanned()
       .filter((f) => /\.tsx?$/.test(f))
-      .map((f) => path.relative(REPO, f))
-      .filter((rel) => !rel.startsWith(`${FENCED_DIR}/`))
-      .filter((rel) => {
-        const src = fs.readFileSync(path.join(REPO, rel), "utf8");
-        const dir = path.posix.dirname(rel);
-        return moduleSpecifiers(src).some((spec) => {
-          if (!spec.startsWith(".")) return false;
-          return path.posix.normalize(path.posix.join(dir, spec)).startsWith(`${FENCED_DIR}/`);
-        });
-      });
-    expect(importers.some((f) => f.startsWith(FENCE_INSIDE))).toBe(true);
-    expect(importers.some((f) => FENCE_MIGRATE_ITESTS.test(f))).toBe(true);
-    for (const f of Object.keys(FENCE_EXCEPTIONS)) expect(importers, f).toContain(f);
+      .reduce((n, f) => n + moduleSpecifiers(fs.readFileSync(f, "utf8")).length, 0);
+    expect(total).toBeGreaterThan(1000);
   });
 
-  it("every exception names a reason", () => {
-    for (const [f, why] of Object.entries(FENCE_EXCEPTIONS))
-      expect(why.length, f).toBeGreaterThan(20);
+  it("the pre-6.3 boot guard exists and runs BEFORE the schema migrations", () => {
+    const main = fs.readFileSync(path.join(REPO, "apps/server/app/main.ts"), "utf8");
+    const guard = main.indexOf("assertNoLegacyObjects");
+    const migrate = main.indexOf("migrateAppTables");
+    expect(guard).toBeGreaterThan(-1);
+    expect(migrate).toBeGreaterThan(-1);
+    expect(guard).toBeLessThan(migrate);
+    expect(fs.existsSync(path.join(REPO, "apps/server/app/store/legacyGuard.ts"))).toBe(true);
   });
 
-  it("fires on each way of reaching the fenced directory (negative cases)", () => {
-    const run = (src: string, file = "apps/server/app/services/x.ts") => fenceViolations(src, file);
-    expect(run('import { a } from "../store/migrations/legacy/model";')).toEqual([
-      "apps/server/app/services/x.ts imports ../store/migrations/legacy/model",
+  it("fires on each way of reaching the deleted directory (negative cases)", () => {
+    const run = (src: string, file = "apps/server/app/services/x.ts") =>
+      migrationsImportViolations(src, file);
+    expect(run('import { a } from "../store/migrations/dashboardsVerify";')).toEqual([
+      "apps/server/app/services/x.ts imports ../store/migrations/dashboardsVerify",
     ]);
+    expect(run('import { a } from "../store/migrations/legacy/model";')).toHaveLength(1);
     expect(run('export * from "../store/migrations/legacy";')).toHaveLength(1);
-    expect(run('const m = await import("../store/migrations/legacy/forward");')).toHaveLength(1);
+    expect(run('const m = await import("../store/migrations/waivers");')).toHaveLength(1);
     expect(run('vi.mock("../store/migrations/legacy/legacyConversion", () => ({}));')).toHaveLength(
       1
     );
-    expect(
-      run('type T = import("../store/migrations/legacy/model").LegacyBlueprint;')
-    ).toHaveLength(1);
+    expect(run('type T = import("../store/migrations/legacy/model").X;')).toHaveLength(1);
     expect(run('const x = require("../store/migrations/legacy/apply");')).toHaveLength(1);
+    expect(
+      run('export * from "./migrations/statusCli";', "apps/server/app/store/y.ts")
+    ).toHaveLength(1);
+    expect(
+      run('import { a } from "../app/store/migrations/waivers";', "apps/server/scripts/x.ts")
+    ).toHaveLength(1);
+    expect(run('import { a } from "../../test/db";', "apps/server/app/store/y.ts")).toEqual([]);
+    expect(run('import { a } from "../store/migrationsX/y";')).toEqual([]);
+    // ./legacy/ from store/ is not the deleted directory.
     expect(run('import { a } from "./legacy/model";', "apps/server/app/store/migrate.ts")).toEqual(
       []
-    ); // ./legacy/ from store/ is store/legacy, not the fenced directory
-    expect(
-      run('import { a } from "./store/migrations/legacy/model";', "apps/server/app/main.ts")
-    ).toHaveLength(1);
-    expect(
-      run('import { a } from "@genui/server/app/store/migrations/legacy/model";')
-    ).toHaveLength(1);
-    // Not flagged: the migrations themselves, the migrate itests, a named exception, a sibling dir.
-    expect(
-      run('import { a } from "./legacy/model";', "apps/server/app/store/migrations/cli.ts")
-    ).toEqual([]);
-    expect(
-      run(
-        'import { a } from "../app/store/migrations/legacy/model";',
-        "apps/server/test/migrate-status.itest.ts"
-      )
-    ).toEqual([]);
-    expect(
-      run('import { a } from "../store/migrations/status";', "apps/server/app/services/x.ts")
-    ).toEqual([]);
-    // A non-migrate itest is NOT exempt unless it is a named exception.
-    expect(
-      run(
-        'import { a } from "../app/store/migrations/legacy/model";',
-        "apps/server/test/api-matrix.itest.ts"
-      )
-    ).toHaveLength(1);
+    );
   });
 });
 
 // ── G-H (code half): a `v_` content address is minted in exactly one place ────────────────────────
-// The old authoring addresses (`v_<40 hex>`) are read, never written, once E1 lands. The one minter is
-// `hashLegacyBlueprint` in `legacy/model.ts`; the shape RECOGNIZERS (the migration's census) live in
-// `store/migrations/**` only. (The database half, CHECK constraints, is X1's.)
+// The old authoring addresses (`v_<40 hex>`) are neither minted nor recognised by live code any more
+// (F5 deleted `hashLegacyBlueprint` and the migrations' census). The database half is the CHECK
+// constraints (`store/newHashChecks.ts`); the runtime half is the test census (`test/legacyHashCensus.ts`).
 
 const V_MINTER = /`v_\$\{|["']v_["']\s*\+/g;
 const V_SHAPE = /\^v_\[0-9a-f\]\{40\}\$/g;
@@ -688,13 +645,13 @@ const TEST_FILE = /\.(test|itest|perf\.test)\.tsx?$|\.test-support\.ts$/;
 const stripComments = (src: string): string =>
   src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|\s)\/\/.*$/gm, "$1");
 
-describe("G-H (code): `v_` hashes are minted only by legacy/model.ts", () => {
+describe("G-H (code): no `v_` hash is minted or recognised by live code", () => {
   const sources = (): string[] =>
     sourceRoots()
       .flatMap((r) => walk(r))
       .filter((f) => /\.tsx?$/.test(f) && !TEST_FILE.test(f) && !f.includes("/e2e/"));
 
-  it("exactly one minter, and the shape regex only inside store/migrations/**", () => {
+  it("no minter and no shape regex anywhere in live code", () => {
     const files = sources();
     expect(files.length).toBeGreaterThan(200); // not vacuous
     const minters: Record<string, number> = {};
@@ -707,12 +664,8 @@ describe("G-H (code): `v_` hashes are minted only by legacy/model.ts", () => {
       if (m > 0) minters[rel] = m;
       if (s > 0) shapes[rel] = s;
     }
-    expect(minters).toEqual({ "apps/server/app/store/migrations/legacy/model.ts": 1 });
-    expect(shapes).toEqual({
-      "apps/server/app/store/migrations/2026-10-authoring-experience.ts": 1, // the SQL census
-      "apps/server/app/store/migrations/authoringPlan.ts": 1, // LEGACY_HASH: which lineages are still legacy
-      "apps/server/app/store/migrations/dropState.ts": 1, // the boot guard's "dropped by hand" probe (X1)
-    });
+    expect(minters).toEqual({});
+    expect(shapes).toEqual({});
   });
 
   it("fires on a minter and on the shape regex (negative cases)", () => {
@@ -723,83 +676,6 @@ describe("G-H (code): `v_` hashes are minted only by legacy/model.ts", () => {
     // Not a minter: a comment, or a literal that merely mentions the prefix.
     expect(stripComments("// `v_${x}` in prose\nconst a = 1;").match(V_MINTER)).toBeNull();
     expect("const a = 'v_0000';".match(V_MINTER)).toBeNull();
-  });
-});
-
-// ── G-F2: who may import store/migrations/** at all ───────────────────────────────────────────────
-// Everything the live app reaches in `store/migrations/**` reaches the legacy model with it, so the
-// set of outside importers is pinned: the boot guard `store/schemaGeneration.ts`, the migration
-// CLIs/scripts (`apps/server/scripts/**`), and tests. A new live importer widens the transitive reach.
-
-const MIGRATIONS_DIR = "apps/server/app/store/migrations";
-const F2_ALLOWED = (rel: string): boolean =>
-  rel === "apps/server/app/store/schemaGeneration.ts" ||
-  rel.startsWith("apps/server/scripts/") ||
-  rel.startsWith("apps/server/test/") ||
-  rel === "e2e/boot-server.ts" || // the e2e harness migrates its scratch database before serving
-  TEST_FILE.test(rel);
-
-/** Specifiers in `source` (at repo-relative `fileRel`) that resolve into `store/migrations/**`, when `fileRel` may not. */
-function migrationsImportViolations(source: string, fileRel: string): string[] {
-  if (fileRel.startsWith(`${MIGRATIONS_DIR}/`) || F2_ALLOWED(fileRel)) return [];
-  const dir = path.posix.dirname(fileRel);
-  return moduleSpecifiers(source)
-    .filter((spec) => {
-      if (!spec.startsWith(".")) return /(^|\/)store\/migrations(\/|$)/.test(spec);
-      const resolved = path.posix.normalize(path.posix.join(dir, spec));
-      return resolved === MIGRATIONS_DIR || resolved.startsWith(`${MIGRATIONS_DIR}/`);
-    })
-    .map((spec) => `${fileRel} imports ${spec}`);
-}
-
-describe("G-F2: only schemaGeneration.ts, the migration scripts and tests import store/migrations/**", () => {
-  it("no other module outside the directory imports it", () => {
-    const files = [
-      ...sourceRoots().flatMap((r) => walk(r)),
-      ...walk(path.join(REPO, "apps/server/scripts")),
-    ].filter((f) => /\.tsx?$/.test(f));
-    expect(files.length).toBeGreaterThan(200); // not vacuous
-    const bad = files.flatMap((f) =>
-      migrationsImportViolations(fs.readFileSync(f, "utf8"), path.relative(REPO, f))
-    );
-    expect(bad).toEqual([]);
-  });
-
-  it("is not vacuous: schemaGeneration.ts and the scripts really import it", () => {
-    const imports = (rel: string): boolean =>
-      moduleSpecifiers(fs.readFileSync(path.join(REPO, rel), "utf8")).some((s) =>
-        /migrations/.test(s)
-      );
-    expect(imports("apps/server/app/store/schemaGeneration.ts")).toBe(true);
-    expect(imports("apps/server/scripts/migrate-authoring.ts")).toBe(true);
-  });
-
-  it("fires on a live module importing it, however it spells the import", () => {
-    const run = (src: string, file = "apps/server/app/services/x.ts") =>
-      migrationsImportViolations(src, file);
-    expect(run('import { a } from "../store/migrations/dashboardsVerify";')).toEqual([
-      "apps/server/app/services/x.ts imports ../store/migrations/dashboardsVerify",
-    ]);
-    expect(run('const m = await import("../store/migrations/waivers");')).toHaveLength(1);
-    expect(
-      run('export * from "./migrations/statusCli";', "apps/server/app/store/y.ts")
-    ).toHaveLength(1);
-    expect(run('import { a } from "@genui/server/app/store/migrations/waivers";')).toHaveLength(1);
-    // Allowed: the boot guard, a script, a test, a test-support file, the directory itself.
-    expect(
-      run('import { a } from "./migrations/waivers";', "apps/server/app/store/schemaGeneration.ts")
-    ).toEqual([]);
-    expect(
-      run('import { a } from "../app/store/migrations/waivers";', "apps/server/scripts/x.ts")
-    ).toEqual([]);
-    expect(
-      run('import { a } from "../store/migrations/waivers";', "apps/server/app/services/x.test.ts")
-    ).toEqual([]);
-    expect(run('import { a } from "./waivers";', "apps/server/app/store/migrations/y.ts")).toEqual(
-      []
-    );
-    // A sibling that merely shares a prefix is not the directory.
-    expect(run('import { a } from "../store/migrationsX/y";')).toEqual([]);
   });
 });
 
@@ -847,8 +723,8 @@ describe("G-D: no e2e spec selects a gx-* element", () => {
 // ── G-F (a): nothing imports a deleted module or a deleted shared symbol (6.3 Z) ──────────────────
 // tsc already fails an import of a package that no longer resolves; this fails EARLIER and by NAME, in
 // source, tests, scripts and the e2e harness alike, and it also catches a symbol that `@genui/shared`
-// no longer exports being re-added and imported (the vendored copies live under
-// `store/migrations/legacy/` and are imported by relative path, never from the shared barrel).
+// no longer exports being re-added and imported (the vendored copies were deleted with
+// the migrations in F5).
 
 const DELETED_SYMBOLS = new Set([
   "applyOperation",

@@ -48,7 +48,7 @@ beforeAll(async () => {
   serverUrl = server.baseUrl;
   close = server.close;
   alice = apiClient(server.baseUrl, await login(server.baseUrl, "alice"));
-  pool = await migrateLoomDb({ legacy: true });
+  pool = await migrateLoomDb();
   experienceBlobs.attach(new PgContentStore(pool));
 }, 90_000);
 
@@ -1503,45 +1503,12 @@ describe("repair single flight", () => {
 });
 
 // 6.3 D1b: there is NO lazy conversion and no legacy fallback. A checkpoint without a version_hash
-// is ARCHIVED (the boot guard refuses to start on an unconverted one that nobody waived): it is
-// never converted by a read or a write, never served, and never a 500. The legacy columns it still
-// carries hold a marker here, which must appear in NO response.
+// is ARCHIVED: it is never converted by a read or a write, never served, and never a 500. (The legacy
+// columns it once carried were dropped in 6.3 X1, so the row holds only its envelope.)
 describe("an archived checkpoint (no version_hash): never converted, never served, never a 500", () => {
   const MARKER = `ARCHIVED-LEGACY-${Date.now().toString(36)}-quokka`;
-  const LEGACY_LAYOUT = {
-    blueprintId: "x",
-    title: MARKER,
-    components: [
-      {
-        id: "rev",
-        type: "metric_card",
-        title: MARKER,
-        position: { x: 0, y: 0, w: 4, h: 2 },
-        priority: "P0",
-        opaqueHandle: "OPQ_001",
-        config: {},
-      },
-    ],
-  };
-  const LEGACY_MANIFEST = {
-    nodes: [
-      {
-        id: "rev",
-        componentId: "rev",
-        componentType: "metric_card",
-        outputHandle: "OPQ_001",
-        tool: "sales.summary",
-        params: { from: "$now-30d", to: "$now" },
-        dependsOn: [],
-        expectedSchemaHash: "h",
-        reshape: {},
-        priority: "P0",
-      },
-    ],
-  };
-
-  // Every row below is unconverted BY DESIGN, and the dashboard boot guard refuses to start on one:
-  // the next itest file boots a server against this same database, so none may outlive this suite.
+  // Every row below is version-less BY DESIGN; none may outlive this suite (the next itest file boots a
+  // server against this same database).
   const madeDashboards: string[] = [];
   const madeCheckpoints: string[] = [];
   afterAll(async () => {
@@ -1553,15 +1520,15 @@ describe("an archived checkpoint (no version_hash): never converted, never serve
     expect(left.rowCount, "an archived fixture outlived its suite").toBe(0);
   });
 
-  /** A dashboard whose only checkpoint is a row as a pre-6.1 server wrote it: legacy columns only. */
+  /** A dashboard whose only checkpoint is archived: no version, no fields. */
   async function archivedDashboard(): Promise<{ id: string; ckpt: string }> {
     const id = await createDashboard({ ownerId: "alice", title: "Archived" });
     madeDashboards.push(id);
     const ckpt = `cp_arch_${id}`;
     await pool.query(
-      `INSERT INTO app.checkpoints (id, dashboard_id, seq, kind, label, public_layout, private_manifest)
-       VALUES ($1, $2, 0, 'generate', 'legacy', $3, $4)`,
-      [ckpt, id, JSON.stringify(LEGACY_LAYOUT), JSON.stringify(LEGACY_MANIFEST)]
+      `INSERT INTO app.checkpoints (id, dashboard_id, seq, kind, label)
+       VALUES ($1, $2, 0, 'generate', 'archived')`,
+      [ckpt, id]
     );
     await pool.query(
       "UPDATE app.dashboards SET current_checkpoint_id = $2, status = 'saved' WHERE id = $1",
@@ -1707,9 +1674,9 @@ describe("an archived checkpoint (no version_hash): never converted, never serve
     const archived = `cp_arch_hist_${id}`;
     madeCheckpoints.push(archived);
     await pool.query(
-      `INSERT INTO app.checkpoints (id, dashboard_id, seq, kind, label, public_layout, private_manifest)
-       VALUES ($1, $2, 99, 'generate', 'legacy', $3, $4)`,
-      [archived, id, JSON.stringify(LEGACY_LAYOUT), JSON.stringify(LEGACY_MANIFEST)]
+      `INSERT INTO app.checkpoints (id, dashboard_id, seq, kind, label)
+       VALUES ($1, $2, 99, 'generate', 'archived')`,
+      [archived, id]
     );
     const head = await headOf(id);
     const owned = async () =>
@@ -1732,67 +1699,5 @@ describe("an archived checkpoint (no version_hash): never converted, never serve
     expect(text).not.toContain(MARKER);
     expect(JSON.parse(text)).not.toHaveProperty("blueprint");
     expect(await versionHashOf(archived)).toBeNull();
-  });
-
-  it("a healthy dashboard works with its legacy columns NULL, and a poisoned legacy column is never read", async () => {
-    const gen = await alice.json<GenerateResponse>("POST", "/api/generate", {
-      prompt: "a dashboard whose legacy columns are poisoned",
-      requestId: "dx-poisoned-legacy",
-    });
-    const id = gen.dashboardId;
-    // Whatever a new row holds in the legacy columns (NULL), and then a value that would be served
-    // or crash if anything still read it.
-    const nulls = await pool.query(
-      "SELECT count(*)::int AS n FROM app.checkpoints WHERE dashboard_id = $1 AND (public_layout IS NOT NULL OR private_manifest IS NOT NULL)",
-      [id]
-    );
-    expect(nulls.rows[0].n).toBe(0); // a server-written row leaves them NULL
-    await pool.query(
-      "UPDATE app.checkpoints SET public_layout = $2, private_manifest = $3 WHERE dashboard_id = $1",
-      [id, JSON.stringify(LEGACY_LAYOUT), JSON.stringify({ poisoned: MARKER })]
-    );
-    const head = await headOf(id);
-    const detail = await alice("GET", `/api/dashboards/${id}`);
-    const detailText = await detail.text();
-    expect(detail.status).toBe(200);
-    expect(detailText).not.toContain(MARKER);
-    const res = await hydrate(id, head);
-    for (const r of res.results) expect(r.status, r.componentId).toBe("SUCCESS");
-    const target = (await widgetsOf(head)).find((n) => n.binding !== undefined);
-    const patched = await alice("PATCH", `/api/dashboards/${id}/layout`, {
-      ops: [{ type: "setPlacement", nodeId: target?.id, row: 40, column: 1 }],
-      label: "moved",
-    });
-    expect(patched.status).toBe(200);
-    const next = await headOf(id);
-    expect(next.id).not.toBe(head.id);
-    expect((await getVersion(next.versionHash as string)).parents).toEqual([head.versionHash]);
-    // The new row did not copy the poisoned columns either.
-    const copied = await pool.query(
-      "SELECT public_layout, private_manifest FROM app.checkpoints WHERE id = $1",
-      [next.id]
-    );
-    expect(copied.rows[0]).toEqual({ public_layout: null, private_manifest: null });
-    for (const [method, rest, body] of [
-      ["POST", "/publish", {}],
-      ["GET", "/authoring", undefined],
-    ] as const) {
-      const r = await alice(method, `/api/dashboards/${id}${rest}`, body);
-      const t = await r.text();
-      expect(r.status, `${rest}: ${t}`).toBe(200);
-      expect(t).not.toContain(MARKER);
-    }
-    const first = (
-      await alice.json<{ checkpoints: { id: string }[] }>(
-        "GET",
-        `/api/dashboards/${id}/checkpoints`
-      )
-    ).checkpoints[0];
-    expect(
-      (await alice("POST", `/api/dashboards/${id}/checkpoints/${first?.id}/restore`)).status
-    ).toBe(200);
-    expect(
-      (await alice("POST", `/api/dashboards/${id}/checkpoints/${first?.id}/fork`)).status
-    ).toBe(200);
   });
 });

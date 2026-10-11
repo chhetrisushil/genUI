@@ -3,12 +3,13 @@ import * as path from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
-// ── The remaining readers of the legacy projection (slice 6.2 R1; shrunk by 6.3 D1b) ─────────────
+// ── The remaining readers of the legacy projection (slice 6.2 R1; shrunk by 6.3 D1b; emptied by F5) ──
 // `public_layout` / `private_manifest` and the artifact model (`planToArtifacts`, `planFromCheckpoint`,
 // `experienceToArtifacts`) were kept until 6.3. D1b made the SERVER stop reading and writing the
 // columns: services/, http/, store/dashboards.ts and main.ts are no longer on this list (zero hits,
 // asserted below), and the lazy conversion and dual-write bridge are gone. What is left is the
-// files that own or migrate the columns. (D1c turned the planner's artifact model into an internal
+// files that own or migrate the columns; F5 deleted the migrations, so the only mention left is the boot
+// guard that refuses a database still holding the columns. (D1c turned the planner's artifact model into an internal
 // plan IR, `planner/plan.ts`, and renamed its entry points: `planToIr`, `irToPlan`, `irToExperience`,
 // `diffIr`, `experienceToIr`; no planner file reads a legacy projection any more.) A new reader
 // fails here; a reader that is deleted must come off the list (the counts are exact, and only ever
@@ -19,55 +20,12 @@ type Why =
   | "authoring"; // the AUTHORING model's own `version.layout` (the A3 rehash, the old lineage store), not a checkpoint
 
 const ALLOWED: Record<string, { hits: number; why: Why; note: string }> = {
-  "app/store/migrate.ts": {
-    hits: 2,
+  // The ONE module that may name the columns: the pre-6.3 boot guard looks for them to REFUSE a database
+  // that still has them. Nothing reads or writes their values (F5 deleted every migration and reader).
+  "app/store/legacyGuard.ts": {
+    hits: 4, // LEGACY_OBJECTS names each column once, the SQL probe names each once
     why: "columns",
-    note: "the guarded ALTER that makes public_layout / private_manifest nullable (D1b); the drop migration (X1) removes them",
-  },
-  "app/store/migrations/legacy/legacyConversion.ts": {
-    hits: 8,
-    why: "columns",
-    note: "the one legacy-row conversion, now the batch migration's only (D1b removed the lazy dashboard path)",
-  },
-  "app/store/migrations/legacy/legacyIdentity.ts": {
-    hits: 7,
-    why: "columns",
-    note: "6.3 V1: the content-identity proof reads the legacy row (+ the reverse projection it replaces as the gate); vendored under legacy/ in 6.3 E1, deleted with the legacy model after X1",
-  },
-  "app/store/migrations/2026-09-23-dashboards-experience.ts": {
-    hits: 5,
-    why: "columns",
-    note: "the 6.1 batch migration (reads the legacy row; the reverse check moved to legacyIdentity.ts in V1)",
-  },
-  "app/store/migrations/dashboardsVerify.ts": {
-    hits: 5,
-    why: "columns",
-    note: "6.3 V1: `--verify` re-runs the conversion on the live legacy rows",
-  },
-  "app/store/migrations/2026-10-drop-legacy.ts": {
-    hits: 8,
-    why: "columns",
-    note: "6.3 X1: the drop itself (DROP COLUMN public_layout / private_manifest, the lock list and the archive of the waived checkpoint rows)",
-  },
-  "app/store/migrations/dropExport.ts": {
-    hits: 6,
-    why: "columns",
-    note: "6.3 X1: the forensic export reads the legacy columns it is about to drop",
-  },
-  "app/store/migrations/dropState.ts": {
-    hits: 2,
-    why: "columns",
-    note: "6.3 X1: the boot guard's probe for whether the legacy columns still exist",
-  },
-  "app/store/migrations/legacy/ddl.ts": {
-    hits: 2,
-    why: "columns",
-    note: "6.3 X1: the legacy DDL the migrations' own tests recreate (the fresh baseline no longer has the columns)",
-  },
-  "app/store/migrations/2026-10-authoring-experience.ts": {
-    hits: 1,
-    why: "authoring",
-    note: "A3 rehash: loadLegacy reads r.layout off the AUTHORING `blueprint_versions` rows (not a checkpoint); deleted with the table in 6.3",
+    note: "the boot guard probes information_schema for public_layout / private_manifest and refuses a database that still has them",
   },
 };
 
@@ -154,8 +112,7 @@ describe("legacy projection readers", () => {
         f.startsWith("app/services/") ||
         f.startsWith("app/http/") ||
         f === "app/store/dashboards.ts" ||
-        f === "app/main.ts" ||
-        f === "app/store/schemaGeneration.ts"
+        f === "app/main.ts"
     );
     expect(runtime).toEqual([]);
     // Not vacuous: the scan does see a reader in a services/ path (it is the same regex).
@@ -191,34 +148,6 @@ describe("legacy projection readers", () => {
   // above already account for, or be one of the reviewed reads below that are NOT a checkpoint
   // column (exact counts). A new reader behind an unlisted receiver name fails here.
   const NOT_A_CHECKPOINT: Record<string, { hits: number; note: string }> = {
-    "app/store/migrations/dropCli.ts": {
-      hits: 1,
-      note: "attestation.manifest / the export manifest: the EXPORT's MANIFEST.json, not a checkpoint manifest",
-    },
-    "app/store/migrations/legacy/forward.ts": {
-      hits: 2,
-      note: "bp.layout / state.layout: the Blueprint's own layout node (authoring forward)",
-    },
-    "app/store/migrations/legacy/provider.ts": {
-      hits: 1,
-      note: "bp.layout: the Blueprint's own layout node (authoring providers)",
-    },
-    "app/store/migrations/legacy/roundtrip.ts": {
-      hits: 1,
-      note: "bp.layout: the Blueprint's own layout node (round-trip canonicalisation)",
-    },
-    "app/store/migrations/legacy/apply.ts": {
-      hits: 14,
-      note: "base.layout / op.node: the frozen legacy reducer over the Blueprint's own layout node (vendored from shared in E1)",
-    },
-    "app/store/migrations/legacy/model.ts": {
-      hits: 1,
-      note: "bp.layout: the frozen legacy Blueprint's artifact projection (vendored from shared in E1)",
-    },
-    "app/store/migrations/authoringPlan.ts": {
-      hits: 2,
-      note: "v.layout: the AUTHORING version row's layout (A3 rehash plan: blueprintOf + order-key census), not a checkpoint",
-    },
     "app/experience/blueprintWidgets.ts": {
       hits: 1,
       note: "blueprint.layout: the compiled Blueprint's own layout node",

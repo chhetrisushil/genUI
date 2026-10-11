@@ -5,7 +5,7 @@ import type { MessageLike } from "@genui/i18n";
  * hydration priority, a widget's open component type, a view kind, and a dashboard time window.
  *
  * These were the leaf types of the retired `PublicLayoutSchema` (6.3 E1 removed that model; the
- * frozen copy of it lives under `apps/server/app/store/migrations/legacy/`). Nothing here describes
+ * frozen copy used by the migrations was deleted in 6.3 F5). Nothing here describes
  * a stored layout - a surface is a loom-ui `Experience` compiled to a `Blueprint`.
  */
 

@@ -1,12 +1,17 @@
 import { Pool } from "pg";
-import { LEGACY_SQL, POINTER_COLUMN } from "../app/store/migrations/2026-10-authoring-experience";
+
+/** Which columns hold a version pointer. */
+const POINTER_COLUMN =
+  /version_hash|head_version|genesis_version|base_version|result_version|forked_from/;
+/** The retired `v_<sha1>` address shape. */
+const LEGACY_SQL = "^v_[0-9a-f]{40}$";
 
 // ── G-H (runtime half): after every authoring route has been exercised, no `v_<sha1>` anywhere ──
-// The census is the one `migrate:status` takes: every `app.*` column whose name is a version
+// The census (the one `migrate:status` took before F5): every `app.*` column whose name is a version
 // pointer (`version_hash`, `head_version`, ...), text or text[], counted for the legacy `v_<sha1>`
-// shape. A route that still minted or copied a legacy hash would leave a row here. The legacy
-// `blueprint_versions` table (present only while a test asks for `legacy: true`) is the one place
-// the shape is allowed to live, so it is excluded, exactly as `migrate:status` excludes it.
+// shape. A route that still minted or copied a legacy hash would leave a row here. The table
+// `blueprint_versions` no longer exists (the 6.3 drop ran); it is excluded by name only so a
+// restored pre-drop database fails the boot guard, not this census.
 
 export interface LegacyHashHit {
   column: string;

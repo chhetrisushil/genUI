@@ -65,7 +65,7 @@ async function collect(
   // Refuse LOUDLY: skipping the authoring half would report a smaller estate as if it were all of it.
   if (!(await authoringReady()))
     throw new Error(
-      "authoring data is not migrated (or a lineage is quarantined): run migrate:authoring before this script"
+      "authoring data is not migrated (this database predates 6.3): restore a 6.3-era database before this script"
     );
 
   // Whole-estate by nature, so this reads the tables directly rather than through

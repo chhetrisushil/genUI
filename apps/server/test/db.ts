@@ -3,7 +3,6 @@ import * as path from "node:path";
 import { migratePostgresStores } from "@loom/plugin-postgres";
 import { Pool } from "pg";
 import { migrateAppTables } from "../app/store/migrate";
-import { ensureLegacyDdl } from "../app/store/migrations/legacy/ddl";
 
 // ── Test-DB harness (integration tests) ──────────────────────────────────────
 // Provides seeded/migrated Postgres pools for DB-touching integration tests
@@ -52,12 +51,9 @@ export async function seedDomainDb(): Promise<Pool> {
  * app schema (app-tables.sql — app.users seeded with alice/bob, dashboards, …), then
  * migrateAppTables for the rest. Mirrors the runtime bootstrap order. Idempotent
  * (CREATE ... IF NOT EXISTS). For store and HTTP/API integration tests. Caller closes. */
-export async function migrateLoomDb(opts: { legacy?: boolean } = {}): Promise<Pool> {
+export async function migrateLoomDb(): Promise<Pool> {
   const pool = new Pool({ connectionString: TEST_LOOM_URL, max: 4 });
   await bootstrapLoomDb(pool);
-  // A fresh database no longer has the pre-6.3 objects (blueprint_versions, the two legacy
-  // checkpoint columns). The migrations' own tests seed a pre-6.3 world, so they ask for them.
-  if (opts.legacy === true) await ensureLegacyDdl(pool);
   return pool;
 }
 
@@ -68,11 +64,15 @@ export async function bootstrapLoomDb(pool: Pool): Promise<void> {
   await migrateAppTables(pool);
 }
 
+/** The history the legacy drop left in a migrated database: never truncated by a suite. */
+const HISTORY_TABLES = ["users", "legacy_archive", "drop_state", "schema_migrations"];
+
 /** Truncate the mutable app.* tables between suites, keeping schema + the seeded
- * reference users. Discovers tables dynamically so it survives schema changes. */
+ * reference users and the drop's history tables. Discovers tables dynamically so it survives schema changes. */
 export async function resetAppTables(pool: Pool): Promise<void> {
   const { rows } = await pool.query<{ tablename: string }>(
-    "SELECT tablename FROM pg_tables WHERE schemaname = 'app' AND tablename <> 'users'"
+    "SELECT tablename FROM pg_tables WHERE schemaname = 'app' AND tablename <> ALL($1)",
+    [HISTORY_TABLES]
   );
   if (rows.length === 0) return;
   const list = rows.map((r) => `app.${r.tablename}`).join(", ");

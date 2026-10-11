@@ -77,7 +77,7 @@ async function collect(includeDrafts: boolean, hydrate: boolean): Promise<Collec
   // Refuse LOUDLY: skipping the authoring half would report a smaller estate as if it were all of it.
   if (!(await authoringReady()))
     throw new Error(
-      "authoring data is not migrated (or a lineage is quarantined): run migrate:authoring before this script"
+      "authoring data is not migrated (this database predates 6.3): restore a 6.3-era database before this script"
     );
 
   const { rows: dashRows } = await appDb.query<{ id: string; checkpoint_id: string | null }>(

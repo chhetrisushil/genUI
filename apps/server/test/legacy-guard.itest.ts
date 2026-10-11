@@ -1,0 +1,115 @@
+import { execFile, execFileSync } from "node:child_process";
+import * as path from "node:path";
+import { Pool } from "pg";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  LegacyDatabaseRefused,
+  assertNoLegacyObjects,
+  readLegacyObjects,
+} from "../app/store/legacyGuard";
+import { TEST_DOMAIN_URL, bootstrapLoomDb } from "./db";
+
+// The pre-6.3 boot guard against Postgres, and at PROCESS level: the real `app/main.ts` exits 1 with
+// the fix when the database still holds a legacy object, before it migrates, sweeps or listens. It runs
+// on a SCRATCH database (test/scratchDb.cjs) so the shared one is never given a legacy object. A
+// guard that refused a healthy database would fail every other itest file, which boot the real
+// server against the shared database - that is the "starts clean" half.
+
+const SERVER_DIR = path.resolve(__dirname, "..");
+const SCRATCH = path.join(__dirname, "scratchDb.cjs");
+const TSX = path.join(SERVER_DIR, "node_modules/.bin/tsx");
+
+let scratch: { name: string; url: string };
+let pool: Pool;
+
+beforeAll(async () => {
+  scratch = JSON.parse(
+    execFileSync("node", [SCRATCH, "create", "legacyguard"], { encoding: "utf8" })
+  );
+  pool = new Pool({ connectionString: scratch.url, max: 2 });
+  await bootstrapLoomDb(pool);
+}, 120_000);
+afterAll(async () => {
+  await pool?.end();
+  if (scratch !== undefined) execFileSync("node", [SCRATCH, "drop", scratch.name]);
+});
+
+const ORPHAN = "sha256:orphan-legacy-guard";
+const ORPHAN_BLOB = "sha256:orphan-blob-legacy-guard";
+const boot = () =>
+  new Promise<{ code: number | null; out: string }>((resolve) => {
+    const child = execFile(
+      TSX,
+      ["app/main.ts"],
+      {
+        cwd: SERVER_DIR,
+        env: {
+          ...process.env,
+          DATABASE_URL_LOOM: scratch.url,
+          DATABASE_URL_DOMAIN: TEST_DOMAIN_URL,
+          GENUI_LLM_OFFLINE: "1",
+          // Ports the guard must never reach: if it did, these would be bound.
+          GENUI_HTTP_PORT: "18983",
+          GENUI_MCP_PORT: "18984",
+          GENUI_MCP_APPS_PORT: "0",
+        },
+        timeout: 90_000,
+      },
+      (_err, stdout, stderr) => resolve({ code: child.exitCode, out: `${stdout}\n${stderr}` })
+    );
+  });
+
+describe("the pre-6.3 boot guard", () => {
+  it("a fresh baseline holds no legacy object and passes", async () => {
+    expect(await readLegacyObjects(pool)).toEqual([]);
+    await expect(assertNoLegacyObjects(pool)).resolves.toBeUndefined();
+  });
+
+  it("sees the old table, and each old checkpoint column", async () => {
+    await pool.query("CREATE TABLE app.blueprint_versions (version_hash text PRIMARY KEY)");
+    expect(await readLegacyObjects(pool)).toEqual(["app.blueprint_versions"]);
+    await pool.query("DROP TABLE app.blueprint_versions");
+    await pool.query(
+      "ALTER TABLE app.checkpoints ADD COLUMN public_layout jsonb, ADD COLUMN private_manifest jsonb"
+    );
+    expect(await readLegacyObjects(pool)).toEqual([
+      "app.checkpoints.private_manifest",
+      "app.checkpoints.public_layout",
+    ]);
+    await expect(assertNoLegacyObjects(pool)).rejects.toBeInstanceOf(LegacyDatabaseRefused);
+    await pool.query(
+      "ALTER TABLE app.checkpoints DROP COLUMN public_layout, DROP COLUMN private_manifest"
+    );
+    expect(await readLegacyObjects(pool)).toEqual([]);
+  });
+
+  it("the real server exits 1 with the fix, before listening and before the retention sweep", async () => {
+    await pool.query("CREATE TABLE app.blueprint_versions (version_hash text PRIMARY KEY)");
+    // The sweep deletes blobs: a refused start must not have run it.
+    await pool.query(
+      "INSERT INTO app.content_blobs (address, bytes, size) VALUES ($1, '\\x00', 1)",
+      [ORPHAN_BLOB]
+    );
+    await pool.query(
+      `INSERT INTO app.experience_versions (version_hash, dashboard_id, content_ref, created_at, refs_recorded_at)
+       VALUES ($1, 'dash_gone_guard', $2, now() - interval '2 hours', now())`,
+      [ORPHAN, ORPHAN_BLOB]
+    );
+    try {
+      const result = await boot();
+      expect(result.code).toBe(1);
+      expect(result.out).toContain("REFUSING TO START");
+      expect(result.out).toContain(
+        "this server cannot open a pre-6.3 database; restore it with a 6.3-era release and run the drop first"
+      );
+      expect(result.out).toContain("app.blueprint_versions");
+      expect(result.out).not.toMatch(/HTTP server|listening on|API \+ web on/i);
+      const blob = await pool.query("SELECT 1 FROM app.content_blobs WHERE address = $1", [
+        ORPHAN_BLOB,
+      ]);
+      expect(blob.rowCount).toBe(1);
+    } finally {
+      await pool.query("DROP TABLE app.blueprint_versions");
+    }
+  }, 120_000);
+});

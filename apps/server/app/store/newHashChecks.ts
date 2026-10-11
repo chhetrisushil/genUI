@@ -1,7 +1,7 @@
 // ── The "no v_ pointer can be written again" CHECK constraints (6.3 X1) ───────────────────────────
-// Lives OUTSIDE `store/migrations/**` on purpose: the baseline schema (`migrate.ts`) adds these to a
-// FRESH database, and the drop migration adds them to an old one, so the two must read ONE list.
-// (The G-F2 fence forbids a live module importing `store/migrations/**`.)
+// The baseline schema (`migrate.ts`) adds these to a fresh database; the one-time drop (6.3 X1, ran
+// and was deleted in F5) added the same list to the old one, so a fresh and a dropped database have
+// the SAME constraints.
 //
 // A pointer column that names a version may hold ONLY a `sha256:<64 hex>` content address; the one
 // array column (`authoring_versions.parents`) may hold only an array of them. `old_hash` /
