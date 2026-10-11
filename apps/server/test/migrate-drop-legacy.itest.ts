@@ -40,7 +40,7 @@ import {
 import { runAuthoringMigrationCli } from "../app/store/migrations/authoringCli";
 import { runMigrationCli } from "../app/store/migrations/cli";
 import { runDropCli } from "../app/store/migrations/dropCli";
-import { ManifestError, verifyManifest } from "../app/store/migrations/dropExport";
+import { ManifestError, exportLegacy, verifyManifest } from "../app/store/migrations/dropExport";
 import { ensureLegacyDdl } from "../app/store/migrations/legacy/ddl";
 import type { LegacyPublicLayoutSchema } from "../app/store/migrations/legacy/layout";
 import {
@@ -49,7 +49,7 @@ import {
   seedMainWorld,
   seedQuarantineWorld,
 } from "../app/store/migrations/legacy/legacySeed.test-support";
-import { findPgTool } from "../app/store/migrations/pgDump";
+import { findPgTool, verifyPgDump } from "../app/store/migrations/pgDump";
 import { inSnapshot } from "../app/store/migrations/snapshot";
 import { type StatusReport, migrateStatus } from "../app/store/migrations/status";
 import { runStatusCli } from "../app/store/migrations/statusCli";
@@ -109,7 +109,11 @@ const OPERATOR = "ops-9";
 const PGSHA = "d".repeat(64);
 
 beforeAll(async () => {
-  pool = new PgPool({ connectionString: scratch.url, max: 6 });
+  // TimeZone UTC: the tests compare the archive/export text with `to_jsonb(...)` read through THIS pool;
+  // the drop and the export pin their own session to UTC, so the two are the same text. (The cluster's
+  // default zone may be anything: Asia/Kolkata on the author's machine. The timezone describe below
+  // uses explicitly zoned sessions.)
+  pool = new PgPool({ connectionString: scratch.url, max: 6, options: "-c TimeZone=UTC" });
   await bootstrapLoomDb(pool);
   const durable = new PgContentStore(pool);
   experienceBlobs.attach(durable);
@@ -129,6 +133,7 @@ afterAll(async () => {
 async function reset(): Promise<void> {
   await pool.query("DROP TABLE IF EXISTS app.x1_rogue");
   await pool.query("DROP TABLE IF EXISTS app.legacy_archive");
+  await pool.query("DROP TABLE IF EXISTS app.drop_state");
   for (const t of NEW_HASH_CHECKS)
     await pool.query(`ALTER TABLE app.${t.table} DROP CONSTRAINT IF EXISTS ${checkName(t)}`);
   await resetAppTables(pool);
@@ -190,10 +195,15 @@ async function readyWorld(): Promise<void> {
 const status = (opts: Parameters<typeof migrateStatus>[1] = {}): Promise<StatusReport> =>
   inSnapshot(pool, (c) => migrateStatus(c, opts));
 
-/** Everything a failed or refused run must leave untouched: all rows of all tables, and the whole schema. */
+/**
+ * Everything a failed or refused run must leave untouched: all rows of all tables, and the whole schema.
+ * EXCEPT `app.drop_state`, the freshness-nonce table `--export` creates and writes (its one write; the
+ * tests that take an export after their "before" snapshot would otherwise differ by it). The drop never
+ * touches it: the nonce tests assert that explicitly.
+ */
 async function fingerprint(): Promise<{ data: Record<string, string>; schema: string[] }> {
   const { rows } = await pool.query<{ tablename: string }>(
-    "SELECT tablename FROM pg_tables WHERE schemaname = 'app' ORDER BY tablename"
+    "SELECT tablename FROM pg_tables WHERE schemaname = 'app' AND tablename <> 'drop_state' ORDER BY tablename"
   );
   const data: Record<string, string> = {};
   for (const { tablename } of rows) {
@@ -217,7 +227,10 @@ async function fingerprint(): Promise<{ data: Record<string, string>; schema: st
   const idx = (
     await pool.query("SELECT indexname AS c FROM pg_indexes WHERE schemaname = 'app' ORDER BY 1")
   ).rows.map((r) => `idx ${r.c}`);
-  return { data, schema: [...cols, ...cons, ...idx] };
+  return {
+    data,
+    schema: [...cols, ...cons, ...idx].filter((l) => !/drop_state/.test(l)),
+  };
 }
 
 const exists = async (rel: string): Promise<boolean> =>
@@ -453,8 +466,11 @@ describe("migrate:drop-legacy - dry run and export", () => {
   it("--export writes JSONL plus a manifest that verifies; the export is read-only and never overwrites", async () => {
     await readyWorld();
     const before = await fingerprint();
+    expect(await exists("app.drop_state")).toBe(false);
     const { dir, manifest } = await takeExport();
+    // read-only except ONE write: the freshness nonce row (the fingerprint excludes app.drop_state)
     expect(await fingerprint()).toEqual(before);
+    expect(await count("SELECT count(*) AS n FROM app.drop_state")).toBe(1);
     const v = verifyManifest(manifest);
     expect(v.manifest.counts.blueprint_versions).toBe(
       await count("SELECT count(*) AS n FROM app.blueprint_versions")
@@ -542,7 +558,7 @@ describe("migrate:drop-legacy - dry run and export", () => {
 });
 
 // ═════════════════════════════════════════════════════════════════════════════
-describe("migrate:drop-legacy - the archive and the export are LOSSLESS (the original bytes, always)", () => {
+describe("migrate:drop-legacy - the archive and the export are LOSSLESS (Postgres's canonical jsonb rendering of the row, always)", () => {
   it("a big integer, a long decimal, a huge exponent and a microsecond timestamp survive into the archive and the export exactly", async () => {
     await readyWorld();
     const hash = (
@@ -664,7 +680,7 @@ describe("migrate:drop-legacy - the export is bound to THIS database and re-prov
 });
 
 // ═════════════════════════════════════════════════════════════════════════════
-describe("migrate:drop-legacy - the pg_dump is VERIFIED (pg_restore -l), not just attested", () => {
+describe("migrate:drop-legacy - the pg_dump is VERIFIED (pg_restore), not just attested", () => {
   const attempt = async (manifest: string, dump: { file: string; sha: string }, re: RegExp) => {
     const before = await fingerprint();
     const r = await cli(
@@ -676,7 +692,7 @@ describe("migrate:drop-legacy - the pg_dump is VERIFIED (pg_restore -l), not jus
     expect(await exists("app.blueprint_versions")).toBe(true);
   };
 
-  it("refuses an empty file (even with the empty-file sha256), a plain-SQL dump, another database's dump, a dump older than the export, and a dump without the table's data", async () => {
+  it("refuses an empty file (even with the empty-file sha256), a plain-SQL dump, another database's dump, and a dump without the table's data", async () => {
     await readyWorld();
     const { manifest } = await takeExport();
     // 1. a 0-byte file attested by its own (e3b0c442...) sha
@@ -703,13 +719,7 @@ describe("migrate:drop-legacy - the pg_dump is VERIFIED (pg_restore -l), not jus
     } finally {
       execFileSync(process.execPath, [`${process.cwd()}/test/scratchDb.cjs`, "drop", other.name]);
     }
-    // 4. a dump older than the export: the manifest says it was exported an hour from now
-    const later = takeDump();
-    const m = JSON.parse(fs.readFileSync(manifest, "utf8")) as { exportedAt: string };
-    m.exportedAt = new Date(Date.now() + 3_600_000).toISOString();
-    fs.writeFileSync(manifest, JSON.stringify(m));
-    await attempt(manifest, later, /older than the export/);
-    // 5. no `TABLE DATA app blueprint_versions` entry (schema only / the table's data excluded)
+    // 4. no `TABLE DATA app blueprint_versions` entry (schema only / the table's data excluded)
     const fresh = await takeExport();
     const schemaOnly = takeDump(scratch.url, ["--schema-only"]);
     await attempt(fresh.manifest, schemaOnly, /no `TABLE DATA app blueprint_versions` entry/);
@@ -727,6 +737,212 @@ describe("migrate:drop-legacy - the pg_dump is VERIFIED (pg_restore -l), not jus
       ).pgdump.dbname
     ).toBe(scratch.name);
   }, 300_000);
+});
+
+// ═════════════════════════════════════════════════════════════════════════════
+describe("migrate:drop-legacy - the dump's freshness is a NONCE (timezone-free), not a clock", () => {
+  const refuse = async (
+    manifest: string,
+    dump: { file: string; sha: string },
+    re: RegExp,
+    code = 2
+  ) => {
+    const before = await fingerprint();
+    const r = await cli(
+      liveArgs(manifest, ["--pgdump-file", dump.file, "--pgdump-sha256", dump.sha])
+    );
+    expect(r.code, r.out).toBe(code);
+    expect(r.out).toMatch(re);
+    expect(await fingerprint()).toEqual(before);
+    expect(await exists("app.blueprint_versions")).toBe(true);
+  };
+  const nonceOf = (manifest: string): string => verifyManifest(manifest).manifest.nonce;
+
+  it("--export commits ONE nonce row (and binds it to the manifest's sha256); the manifest records it", async () => {
+    await readyWorld();
+    const { manifest } = await takeExport();
+    const nonce = nonceOf(manifest);
+    expect(nonce).toMatch(/^[0-9a-f]{64}$/);
+    const rows = (await pool.query("SELECT nonce, manifest_sha256 FROM app.drop_state")).rows;
+    expect(rows).toEqual([{ nonce, manifest_sha256: fileSha(manifest) }]);
+    // a second export is a second, different nonce
+    const again = await takeExport();
+    expect(nonceOf(again.manifest)).not.toBe(nonce);
+    expect(await count("SELECT count(*) AS n FROM app.drop_state")).toBe(2);
+  }, 180_000);
+
+  it("a dump taken AFTER the export is accepted; the nonce is in the report", async () => {
+    await readyWorld();
+    const { manifest } = await takeExport();
+    const nonce = nonceOf(manifest);
+    const r = await cli(liveArgs(manifest));
+    expect(r.code, r.out).toBe(0);
+    const rep = (
+      await pool.query("SELECT report FROM app.schema_migrations WHERE id = $1", [DROP_ID])
+    ).rows[0].report as { pgdump: { nonce: string } };
+    expect(rep.pgdump.nonce).toBe(nonce);
+    // kept as an audit row
+    expect(await count("SELECT count(*) AS n FROM app.drop_state WHERE nonce = $1", [nonce])).toBe(
+      1
+    );
+  }, 180_000);
+
+  it("a dump taken BEFORE the export (no nonce) is refused - with no drop_state table yet, and with an older export's nonce only", async () => {
+    await readyWorld();
+    const early = takeDump(); // before any export: app.drop_state does not exist in it
+    const first = await takeExport();
+    await refuse(
+      first.manifest,
+      { file: early.file, sha: early.sha },
+      /does not hold this export's freshness nonce/
+    );
+    // now the table exists: a dump holding only the OLDER export's nonce is refused for the newer one
+    const older = takeDump();
+    const second = await takeExport();
+    await refuse(
+      second.manifest,
+      { file: older.file, sha: older.sha },
+      /does not hold this export's freshness nonce/
+    );
+    // ... while a dump taken after the second export is accepted
+    expect((await cli(liveArgs(second.manifest))).code).toBe(0);
+  }, 240_000);
+
+  it("a dump from ANOTHER database's export (wrong nonce) is refused", async () => {
+    await readyWorld();
+    const { manifest } = await takeExport();
+    const other = JSON.parse(
+      execFileSync(process.execPath, [`${process.cwd()}/test/scratchDb.cjs`, "create", "x1nonce"], {
+        encoding: "utf8",
+      })
+    ) as { name: string; url: string };
+    try {
+      const op = new PgPool({ connectionString: other.url, max: 1 });
+      await op.query("CREATE SCHEMA app; CREATE TABLE app.blueprint_versions (a int)");
+      await op.query(
+        "CREATE TABLE app.drop_state (nonce text PRIMARY KEY, exported_at timestamptz NOT NULL DEFAULT now(), manifest_sha256 text)"
+      );
+      await op.query("INSERT INTO app.drop_state (nonce) VALUES ($1)", ["f".repeat(64)]);
+      await op.end();
+      const foreign = takeDump(other.url);
+      // wrong database AND wrong nonce: both are named
+      await refuse(manifest, foreign, /does not hold this export's freshness nonce/);
+    } finally {
+      execFileSync(process.execPath, [`${process.cwd()}/test/scratchDb.cjs`, "drop", other.name]);
+    }
+  }, 240_000);
+
+  it("a nonce row deleted (or re-bound) between the dump and the live run is refused INSIDE the lock", async () => {
+    await readyWorld();
+    const { manifest } = await takeExport();
+    const nonce = nonceOf(manifest);
+    const dump = takeDump(); // holds the nonce
+    await pool.query("DELETE FROM app.drop_state WHERE nonce = $1", [nonce]);
+    await refuse(manifest, dump, /no longer in app\.drop_state/);
+    // present again but bound to another manifest
+    await pool.query("INSERT INTO app.drop_state (nonce, manifest_sha256) VALUES ($1, $2)", [
+      nonce,
+      "e".repeat(64),
+    ]);
+    await refuse(manifest, dump, /names a different manifest/);
+    // table gone altogether
+    await pool.query("DROP TABLE app.drop_state");
+    await refuse(manifest, dump, /app\.drop_state does not exist/);
+  }, 240_000);
+
+  it("is timezone-free: pg_restore under UTC-11, UTC and UTC+14 reads the dump the same, and a live run under UTC+14 is accepted", async () => {
+    await readyWorld();
+    const { manifest } = await takeExport();
+    const nonce = nonceOf(manifest);
+    const dump = takeDump();
+    const saved = process.env.TZ;
+    try {
+      for (const tz of ["Pacific/Pago_Pago", "UTC", "Pacific/Kiritimati"]) {
+        process.env.TZ = tz;
+        const header = execFileSync(findPgTool("pg_restore"), ["-l", dump.file], {
+          encoding: "utf8",
+          env: process.env,
+        });
+        expect(header, tz).toMatch(/Archive created at/); // the zone-dependent field exists, and is ignored
+        const f = verifyPgDump(dump.file, { database: scratch.name, nonce });
+        expect(f, tz).toEqual({ dbname: scratch.name, nonce });
+      }
+      process.env.TZ = "Pacific/Kiritimati";
+      const r = await cli(
+        liveArgs(manifest, ["--pgdump-file", dump.file, "--pgdump-sha256", dump.sha])
+      );
+      expect(r.code, r.out).toBe(0);
+    } finally {
+      if (saved === undefined) {
+        // biome-ignore lint/performance/noDelete: assigning undefined would set the string "undefined"
+        delete process.env.TZ;
+      } else process.env.TZ = saved;
+    }
+  }, 240_000);
+});
+
+// ═════════════════════════════════════════════════════════════════════════════
+describe("migrate:drop-legacy - the session timezone cannot change the archive or the export text", () => {
+  it("an export taken in a UTC+14 session is byte-identical to one taken in a UTC-11 session, and holds no offset but +00:00", async () => {
+    await readyWorld();
+    const nonce = "a".repeat(64);
+    const exportIn = async (tz: string, dir: string) => {
+      const c = await pool.connect();
+      try {
+        await c.query(`SET TIME ZONE '${tz}'`);
+        // the premise: THIS session really renders another zone
+        const probe = (await c.query("SELECT to_jsonb(now())::text AS t")).rows[0].t as string;
+        expect(probe, tz).not.toMatch(/\+00:00"$/);
+        await c.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+        try {
+          return await exportLegacy(c, dir, { nonce });
+        } finally {
+          await c.query("ROLLBACK");
+        }
+      } finally {
+        await c.query("RESET TIME ZONE"); // the client goes back to the pool: do not leak the zone
+        c.release();
+      }
+    };
+    const a = await exportIn("Pacific/Kiritimati", path.join(tmp, "tz-a"));
+    const b = await exportIn("Pacific/Pago_Pago", path.join(tmp, "tz-b"));
+    const strip = (m: typeof a) => m.files.map((f) => `${f.path}:${f.rows}:${f.bytes}:${f.sha256}`);
+    expect(strip(a)).toEqual(strip(b));
+    const text = fs.readFileSync(path.join(tmp, "tz-a", "blueprint_versions.jsonl"), "utf8");
+    expect(text).toMatch(/"created_at": "[^"]+\+00:00"/);
+    expect(text).not.toMatch(/\+14:00|-11:00/);
+  }, 240_000);
+
+  it("a drop run on a connection whose TimeZone is UTC+14 archives timestamptz as +00:00 (and re-proves the export in UTC)", async () => {
+    await readyWorld();
+    const att = await attestation();
+    const tzPool = new PgPool({
+      connectionString: scratch.url,
+      max: 2,
+      options: "-c TimeZone=Pacific/Kiritimati",
+    });
+    try {
+      expect(
+        (await tzPool.query("SELECT to_jsonb(now())::text AS t")).rows[0].t as string
+      ).not.toMatch(/\+00:00"$/);
+      const rep = await dropLegacy(tzPool, { dryRun: false, attestation: att, operator: OPERATOR });
+      expect(rep.status).toBe("dropped");
+    } finally {
+      await tzPool.end();
+    }
+    const n = await count("SELECT count(*) AS n FROM app.legacy_archive");
+    expect(n).toBeGreaterThan(0);
+    expect(
+      await count(
+        "SELECT count(*) AS n FROM app.legacy_archive WHERE payload::text LIKE '%+14:00%'"
+      )
+    ).toBe(0);
+    expect(
+      await count(
+        "SELECT count(*) AS n FROM app.legacy_archive WHERE payload->>'created_at' ~ '\\+00:00$'"
+      )
+    ).toBeGreaterThan(0);
+  }, 240_000);
 });
 
 // ═════════════════════════════════════════════════════════════════════════════
@@ -919,7 +1135,7 @@ describe("migrate:drop-legacy - the live drop on a ready world", () => {
     expect(archive.map((a) => a.subject_id)).toEqual(unprovenRows.map((u) => u.version_hash));
     for (const [i, a] of archive.entries()) {
       expect(a.waiver).toBeNull();
-      // byte-faithful: the archived text IS to_jsonb(source) as Postgres rendered it, and the digest is
+      // canonical rendering: the archived text IS to_jsonb(source) as Postgres rendered it, and the digest is
       // the documented one (sha256 of that text), not a JS re-serialisation
       expect(a.ptext).toBe(unprovenRows[i]?.j);
       expect(a.payload_sha256).toBe(unprovenRows[i]?.d);
@@ -1047,7 +1263,7 @@ describe("migrate:drop-legacy - the live drop on a ready world", () => {
     await readyWorld();
     const { manifest } = await takeExport();
     expect((await cli(liveArgs(manifest))).code).toBe(0);
-    // DECISION: the fresh baseline does NOT create app.legacy_archive. It exists to hold what the drop
+    // DECISION: the fresh baseline does NOT create app.drop_state either (see below). It does NOT create app.legacy_archive. It exists to hold what the drop
     // removes; a database that never had the legacy world has nothing to archive, and creating it
     // there would make `migrate:status` (which must create no table) and the boot guard's "the archive
     // table only exists once X1 created it" lie. So that one table is excluded from the comparison and
@@ -1055,7 +1271,14 @@ describe("migrate:drop-legacy - the live drop on a ready world", () => {
     const schema = (url: string): string =>
       execFileSync(
         findPgTool("pg_dump"),
-        ["-s", "--no-owner", "--no-privileges", "--exclude-table=app.legacy_archive", url],
+        [
+          "-s",
+          "--no-owner",
+          "--no-privileges",
+          "--exclude-table=app.legacy_archive",
+          "--exclude-table=app.drop_state",
+          url,
+        ],
         { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }
       )
         .split("\n")
@@ -1089,6 +1312,7 @@ describe("migrate:drop-legacy - the live drop on a ready world", () => {
       expect(
         (await fresh.query("SELECT to_regclass('app.legacy_archive') AS t")).rows[0].t
       ).toBeNull();
+      expect((await fresh.query("SELECT to_regclass('app.drop_state') AS t")).rows[0].t).toBeNull();
       expect((await readDropState(fresh)).state).toBe("fresh");
       expect((await assertSchemaGeneration(fresh, {})).dropState).toBe("fresh");
       // every CHECK is there AND validated on the fresh baseline too
@@ -1117,6 +1341,19 @@ describe("migrate:drop-legacy - the live drop on a ready world", () => {
       await fresh.end();
       execFileSync(process.execPath, [`${process.cwd()}/test/scratchDb.cjs`, "drop", other.name]);
     }
+    // `app.drop_state` (the export's freshness nonce) is the same story: only `--export` creates it, so
+    // the fresh baseline has none, and the dropped database's copy is exactly DROP_STATE_DDL's.
+    const dsCols = (
+      await pool.query(
+        `SELECT column_name || ' ' || data_type || ' ' || is_nullable AS c FROM information_schema.columns
+          WHERE table_schema = 'app' AND table_name = 'drop_state' ORDER BY ordinal_position`
+      )
+    ).rows.map((r) => r.c as string);
+    expect(dsCols).toEqual([
+      "nonce text NO",
+      "exported_at timestamp with time zone NO",
+      "manifest_sha256 text YES",
+    ]);
     // the one table the comparison skipped: the dropped database's copy is the contract's DDL
     const cols = (
       await pool.query(
@@ -1374,7 +1611,7 @@ describe.skipIf(!haveSsh)(
         ).toBe(1);
     }, 300_000);
 
-    it("an authority-dropped waiver (queries keyed on the NEW hash only) is exported, archived byte-faithfully, and changes nothing else", async () => {
+    it("an authority-dropped waiver (queries keyed on the NEW hash only) is exported, archived as the canonical jsonb rendering, and changes nothing else", async () => {
       await reset();
       const aw = await seedAuthorityWorld(new LegacyWorld(pool));
       await migrateAuthoring(pool, { dryRun: false });

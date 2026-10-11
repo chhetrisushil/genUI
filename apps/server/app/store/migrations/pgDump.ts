@@ -8,12 +8,13 @@ import * as path from "node:path";
 //   - non-empty, and a CUSTOM-format archive (`pg_dump -Fc`, magic `PGDMP`): a plain-SQL dump cannot be
 //     inspected this way and cannot be restored selectively, so it is refused and the operator told why;
 //   - a dump OF THIS DATABASE (the header's `dbname` equals `current_database()`);
-//   - taken AFTER the export (the header's "Archive created at" is not before the manifest's
-//     `exportedAt`), so a dump from before the last write the export captured is refused;
-//   - a dump that holds the table the drop deletes (a `TABLE DATA app blueprint_versions` entry).
-// "Archive created at" has one-second resolution and is printed in the timezone of the machine that
-// ran pg_dump with no offset, so it is read in THIS process's timezone (take the dump on the machine
-// that runs the drop) and compared at whole seconds.
+//   - a dump that holds the table the drop deletes (a `TABLE DATA app blueprint_versions` entry);
+//   - taken AFTER the export, proven by a NONCE, not by a clock: `--export` commits a random nonce as a
+//     row of `app.drop_state` and records it in the manifest, and the dump must CONTAIN that row
+//     (`pg_restore --data-only -n app -t drop_state -f -`). A dump taken before the export cannot hold a
+//     value that did not exist yet. Nothing here reads a timestamp: the header's "Archive created at"
+//     is the dumper's wall clock re-rendered in the READER's zone, so comparing it was wrong by up to
+//     +-14 h whenever the dump came from another zone.
 
 export class PgDumpError extends Error {
   constructor(readonly problems: string[]) {
@@ -52,44 +53,52 @@ export function findPgTool(
 
 export interface PgDumpFacts {
   dbname: string;
-  /** The header's timestamp, read as local time, whole seconds since the epoch. */
-  createdAtSec: number;
+  /** The freshness nonce the dump holds (equal to the manifest's). */
+  nonce: string;
 }
 
 /** Parse `pg_restore -l` output. Exported for the unit test. */
 export function parseTocListing(listing: string): {
   dbname?: string;
-  createdAtSec?: number;
   hasBlueprintVersionsData: boolean;
 } {
-  const created = /^; Archive created at (\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d):(\d\d)/m.exec(listing);
   const dbname = /^;\s+dbname: (.*)$/m.exec(listing)?.[1]?.trim();
   return {
     ...(dbname !== undefined && { dbname }),
-    ...(created !== null && {
-      createdAtSec: Math.floor(
-        new Date(
-          Number(created[1]),
-          Number(created[2]) - 1,
-          Number(created[3]),
-          Number(created[4]),
-          Number(created[5]),
-          Number(created[6])
-        ).getTime() / 1000
-      ),
-    }),
     hasBlueprintVersionsData: /^\d+; \d+ \d+ TABLE DATA app blueprint_versions\b/m.test(listing),
   };
 }
 
 /**
- * Throws `PgDumpError` listing every problem; resolves with what it read otherwise.
- * `database` is `current_database()`, `exportedAt` the manifest's ISO time.
+ * The `app.drop_state` rows in the plain-SQL `COPY` block `pg_restore --data-only -t drop_state -f -`
+ * prints: `nonce`, `exported_at`, `manifest_sha256` (text COPY: tab-separated, `\N` is NULL). Exported
+ * for the unit test.
  */
-export function verifyPgDump(
-  file: string,
-  want: { database: string; exportedAt: string }
-): PgDumpFacts {
+export function parseDropStateCopy(
+  sql: string
+): { nonce: string; manifestSha256: string | null }[] {
+  const lines = sql.split("\n");
+  const start = lines.findIndex((l) => /^COPY app\.drop_state \(/.test(l));
+  if (start < 0) return [];
+  const rows: { nonce: string; manifestSha256: string | null }[] = [];
+  for (let i = start + 1; i < lines.length; i++) {
+    const l = lines[i] as string;
+    if (l === "\\.") break;
+    const f = l.split("\t");
+    if (f[0] !== undefined && f[0] !== "")
+      rows.push({
+        nonce: f[0],
+        manifestSha256: f[2] === undefined || f[2] === "\\N" ? null : f[2],
+      });
+  }
+  return rows;
+}
+
+/**
+ * Throws `PgDumpError` listing every problem; resolves with what it read otherwise.
+ * `database` is `current_database()`, `nonce` the manifest's freshness nonce.
+ */
+export function verifyPgDump(file: string, want: { database: string; nonce: string }): PgDumpFacts {
   let size: number;
   try {
     size = fs.statSync(file).size;
@@ -126,16 +135,24 @@ export function verifyPgDump(
   if (toc.dbname === undefined) problems.push("the dump's header names no database");
   else if (toc.dbname !== want.database)
     problems.push(`the dump is of database "${toc.dbname}", this is "${want.database}"`);
-  const exportedSec = Math.floor(Date.parse(want.exportedAt) / 1000);
-  if (toc.createdAtSec === undefined) problems.push("the dump's header has no creation time");
-  else if (Number.isNaN(exportedSec) || toc.createdAtSec < exportedSec)
-    problems.push(
-      `the dump (${new Date((toc.createdAtSec ?? 0) * 1000).toISOString()}) is older than the export (${want.exportedAt}): take the dump AFTER the export, right before the live run`
-    );
   if (!toc.hasBlueprintVersionsData)
     problems.push(
       "the dump holds no `TABLE DATA app blueprint_versions` entry (not the data the drop deletes)"
     );
+  // The nonce: the dump must hold the row `--export` committed (so it was taken after the export).
+  const d = spawnSync(
+    findPgTool("pg_restore"),
+    ["--data-only", "--schema=app", "--table=drop_state", "-f", "-", file],
+    { encoding: "utf8", maxBuffer: 256 * 1024 * 1024 }
+  );
+  if (d.error !== undefined || d.status !== 0)
+    problems.push(
+      `pg_restore could not read app.drop_state from the dump (${d.error?.message ?? (d.stderr || "failed").trim().split("\n")[0]})`
+    );
+  else if (!parseDropStateCopy(d.stdout).some((r) => r.nonce === want.nonce))
+    problems.push(
+      "the dump does not hold this export's freshness nonce (app.drop_state): it was taken BEFORE the export, or after a different export. Take the dump AFTER `--export`, right before the live run"
+    );
   if (problems.length > 0) throw new PgDumpError(problems);
-  return { dbname: toc.dbname as string, createdAtSec: toc.createdAtSec as number };
+  return { dbname: toc.dbname as string, nonce: want.nonce };
 }

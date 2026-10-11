@@ -22,6 +22,7 @@ import {
   type ExportManifest,
   exportMismatches,
   liveLegacyCounts,
+  nonceProblem,
   readIdentity,
 } from "./dropExport";
 import { PgDumpError, verifyPgDump } from "./pgDump";
@@ -59,7 +60,9 @@ export { NEW_HASH_CHECKS, NEW_HASH_REGEX, checkName };
 //   3. the in-lock re-check: 6.3 marker, export still matches the live counts, `migrateStatus(client)`
 //      on THIS client (every precondition, every blocker, every waiver signature) - abort if not ready
 //   4. every waiver's signature is verified AGAIN, by this module, before anything is written
-//   5. archive: unproven versions + every waived subject -> `legacy_archive`, BYTE-FAITHFULLY: the
+//   5. archive: unproven versions + every waived subject -> `legacy_archive`, as POSTGRES'S CANONICAL
+//      RENDERING of the row (the exact stored values; jsonb columns are already normalized by Postgres;
+//      float8 renders shortest-round-trip, NaN/Infinity as strings, bytea as hex): the
 //      payload is `to_jsonb(row)` built by Postgres in an `INSERT ... SELECT` (a row never becomes a JS
 //      value, so no big integer, long decimal or microsecond timestamp is rounded), and the digest is
 //      `archiveDigestSql` (sha256 of `payload::text`). Each row is READ BACK: digest, embedded signature,
@@ -157,7 +160,7 @@ export interface DropAttestation {
   manifestSha256: string;
   /** sha256 of the `pg_dump` file (the CLI hashes the file and requires it to equal the operator's attested value). */
   pgdumpSha256: string;
-  /** The `pg_dump -Fc` file. VERIFIED inside the transaction (`verifyPgDump`): this database, after the export, holds blueprint_versions. */
+  /** The `pg_dump -Fc` file. VERIFIED inside the transaction (`verifyPgDump`): this database, holds blueprint_versions and the export's freshness nonce (so: taken after the export). */
   pgdumpFile: string;
 }
 
@@ -192,8 +195,8 @@ export interface DropReport {
   operator?: string;
   /** The database roles and OS user that ran it (the report is evidence of WHO). */
   runAs?: { currentUser: string; sessionUser: string; osUser: string };
-  /** What the pg_dump header said (the dump was verified, not just hashed). */
-  pgdump?: { dbname: string; createdAt: string };
+  /** What the pg_dump held (the dump was verified, not just hashed): its database and the freshness nonce it contained. */
+  pgdump?: { dbname: string; nonce: string };
   /** What `migrateStatus` said inside the lock (the proof the drop was allowed). */
   readiness?: Pick<StatusReport, "readyToDrop" | "dashboards" | "authoring"> & {
     blockers: number;
@@ -298,7 +301,8 @@ async function writeArchive(
   const embedded =
     waiver === undefined ? null : norm({ ...waiver.waiver, signature: waiver.signature });
   const n = t.params.length;
-  // The payload is built and hashed INSIDE Postgres: `to_jsonb(row)` is the original bytes.
+  // The payload is built and hashed INSIDE Postgres: `to_jsonb(row)` is Postgres's canonical jsonb rendering
+  // of the row (the exact stored values), never a JS value.
   await c.query(
     `INSERT INTO app.legacy_archive (kind, subject_id, payload, payload_sha256, waiver)
      SELECT $${n + 1}::text, $1::text, s.p, ${archiveDigestSql("s.p")}, $${n + 2}::jsonb
@@ -464,6 +468,9 @@ export async function dropLegacy(pool: Pool, opts: DropOptions): Promise<DropRep
     await c.query("BEGIN");
     // A stray 6.2 server holding a lock must fail this run cleanly, not hang it.
     await c.query(`SET LOCAL lock_timeout = '${LOCK_TIMEOUT}'`);
+    // to_jsonb renders timestamptz in the session zone: pin it, so the archive and the export recomputation
+    // are the same text whatever zone the connection or the role defaults to.
+    await c.query("SET LOCAL timezone = 'UTC'");
     await c.query("SET LOCAL statement_timeout = 0");
     const got = await c.query<{ ok: boolean }>("SELECT pg_try_advisory_xact_lock($1) AS ok", [
       MIGRATION_LOCK_KEY,
@@ -501,7 +508,7 @@ export async function dropLegacy(pool: Pool, opts: DropOptions): Promise<DropRep
     // ── 2. identity checks, then locks ──
     // Everything that needs no table lock happens first (the dump check shells out to pg_restore).
     const who = await readIdentity(c);
-    let dump: { dbname: string; createdAtSec: number } | undefined;
+    let dump: { dbname: string; nonce: string } | undefined;
     if (opts.attestation !== undefined) {
       const m = opts.attestation.manifest;
       if (m.database !== who.database)
@@ -519,7 +526,7 @@ export async function dropLegacy(pool: Pool, opts: DropOptions): Promise<DropRep
       try {
         dump = verifyPgDump(opts.attestation.pgdumpFile, {
           database: who.database,
-          exportedAt: m.exportedAt,
+          nonce: m.nonce,
         });
       } catch (e) {
         if (e instanceof PgDumpError) throw new DropRefusedError(e.message);
@@ -550,6 +557,15 @@ export async function dropLegacy(pool: Pool, opts: DropOptions): Promise<DropRep
         throw new DropRefusedError(
           `the export is stale: it counted ${m.counts.blueprint_versions} blueprint_versions / ${m.counts.checkpoints_with_legacy_columns} checkpoints with legacy columns, the database now has ${counts.blueprint_versions} / ${counts.checkpoints_with_legacy_columns}. Re-export, re-attest, re-run.`
         );
+    }
+    if (opts.attestation !== undefined) {
+      // The freshness nonce `--export` committed: still there, and still naming this manifest.
+      const np = await nonceProblem(
+        c,
+        opts.attestation.manifest.nonce,
+        opts.attestation.manifestSha256
+      );
+      if (np !== undefined) throw new DropRefusedError(np);
     }
     // Every precondition, every blocker, every waiver (signature, void, stale), on THIS client,
     // under the locks: a row written since the dry run is caught here.
@@ -599,7 +615,7 @@ export async function dropLegacy(pool: Pool, opts: DropOptions): Promise<DropRep
     const bump = (k: LegacyArchiveKind) => {
       archived[k] = (archived[k] ?? 0) + 1;
     };
-    // The user ruling: every UNPROVEN version's original bytes are kept, always (not a blocker, not a waiver).
+    // The user ruling: every UNPROVEN version's row is kept (Postgres's canonical jsonb rendering of it), always (not a blocker, not a waiver).
     const unproven = (
       await c.query<{ old_hash: string }>(
         `SELECT m.old_hash FROM app.authoring_hash_map m
@@ -714,10 +730,7 @@ export async function dropLegacy(pool: Pool, opts: DropOptions): Promise<DropRep
         pgdumpSha256: opts.attestation.pgdumpSha256,
       }),
       ...(dump !== undefined && {
-        pgdump: {
-          dbname: dump.dbname,
-          createdAt: new Date(dump.createdAtSec * 1000).toISOString(),
-        },
+        pgdump: { dbname: dump.dbname, nonce: dump.nonce },
       }),
       runAs: {
         currentUser: who.currentUser,
