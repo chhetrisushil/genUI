@@ -15,6 +15,7 @@ import { catalogFor } from "./catalog";
 import {
   WIZARD_ROLE,
   artifactsToExperience,
+  blockingFindings,
   diffArtifacts,
   rewriteTemplates,
   viewContainerId,
@@ -86,7 +87,12 @@ describe("artifactsToExperience", () => {
       const exp = r.experience;
       expect(exp.versionHash, fx.name).toMatch(/^sha256:[0-9a-f]{64}$/);
       const cat = catalogFor(fx.ownerId);
-      expect(validateExperience(exp, cat, "web").ok, fx.name).toBe(true);
+      expect(
+        blockingFindings(
+          validateExperience(exp, cat, "web").findings.filter((f) => f.severity === "error")
+        ),
+        fx.name
+      ).toEqual([]);
       for (const surface of ["web", "terminal"] as const) {
         const c = compile(exp, {
           surface,
@@ -95,7 +101,7 @@ describe("artifactsToExperience", () => {
           hydrationProjectionVersion: HYDRATION_PROJECTION_VERSION,
         });
         expect(
-          c.findings.filter((f) => f.severity === "error"),
+          blockingFindings(c.findings.filter((f) => f.severity === "error")),
           `${fx.name}/${surface}`
         ).toEqual([]);
       }

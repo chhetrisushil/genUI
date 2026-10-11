@@ -213,9 +213,10 @@ describe("diffArtifacts — a node whose type changes, or that loses a prop, lab
 });
 
 describe("blockingFindings — the one gate", () => {
-  it("is every error except unresolved-template (spec §3.8.6)", () => {
+  it("is every error except unresolved-template / provider-template-unknown-step (spec §3.8.6)", () => {
     const f = [
       { code: "unresolved-template", severity: "error" as const, message: "" },
+      { code: "provider-template-unknown-step", severity: "error" as const, message: "" },
       { code: "schema-unpinned", severity: "error" as const, message: "" },
       { code: "dangling-depends-on", severity: "warn" as const, message: "" },
     ];

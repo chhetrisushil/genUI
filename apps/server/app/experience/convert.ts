@@ -72,12 +72,17 @@ export function fieldsOf(layout: PublicLayoutSchema): DashboardFields {
 }
 
 /** The error codes that do NOT block a conversion (spec §3.8.6). */
-const NON_BLOCKING_ERRORS: ReadonlySet<string> = new Set(["unresolved-template"]);
+// `provider-template-unknown-step` is loom-ui's (LU-2, `validateExperience`) spelling of the same
+// latent legacy bug: a `{{steps.x…}}` naming no step of the provider's graph.
+const NON_BLOCKING_ERRORS: ReadonlySet<string> = new Set([
+  "unresolved-template",
+  "provider-template-unknown-step",
+]);
 
 /**
  * THE gate — the single rule every caller (the dual-write bridge D5, the migration G) applies to
  * a conversion's findings: the result is usable iff this returns `[]`. It is every `error`
- * except the spec §3.8.6 exemption `unresolved-template` — a latent template bug the legacy row
+ * except the spec §3.8.6 exemptions `unresolved-template` / `provider-template-unknown-step` — a latent template bug the legacy row
  * already has (legacy resolved it to `undefined`); the row converts and hydration reports it
  * per load. Warnings never block. Never re-derive this rule at a call site.
  */
