@@ -13,6 +13,9 @@ export const selfApprovalAllowed = (): boolean => allowSelfApproval;
 
 /** Test seam: set the policy without a process restart. Production reads the env at boot only. */
 export function setSelfApprovalAllowed(allow: boolean): void {
+  // A production process must never be able to flip the two-person rule at runtime.
+  if (process.env.NODE_ENV !== "test")
+    throw new Error("setSelfApprovalAllowed is a test seam (NODE_ENV must be 'test')");
   allowSelfApproval = allow;
 }
 
@@ -24,4 +27,22 @@ export function mayVote(
 ): boolean {
   if (allowSelfApproval) return approvers.length === 0 || approvers.includes(approver);
   return approvers.includes(approver) && approver !== createdBy;
+}
+
+/**
+ * Two-person provenance of a SETTLED approval: at least one `approve` vote from a principal who is
+ * a listed approver and is not the approval's creator. Re-checked at promote/rollback (not only at
+ * vote time) so an approval minted under the opt-out era, or carried by the A3 migration, cannot
+ * be spent once the rule is on. Moot while the opt-out is on.
+ */
+export function hasSecondPersonApproval(
+  approval: { approvers: readonly string[]; createdBy: string },
+  votes: readonly { approver: string; decision: string }[]
+): boolean {
+  return votes.some(
+    (v) =>
+      v.decision === "approve" &&
+      approval.approvers.includes(v.approver) &&
+      v.approver !== approval.createdBy
+  );
 }

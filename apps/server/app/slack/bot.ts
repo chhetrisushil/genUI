@@ -227,16 +227,16 @@ export function createBot(deps: BotDeps) {
     }
 
     if (command.kind === "list") {
-      let dashboards: Awaited<ReturnType<typeof listPublishedDashboards>>;
+      let listed: Awaited<ReturnType<typeof listPublishedDashboards>>;
       try {
-        dashboards = await listPublishedDashboards(principal);
+        listed = await listPublishedDashboards(principal);
       } catch (err) {
         // e.g. the authoring store is not served yet (503): say so in the thread, never throw out
         log(`command list failed: ${String(err)}`);
         await client.post({ channel, threadTs, text: `:warning: ${humanError(err)}` });
         return;
       }
-      await client.post({ channel, threadTs, ...dashboardListMessage(dashboards) });
+      await client.post({ channel, threadTs, ...dashboardListMessage(listed.dashboards, listed.degraded) });
       return;
     }
 
@@ -255,7 +255,7 @@ export function createBot(deps: BotDeps) {
 
     try {
       if (command.kind === "open") {
-        const dashboards = await listPublishedDashboards(principal);
+        const { dashboards } = await listPublishedDashboards(principal);
         const match = findDashboard(dashboards, command.query);
         if (match === undefined) {
           await client.update({
