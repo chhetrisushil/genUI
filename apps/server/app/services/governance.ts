@@ -240,10 +240,15 @@ export async function castVote(input: {
         decision,
       }),
     };
-    await app.runtime.resume(approval.executionId, { eventType: GATE_SIGNAL, payload });
-    await waitForExecutionChange(approval.executionId, 5000);
+    // Settle FIRST (`AND status = 'pending'`): a migration may have superseded this approval since
+    // the vote was cast, and resuming the run on an approval that is no longer pending would run
+    // it as approved while the caller is told 409. A lost settle never resumes.
     if (!(await setApprovalStatus(input.approvalId, final)))
       throw new UserFacingError("approval is no longer pending (it was superseded)", 409);
+    // The decision is now durable. If the resume itself fails the error propagates (the approval
+    // stays settled; the vote cannot be re-cast, so the parked execution is resumed by an operator).
+    await app.runtime.resume(approval.executionId, { eventType: GATE_SIGNAL, payload });
+    await waitForExecutionChange(approval.executionId, 5000);
   }
   return { status: final ?? "pending", votes };
 }
@@ -320,16 +325,25 @@ export async function rollback(input: {
   const promotions = await listPromotions(input.blueprintId);
   // Rollback is an authority path: an `uncarried` promotion (the A3 rehash could not prove it) is
   // history, and the approval it cites must still be `approved` (not superseded by a migration).
-  const prior = promotions.find(
+  const candidates = promotions.filter(
     (p) =>
       p.versionHash === input.versionHash &&
       p.action === "promote" &&
       p.migrationStatus !== "uncarried"
   );
-  if (!prior)
+  if (candidates.length === 0)
     throw new UserFacingError("can only roll back to a version that was previously promoted", 422);
-  const cited = await getApproval(prior.approvalId);
-  if (!cited || cited.status !== "approved" || cited.versionHash !== input.versionHash)
+  // The first promote whose cited approval is still approved FOR THIS VERSION; an earlier one whose
+  // approval was superseded must not shadow a later valid one.
+  let prior: PromotionRecord | undefined;
+  for (const c of candidates) {
+    const cited = await getApproval(c.approvalId);
+    if (cited && cited.status === "approved" && cited.versionHash === input.versionHash) {
+      prior = c;
+      break;
+    }
+  }
+  if (!prior)
     throw new UserFacingError(
       "cannot roll back: the approval behind that promotion is no longer approved for this version",
       422

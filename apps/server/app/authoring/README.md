@@ -125,6 +125,11 @@ version holding an approved approval or a still-counting promotion is reported i
 shared-old-hash loser lineages in a section of their own. One process at a time (advisory lock),
 idempotent, no drop (verify-then-drop is 6.3; `blueprint_versions` stays, read-only).
 
+**Exit codes** (`--help` prints them): `0` clean · `1` needs a look and nothing was committed (a dry run with quarantined lineages,
+unconvertible versions, shared-old-hash losers or replay mismatches is the gate; `--verify` not `convertedAll`) or the run aborted ·
+`2` refused before running (bad args, unwritable report, lock held) · `3` a **live** run committed but left lineages that need review
+(shared-old-hash losers, replay mismatch).
+
 | Phase | What | Transaction |
 |---|---|---|
 | 0 | additive DDL (`AUTHORING_REHASH_DDL`) | a dry run creates it inside its own transaction and rolls back |

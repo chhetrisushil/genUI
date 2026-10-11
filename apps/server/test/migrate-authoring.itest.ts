@@ -523,11 +523,24 @@ describe("the authoring rehash — every carry gate is load-bearing (authority w
     const rc = await runAuthoringMigrationCli([], { DATABASE_URL_LOOM: TEST_LOOM_URL }, (l) =>
       lines.push(l)
     );
-    expect(rc).toBe(1); // needs a look
+    expect(rc).toBe(1); // the dry run is the gate
     const text = lines.join("\n");
     expect(text).toContain("SHARED-OLD-HASH LOSER LINEAGES (1)");
     expect(text).toContain("lineage bp_s2 reaches");
     expect(text).toContain("blocks the 6.3 drop");
+    // the LIVE run commits but still has the loser to review: its own code, not the dry-run gate's
+    const liveLines: string[] = [];
+    expect(
+      await runAuthoringMigrationCli(
+        ["--confirm-live"],
+        { DATABASE_URL_LOOM: TEST_LOOM_URL },
+        (l) => liveLines.push(l)
+      )
+    ).toBe(3);
+    expect(await authoringReady(pool)).toBe(true); // it did commit
+    const help: string[] = [];
+    expect(await runAuthoringMigrationCli(["--help"], {}, (l) => help.push(l))).toBe(0);
+    expect(help.join("\n")).toMatch(/3 {2}a LIVE run committed/);
     // restore the live state the following tests read
     await resetAppTables(pool);
     aw = await seedAuthorityWorld(new LegacyWorld(pool));
@@ -678,10 +691,27 @@ describe("the authoring rehash — every carry gate is load-bearing (authority w
       ["ap_rb1", v2]
     );
     expect(await refused(v1)).toBeInstanceOf(UserFacingError);
+    // a NEWER promotion of the same version citing a superseded approval must not shadow the older
+    // one whose approval is still approved: rollback walks to the first that qualifies
+    await pool.query(
+      `INSERT INTO app.approvals (id, blueprint_id, version_hash, report_hash, status, execution_id, created_by)
+       VALUES ('ap_rb1_shadow', 'bp_rb', $1, 'r_x', 'superseded', 'ap_rb1_shadow', 'alice')`,
+      [v1]
+    );
+    await pool.query(
+      // dated just BEFORE the v2 promotion (so v2 stays in production) and after promo_rb1 (so it is
+      // the newest promotion of v1, i.e. the one the old first-match logic would have picked)
+      `INSERT INTO app.blueprint_promotions (id, blueprint_id, version_hash, report_hash, approval_id, action, actor, created_at)
+       SELECT 'promo_rb1_shadow', 'bp_rb', $1, 'r_x', 'ap_rb1_shadow', 'promote', 'alice', created_at - interval '1 microsecond'
+       FROM app.blueprint_promotions WHERE id = 'promo_rb2'`,
+      [v1]
+    );
+    expect(await refused(v1)).toBeInstanceOf(UserFacingError); // ap_rb1 still points at v2 here
     // with intact authority the rollback works, and lands as a carried (NULL) row that is served
     await pool.query("UPDATE app.approvals SET version_hash = $2 WHERE id = $1", ["ap_rb1", v1]);
     const ok = await rollback({ blueprintId: "bp_rb", versionHash: v1, actor: "alice" });
     expect(ok.action).toBe("rollback");
+    expect(ok.approvalId).toBe("ap_rb1"); // the older, still-approved promotion, not the shadow
     expect((await getProduction("bp_rb"))?.versionHash).toBe(v1);
     // and a loser lineage / uncarried-only lineage cannot be rolled back at all
     const sHead = (

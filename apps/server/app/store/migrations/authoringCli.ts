@@ -18,16 +18,35 @@ import { redactTarget } from "./cli";
 //   --accept-param-loss             U4: convert a message with `params` by dropping them (audited)
 //   --database-url URL, --report FILE
 // Resolves to the process exit code:
-//   0 clean · 1 something needs a look (quarantined lineage, unconvertible version, unproven
-//   version that holds authority, replay mismatch, verify not convertedAll) or the run crashed ·
-//   2 refused before running (bad args, unwritable report, lock held).
+//   0 clean ·
+//   1 something needs a look and nothing was committed (a dry run's gate: quarantined lineage,
+//     unconvertible version, shared-old-hash loser, replay mismatch; `--verify` not convertedAll),
+//     or the run aborted / crashed ·
+//   2 refused before running (bad args, unwritable report, lock held) ·
+//   3 a LIVE run COMMITTED (recorded) but left lineages that need review (losers, replay mismatch).
 // Only the space-separated form of a value flag is accepted: `--database-url=URL` is rejected.
+
+const USAGE = [
+  `${MIGRATION_ID} [--dry-run | --confirm-live | --verify] [--accept-param-loss] [--database-url URL] [--report FILE]`,
+  "  --dry-run (default)  write nothing, print the report",
+  "  --confirm-live       the live run; the only mode that writes",
+  "  --verify             scrub the migrated lineages, print convertedAll",
+  "exit codes:",
+  "  0  clean",
+  "  1  needs a look and nothing was committed (dry-run gate, quarantine, verify not convertedAll), or the run aborted",
+  "  2  refused before running (bad args, unwritable report, lock held)",
+  "  3  a LIVE run committed but left lineages that need review (shared-old-hash losers, replay mismatch)",
+];
 
 export async function runAuthoringMigrationCli(
   argv: readonly string[],
   env: NodeJS.ProcessEnv,
   log: (line: string) => void = console.log
 ): Promise<number> {
+  if (argv.includes("--help") || argv.includes("-h")) {
+    for (const l of USAGE) log(l);
+    return 0;
+  }
   const valueFlags = new Set(["--database-url", "--report"]);
   const boolFlags = new Set(["--dry-run", "--confirm-live", "--verify", "--accept-param-loss"]);
   const flags = new Set<string>();
@@ -156,7 +175,8 @@ export async function runAuthoringMigrationCli(
       report.versions.unconvertible > 0 ||
       report.sharedOldHashLosers.length > 0 ||
       report.lineages.replayMismatch > 0;
-    return needsALook ? 1 : 0;
+    if (!needsALook) return 0;
+    return !report.dryRun && report.recorded ? 3 : 1;
   } catch (e) {
     if (e instanceof MigrationLockedError) {
       log(e.message);
