@@ -135,6 +135,21 @@ export interface SharedOldHashLoser {
   /** The lineage that owns the version (and its experienceId). */
   owner: string;
 }
+/**
+ * A lineage whose genesis or `forked_from` version is filed under a lineage with a DIFFERENT owner:
+ * the footprint of the pre-flip unchecked fork/rebase. The serving code's ownership boundary
+ * refuses to walk across it, so the borrowed part of the history is not readable by the borrower;
+ * the census lets an operator see who borrowed what.
+ */
+export interface CrossOwnerEdge {
+  lineage: string;
+  lineageOwner: string;
+  edge: "genesis" | "forked_from";
+  version: string;
+  /** The lineage the version is filed under, and its owner. */
+  versionLineage: string;
+  versionOwner: string;
+}
 export interface AuthoringMigrationReport {
   id: typeof MIGRATION_ID;
   dryRun: boolean;
@@ -162,6 +177,8 @@ export interface AuthoringMigrationReport {
   correctedExperienceIds: number;
   /** Lineages that lost a shared old hash: no authority is carried for them; operators must look. */
   sharedOldHashLosers: SharedOldHashLoser[];
+  /** Pre-flip cross-owner fork/rebase edges (see {@link CrossOwnerEdge}). Listed loudly, never repaired. */
+  crossOwnerEdges: CrossOwnerEdge[];
   collisions: CollisionReport[];
   orderKeys: { families: number; rekeyed: number };
   approvals: {
@@ -1245,6 +1262,7 @@ const emptyReport = (
   unconvertible: [],
   correctedExperienceIds: 0,
   sharedOldHashLosers: [],
+  crossOwnerEdges: [],
   collisions: [],
   orderKeys: { families: 0, rekeyed: 0 },
   approvals: {
@@ -1325,6 +1343,27 @@ async function run(
             version,
             owner: a.owner.get(version) as string,
           });
+      // The census of pre-flip cross-owner edges: read-only, from the legacy rows.
+      for (const l of [...data.lineages.values()].sort((x, y) => (x.id < y.id ? -1 : 1))) {
+        for (const [edge, version] of [
+          ["genesis", l.genesisVersion],
+          ["forked_from", l.forkedFrom],
+        ] as const) {
+          if (version === null || version === undefined) continue;
+          const filed = a.owner.get(version) ?? data.versions.get(version)?.blueprintId;
+          if (filed === undefined || filed === l.id) continue;
+          const filedLineage = data.lineages.get(filed);
+          if (filedLineage === undefined || filedLineage.ownerId === l.ownerId) continue;
+          report.crossOwnerEdges.push({
+            lineage: l.id,
+            lineageOwner: l.ownerId,
+            edge,
+            version,
+            versionLineage: filed,
+            versionOwner: filedLineage.ownerId,
+          });
+        }
+      }
       report.lineages.legacy = a.legacyLineages.length;
       for (const id of a.newWorld)
         report.lineageDetails.push({
