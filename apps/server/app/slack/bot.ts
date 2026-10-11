@@ -227,7 +227,15 @@ export function createBot(deps: BotDeps) {
     }
 
     if (command.kind === "list") {
-      const dashboards = await listPublishedDashboards(principal);
+      let dashboards: Awaited<ReturnType<typeof listPublishedDashboards>>;
+      try {
+        dashboards = await listPublishedDashboards(principal);
+      } catch (err) {
+        // e.g. the authoring store is not served yet (503): say so in the thread, never throw out
+        log(`command list failed: ${String(err)}`);
+        await client.post({ channel, threadTs, text: `:warning: ${humanError(err)}` });
+        return;
+      }
       await client.post({ channel, threadTs, ...dashboardListMessage(dashboards) });
       return;
     }

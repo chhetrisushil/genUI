@@ -4,7 +4,7 @@ import type { Blueprint } from "@loom/blueprint-runtime";
 import { UserFacingError } from "../errors";
 import { flattenWidgets, handleOf } from "../experience/blueprintWidgets";
 import { createOrGetLink, getLinkByToken } from "../store/authoringPublic";
-import { getAuthoringVersion } from "../store/authoringVersions";
+import { assertAuthoringReady, getAuthoringVersion } from "../store/authoringVersions";
 import { getLineage } from "../store/blueprintLineage";
 import { authoringWire } from "./experience";
 import { authoritativeProduction } from "./governance";
@@ -49,6 +49,9 @@ export interface PublicPayload {
  * data. Login-free — the unguessable token is the access grant. A pointer resting on an approval
  * that no longer stands (superseded by a migration) serves nothing: 404, like an unpublished page. */
 export async function publicPayload(token: string, locale = "en"): Promise<PublicPayload> {
+  // THE BOOT GUARD lives here, not at each caller: the router, the MCP surface and the Slack bot
+  // all reach a page through this function, so none can serve a half-migrated store (503).
+  await assertAuthoringReady();
   const link = await getLinkByToken(token);
   if (!link) throw new UserFacingError("page not found", 404);
   const production = await authoritativeProduction(link.blueprintId);

@@ -41,7 +41,7 @@ function ancestry(h: string): Map<string, string[]> {
 
 const deps: AccessDeps = {
   getLineage: async (id) => LINEAGES.get(id),
-  ancestry: async (h) => ancestry(h),
+  inHistory: async (_o, head, h) => ancestry(head).has(h),
   versionReadableBy: async (owner, h) =>
     [...LINEAGES.values()].some((l) => l.ownerId === owner && ancestry(l.headVersion).has(h)),
 };

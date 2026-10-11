@@ -348,10 +348,10 @@ describe("a clean store: the routes, and who may call them", () => {
     ).toBe(0);
   });
 
-  it("merge never lends the title of a lineage the caller does not own", async () => {
+  it("merge never lends the title of a lineage the caller does not own: a version filed under another owner's lineage is not an operand at all", async () => {
     // alice forks her board; the PARENT then belongs to someone else (a migrated or transferred
-    // lineage). The barrier stays in alice's readable ancestry — through her fork's head — but the
-    // lineage it is filed under is not hers.
+    // lineage). The barrier is filed under that lineage: the ownership boundary of the ancestry
+    // walk (A4b review P2-2) refuses it as an operand BEFORE any title could be lent.
     const parent = await create(alice, `Secret parent ${RUN}`);
     await op(alice, parent.id, { op: insertOp("p1", "a0", "P") });
     const fork = (
@@ -364,28 +364,23 @@ describe("a clean store: the routes, and who may call them", () => {
       )
     ).lineage;
     await op(alice, fork.id, { op: insertOp("f1", "b0", "F") });
-    await sql("UPDATE app.blueprint_lineages SET owner_id = 'bob' WHERE id = $1", [parent.id]);
     const barrier = fork.genesisVersion;
     const forkHead = (await view(alice, fork.id)).head.versionHash;
-    const m = await alice.json<{ ok: boolean; blueprintId: string }>(
-      "POST",
-      "/api/authoring/merge",
-      {
+    const merge = (body: Record<string, unknown>) =>
+      alice("POST", "/api/authoring/merge", {
         ourVersion: barrier,
         theirVersion: forkHead,
-      }
-    );
-    expect(m.ok).toBe(true);
-    const merged = await view(alice, m.blueprintId);
-    expect(merged.lineage.title).not.toContain("Secret parent");
-    expect(merged.lineage.title).toContain(`Fork ${RUN}`);
-    // an explicit title is the caller's own words and is kept
-    const titled = await alice.json<{ blueprintId: string }>("POST", "/api/authoring/merge", {
-      ourVersion: barrier,
-      theirVersion: forkHead,
-      title: "chosen",
-    });
-    expect((await view(alice, titled.blueprintId)).lineage.title).toBe("chosen");
+        ...body,
+      });
+    // while she owns the parent the barrier is hers and the merge lands
+    expect((await merge({})).status).toBe(200);
+    await sql("UPDATE app.blueprint_lineages SET owner_id = 'bob' WHERE id = $1", [parent.id]);
+    const lineagesBefore = await count("SELECT count(*) AS n FROM app.blueprint_lineages");
+    const refused = await merge({});
+    expect(refused.status).toBe(404);
+    expect(await refused.text()).not.toContain("Secret parent");
+    expect(await merge({ title: "chosen" })).toHaveProperty("status", 404);
+    expect(await count("SELECT count(*) AS n FROM app.blueprint_lineages")).toBe(lineagesBefore);
   });
 
   it("fork / scrub / rebase / merge: the fork fix, replay, conflicts and a clean merge", async () => {
@@ -743,10 +738,16 @@ describe("governance on the new store: presubmit, approval, promote, publish, an
     );
     approvalId = submitted.approval.id;
     // only a named approver may vote; the voter need not own the lineage
-    expect(
-      (await alice("POST", `/api/authoring/approvals/${approvalId}/vote`, { decision: "approve" }))
-        .status
-    ).toBe(403);
+    // a non-approver gets the SAME 404 as an unknown id, before any status is revealed
+    const stranger = await alice("POST", `/api/authoring/approvals/${approvalId}/vote`, {
+      decision: "approve",
+    });
+    const unknownVote = await alice("POST", `/api/authoring/approvals/appr_nope_${RUN}/vote`, {
+      decision: "approve",
+    });
+    expect(stranger.status).toBe(404);
+    expect(unknownVote.status).toBe(404);
+    expect(await stranger.text()).toBe(await unknownVote.text());
     expect(
       (await bob("POST", `/api/authoring/approvals/${approvalId}/vote`, { decision: "maybe" }))
         .status
@@ -1069,6 +1070,42 @@ describe("the boot guard: 503 before the migration is recorded, and while anythi
       expect(res.status, `${method} ${p}`).toBe(503);
       expect(await res.text(), `${method} ${p}`).toContain(NOT_MIGRATED);
     }
+    // The OTHER doors to an authoring page reach it without the router: the MCP surface and the
+    // Slack bot. Each inherits the guard from `publicPayload` / the listing, or this fails.
+    const { resolveDashboardPayload, listPublishedDashboards } = await import("../app/mcp/resolve");
+    const refused = { status: 503, message: expect.stringContaining(NOT_MIGRATED) };
+    await expect(resolveDashboardPayload(token)).rejects.toMatchObject(refused); // MCP resolve
+    await expect(resolveDashboardPayload(token, "en")).rejects.toMatchObject(refused); // Slack's call
+    await expect(listPublishedDashboards("alice")).rejects.toMatchObject(refused); // MCP list
+    const { createBot } = await import("../app/slack/bot");
+    const sent: string[] = [];
+    const slack = {
+      async botUserId() {
+        return "UBOT";
+      },
+      async post(m: { channel: string; text: string }) {
+        sent.push(m.text);
+        return { channel: m.channel, ts: `${sent.length}.0001` };
+      },
+      async update(m: { text: string }) {
+        sent.push(m.text);
+      },
+      async openSocket() {
+        throw new Error("not used");
+      },
+      async uploadImage() {
+        return { id: "F1" };
+      },
+    };
+    const bot = createBot({ client: slack as never, principal: "alice" });
+    for (const text of ["<@UBOT> list", "<@UBOT> open revenue"])
+      await bot.handle(
+        { type: "app_mention", text, user: "U_HUMAN", channel: "C1", ts: `${Date.now()}.0001` },
+        "UBOT"
+      );
+    expect(sent.length).toBeGreaterThanOrEqual(2);
+    expect(sent.filter((m) => m.includes(NOT_MIGRATED))).toHaveLength(2); // one warning per command
+    expect(sent.join("\n")).not.toMatch(/Published dashboards/); // no listing was produced
   };
 
   let main: Awaited<ReturnType<typeof seedMainWorld>>;
@@ -1163,4 +1200,235 @@ describe("the boot guard: 503 before the migration is recorded, and while anythi
     );
     expect(floors).toHaveLength(1);
   }, 180_000);
+});
+
+// ═════════════════════════════════════════════════════════════════════════════════════════════
+describe("author inputs that forge history or reach another tenant's bytes", () => {
+  it("a client-sent `prompt` op is refused (refine alone mints one) and appends nothing", async () => {
+    await resetAppTables(pool);
+    const g = await create(alice, `Prompt ${RUN}`);
+    await op(alice, g.id, { op: insertOp("w1", "a0", "Revenue") });
+    const before = (await view(alice, g.id)).operations.length;
+    for (const materialized of [[], [{ type: "removeNode", nodeId: "w1" }]]) {
+      const res = await op(alice, g.id, { op: { type: "prompt", text: "forged", materialized } });
+      expect(res.status).toBe(422);
+      expect(await res.json()).toMatchObject({ ok: false, code: "op-not-allowed" });
+    }
+    const after = await view(alice, g.id);
+    expect(after.operations).toHaveLength(before);
+    expect(after.nodeCount).toBe((await view(alice, g.id)).nodeCount);
+    // refine still lands its prompt op (server-side)
+    const refined = await alice("POST", `/api/authoring/blueprints/${g.id}/refine`, {
+      instruction: "add Top products table",
+    });
+    expect(refined.status).toBe(200);
+    expect((await view(alice, g.id)).operations.at(-1)?.op.type).toBe("prompt");
+  });
+
+  it("a client remapProvider scriptRef must be a script the caller can read: another tenant's blob is the SAME 422 as a missing one", async () => {
+    await resetAppTables(pool);
+    const a = await create(alice, `Scripts A ${RUN}`);
+    const b = await create(bob, `Scripts B ${RUN}`);
+    await op(alice, a.id, { op: insertOp("kpi", "a0", "Stock", "status_card") });
+    await op(alice, a.id, { op: insertOp("kpi2", "a1", "Revenue") });
+    await op(bob, b.id, { op: insertOp("kpi", "a0", "Revenue") });
+    const scripted = await alice.json<{ handle: string; generated: boolean }>(
+      "POST",
+      `/api/authoring/blueprints/${a.id}/bind-tool`,
+      { nodeId: "kpi", toolName: "inventory.levels" }
+    );
+    expect(scripted.generated).toBe(true);
+    const own = await alice.json<{ handle: string }>(
+      "POST",
+      `/api/authoring/blueprints/${a.id}/bind-tool`,
+      { nodeId: "kpi2", toolName: "sales.summary" }
+    );
+    const bBound = await bob.json<{ handle: string }>(
+      "POST",
+      `/api/authoring/blueprints/${b.id}/bind-tool`,
+      { nodeId: "kpi", toolName: "sales.summary" }
+    );
+    type Spec = { reshaping: { engine: string; scriptRef: string } } & Record<string, unknown>;
+    const aSpec = (await view(alice, a.id)).head.providers[scripted.handle] as unknown as Spec;
+    const scriptRef = aSpec.reshaping.scriptRef;
+    const bSpec = (await view(bob, b.id)).head.providers[bBound.handle] as unknown as Spec;
+    const withRef = (spec: Spec, ref: string) => ({
+      ...spec,
+      reshaping: { engine: "QuickJS", scriptRef: ref },
+    });
+    const remap = (who: ApiClient, id: string, handle: string, spec: Spec) =>
+      op(who, id, { op: { type: "remapProvider", handle, spec } });
+
+    const stolen = await remap(bob, b.id, bBound.handle, withRef(bSpec, scriptRef));
+    const ghostRef = `sha256:${"0".repeat(64)}`;
+    const missing = await remap(bob, b.id, bBound.handle, withRef(bSpec, ghostRef));
+    expect(stolen.status).toBe(422);
+    expect(missing.status).toBe(422);
+    const norm = (t: string, ref: string) => t.split(ref).join("<ref>");
+    expect(norm(await stolen.text(), scriptRef)).toBe(norm(await missing.text(), ghostRef));
+    // bob's head is untouched
+    expect((await view(bob, b.id)).head.providers[bBound.handle]).toEqual(bSpec);
+    // the owner may reuse her own script
+    const ownSpec = (await view(alice, a.id)).head.providers[own.handle] as unknown as Spec;
+    const reuse = await remap(alice, a.id, own.handle, withRef(ownSpec, scriptRef));
+    expect(reuse.status).toBe(200);
+  });
+});
+
+// ═════════════════════════════════════════════════════════════════════════════════════════════
+describe("a pre-flip cross-owner fork does not make a victim's history readable", () => {
+  it("mallory's old unchecked fork of alice's version: after the flip she reads none of alice's ancestors (versions, merge, fork, rebase, hydrate)", async () => {
+    await resetAppTables(pool);
+    const legacy = new LegacyWorld(pool);
+    const world = await seedMainWorld(legacy);
+    // The OLD fork checked nothing: mallory forks alice's bp_l1 at its third version.
+    const parent = world.versions.bp_l1 as Awaited<ReturnType<LegacyWorld["version"]>>[];
+    const barrier = parent[2] as (typeof parent)[number];
+    await legacy.history({
+      id: "bp_mal",
+      title: "Mallory's borrowed board",
+      owner: "mallory",
+      genesis: barrier,
+      genesisExists: true,
+      forkedFrom: barrier.versionHash,
+      ops: [{ type: "setProps", nodeId: "m1", patch: { title: "Mine now" } }],
+    });
+    const report = await migrateAuthoring(pool, { dryRun: false });
+    expect(report.recorded).toBe(true);
+    // the census names the edge (and ONLY cross-owner ones: alice's own fork bp_l2 is not listed)
+    expect(report.crossOwnerEdges.map((e) => [e.lineage, e.edge, e.versionOwner])).toEqual(
+      expect.arrayContaining([["bp_mal", "genesis", "alice"]])
+    );
+    expect(report.crossOwnerEdges.every((e) => e.lineageOwner !== e.versionOwner)).toBe(true);
+    expect(report.crossOwnerEdges.some((e) => e.lineage === "bp_l2")).toBe(false);
+
+    await pool.query(
+      "INSERT INTO app.users (id, name, allowed_regions) VALUES ('mallory', 'Mallory', ARRAY['NA']) ON CONFLICT DO NOTHING"
+    );
+    const mallory = apiClient(baseUrl, await login(baseUrl, "mallory"));
+    const aliceView = await alice.json<View>("GET", "/api/authoring/blueprints/bp_l1");
+    const aliceHashes = aliceView.versions.map((v) => v.versionHash);
+    expect(aliceHashes.length).toBeGreaterThan(2);
+    const mal = await mallory.json<View>("GET", "/api/authoring/blueprints/bp_mal");
+    const malHead = mal.head.versionHash;
+    // sanity: she reads her own head, and alice reads all of hers
+    expect(
+      (await mallory("GET", `/api/authoring/versions/${encodeURIComponent(malHead)}`)).status
+    ).toBe(200);
+    for (const h of aliceHashes)
+      expect((await alice("GET", `/api/authoring/versions/${encodeURIComponent(h)}`)).status).toBe(
+        200
+      );
+
+    const victims = [...aliceHashes];
+    for (const h of victims) {
+      const enc = encodeURIComponent(h);
+      expect((await mallory("GET", `/api/authoring/versions/${enc}`)).status, `GET ${h}`).toBe(404);
+      expect(
+        (await mallory("POST", "/api/authoring/merge", { ourVersion: malHead, theirVersion: h }))
+          .status,
+        `merge ${h}`
+      ).toBe(404);
+      expect(
+        (await mallory("POST", "/api/authoring/blueprints/bp_mal/fork", { atVersion: h })).status,
+        `fork ${h}`
+      ).toBe(404);
+      expect(
+        (await mallory("POST", "/api/authoring/blueprints/bp_mal/rebase", { ontoVersion: h }))
+          .status,
+        `rebase ${h}`
+      ).toBe(404);
+      expect(
+        (await mallory("POST", "/api/authoring/blueprints/bp_mal/hydrate", { versionHash: h }))
+          .status,
+        `hydrate ${h}`
+      ).toBe(404);
+    }
+  }, 180_000);
+});
+
+// ═════════════════════════════════════════════════════════════════════════════════════════════
+describe("the two-person rule (default) and its GENUI_ALLOW_SELF_APPROVAL opt-out", () => {
+  const board = async (title: string): Promise<string> => {
+    const g = await create(alice, `${title} ${RUN}`);
+    await op(alice, g.id, { op: insertOp("kpi", "a0", "Revenue") });
+    await alice.json("POST", `/api/authoring/blueprints/${g.id}/bind-tool`, {
+      nodeId: "kpi",
+      toolName: "sales.summary",
+    });
+    return g.id;
+  };
+  const submit = (id: string, body: Record<string, unknown>) =>
+    alice("POST", `/api/authoring/blueprints/${id}/approvals`, { quorum: 1, ...body });
+  const vote = (who: ApiClient, approvalId: string, decision: string) =>
+    who("POST", `/api/authoring/approvals/${approvalId}/vote`, { decision });
+
+  it("default: empty approvers, and approvers that are only the creator, are refused (422)", async () => {
+    await resetAppTables(pool);
+    const id = await board("Two person");
+    for (const body of [{}, { approvers: [] }, { approvers: ["alice"] }]) {
+      const res = await submit(id, body);
+      expect(res.status, JSON.stringify(body)).toBe(422);
+      expect(await res.text()).toContain("approver other than yourself");
+    }
+    expect(
+      (
+        await alice.json<{ approvals: unknown[] }>(
+          "GET",
+          `/api/authoring/blueprints/${id}/governance`
+        )
+      ).approvals
+    ).toHaveLength(0);
+  });
+
+  it("default: the creator's own vote and a non-approver's reject are the SAME 404 as an unknown id; a listed approver votes", async () => {
+    const id = await board("Two person votes");
+    const made = await submit(id, { approvers: ["alice", "bob"] });
+    expect(made.status).toBe(200);
+    const approvalId = ((await made.json()) as { approval: { id: string } }).approval.id;
+    const unknown = await vote(alice, "appr_nope", "approve");
+    for (const [who, decision] of [
+      [alice, "approve"], // self-vote, although she is listed
+      [alice, "reject"],
+    ] as const) {
+      const r = await vote(who, approvalId, decision);
+      expect(r.status).toBe(404);
+      expect(await r.text()).toBe(await unknown.clone().text());
+    }
+    await pool.query(
+      "INSERT INTO app.users (id, name, allowed_regions) VALUES ('mallory', 'Mallory', ARRAY['NA']) ON CONFLICT DO NOTHING"
+    );
+    const mallory = apiClient(baseUrl, await login(baseUrl, "mallory"));
+    expect((await vote(mallory, approvalId, "reject")).status).toBe(404); // a non-approver cannot reject
+    expect(
+      (
+        await alice.json<{ approvals: { status: string }[] }>(
+          "GET",
+          `/api/authoring/blueprints/${id}/governance`
+        )
+      ).approvals[0]?.status
+    ).toBe("pending");
+    expect((await vote(bob, approvalId, "approve")).status).toBe(200);
+  });
+
+  it("opt-out (GENUI_ALLOW_SELF_APPROVAL=1): empty approvers means any signed-in user, self-votes count, and the boot logs it", async () => {
+    await close();
+    process.env.GENUI_ALLOW_SELF_APPROVAL = "1";
+    try {
+      await boot();
+      expect(logs()).toContain("GENUI_ALLOW_SELF_APPROVAL=1");
+      const id = await board("Self approval");
+      const made = await submit(id, {});
+      expect(made.status).toBe(200);
+      const approvalId = ((await made.json()) as { approval: { id: string } }).approval.id;
+      const own = await vote(alice, approvalId, "approve");
+      expect(own.status).toBe(200);
+      expect(((await own.json()) as { status: string }).status).toBe("approved");
+    } finally {
+      await close();
+      // biome-ignore lint/performance/noDelete: an env var set to undefined becomes the string "undefined"
+      delete process.env.GENUI_ALLOW_SELF_APPROVAL;
+      await boot();
+    }
+  }, 120_000);
 });

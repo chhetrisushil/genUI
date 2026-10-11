@@ -6,6 +6,7 @@ import { authoritativeProduction } from "../services/governance";
 import * as publishService from "../services/publish";
 import { localizeData } from "../services/translate";
 import { getLinkByBlueprint, getLinkByToken } from "../store/authoringPublic";
+import { assertAuthoringReady } from "../store/authoringVersions";
 import { listLineages } from "../store/blueprintLineage";
 import * as store from "../store/dashboards";
 import { getPublishedLink, getPublishedLinkByDashboard } from "../store/published-links";
@@ -150,6 +151,10 @@ async function authoringPayload(token: string, locale: string): Promise<Dashboar
  * grants nobody issued.
  */
 export async function listPublishedDashboards(ownerId: string): Promise<DashboardListing[]> {
+  // FAIL CLOSED while the authoring store is not served (migrate-before-serve): a list that
+  // silently omitted authoring pages would read as "you have none". 503, like every other entry.
+  await assertAuthoringReady();
+
   const [dashboards, lineages] = await Promise.all([
     store.listDashboards(ownerId),
     listLineages(ownerId),
