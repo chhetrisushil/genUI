@@ -86,10 +86,8 @@ test("the provider-content patterns fire on a sample of each leak", () => {
 // element, including chat, media, inputs and data-table, which no genUI blueprint kind draws.
 // `lib/register-elements.ts` now registers only the eight elements genUI uses, which cut 68.7 kB
 // (333,443 -> 264,715 B). What is left is needed: the renderer's DOM tree/reconcile core, the
-// seven widgets above, `@loom/blueprint-runtime` + `projection-runtime` + `core` (CJS, so they are
-// pulled in whole), `@loom-ui/hydration/client` (CJS, so it also drags in its chat source and
-// `@loom-ui/core`'s chat/media/kind value modules, ~50 kB), the i18n runtime and Lit. The CJS
-// barrels cannot be shaken from genUI; fixing that is a loom-ui packaging change (ESM output).
+// seven widgets above, `@loom/blueprint-runtime` + `projection-runtime` + `core`,
+// `@loom-ui/hydration/client`, the i18n runtime and Lit (then CJS and inlined whole; superseded below).
 //
 // 2026-10-12 (ESM packaging, loom 0566dee1 #574 + loom-ui #82): 210,000 = 191,226 measured + ~10%.
 // loom and loom-ui now publish ESM builds of the browser-reachable packages, so the bundler

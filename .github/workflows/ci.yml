@@ -38,6 +38,7 @@ jobs:
       # The loom-ui commit genUI is built and tested against. Bump deliberately: check
       # ../loom-ui out at the new commit, rebuild it (and ../loom at ITS LOOM_REF), run
       # the full suite here, then change this line in the same PR.
+      # TEMP: loom-ui #83 head (not on loom-ui main yet); re-point to the merged loom-ui SHA before merge.
       LOOM_UI_REF: 3f7a61925270c0cd66d398682b52d7dadc4994b8
       # Hermetic: no live Gemini — deterministic OfflineLlmProvider.
       GENUI_LLM_OFFLINE: "1"
