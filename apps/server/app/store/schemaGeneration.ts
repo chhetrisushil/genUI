@@ -104,9 +104,27 @@ function waiverEnv(env: NodeJS.ProcessEnv): {
   };
 }
 
-/** True when `a` is a REAL X1 archive: a waiver beside it and a payload that still matches its digest. */
-function isRealArchive(a: { payload: unknown; payload_sha256: string; waiver: unknown }): boolean {
-  return a.waiver !== null && a.waiver !== undefined && sha256Hex(a.payload) === a.payload_sha256;
+/**
+ * True when `a` looks like a REAL X1 archive: a `checkpoint-archive` waiver naming THIS subject with a
+ * content digest, and a payload that still matches its digest. This is INTEGRITY evidence, not
+ * authorization: the app role can write this table (it can already write checkpoints), so the
+ * signature is verified where it authorizes a deletion - in X1, before it deletes - not here.
+ */
+function isRealArchive(a: {
+  subject_id: string;
+  payload: unknown;
+  payload_sha256: string;
+  waiver: unknown;
+}): boolean {
+  const w = a.waiver as { kind?: unknown; id?: unknown; contentSha256?: unknown } | null;
+  return (
+    typeof w === "object" &&
+    w !== null &&
+    w.kind === "checkpoint-archive" &&
+    w.id === a.subject_id &&
+    typeof w.contentSha256 === "string" &&
+    sha256Hex(a.payload) === a.payload_sha256
+  );
 }
 
 /**

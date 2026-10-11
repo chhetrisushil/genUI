@@ -247,7 +247,9 @@ describe("a REAL X1 archive row (waiver + matching payload digest) accepts a ver
         id,
         JSON.stringify(payload),
         over.sha ?? sha256Hex(payload),
-        "waiver" in over ? JSON.stringify(over.waiver) : JSON.stringify({ signed: true }),
+        "waiver" in over
+          ? JSON.stringify(over.waiver)
+          : JSON.stringify({ kind: "checkpoint-archive", id, contentSha256: "0".repeat(64) }),
       ]
     );
   };
@@ -269,6 +271,18 @@ describe("a REAL X1 archive row (waiver + matching payload digest) accepts a ver
     await pool.query("DELETE FROM app.legacy_archive");
     await insert(checkpointId, { kind: "authoring-lineage-remove" });
     await insert("cp_other");
+    expect((await refusal({})).state.unconverted).toBe(1);
+    await pool.query("DELETE FROM app.legacy_archive");
+    // A waiver that is not a checkpoint-archive waiver for THIS subject does not count either.
+    for (const waiver of [
+      {},
+      1,
+      { kind: "checkpoint-archive", id: "cp_other", contentSha256: "0".repeat(64) },
+    ]) {
+      await pool.query("DELETE FROM app.legacy_archive");
+      await insert(checkpointId, { waiver });
+      expect((await refusal({})).state.unconverted, JSON.stringify(waiver)).toBe(1);
+    }
     expect((await refusal({})).state.unconverted).toBe(1);
     expect(await marker()).toBe(0);
   });
