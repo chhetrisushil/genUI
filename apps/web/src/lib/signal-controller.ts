@@ -1,7 +1,7 @@
-import type { Signal } from "@genui/ui-sdk";
+import type { Signal } from "@genui/client";
 import type { ReactiveController, ReactiveControllerHost } from "lit";
 
-/** Bridge ui-sdk signals into Lit's reactive update cycle. */
+/** Bridge client signals into Lit's reactive update cycle. */
 export class SignalWatcher implements ReactiveController {
   private unsubs: (() => void)[] = [];
 

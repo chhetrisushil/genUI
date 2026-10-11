@@ -27,6 +27,9 @@ importers:
 
   apps/authoring:
     dependencies:
+      '@genui/client':
+        specifier: workspace:*
+        version: link:../../packages/client
       '@genui/i18n':
         specifier: workspace:*
         version: link:../../packages/i18n
@@ -261,15 +264,15 @@ importers:
 
   apps/web:
     dependencies:
+      '@genui/client':
+        specifier: workspace:*
+        version: link:../../packages/client
       '@genui/i18n':
         specifier: workspace:*
         version: link:../../packages/i18n
       '@genui/shared':
         specifier: workspace:*
         version: link:../../packages/shared
-      '@genui/ui-sdk':
-        specifier: workspace:*
-        version: link:../../packages/ui-sdk
       '@loom-ui/core':
         specifier: link:../../../loom-ui/packages/core
         version: link:../../../loom-ui/packages/core
@@ -300,6 +303,37 @@ importers:
         version: 5.4.21(@types/node@22.20.1)
       vitest:
         specifier: ^2.1.9
+        version: 2.1.9(@types/node@22.20.1)(happy-dom@20.11.12)(jsdom@30.0.1)
+
+  packages/client:
+    dependencies:
+      '@genui/i18n':
+        specifier: workspace:*
+        version: link:../i18n
+      '@genui/shared':
+        specifier: workspace:*
+        version: link:../shared
+      '@loom-ui/core':
+        specifier: link:../../../loom-ui/packages/core
+        version: link:../../../loom-ui/packages/core
+      '@loom-ui/hydration':
+        specifier: link:../../../loom-ui/packages/hydration
+        version: link:../../../loom-ui/packages/hydration
+      '@loom/blueprint-runtime':
+        specifier: link:../../../loom/packages/blueprint-runtime
+        version: link:../../../loom/packages/blueprint-runtime
+      '@loom/projection-runtime':
+        specifier: link:../../../loom/packages/projection-runtime
+        version: link:../../../loom/packages/projection-runtime
+      lit:
+        specifier: ^3.2.1
+        version: 3.3.3
+    devDependencies:
+      typescript:
+        specifier: ^5.6.3
+        version: 5.9.3
+      vitest:
+        specifier: ^2.1.8
         version: 2.1.9(@types/node@22.20.1)(happy-dom@20.11.12)(jsdom@30.0.1)
 
   packages/i18n:
@@ -341,6 +375,9 @@ importers:
 
   packages/ui-sdk:
     dependencies:
+      '@genui/client':
+        specifier: workspace:*
+        version: link:../client
       '@genui/shared':
         specifier: workspace:*
         version: link:../shared

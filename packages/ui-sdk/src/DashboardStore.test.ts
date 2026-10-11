@@ -1,7 +1,7 @@
+import { GenUIClient, WriteTimeoutError } from "@genui/client";
 import type { NotificationInfo, PublicLayoutSchema } from "@genui/shared";
 import { describe, expect, it, vi } from "vitest";
 import { DashboardStore } from "./DashboardStore.js";
-import { GenUIClient, WriteTimeoutError } from "./GenUIClient.js";
 
 // Minimal fakes: applyOps only touches client.patchLayout on this path.
 function makeStore(patchLayout: () => Promise<{ layout: PublicLayoutSchema }>) {

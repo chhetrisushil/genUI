@@ -1,6 +1,6 @@
+import { GenUIClient, createSignal } from "@genui/client";
 import { currentLocale, onLocaleChange } from "@genui/i18n/browser";
 import type { UserInfo } from "@genui/shared";
-import { GenUIClient, createSignal } from "@genui/ui-sdk";
 import { bridgeLoomUiLocale } from "./lib/loom-ui-locale.js";
 
 // App-global session state. One client per tab; login persists per-user token

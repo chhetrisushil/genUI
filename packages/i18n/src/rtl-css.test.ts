@@ -13,7 +13,7 @@ import { describe, expect, it } from "vitest";
 // reviewing an English screenshot would see it. So the rule is enforced rather
 // than documented.
 
-const ROOTS = ["apps/web/src", "apps/authoring/src"];
+const ROOTS = ["packages/client/src", "apps/web/src", "apps/authoring/src"];
 
 /** Physical properties with a logical equivalent that should have been used. */
 const FORBIDDEN =

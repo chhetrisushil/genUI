@@ -27,6 +27,7 @@ const ROOTS = [
   "apps/server/app",
   "packages/shared/src",
   "packages/ui-sdk/src",
+  "packages/client/src",
 ];
 
 function repoRoot(): string {

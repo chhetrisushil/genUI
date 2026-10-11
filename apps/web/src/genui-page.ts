@@ -1,3 +1,4 @@
+import { type DashboardHydration, createDashboardHydration } from "@genui/client";
 import {
   currentLocale,
   initLocale,
@@ -14,7 +15,6 @@ import type {
   StyleTokens,
 } from "@genui/shared";
 import { STYLE_TOKEN_VARS } from "@genui/shared";
-import { type DashboardHydration, createDashboardHydration } from "@genui/ui-sdk";
 import { LitElement, css, html } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import "./lib/register-elements.js"; // register the lu-* elements genUI draws (not the whole set)

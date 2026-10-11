@@ -1,5 +1,5 @@
+import { createDashboardHydration } from "@genui/client";
 import type { ExperienceWire } from "@genui/shared";
-import { createDashboardHydration } from "@genui/ui-sdk";
 import { type Blueprint, blueprint$, cell, flex, grid } from "@loom/blueprint-runtime";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DashboardCanvas } from "./dashboard-canvas.js";

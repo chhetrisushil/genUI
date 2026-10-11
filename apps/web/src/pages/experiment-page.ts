@@ -1,7 +1,7 @@
+import { type DashboardHydration, createDashboardHydration } from "@genui/client";
 import { t } from "@genui/i18n/browser";
 import { localized } from "@genui/i18n/lit";
 import type { ExperienceWire, ServeVariantResponse } from "@genui/shared";
-import { type DashboardHydration, createDashboardHydration } from "@genui/ui-sdk";
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { go } from "../router.js";

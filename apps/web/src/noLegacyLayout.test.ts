@@ -1,0 +1,157 @@
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { fileURLToPath } from "node:url";
+import ts from "typescript";
+import { describe, expect, it } from "vitest";
+
+// ── Guard (6.3 C1): the web app does not read the legacy layout projection ──────────────────────
+//
+// The server still sends `layout` (the legacy PublicLayout compat field) to edit rights until D1a
+// removes it. The studio, shared, experiment and embed surfaces draw the served WIRE (a compiled
+// Blueprint) only. This fails when a non-test web source
+//   1. reads `.layout` / `["layout"]` off anything but a compiled Blueprint,
+//   2. binds or writes a `layout` property or destructured `layout`,
+//   3. imports a legacy layout TYPE or the optimistic layout fold from `@genui/shared`/ui-sdk, or
+//      imports `@genui/ui-sdk` at all (the package is replaced by `@genui/client`).
+// Tests are exempt: fixtures mimic the server's response, compat field included, precisely to
+// prove nothing reads it. Each rule has a negative case below, so the scan cannot pass vacuously.
+
+/** `blueprint.layout` is the loom Blueprint's own root layout node: a compiled-wire field, not legacy. */
+const BLUEPRINT_RECEIVERS = new Set(["blueprint", "wire.blueprint", "this.blueprint"]);
+const BANNED_NAMES = new Set([
+  "PublicLayoutSchema",
+  "PublicLayout",
+  "UIComponent",
+  "LayoutNode",
+  "applyOpsLocally",
+]);
+const BANNED_MODULES = new Set(["@genui/ui-sdk"]);
+
+function legacyLayoutReads(source: string, fileName = "x.ts"): string[] {
+  const sf = ts.createSourceFile(fileName, source, ts.ScriptTarget.ES2022, true);
+  const out: string[] = [];
+  const at = (n: ts.Node, what: string): void => {
+    const { line } = sf.getLineAndCharacterOfPosition(n.getStart(sf));
+    out.push(`${fileName}:${line + 1}: ${what}`);
+  };
+  const visit = (n: ts.Node): void => {
+    if (ts.isPropertyAccessExpression(n) && n.name.text === "layout") {
+      if (!BLUEPRINT_RECEIVERS.has(n.expression.getText(sf))) at(n, "reads `.layout`");
+    } else if (
+      ts.isElementAccessExpression(n) &&
+      ts.isStringLiteralLike(n.argumentExpression) &&
+      n.argumentExpression.text === "layout"
+    ) {
+      if (!BLUEPRINT_RECEIVERS.has(n.expression.getText(sf))) at(n, 'reads ["layout"]');
+    } else if (
+      (ts.isPropertyAssignment(n) || ts.isShorthandPropertyAssignment(n)) &&
+      n.name.getText(sf) === "layout"
+    ) {
+      at(n, "binds a `layout` property");
+    } else if (ts.isBindingElement(n) && n.name.getText(sf) === "layout") {
+      at(n, "destructures `layout`");
+    } else if (ts.isImportDeclaration(n) && ts.isStringLiteral(n.moduleSpecifier)) {
+      if (BANNED_MODULES.has(n.moduleSpecifier.text)) at(n, `imports ${n.moduleSpecifier.text}`);
+      const bindings = n.importClause?.namedBindings;
+      if (bindings && ts.isNamedImports(bindings)) {
+        for (const el of bindings.elements) {
+          const imported = (el.propertyName ?? el.name).text;
+          if (BANNED_NAMES.has(imported)) at(el, `imports legacy ${imported}`);
+        }
+      }
+    }
+    ts.forEachChild(n, visit);
+  };
+  visit(sf);
+  return out;
+}
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const root = path.resolve(here, "../../..");
+
+function sources(dir: string): string[] {
+  const out: string[] = [];
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) out.push(...sources(p));
+    else if (/\.ts$/.test(e.name) && !/\.(test|spec)\.ts$/.test(e.name)) out.push(p);
+  }
+  return out;
+}
+
+describe("the web app does not read the legacy layout projection", () => {
+  const files = [
+    ...sources(path.join(root, "apps/web/src")),
+    ...sources(path.join(root, "packages/client/src")),
+  ];
+
+  it("scans the studio, the store, the pages and the client (not vacuous)", () => {
+    const names = files.map((f) => path.relative(root, f));
+    expect(files.length).toBeGreaterThan(20);
+    for (const must of [
+      "apps/web/src/pages/studio-page.ts",
+      "apps/web/src/studio/dashboard-store.ts",
+      "apps/web/src/genui-page.ts",
+      "apps/web/src/studio/wire.ts",
+      "packages/client/src/GenUIClient.ts",
+    ])
+      expect(names).toContain(must);
+  });
+
+  // The HTTP client's DTO return types still name the server's compat field until D1a removes
+  // the `layout` fields from api.ts; it only TYPES them, nothing reads one. Exact, with a reason.
+  const ALLOWED: Record<string, string[]> = {
+    "packages/client/src/GenUIClient.ts": ["imports legacy PublicLayoutSchema"],
+  };
+
+  it("finds nothing (beyond the exact, reasoned allowlist)", () => {
+    const seen: Record<string, string[]> = {};
+    const hits = files.flatMap((f) => {
+      const rel = path.relative(root, f);
+      return legacyLayoutReads(fs.readFileSync(f, "utf8"), rel).filter((h) => {
+        const what = h.replace(/^[^:]+:\d+: /, "");
+        if (ALLOWED[rel]?.includes(what)) {
+          (seen[rel] ??= []).push(what);
+          return false;
+        }
+        return true;
+      });
+    });
+    expect(hits).toEqual([]);
+    // An allowlist entry that no longer matches must be deleted, not left to rot.
+    expect(seen).toEqual(ALLOWED);
+  });
+
+  it("@genui/web does not depend on @genui/ui-sdk", () => {
+    const pkg = JSON.parse(fs.readFileSync(path.join(root, "apps/web/package.json"), "utf8"));
+    expect({ ...pkg.dependencies, ...pkg.devDependencies }).not.toHaveProperty("@genui/ui-sdk");
+  });
+
+  describe("fires on each violation (negative cases)", () => {
+    const bad: [string, string][] = [
+      ["a `.layout` read off a dashboard detail", "const l = res.layout;"],
+      ["an optional-chained read", "const l = detail?.layout ?? null;"],
+      ["a signal write of it", "this.store.layout.set(res.layout);"],
+      ["a bracket read", 'const l = res["layout"];'],
+      ["a destructure", "const { layout } = res;"],
+      ["an object-literal binding", "const o = { layout: x };"],
+      ["a shorthand binding", "const o = { layout };"],
+      ["a legacy type import", 'import type { PublicLayoutSchema } from "@genui/shared";'],
+      ["an aliased legacy import", 'import { UIComponent as C } from "@genui/shared";'],
+      ["the optimistic fold", 'import { applyOpsLocally } from "@genui/ui-sdk";'],
+      ["the ui-sdk package", 'import { GenUIClient } from "@genui/ui-sdk";'],
+    ];
+    it.each(bad)("%s", (_what, src) => {
+      expect(legacyLayoutReads(src).length).toBeGreaterThan(0);
+    });
+
+    it("lets a compiled Blueprint's own `layout` through", () => {
+      expect(legacyLayoutReads("walk(blueprint.layout); walk(wire.blueprint.layout);")).toEqual([]);
+      expect(legacyLayoutReads("const x = wire.blueprint.layout;")).toEqual([]);
+    });
+
+    it("ignores a comment or string that merely says layout", () => {
+      expect(legacyLayoutReads('// res.layout\nconst s = "res.layout";')).toEqual([]);
+    });
+  });
+});

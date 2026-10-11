@@ -1,3 +1,5 @@
+import { type GenUIClient, WriteTimeoutError } from "@genui/client";
+import { type Signal, createSignal } from "@genui/client";
 import type {
   A2UIView,
   AgentSurfaceState,
@@ -12,9 +14,7 @@ import type {
 } from "@genui/shared";
 import { REPAIR_CHAT } from "@genui/shared";
 import type { Operation } from "@loom-ui/core";
-import { type GenUIClient, WriteTimeoutError } from "./GenUIClient.js";
 import type { HydrationController } from "./HydrationController.js";
-import { type Signal, createSignal } from "./signals.js";
 
 // Client-side state for one open dashboard: the layout signal (optimistic for
 // visual edits), checkpoint history, notifications, and the chat feed.

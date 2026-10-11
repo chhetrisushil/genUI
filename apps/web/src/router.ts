@@ -1,4 +1,4 @@
-import { createSignal } from "@genui/ui-sdk";
+import { createSignal } from "@genui/client";
 
 export type Route =
   | { page: "home"; applicationId?: string }
