@@ -1,7 +1,7 @@
-import type { CanonicalDataShape, LayoutNode } from "@genui/shared";
+import type { CanonicalDataShape } from "@genui/shared";
 import type { Blueprint, Widget } from "@loom/blueprint-runtime";
 import { describe, expect, it } from "vitest";
-import { describePayload, widgetsFromBlueprint, widgetsFromBlueprintLayout } from "./payload";
+import { describePayload, widgetsFromBlueprint } from "./payload";
 
 const METRIC: CanonicalDataShape = {
   type: "metric",
@@ -145,59 +145,27 @@ describe("widgetsFromBlueprint", () => {
   });
 });
 
-function blueprintLayout(): LayoutNode {
-  return {
-    id: "root",
-    order: "m",
-    kind: "container",
-    direction: "column",
-    span: 12,
-    children: [
-      {
-        id: "w_bars",
-        order: "n",
-        kind: "widget",
-        span: 6,
-        component: { name: "bar_chart", version: "1.0.0" },
-        props: { title: "By region" },
-        binding: { opaqueHandle: "OPQ_2", priority: "P1" },
-      },
-      {
-        id: "row",
-        order: "b",
-        kind: "container",
-        direction: "row",
-        span: 12,
-        children: [
-          {
-            id: "w_metric",
-            order: "c",
-            kind: "widget",
-            span: 3,
-            component: { name: "metric_card", version: "1.0.0" },
-            props: { title: "Revenue" },
-            binding: { opaqueHandle: "OPQ_1", priority: "P0" },
-          },
-          {
-            id: "w_unbound",
-            order: "a",
-            kind: "widget",
-            span: 3,
-            component: { name: "metric_card", version: "1.0.0" },
-            props: {},
-          },
-        ],
-      },
-    ],
+describe("an authoring page (the production Experience, compiled)", () => {
+  // Slice 6.2 / A4b: a published authoring blueprint is projected from the SAME compiled Blueprint a
+  // studio dashboard is, so these are the cases the authoring-tree projection used to own.
+  const bp: Blueprint = {
+    _tag: "Blueprint",
+    irVersion: "2.4.0",
+    id: "bp_a@sha256:y",
+    title: "Authored",
+    projections: ["loom-ui.hydration"],
+    layout: {
+      type: "grid",
+      id: "root",
+      columns: 12,
+      children: [
+        { span: 6, node: widget("w_bars", "bar_chart", { title: "By region", handle: "OPQ_2" }) },
+        { span: 3, node: widget("w_metric", "metric_card", { title: "Revenue", handle: "OPQ_1" }) },
+        { span: 3, node: widget("w_unbound", "metric_card", {}) },
+      ],
+    },
   };
-}
-
-describe("widgetsFromBlueprintLayout", () => {
-  const widgets = widgetsFromBlueprintLayout(blueprintLayout(), { OPQ_1: METRIC, OPQ_2: BARS });
-
-  it("flattens containers in fractional sibling order", () => {
-    expect(widgets.map((w) => w.id)).toEqual(["w_unbound", "w_metric", "w_bars"]);
-  });
+  const widgets = widgetsFromBlueprint(bp, { OPQ_1: METRIC, OPQ_2: BARS });
 
   it("keeps each widget's span and binds its data", () => {
     expect(widgets.find((w) => w.id === "w_metric")).toMatchObject({ span: 3, data: METRIC });

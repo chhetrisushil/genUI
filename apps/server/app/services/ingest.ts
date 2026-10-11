@@ -1,16 +1,19 @@
-import { type IngestIR, IngestIRSchema, heuristicTextToIR, irToBlueprint } from "@genui/shared";
-import type { Blueprint } from "@genui/shared";
+import { type IngestIR, IngestIRSchema, heuristicTextToIR } from "@genui/shared";
+import type { Experience } from "@loom-ui/core";
 import type { LoomApp } from "@loom/app";
+import { irToRoot } from "../authoring/ingest";
 import { UserFacingError } from "../errors";
 import { IngestBlueprintFlow, type IngestFlowOutput } from "../flows/ingest-blueprint/flow";
 import { INGEST_SYSTEM } from "../llm/prompts";
-import { type LineageRecord, createLineage, getVersion, putVersion } from "../store/blueprints";
+import type { LineageRecord } from "../store/blueprintLineage";
 import { newId } from "../store/db";
 import { gemini } from "../wiring";
+import { createBlueprint } from "./authoringBlueprints";
 
 // ── Ingestion service (design §4) ────────────────────────────────────────────
 // Turn a Figma file, a PRD/prompt, or a screenshot into a NEW authoring blueprint
-// lineage — an UNBOUND version whose widgets carry semantic labels. Figma and
+// lineage — an UNBOUND Experience whose semantic nodes carry semantic labels (slice 6.2 / A4b:
+// the IR pipeline is unchanged, only its output is an Experience root, `irToRoot`). Figma and
 // PRD/prompt run through the ingest-blueprint flow (auditable run); screenshot
 // uses a Gemini vision call (the text-effect layer is not multimodal), degrading
 // to a deterministic sketch when the model is unavailable. Data wiring is a later
@@ -38,7 +41,7 @@ export interface IngestInput {
 
 export interface IngestResult {
   lineage: LineageRecord;
-  head: Blueprint;
+  head: Experience;
   fellBack: boolean;
   tokens: { input: number; output: number };
 }
@@ -134,23 +137,14 @@ export async function ingestBlueprint(input: IngestInput): Promise<IngestResult>
     tokens = out.tokens;
   }
 
-  // IR → unbound blueprint → persist as a new content-addressed lineage.
-  const blueprintId = newId("bp");
-  const genesis = irToBlueprint(ir, {
-    blueprintId,
-    author: input.ownerId,
-    sourceKind: input.kind,
-    createdAt: new Date().toISOString(),
-  });
-  const genesisVersion = await putVersion(genesis);
+  // IR → unbound Experience → persist as a new content-addressed lineage. The order keys are
+  // salted by the owner (the authenticated principal).
   const title = (input.title?.trim() || ir.title || "Imported blueprint").slice(0, 120);
-  const lineage = await createLineage({
-    id: blueprintId,
-    title,
+  const created = await createBlueprint({
     ownerId: input.ownerId,
-    genesisVersion,
+    title,
     sourceKind: input.kind,
+    root: irToRoot(ir, { author: input.ownerId }),
   });
-  const head = (await getVersion(genesisVersion)) as Blueprint;
-  return { lineage, head, fellBack, tokens };
+  return { lineage: created.lineage, head: created.head, fellBack, tokens };
 }

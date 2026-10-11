@@ -2,7 +2,7 @@ import * as path from "node:path";
 import { SOURCE_LOCALE } from "@genui/i18n";
 import { DEFAULT_NAMESPACE } from "@genui/i18n/node";
 import type { TranslatableText } from "@genui/shared";
-import { collectBlueprintText, collectDataText, mergeTranslatable } from "@genui/shared";
+import { collectDataText, collectExperienceText, mergeTranslatable } from "@genui/shared";
 import { migratePostgresStores } from "@loom/plugin-postgres";
 import { Pool } from "pg";
 import { openToolSession } from "./boot-tools";
@@ -59,8 +59,8 @@ async function collect(
   const dashboardStore = await import("../app/store/dashboards");
   const dashboardStore2 = await import("../app/services/dashboards");
   const { checkpointText } = await import("../app/services/experience");
-  const blueprintStore = await import("../app/store/blueprints");
-  const { getProduction } = await import("../app/store/governance");
+  const { getAuthoringVersion } = await import("../app/store/authoringVersions");
+  const { authoritativeProduction } = await import("../app/services/governance");
 
   // Whole-estate by nature, so this reads the tables directly rather than through
   // the per-owner listings the product uses.
@@ -124,12 +124,12 @@ async function collect(
   let blueprints = 0;
   for (const row of lineages) {
     // What a public link serves is the PRODUCTION pointer, not the head.
-    const production = await getProduction(row.id);
+    const production = await authoritativeProduction(row.id);
     const versionHash = production?.versionHash ?? (includeDrafts ? row.head_version : undefined);
     if (versionHash === undefined) continue;
-    const version = await blueprintStore.getVersion(versionHash);
+    const version = await getAuthoringVersion(versionHash);
     if (!version) continue;
-    lists.push(collectBlueprintText(version.layout));
+    lists.push(collectExperienceText(version.root));
     blueprints++;
   }
 

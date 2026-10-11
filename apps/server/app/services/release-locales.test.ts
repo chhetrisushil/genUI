@@ -1,4 +1,4 @@
-import type { Blueprint, LayoutNode } from "@genui/shared";
+import type { Experience } from "@loom-ui/core";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // Only the catalogue source is mocked: everything else under test is real, and
@@ -13,12 +13,13 @@ import { evaluateReleaseLocales } from "./release-locales";
 const available = serverI18n.available as unknown as ReturnType<typeof vi.fn>;
 const catalog = serverI18n.catalog as unknown as ReturnType<typeof vi.fn>;
 
-function blueprint(...titles: string[]): Blueprint {
+function blueprint(...titles: string[]): Experience {
   return {
-    blueprintId: "bp1",
-    versionHash: "v1",
+    experienceId: "bp1",
+    versionHash: "sha256:v1",
     parents: [],
-    layout: {
+    intent: { objective: "t", source: "user" },
+    root: {
       id: "root",
       order: "U",
       kind: "container",
@@ -27,16 +28,18 @@ function blueprint(...titles: string[]): Blueprint {
       children: titles.map((title, i) => ({
         id: `w${i}`,
         order: "G",
-        kind: "widget" as const,
+        kind: "semantic" as const,
+        type: "metric_card",
+        typeVersion: "1.0.0",
         span: 6,
-        component: { name: "metric_card", version: "1.0.0" },
-        props: { title },
+        label: { key: title, fallback: title },
+        props: {},
       })),
-    } as LayoutNode,
+    },
     providers: {},
-    vocabularyFloor: { minSdkVersion: "1.0.0", components: [] },
+    vocabularyFloor: { types: [] },
     meta: { author: "u", createdAt: "2026-01-01T00:00:00Z", sourceKind: "prompt" },
-  } as Blueprint;
+  } as Experience;
 }
 
 beforeEach(() => {

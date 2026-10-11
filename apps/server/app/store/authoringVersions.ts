@@ -179,6 +179,20 @@ export async function recordLegacySidecar(
   return { collidesWith: rows.map((r) => r.old_hash) };
 }
 
+/**
+ * The vocabulary floors the A3 rehash recorded verbatim for `newHash` (one per old hash that
+ * mapped to it: old -> new is many-to-one, the floor is not in the hash). Empty for a version
+ * written after the migration. The Experience's own floor is `{types: []}`, so this is where the
+ * old `{minSdkVersion, components}` lives.
+ */
+export async function legacyFloorsOf(newHash: string, db: Queryable = appDb): Promise<unknown[]> {
+  const { rows } = await db.query<{ legacy_floor: unknown }>(
+    "SELECT legacy_floor FROM app.authoring_hash_map WHERE new_hash = $1 AND legacy_floor IS NOT NULL ORDER BY old_hash",
+    [newHash]
+  );
+  return rows.map((r) => r.legacy_floor);
+}
+
 /** The sealed Experience at `versionHash`, verified against its bytes; undefined when unknown. */
 export async function getAuthoringVersion(versionHash: string): Promise<Experience | undefined> {
   const { rows } = await appDb.query(

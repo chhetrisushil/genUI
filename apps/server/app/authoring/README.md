@@ -94,7 +94,7 @@ the sidecar (floor) beside the row.
 `property.test.ts` — fast-check over random histories (round trip + replay identity, with
 non-vacuity assertions); `units.test.ts` — catalogue, order keys, intent, provider, messages.
 
-## The store and services (6.2 / A2) — beside the old ones, not routed to
+## The store and services (6.2 / A2) — the authoring store since A4b
 
 | File | What it does |
 |---|---|
@@ -111,7 +111,7 @@ Rules worth knowing:
 - **Scrub / rebase replay recorded history with `legacyBind`**; new writes are strict.
 - **A rebase conflict lands nothing** (the old service left a half lineage); the failing seq is returned.
 - **Fork barriers must be in the parent's history** (its own version or an ancestor).
-- **Not enforced here, for the A4b routes:** ownership of `ontoVersion` / merge operands / `atVersion` of a *foreign* lineage. `getAuthoringSummary(hash).lineageId` now makes that check one lookup.
+- **Not enforced here — the routes enforce it (A4b, below):** ownership and the ancestry of every caller-supplied hash. The service takes owner and author as inputs.
 - **`authoring_hash_map.new_hash` is NOT unique.** Old to new is many-to-one (see above); `recordLegacySidecar` returns the other old hashes already on a new hash so the migration can report the collision.
 
 ## The rehash migration (6.2 / A3) — `pnpm --filter @genui/server migrate:authoring`
@@ -179,3 +179,84 @@ A lineage that converts but does not replay (`replay: mismatch`) is migrated, ca
 
 `test/migrate-authoring.itest.ts` seeds a legacy database with genUI's OLD reducer and real `v_` hashes (forks, a merge, approvals,
 votes, promotions, a public link, a tamper, a reorder, `params`, two collisions), then proves the above.
+
+## The flip (6.2 / A4b) — the routes serve the new store
+
+`http/authoringRoutes.ts` is the whole `/api/authoring/*` surface; the old `services/blueprints.ts`, the
+`apply-operation` flow and the dual copy of the transient interpreter in `services/hydrate.ts` are gone
+(the OLD TABLES stay for verify-then-drop in 6.3).
+
+### Boot guard (U6, migrate-before-serve)
+
+`assertAuthoringReady` runs ONCE at the top of the router, before any ownership check and before the body
+is read, for every path under `/api/authoring/` — the public page (`GET /api/authoring/public/:token`,
+above the auth gate) takes the same gate. It answers `503 authoring data not migrated — run
+migrate:authoring` until `app.schema_migrations` holds `2026-10-authoring-experience`, or there is no
+legacy `blueprint_versions` row at all.
+
+**Quarantine (decision, A4b):** any quarantined lineage means the migration is NOT recorded, so the guard
+stays closed: authoring routes AND public pages answer 503, including the pages of lineages that
+converted and the pages of lineages whose production pointer is still a legacy `v_` hash (only the
+legacy `publish.ts` ever resolved those, and it is gone). The alternatives — serving converted lineages
+while others are quarantined, or keeping a legacy reader for the quarantined ones — were rejected: a
+second read path is exactly the second implementation of the migration that U6 ruled out, and a public
+link that works for some lineages and 503s for others is harder to operate than one clearly closed
+switch. The fix is operational: resolve the quarantine list, re-run `--confirm-live`.
+
+### Authorization model, route by route
+
+| Route | Who | Hashes the caller supplies |
+|---|---|---|
+| `GET/POST /blueprints`, `POST /ingest`, `GET /tools` | any signed-in principal; the OWNER is the principal | — |
+| `GET /blueprints/:id`, `POST …/op`, `…/refine`, `…/scrub`, `…/bind-tool`, `…/publish`, `GET …/governance` | the lineage's OWNER | `expectedHead` is only compared to the head |
+| `POST …/fork` | owner of the PARENT (read access) | `atVersion` in the history of the parent's head |
+| `POST …/rebase` | owner of the SOURCE | `ontoVersion` in the ancestry of the head of a lineage the caller owns |
+| `POST /merge` | any principal | BOTH operands in the ancestry of the head of a lineage the caller owns; the auto-title only names lineages the caller owns |
+| `POST …/presubmit`, `…/approvals`, `…/promote`, `…/rollback`, `…/hydrate`, `GET …/release-locales` | the lineage's OWNER | `versionHash` in the history of THAT lineage's head (default: the head) |
+| `GET /versions/:hash` | any principal | the hash in the ancestry of the head of a lineage the caller owns |
+| `POST /approvals/:id/vote` | an APPROVER of that approval (membership, not ownership) | — |
+| `GET /public/:token` | nobody (the unguessable token is the grant) | — |
+
+A foreign lineage and an unknown one are the SAME 404 (`blueprint not found`); an unreadable hash and an
+unknown one are the SAME 404 (`version not found`). `lineage_id` ownership alone is NOT the test for a
+hash: a fork's genesis belongs to its parent, and a hash the caller merely knows reads nothing. `author`
+and `ownerId` come from the authenticated principal; no request field can set either.
+
+### The op allowlist (U10)
+
+`insertNode removeNode moveNode setProps setLabel setTitle setPlacement bindProvider unbindProvider
+remapProvider removeProvider prompt`. Refused with a 422 `{ok:false, code, error}` that appends nothing:
+`declassify*`, `bindProjection`, `setRole` — as an op, nested in a `prompt`'s `materialized`, and as the
+fields of a node an `insertNode` carries (`role`/`owner` on a container, `projection` on a semantic node).
+
+### What is not authority
+
+- A `superseded` approval (the rehash could not prove it, or it was pending) and an `uncarried` promotion
+  are history. `promote` and `rollback` cite only `approved` approvals; `authoritativeProduction` (public
+  page, publish, MCP listing, governance view, content-extraction scripts) additionally requires the
+  cited approval to still be `approved` for that very version.
+- `promote()` re-verifies, at the moment of promotion: the MIGRATED vocabulary floor
+  (`authoring_hash_map.legacy_floor`, because the Experience's own floor is `{types: []}`), renderer
+  coverage (`renderer-coverage` replaced the floor check, U7), tool-pin freshness and required locales.
+- A head that carries ANOTHER lineage's `experienceId` (a fork with no edit of its own, or the loser of
+  a shared old hash after the rehash) is flagged `headForeign: true` in the lineage view and the
+  governance view, and can be neither submitted for approval nor promoted from that lineage.
+
+### Other behaviour worth knowing
+
+- **Hydration** runs through loom-ui's `serveHandles` (one interpreter with the dashboards). **A non-empty
+  `outputShapeHash` is now an ENFORCED shape check** — the old authoring interpreter never read it. Authoring
+  writes `""` + `outputCheck: "contract"`; only a hand-written or migrated provider carrying a stale hash
+  starts failing at load (`output-shape-mismatch`).
+- **bind-tool** writes the new provider shape: `Named "<tool>|<type>"` for a built-in reshaper, or `QuickJS`
+  naming the script's content address (the source is put in the content store first).
+- **The public page** is `{title, versionHash, blueprint, inventory, data}`: the production Experience compiled
+  for an anonymous visitor (no clearance: a classified binding is a placeholder) in the visitor's language,
+  and the public handle inventory; never a provider, tool name, script or pin. Data is hydrated under the
+  publisher, only for handles the compiled page still binds.
+- **Refine** keeps the durable `refine-blueprint` flow; its edit intents are materialised into loom-ui ops
+  (`authoring/refine.ts`, order keys salted by the author) and landed as ONE `prompt` operation. Offline,
+  the stand-in model understands `add <thing>`, `remove <node id>`, `rename <node id> to <title>`.
+- **Ingest** keeps the IR pipeline (Figma stays deterministic); `authoring/ingest.ts` turns the IR into the
+  genesis root (unbound semantic nodes, salted order keys).
+- The authoring web app (`apps/authoring`) still speaks the old DTOs until A5.

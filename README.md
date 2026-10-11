@@ -378,6 +378,26 @@ boot and every `GENUI_ORPHAN_SWEEP_MS` (default 10 min). `GENUI_ORPHAN_SWEEP=0`
 turns it off. The scan folds every execution in the log, so its cost grows until
 retention is wired.
 
+### The authoring boot guard (migrate before serve)
+
+The authoring platform (`/api/authoring/*`, and the login-free authoring public pages at
+`/api/authoring/public/<token>`) serves only a database whose authoring data has been rehashed to
+sealed Experiences. **Until `pnpm --filter @genui/server migrate:authoring -- --confirm-live` has
+recorded its migration, every one of those routes answers `503 authoring data not migrated`** — a
+fresh database with no legacy authoring versions counts as migrated. The server says so in its boot
+log and keeps serving everything else (dashboards, studio, Slack, MCP).
+
+**A quarantined lineage keeps the guard closed.** The migration records nothing while any lineage
+could not be converted, so the whole authoring surface — public pages of lineages that DID convert
+and of ones that only ever had a legacy `v_` production pointer included — stays 503 until the
+operator resolves the quarantine list (`migrate:authoring` prints it; `--verify` says
+`convertedAll: false`). This is deliberate: fail loud, never a half-served estate, and no legacy
+fallback reader exists for a public page. See `apps/server/app/authoring/README.md`.
+
+At boot, with the guard open, the parked approval executions of `superseded` approvals are
+cancelled (the rehash supersedes every pending approval; its gate run binds evidence that no longer
+exists under that hash). Re-submit for approval after the migration.
+
 ## Testing
 
 A full hermetic, deterministic suite spans unit → integration → browser e2e, plus a

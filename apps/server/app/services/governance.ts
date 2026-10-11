@@ -1,13 +1,18 @@
 import {
-  type Blueprint,
   type ClientFloor,
   type PresubmitReport,
   type RegistrySnapshot,
-  checkPinFreshness,
   checkVocabularyFloor,
 } from "@genui/shared";
+import {
+  checkExperiencePinFreshness,
+  checkRendererCoverage,
+} from "@genui/shared/experience-governance";
 import type { LoomApp } from "@loom/app";
+import type { WorkflowRuntime } from "@loom/workflow-runtime";
+import { authoringCatalogFor } from "../authoring/catalog";
 import { UserFacingError } from "../errors";
+import { DEPLOYED_RENDERER_KINDS } from "../experience/deployedKinds";
 import {
   type ApprovalDecision,
   ApprovalGateFlow,
@@ -18,7 +23,8 @@ import { waitForExecutionChange } from "../http/settle";
 import { mintApprovalGrant } from "../human/approvalGrant";
 import { GATE_SIGNAL } from "../human/effects";
 import { createOrGetLink, getLinkByBlueprint } from "../store/authoringPublic";
-import { getLineage, getVersion } from "../store/blueprints";
+import { getAuthoringVersion, legacyFloorsOf } from "../store/authoringVersions";
+import { getLineage } from "../store/blueprintLineage";
 import { newId } from "../store/db";
 import {
   type ApprovalRecord,
@@ -32,6 +38,7 @@ import {
   latestReport,
   listApprovals,
   listPromotions,
+  listSupersededApprovals,
   listVotes,
   putReport,
   recordVote,
@@ -44,11 +51,32 @@ import { evaluateReleaseLocales, releasePolicy } from "./release-locales";
 // The pipeline that gates production: an automated machine-checkable presubmit,
 // a durable human-approval suspension bound to content-addressed evidence, and a
 // promotion pointer whose advance re-verifies the floor at promote time.
+//
+// Slice 6.2 / A4b: over the new store (sealed Experiences in `app.authoring_versions`). Authority
+// rules that outlive the rehash migration:
+//   - a `superseded` approval and an `uncarried` promotion are HISTORY, never authority: promote
+//     and rollback cite only `approved` approvals, `getProduction` skips an uncarried newest row,
+//     and `authoritativeProduction` additionally requires the cited approval to still be approved
+//     for that version;
+//   - the migrated vocabulary floor lives in `authoring_hash_map.legacy_floor` (the Experience's
+//     own floor is `{types: []}`), so promote reads it there;
+//   - a head that carries ANOTHER lineage's experienceId (a fork with no edit yet, or the loser of
+//     a shared old hash) is flagged and cannot be submitted or promoted from this lineage.
 
 let app: LoomApp;
 export function bindGovernanceApp(a: LoomApp): void {
   app = a;
 }
+
+/** A layout with nothing in it: `checkVocabularyFloor` also derives the required components from a layout, which the renderer-coverage check now does on the Experience. */
+const EMPTY_LAYOUT = {
+  id: "root",
+  order: "a0",
+  kind: "container",
+  direction: "grid",
+  span: 12,
+  children: [],
+};
 
 /** What the deployed authoring/web client can render (the vocabulary floor). The
  * built-in widget set at the SDK version the client ships. */
@@ -82,19 +110,41 @@ async function runFlowToCompletion<O>(flow: unknown, input: unknown, prefix: str
   return state.variables._output as O;
 }
 
+/** The lineage's owner and the version, or a 404 (the route has already authorized the caller). */
+async function subjectOf(blueprintId: string, versionHash: string) {
+  const [lineage, version] = await Promise.all([
+    getLineage(blueprintId),
+    getAuthoringVersion(versionHash),
+  ]);
+  if (!lineage) throw new UserFacingError(`blueprint "${blueprintId}" not found`, 404);
+  if (!version) throw new UserFacingError(`version "${versionHash}" not found`, 404);
+  return { lineage, version };
+}
+
+/**
+ * The version belongs to ANOTHER lineage (`experienceId` is inside the hash): a fork's barrier
+ * before its first edit, a rebase onto a foreign version with nothing to replay, or the loser of a
+ * shared old hash after the A3 rehash. It is the other lineage's artifact: it is flagged in the
+ * API and may be neither submitted nor promoted from this one.
+ */
+export const isForeignVersion = (lineageId: string, version: { experienceId: string }): boolean =>
+  version.experienceId !== lineageId;
+
+const FOREIGN_MESSAGE =
+  "this version belongs to another lineage (a fork with no edit of its own yet, or a migrated lineage that shared history) — edit it first, or promote it from the lineage it belongs to";
+
 /** Run the presubmit gate against a version and persist the content-addressed report. */
 export async function runPresubmit(input: {
   blueprintId: string;
   versionHash: string;
   actor: string;
 }): Promise<StoredReport> {
-  const version = await getVersion(input.versionHash);
-  if (!version) throw new UserFacingError(`version "${input.versionHash}" not found`, 404);
+  const { lineage, version } = await subjectOf(input.blueprintId, input.versionHash);
   const registry = await registrySnapshot();
   const presubmitInput: PresubmitInput = {
-    blueprint: version,
+    experience: version,
     registry,
-    floor: DEPLOYED_CLIENT_FLOOR,
+    ownerId: lineage.ownerId,
   };
   const out = await runFlowToCompletion<PresubmitOutput>(
     PresubmitFlow,
@@ -130,6 +180,8 @@ export async function submitForApproval(input: {
   requiredQuorum?: number;
   approvers?: string[];
 }): Promise<SubmitResult> {
+  const { lineage, version } = await subjectOf(input.blueprintId, input.versionHash);
+  if (isForeignVersion(lineage.id, version)) throw new UserFacingError(FOREIGN_MESSAGE, 422);
   const report = await runPresubmit({
     blueprintId: input.blueprintId,
     versionHash: input.versionHash,
@@ -274,15 +326,36 @@ export async function promote(input: {
       422
     );
 
-  const version = (await getVersion(input.versionHash)) as Blueprint;
+  const { lineage, version } = await subjectOf(input.blueprintId, input.versionHash);
+  if (isForeignVersion(lineage.id, version)) throw new UserFacingError(FOREIGN_MESSAGE, 422);
   const registry = await registrySnapshot();
-  const floorCheck = checkVocabularyFloor(version, DEPLOYED_CLIENT_FLOOR);
-  if (floorCheck.status === "fail")
+  // The migrated floor: the Experience's own floor is `{types: []}`, so the check that a version
+  // still renders on the deployed client's SDK reads the floor the rehash recorded verbatim.
+  for (const legacyFloor of await legacyFloorsOf(input.versionHash)) {
+    const floorCheck = checkVocabularyFloor(
+      { vocabularyFloor: legacyFloor, layout: EMPTY_LAYOUT } as unknown as Parameters<
+        typeof checkVocabularyFloor
+      >[0],
+      DEPLOYED_CLIENT_FLOOR
+    );
+    if (floorCheck.status === "fail")
+      throw new UserFacingError(
+        `promotion blocked — vocabulary floor changed since approval: ${floorCheck.detail}`,
+        422
+      );
+  }
+  // And what a floor was for: every node still resolves to a kind the deployed client draws.
+  const coverage = checkRendererCoverage(version, {
+    catalog: authoringCatalogFor(lineage.ownerId),
+    surface: "web",
+    kinds: DEPLOYED_RENDERER_KINDS,
+  });
+  if (coverage.status === "fail")
     throw new UserFacingError(
-      `promotion blocked — vocabulary floor changed since approval: ${floorCheck.detail}`,
+      `promotion blocked — renderer coverage changed since approval: ${coverage.detail}`,
       422
     );
-  const pinCheck = checkPinFreshness(version, registry);
+  const pinCheck = checkExperiencePinFreshness(version, registry);
   if (pinCheck.status === "fail")
     throw new UserFacingError(
       `promotion blocked — tool drift since approval: ${pinCheck.detail}`,
@@ -348,7 +421,7 @@ export async function rollback(input: {
       "cannot roll back: the approval behind that promotion is no longer approved for this version",
       422
     );
-  const current = await getProduction(input.blueprintId);
+  const current = await authoritativeProduction(input.blueprintId);
   if (current && current.versionHash === input.versionHash)
     throw new UserFacingError("that version is already in production", 409);
   return appendPromotion({
@@ -368,6 +441,29 @@ export interface GovernanceView {
   promotions: PromotionRecord[];
   /** The lineage's public-link token, if published (in production). */
   publicToken?: string;
+  /** The head carries another lineage's experienceId: it can be neither submitted nor promoted from here. */
+  headForeign: boolean;
+}
+
+/**
+ * The production pointer that is AUTHORITY: the newest promotion (`getProduction` already skips an
+ * `uncarried` one) whose cited approval is still `approved` for that very version. A `superseded`
+ * approval — or one a migration re-pointed — grants nothing, so a pointer resting on it serves
+ * nothing rather than something nobody approved.
+ */
+export async function authoritativeProduction(
+  blueprintId: string
+): Promise<PromotionRecord | undefined> {
+  const production = await getProduction(blueprintId);
+  if (production === undefined) return undefined;
+  const cited = await getApproval(production.approvalId);
+  if (
+    cited === undefined ||
+    cited.status !== "approved" ||
+    cited.versionHash !== production.versionHash
+  )
+    return undefined;
+  return production;
 }
 
 /** The full governance state for a lineage — for the authoring client's panel. */
@@ -379,11 +475,57 @@ export async function governanceView(blueprintId: string): Promise<GovernanceVie
     approvals.map(async (a) => ({ ...a, votes: await listVotes(a.id) }))
   );
   const link = await getLinkByBlueprint(blueprintId);
+  const head = await getAuthoringVersion(lineage.headVersion);
   return {
-    ...(await getProduction(blueprintId).then((p) => (p ? { production: p } : {}))),
+    ...(await authoritativeProduction(blueprintId).then((p) => (p ? { production: p } : {}))),
     ...(await latestReport(lineage.headVersion).then((r) => (r ? { headReport: r } : {}))),
     ...(link ? { publicToken: link.token } : {}),
     approvals: withVotes,
     promotions: await listPromotions(blueprintId),
+    headForeign: head !== undefined && isForeignVersion(lineage.id, head),
   };
+}
+
+export interface RetireSummary {
+  /** `superseded` approvals found. */
+  superseded: number;
+  /** Parked executions cancelled by this pass. */
+  cancelled: number;
+  /** Cancellations that threw (left for the next boot). */
+  failed: number;
+}
+
+/**
+ * At boot: cancel the parked approval-gate executions of `superseded` approvals. The A3 rehash
+ * supersedes a PENDING approval (its immutable first event binds the OLD (version, report) pair,
+ * so a vote would resume it on evidence nobody can resolve any more); the run stays parked until
+ * something retires it. `castVote` already refuses a non-pending approval, so this is hygiene —
+ * the census and retention stop seeing an execution nobody can answer. Idempotent: a run already
+ * terminal (or unknown) is skipped.
+ */
+export async function retireSupersededApprovals(
+  runtime: Pick<WorkflowRuntime, "loadState" | "cancel">,
+  log: (message: string) => void = () => {}
+): Promise<RetireSummary> {
+  const summary: RetireSummary = { superseded: 0, cancelled: 0, failed: 0 };
+  for (const a of await listSupersededApprovals()) {
+    summary.superseded++;
+    try {
+      const state = await runtime.loadState(a.executionId);
+      if (state === null || state.status !== "suspended") continue;
+      if (
+        await runtime.cancel(
+          a.executionId,
+          `retired at boot: approval ${a.id} was superseded by the authoring rehash (its evidence names a version that no longer exists under that hash)`
+        )
+      ) {
+        summary.cancelled++;
+        log(`cancelled the parked execution ${a.executionId} of superseded approval ${a.id}`);
+      }
+    } catch (err) {
+      summary.failed++;
+      log(`could not cancel ${a.executionId} (approval ${a.id}): ${String(err).slice(0, 200)}`);
+    }
+  }
+  return summary;
 }

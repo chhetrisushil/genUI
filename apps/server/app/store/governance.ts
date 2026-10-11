@@ -140,6 +140,14 @@ export async function getApproval(id: string): Promise<ApprovalRecord | undefine
   return rows[0] ? toApproval(rows[0]) : undefined;
 }
 
+/** Every `superseded` approval (the A3 rehash supersedes what it could not prove or a pending gate). */
+export async function listSupersededApprovals(): Promise<ApprovalRecord[]> {
+  const { rows } = await appDb.query(
+    "SELECT * FROM app.approvals WHERE status = 'superseded' ORDER BY created_at ASC"
+  );
+  return rows.map(toApproval);
+}
+
 export async function listApprovals(blueprintId: string): Promise<ApprovalRecord[]> {
   const { rows } = await appDb.query(
     "SELECT * FROM app.approvals WHERE blueprint_id = $1 ORDER BY created_at DESC",

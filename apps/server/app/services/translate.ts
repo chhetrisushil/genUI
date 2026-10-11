@@ -3,15 +3,12 @@ import type {
   CanonicalDataShape,
   ChatMessage,
   HydrationResponse,
-  LayoutNode,
   PublicLayoutSchema,
   TranslatableText,
 } from "@genui/shared";
 import {
-  applyBlueprintText,
   applyDataText,
   applyLayoutText,
-  collectBlueprintText,
   collectDataText,
   collectLayoutText,
   flattenLayoutMessages,
@@ -189,21 +186,6 @@ export function localizeData<T extends Record<string, CanonicalDataShape | undef
   if (isSourceLocale(locale)) return data;
   const map = resolveTranslations(collectDataText(data), locale);
   return Object.keys(map).length === 0 ? data : applyDataText(data, map);
-}
-
-/**
- * An authoring blueprint's node tree with its generated text rendered in `locale`.
- *
- * This is the saved-artifact path the whole design turns on: the tree is projected
- * on the way out and the stored version is never rewritten, so its content-addressed
- * versionHash is identical in every language — fork, rebase, merge and the
- * determinism self-check all keep working, and a blueprint saved before any of this
- * existed renders translated with no migration.
- */
-export function localizeBlueprintLayout<T extends LayoutNode>(root: T, locale: string): T {
-  if (isSourceLocale(locale)) return root;
-  const map = resolveTranslations(collectBlueprintText(root), locale);
-  return Object.keys(map).length === 0 ? root : applyBlueprintText(root, map);
 }
 
 /**

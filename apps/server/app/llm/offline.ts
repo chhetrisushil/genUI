@@ -1,3 +1,4 @@
+import { inferComponent } from "@genui/shared";
 import {
   type LlmProvider,
   type LlmRequest,
@@ -187,6 +188,17 @@ function reshapeFor(tool: string): string | undefined {
   return map[tool];
 }
 
+/**
+ * A reshape script for a tool whose result is wanted as a STATUS card (the contract in the request
+ * says `"type": "status"`). Only where a builtin reshaper does not exist for the pair, so a no-code
+ * bind-to-tool really exercises the script path (the authoring itest binds `inventory.levels` to a
+ * status card): the model-authored, sandbox-proven, content-addressed reshape.
+ */
+function statusReshapeFor(tool: string): string | undefined {
+  if (tool !== "inventory.levels") return undefined;
+  return '(() => { const low = input.items.filter(i => i.qty <= i.reorder_point); return { type: "status", level: low.length > 1 ? "critical" : low.length === 1 ? "warning" : "ok", headline: low.length === 0 ? "Stock is healthy" : low.length + " position(s) at reorder point", detail: low.slice(0, 3).map(i => i.sku + " @ " + i.warehouse).join(", ") || undefined }; })()';
+}
+
 export class OfflineLlmProvider implements LlmProvider {
   async complete(request: LlmRequest): Promise<LlmResponse> {
     // Tool-calling (ReAct agent) requests can't be served offline — there's no
@@ -338,6 +350,48 @@ export class OfflineLlmProvider implements LlmProvider {
       });
     }
 
+    // Authoring-blueprint refinement (a layout TREE, not a dashboard plan): a deterministic stand-in
+    // for the model that understands three phrasings — "add <thing>", "remove <node id>" and
+    // "rename <node id> to <title>" — and nothing else (no edits ⇒ the flow reports it could not
+    // apply the change, as a real model's refusal would). Checked BEFORE the dashboard refiner,
+    // whose pattern this system prompt also matches.
+    if (/layout refinement agent/.test(system)) {
+      const m =
+        /CURRENT LAYOUT:\n([\s\S]*?)\n\nINSTRUCTION:\n([\s\S]*?)\n\nProduce the edits now/.exec(
+          user
+        );
+      const lines = (m?.[1] ?? "").split("\n");
+      const ids = lines.flatMap((l) => {
+        const hit = /^\s*- (\S+) \[/.exec(l);
+        return hit ? [hit[1] as string] : [];
+      });
+      const rootId = ids[0] ?? "root";
+      const text = (m?.[2] ?? "").trim();
+      const lower = text.toLowerCase();
+      const unquote = (v: string): string => v.trim().replace(/^["']|["']$/g, "");
+      const edits: unknown[] = [];
+      let summary = "I could not map that instruction to an edit offline.";
+      const rename = /^(?:rename|retitle)\s+(\S+)\s+(?:to|as)\s+(.+)$/i.exec(text);
+      const remove = /^(?:remove|delete)\s+(\S+)$/i.exec(text);
+      if (rename && ids.includes(rename[1] as string)) {
+        edits.push({ op: "setTitle", node: rename[1], title: unquote(rename[2] as string) });
+        summary = `Renamed ${rename[1]}.`;
+      } else if (remove && ids.includes(remove[1] as string) && remove[1] !== rootId) {
+        edits.push({ op: "remove", node: remove[1] });
+        summary = `Removed ${remove[1]}.`;
+      } else if (/^add\b/.test(lower)) {
+        const label = unquote(text.replace(/^add\s+(?:an?\s+|the\s+)?/i, "")).slice(0, 60);
+        edits.push({
+          op: "add",
+          parent: rootId,
+          component: inferComponent(label),
+          title: label || "New widget",
+        });
+        summary = `Added "${label || "New widget"}".`;
+      }
+      return reply({ summary: `${summary} ${OFFLINE_NOTE}`, edits });
+    }
+
     if (/refinement agent/.test(system)) {
       const planMatch =
         /CURRENT DASHBOARD PLAN:\n(\{[\s\S]*?\})\n\n(?:WIDGET CATALOGUE|AVAILABLE)/.exec(user);
@@ -383,7 +437,8 @@ export class OfflineLlmProvider implements LlmProvider {
 
     if (/data-mapping agent|schema-drift repair agent/.test(system)) {
       const tool = /(?:TARGET )?TOOL:\s*([^\n]+)/.exec(user)?.[1]?.trim() ?? "";
-      const script = reshapeFor(tool);
+      const script =
+        (/"type": "status"/.test(user) ? statusReshapeFor(tool) : undefined) ?? reshapeFor(tool);
       if (script) return reply({ reshapeScript: script });
       // Best-effort passthrough; validation will reject and the caller reports it.
       return reply({ reshapeScript: "(() => input)()" });

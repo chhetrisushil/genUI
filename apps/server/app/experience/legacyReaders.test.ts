@@ -17,7 +17,7 @@ type Why =
   | "compat-field" // the `layout` response field the studio clients still read (6.3 moves them to the wire)
   | "columns" // the checkpoint store / migration that own the columns
   | "composer" // the generate/refine composer still works in artifacts and the bridge converts
-  | "authoring"; // the AUTHORING model's own `version.layout` (A4b), not a checkpoint
+  | "authoring"; // the AUTHORING model's own `version.layout` (the A3 rehash, the old lineage store), not a checkpoint
 
 const ALLOWED: Record<string, { hits: number; why: Why; note: string }> = {
   "app/compose/publicLayout.ts": {
@@ -45,11 +45,6 @@ const ALLOWED: Record<string, { hits: number; why: Why; note: string }> = {
     why: "composer",
     note: "the planner composes artifacts, then materialises an Experience",
   },
-  "app/services/blueprints.ts": {
-    hits: 1,
-    why: "authoring",
-    note: "authoring head.layout (A4b)",
-  },
   "app/services/dashboards.ts": {
     hits: 52,
     why: "legacy-fallback",
@@ -59,11 +54,6 @@ const ALLOWED: Record<string, { hits: number; why: Why; note: string }> = {
     hits: 5,
     why: "bridge",
     note: "writeCheckpoint's projection, experienceOf's title fallback, convertInMemory",
-  },
-  "app/services/hydrate.ts": {
-    hits: 1,
-    why: "authoring",
-    note: "authoring hydrateBlueprint (A4b)",
   },
   "app/services/legacyWire.ts": {
     hits: 2,
@@ -112,17 +102,10 @@ const VIEWER_DIRS = ["app/mcp/", "app/surface/", "app/codegen/", "app/eval/", "s
 const VIEWER_FILES = ["app/services/codegen.ts", "app/services/experiments.ts"];
 const LEGACY_KEYS = new Set(["layout", "manifest", "public_layout", "private_manifest"]);
 
-const VIEWER_ALLOWED: Record<string, { hits: number; note: string }> = {
-  "app/mcp/resolve.ts": {
-    hits: 1,
-    note: "page.layout: the compiled Blueprint's own layout node, not a checkpoint column",
-  },
-  "scripts/localization-spec.ts": { hits: 1, note: "version.layout: the AUTHORING version (A4b)" },
-  "scripts/extract-content-strings.ts": {
-    hits: 1,
-    note: "version.layout: the AUTHORING version (A4b)",
-  },
-};
+// A4b ported the last three (the MCP authoring payload and the two content-extraction scripts'
+// blueprint halves) to the Experience / compiled Blueprint: nothing here reads a legacy-named
+// property any more, and an entry must not come back without a reason and an exact count.
+const VIEWER_ALLOWED: Record<string, { hits: number; note: string }> = {};
 
 /** Property reads / element reads / destructurings naming a legacy key, in one source text. */
 function legacyKeyAccesses(source: string): number {
@@ -230,11 +213,6 @@ describe("legacy projection readers", () => {
       note: "the refine flow's own result artifacts, handed to the composer (legacy-fallback path)",
     },
     "app/http/server.ts": { hits: 1, note: "serverI18n.manifest(): the i18n manifest, not a plan" },
-    "app/services/publish.ts": { hits: 1, note: "version.layout: the AUTHORING version (A4b)" },
-    "app/services/release-locales.ts": {
-      hits: 1,
-      note: "version.layout: the AUTHORING version (A4b)",
-    },
   };
   it("repo-wide, every module touching a legacy-named property is listed, whatever the receiver", () => {
     const actual: Record<string, number> = {};
