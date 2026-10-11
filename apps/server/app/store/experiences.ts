@@ -180,7 +180,9 @@ export async function collectIfOrphan(versionHash: string): Promise<void> {
  * Inside `db`'s transaction, after the dashboard's checkpoints are gone: delete the versions in
  * `candidates` that no remaining checkpoint references, then the blobs those versions referenced
  * that nothing references any more (another dashboard's fork or restore sharing a hash or a
- * script keeps it). Returns the deleted blob addresses (callers forget their cached copies).
+ * script keeps it). A blob an AUTHORING version names (`app.authoring_version_refs`: a QuickJS
+ * script is content-addressed and may be shared by a dashboard and a blueprint) is kept too.
+ * Returns the deleted blob addresses (callers forget their cached copies).
  */
 export async function collectUnreferenced(db: Queryable, candidates: string[]): Promise<string[]> {
   if (candidates.length === 0) return [];
@@ -208,6 +210,8 @@ export async function collectUnreferenced(db: Queryable, candidates: string[]): 
       WHERE b.address = ANY($1)
         AND NOT EXISTS (SELECT 1 FROM app.experience_refs r WHERE r.blob_address = b.address)
         AND NOT EXISTS (SELECT 1 FROM app.experience_versions v WHERE v.content_ref = b.address)
+        AND NOT EXISTS (SELECT 1 FROM app.authoring_version_refs ar WHERE ar.blob_address = b.address)
+        AND NOT EXISTS (SELECT 1 FROM app.authoring_versions av WHERE av.content_ref = b.address)
       RETURNING b.address`,
     [blobCandidates]
   );

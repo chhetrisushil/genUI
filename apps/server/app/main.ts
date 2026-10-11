@@ -223,6 +223,9 @@ async function main(): Promise<void> {
   bindApp(app);
   const { bindBlueprintApp } = await import("./services/blueprints");
   bindBlueprintApp(app);
+  // The loom-ui authoring service (slice 6.2 / A2): built beside the one above, not yet routed to.
+  const { bindAuthoringApp } = await import("./services/authoringBlueprints");
+  bindAuthoringApp(app);
   const { bindGovernanceApp } = await import("./services/governance");
   bindGovernanceApp(app);
   const { bindIngestApp } = await import("./services/ingest");
