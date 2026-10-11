@@ -35,3 +35,22 @@ export async function versionReadableBy(
   );
   return (rowCount ?? 0) > 0;
 }
+
+/**
+ * The lineages among `ids` whose HEAD belongs to another lineage (`authoring_versions.lineage_id`
+ * is the Experience's `experienceId`): a fork with no edit of its own yet, or the loser of a shared
+ * old hash after the rehash. One join, no blob read.
+ */
+export async function foreignHeadLineages(
+  ids: readonly string[],
+  db: Queryable = appDb
+): Promise<Set<string>> {
+  if (ids.length === 0) return new Set();
+  const { rows } = await db.query<{ id: string }>(
+    `SELECT l.id FROM app.blueprint_lineages l
+       JOIN app.authoring_versions v ON v.version_hash = l.head_version
+      WHERE l.id = ANY($1) AND v.lineage_id <> l.id`,
+    [ids]
+  );
+  return new Set(rows.map((r) => r.id));
+}

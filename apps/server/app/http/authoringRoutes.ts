@@ -12,6 +12,7 @@ import * as authhydrate from "../services/hydrate";
 import * as ingest from "../services/ingest";
 import * as publish from "../services/publish";
 import { releaseManifest } from "../services/release-locales";
+import { foreignHeadLineages } from "../store/authoringAccess";
 import { assertAuthoringReady, getAuthoringVersion } from "../store/authoringVersions";
 
 // ── /api/authoring/* — the authoring platform's HTTP surface (slice 6.2 / A4b) ─
@@ -49,6 +50,15 @@ export interface AuthoringHttp {
 }
 
 const SOURCE_KINDS: ReadonlySet<string> = new Set(SourceKind.options.filter((k) => k !== "merge"));
+
+/** A path segment, decoded; a malformed escape is just an id nothing has (the usual 404). */
+const decode = (segment: string): string => {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
+};
 
 const isString = (v: unknown): v is string => typeof v === "string" && v !== "";
 const stringsOf = (v: unknown): string[] | undefined =>
@@ -88,9 +98,13 @@ export async function routeAuthoring(h: AuthoringHttp): Promise<boolean> {
   const route = handle;
 
   if (path === "/api/authoring/blueprints" && method === "GET") {
-    return route(async () =>
-      json(res, 200, { blueprints: await authoring.listBlueprints(userId) })
-    );
+    return route(async () => {
+      const lineages = await authoring.listBlueprints(userId);
+      const foreign = await foreignHeadLineages(lineages.map((l) => l.id));
+      json(res, 200, {
+        blueprints: lineages.map((l) => ({ ...l, headForeign: foreign.has(l.id) })),
+      });
+    });
   }
   if (path === "/api/authoring/blueprints" && method === "POST") {
     return route(async () => {
@@ -182,7 +196,7 @@ export async function routeAuthoring(h: AuthoringHttp): Promise<boolean> {
   const versionMatch = /^\/api\/authoring\/versions\/([^/]+)$/.exec(path);
   if (versionMatch && method === "GET") {
     return route(async () => {
-      const hash = decodeURIComponent(versionMatch[1] as string);
+      const hash = decode(versionMatch[1] as string);
       await access.readableVersion(userId, hash);
       const version = await getAuthoringVersion(hash);
       if (!version) return json(res, 404, { error: msg("version not found") });
@@ -217,7 +231,7 @@ export async function routeAuthoring(h: AuthoringHttp): Promise<boolean> {
       path
     );
   if (!bpMatch) return false;
-  const id = decodeURIComponent(bpMatch[1] as string);
+  const id = decode(bpMatch[1] as string);
   const sub = bpMatch[2];
 
   /** The version a request names (default: the head), proven to be in the history of THIS lineage's head. */

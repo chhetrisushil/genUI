@@ -407,6 +407,12 @@ describe("a clean store: the routes, and who may call them", () => {
     ).lineage;
     // a fork with no edit yet carries the PARENT's id: flagged, and (below) not promotable
     expect((await view(alice, fa.id)).headForeign).toBe(true);
+    const listed = await alice.json<{ blueprints: { id: string; headForeign: boolean }[] }>(
+      "GET",
+      "/api/authoring/blueprints"
+    );
+    expect(listed.blueprints.find((b) => b.id === fa.id)?.headForeign).toBe(true);
+    expect(listed.blueprints.find((b) => b.id === root.id)?.headForeign).toBe(false);
     const ea = await alice.json<{ versionHash: string }>(
       "POST",
       `/api/authoring/blueprints/${fa.id}/op`,
