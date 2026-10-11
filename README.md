@@ -45,6 +45,29 @@ pnpm install
 pnpm dev                  # server :8787, web :5173
 ```
 
+### Running the built apps (production)
+
+`pnpm build` (= `pnpm -r build`, also what CI runs) builds both browser apps, so one process serves
+everything on `GENUI_HTTP_PORT`:
+
+| URL | Serves |
+|---|---|
+| `/api/*`, `/locales/*` | the API and locale catalogues |
+| `/authoring/` | the authoring app (`apps/authoring/dist`); its published, login-free pages are `/authoring/a/:token` |
+| anything else | the studio (`apps/web/dist`) |
+
+```bash
+pnpm build                                  # or: pnpm --filter @genui/authoring build
+pnpm --filter @genui/server start           # http://localhost:8787/authoring/
+```
+
+The authoring app is built with vite `base: "/authoring/"`; its API and locale calls stay absolute
+(`/api`, `/locales`) and so are same-origin with no proxy. `index.html`/`public.html` are `no-cache`,
+hashed files under `assets/` are `immutable`, and an app route under the prefix falls back to the
+shell (a missing file with an extension is a 404). If `apps/authoring/dist` is missing the server logs
+one warning at boot, answers `/authoring/` with a 404 page, and keeps running. In dev,
+`pnpm dev:authoring` serves it at `http://localhost:5174/authoring/`.
+
 ### Database
 
 Two options — pick one and set `DATABASE_URL_LOOM` / `DATABASE_URL_DOMAIN` in

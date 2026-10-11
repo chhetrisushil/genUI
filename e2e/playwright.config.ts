@@ -9,10 +9,10 @@ import { defineConfig, devices } from "@playwright/test";
 
 const PORT = Number(process.env.E2E_HTTP_PORT ?? 18787);
 const BASE = `http://localhost:${PORT}`;
-// The authoring app (apps/authoring) is its own deployable: boot-server.ts serves its dist on this
-// origin and forwards /api and /locales to the real server above.
-const AUTHORING_PORT = Number(process.env.E2E_AUTHORING_PORT ?? 18789);
-const AUTHORING_BASE = `http://127.0.0.1:${AUTHORING_PORT}`;
+// The authoring app (apps/authoring) is served by the SAME server, under /authoring/ — the
+// production path (apps/server/app/http/authoringStatic.ts), no second origin or proxy. The trailing
+// slash matters: a journey's relative `goto("./")` resolves against it.
+const AUTHORING_BASE = `${BASE}/authoring/`;
 const TSX = path.join(__dirname, "../apps/server/node_modules/.bin/tsx");
 
 const DB_LOOM =
@@ -65,7 +65,6 @@ export default defineConfig({
       GENUI_LLM_CORPUS: path.join(__dirname, "../apps/server/test/corpus/plans"),
       GENUI_HTTP_PORT: String(PORT),
       GENUI_MCP_PORT: String(Number(process.env.E2E_MCP_PORT ?? 18788)),
-      E2E_AUTHORING_PORT: String(AUTHORING_PORT),
       GENUI_AUTH_SECRET: "e2e-secret",
       DATABASE_URL_LOOM: DB_LOOM,
       DATABASE_URL_DOMAIN: DB_DOMAIN,

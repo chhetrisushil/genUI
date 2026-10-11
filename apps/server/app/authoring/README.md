@@ -228,6 +228,6 @@ browser carries NO compile: the server compiles, the client draws.
   provider content, as `bundle-privacy` does for the web bundle).
 - **Tests.** `apps/authoring` has a real `vitest` + happy-dom suite; `e2e/journeys/authoring.spec.ts` drives the
   whole flow (prompt ingest, insert, rename, bind-tool, preview, presubmit, approval by a second user, promote,
-  public page in two languages). `e2e/boot-server.ts` serves `apps/authoring/dist` on `E2E_AUTHORING_PORT`
-  (default 18789) and forwards `/api` and `/locales` to the real server; the Playwright `authoring` project
-  targets that origin.
+  public page in two languages). The real server serves `apps/authoring/dist` under
+  `/authoring/` (`app/http/authoringStatic.ts`, the production path; e2e uses it too, with no second origin);
+  the Playwright `authoring` project targets `http://localhost:<port>/authoring/`.

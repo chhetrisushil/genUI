@@ -3,6 +3,7 @@ import { localized } from "@genui/i18n/lit";
 import { LitElement, css, html } from "lit";
 import { customElement, state } from "lit/decorators.js";
 import type { PublicPayload } from "../api.js";
+import { tokenFromPath } from "../base.js";
 import type { CanvasData } from "./preview-canvas.js";
 import { tokens } from "./tokens.js";
 import "./preview-canvas.js";
@@ -58,8 +59,7 @@ export class PublicDashboard extends LitElement {
   }
 
   private get token(): string {
-    const m = /^\/a\/([^/?]+)/.exec(location.pathname);
-    return m ? m[1] : "";
+    return tokenFromPath(location.pathname);
   }
 
   private async load() {
