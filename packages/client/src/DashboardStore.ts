@@ -1,4 +1,3 @@
-import { type GenUIClient, WriteTimeoutError, createSignal } from "@genui/client";
 import type {
   A2UIView,
   AgentSurfaceState,
@@ -11,6 +10,8 @@ import type {
 } from "@genui/shared";
 import { REPAIR_CHAT } from "@genui/shared";
 import type { Operation } from "@loom-ui/core";
+import { type GenUIClient, WriteTimeoutError } from "./GenUIClient.js";
+import { createSignal } from "./signals.js";
 
 // Client-side state for one open dashboard in the studio: the served Experience wire, checkpoint
 // history, notifications, and the chat feed.
@@ -268,7 +269,7 @@ export class DashboardStore {
       if (mine.ifChanged) {
         const shown = this.wire.get();
         if (next !== null && next.blueprint.id === shown?.blueprint.id) return false;
-        // A legacy head already shown as legacy: nothing to re-land (there is no layout to refresh).
+        // Nothing was shown and nothing is served (a head with no wire): nothing to re-land.
         if (next === null && shown === null) return false;
       }
       this.wire.set(next);

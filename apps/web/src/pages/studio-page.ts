@@ -28,7 +28,7 @@ import { watch } from "../lib/signal-controller.js";
 import { go } from "../router.js";
 import { client, session, showToast } from "../state.js";
 import "../studio/dashboard-canvas.js";
-import { DashboardStore } from "../studio/dashboard-store.js";
+import { DashboardStore } from "@genui/client";
 import "../studio/legacy-notice.js";
 import "../studio/chat-panel.js";
 import "../studio/history-drawer.js";

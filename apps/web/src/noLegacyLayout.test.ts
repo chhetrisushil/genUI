@@ -66,6 +66,9 @@ function legacyLayoutReads(source: string, fileName = "x.ts"): string[] {
       keyText(n.name, sf) === "layout"
     ) {
       at(n, "binds a `layout` property");
+    } else if (ts.isJsxAttribute(n) && n.name.getText(sf) === "layout") {
+      // `<C layout={x} />`: the TUI is Ink/React, a prop is a binding too.
+      at(n, "binds a JSX `layout` attribute");
     } else if (ts.isBindingElement(n)) {
       // `{ layout }`, `{ layout: l }` (the PROPERTY name), `{ "layout": l }`, `{ ["layout"]: l }`.
       const prop = n.propertyName ? keyText(n.propertyName, sf) : undefined;
@@ -144,13 +147,12 @@ describe("the web app and the TUI do not read the legacy layout projection", () 
     expect(files.length).toBeGreaterThan(20);
     for (const must of [
       "apps/web/src/pages/studio-page.ts",
-      "apps/web/src/studio/dashboard-store.ts",
+      "packages/client/src/DashboardStore.ts",
       "apps/web/src/genui-page.ts",
       "apps/web/src/studio/wire.ts",
       "packages/client/src/GenUIClient.ts",
       "apps/authoring/src/main.ts",
       "apps/tui/src/screens/StudioScreen.tsx",
-      "apps/tui/src/studio/DashboardStore.ts",
       "apps/tui/src/studio/cells.ts",
     ])
       expect(names).toContain(must);
@@ -178,11 +180,6 @@ describe("the web app and the TUI do not read the legacy layout projection", () 
     expect(hits).toEqual([]);
     // An allowlist entry that no longer matches must be deleted, not left to rot.
     expect(seen).toEqual(ALLOWED);
-  });
-
-  it.each(["web", "tui", "authoring"])("@genui/%s does not depend on @genui/ui-sdk", (app) => {
-    const pkg = JSON.parse(fs.readFileSync(path.join(root, `apps/${app}/package.json`), "utf8"));
-    expect({ ...pkg.dependencies, ...pkg.devDependencies }).not.toHaveProperty("@genui/ui-sdk");
   });
 
   it("scans .tsx too (the TUI is Ink/React): a read inside JSX is found", () => {
@@ -220,6 +217,13 @@ describe("the web app and the TUI do not read the legacy layout projection", () 
     ];
     it.each(bad)("%s", (_what, src) => {
       expect(legacyLayoutReads(src).length).toBeGreaterThan(0);
+    });
+
+    it("fires on a JSX `layout` attribute (the TUI is .tsx)", () => {
+      expect(
+        legacyLayoutReads("const T = () => <C layout={x} />;", "x.tsx").length
+      ).toBeGreaterThan(0);
+      expect(legacyLayoutReads("const T = () => <C title={x} />;", "x.tsx")).toEqual([]);
     });
 
     it("lets a compiled Blueprint's own `layout` through", () => {

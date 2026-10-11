@@ -1,8 +1,8 @@
-import { GenUIClient, WriteTimeoutError } from "@genui/client";
 import type { ExperienceWire, NotificationInfo } from "@genui/shared";
 import { blueprint$, flex } from "@loom/blueprint-runtime";
 import { describe, expect, it, vi } from "vitest";
 import { DashboardStore } from "./DashboardStore.js";
+import { GenUIClient, WriteTimeoutError } from "./GenUIClient.js";
 
 // The studio's store holds the served WIRE only. Every response below still carries the legacy
 // `layout` compat field, with a value no assertion may depend on: proof that nothing reads it.
