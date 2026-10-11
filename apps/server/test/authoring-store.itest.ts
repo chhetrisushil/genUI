@@ -7,11 +7,7 @@ import { createAuthoringService } from "../app/services/authoringBlueprints";
 import { quickJsSpec, widget } from "../app/services/authoringFixtures.test-support";
 import { PgAuthoringStore } from "../app/services/authoringStore";
 import {
-  AUTHORING_MIGRATION_ID,
-  DROP_MIGRATION_ID,
-  assertAuthoringReady,
   authoringAncestry,
-  authoringReady,
   getAuthoringVersion,
   listAuthoringVersions,
   putAuthoringVersion,
@@ -514,36 +510,5 @@ describe("the legacy sidecar A3 needs", () => {
         e2.versionHash,
       ])
     ).toBe(0);
-  });
-});
-
-describe("the boot guard (U6: migrate-before-serve)", () => {
-  it("is ready when the migration ran or nothing legacy exists; 503 otherwise", async () => {
-    const client = await pool.connect();
-    try {
-      await client.query("BEGIN");
-      // (also the drop's own record, which a migrated database carries: it too opens the gate)
-      await client.query("DELETE FROM app.schema_migrations WHERE id = ANY($1)", [
-        [AUTHORING_MIGRATION_ID, DROP_MIGRATION_ID],
-      ]);
-      expect(await authoringReady(client)).toBe(true); // no legacy table: nothing to migrate
-      // The table is gone from every database (6.3 X1; the boot guard refuses one that has it), so the
-      // gate's "legacy rows and no record" branch is exercised on a table made INSIDE this rolled-back txn.
-      await client.query("CREATE TABLE app.blueprint_versions (version_hash text PRIMARY KEY)");
-      await client.query("INSERT INTO app.blueprint_versions (version_hash) VALUES ('v_legacy')");
-      expect(await authoringReady(client)).toBe(false);
-      await expect(assertAuthoringReady(client)).rejects.toMatchObject({
-        status: 503,
-        message: "authoring data not migrated — run migrate:authoring",
-      });
-      await client.query("INSERT INTO app.schema_migrations (id, report) VALUES ($1, '{}')", [
-        AUTHORING_MIGRATION_ID,
-      ]);
-      expect(await authoringReady(client)).toBe(true);
-      await expect(assertAuthoringReady(client)).resolves.toBeUndefined();
-    } finally {
-      await client.query("ROLLBACK");
-      client.release();
-    }
   });
 });

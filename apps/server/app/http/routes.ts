@@ -434,8 +434,7 @@ export function createApiRouter(
     }
 
     // Login-free public render of an authoring blueprint's production version.
-    // Above the auth gate; the unguessable token is the access grant. Behind the authoring boot
-    // guard (503 while the authoring data is not migrated), like every authoring route.
+    // Above the auth gate; the unguessable token is the access grant.
     const authPublicMatch = /^\/api\/authoring\/public\/([^/]+)$/.exec(path);
     if (authPublicMatch && method === "GET") {
       publicCors(res);

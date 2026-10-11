@@ -407,8 +407,7 @@ What remains, and why:
   estate that never ran the drop) is refused, exit 1, nothing changed: *"this server cannot open a pre-6.3
   database; restore it with a 6.3-era release and run the drop first"*. Proved at process level by
   `test/legacy-guard.itest.ts`.
-- `authoringReady` / `assertAuthoringReady` (the 503 path of the authoring routes) is untouched: after the drop it
-  is always ready, and the boot guard makes the unmigrated case unreachable.
+  The legacy boot guard is the single gate: the per-route authoring readiness check (`authoringReady`) was deleted.
 
 **Where the backups live** (on the maintainer's machine only; neither is committed): the JSON export at
 `~/genui-legacy-export-2026-10-12/` (`MANIFEST.json`, two empty `.jsonl` files: the estate held no legacy rows) and

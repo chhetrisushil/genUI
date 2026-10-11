@@ -3,6 +3,7 @@ import * as path from "node:path";
 import { migratePostgresStores } from "@loom/plugin-postgres";
 import { Pool } from "pg";
 import { migrateAppTables } from "../app/store/migrate";
+import { assertTestDbTarget, targetFromUrl } from "./testDbGuard";
 
 // ── Test-DB harness (integration tests) ──────────────────────────────────────
 // Provides seeded/migrated Postgres pools for DB-touching integration tests
@@ -72,8 +73,35 @@ export async function bootstrapLoomDb(pool: Pool): Promise<void> {
  * bootstrap normalises it to the post-6.3 baseline: drop them here, then `migrateAppTables` re-adds the
  * CHECKs. NEVER import this from production code: the server's `legacyGuard` REFUSES such a database
  * (noLegacyWorld.test.ts asserts `app/` never reaches this file).
+ *
+ * HARD GUARD (testDbGuard.ts): throws before touching anything unless this is a test context
+ * (VITEST, or GENUI_E2E=1) AND the pool's database is an allowed test database. The URL falls back to
+ * DATABASE_URL_LOOM and the dev default, so without this a run pointed at a real database would drop data.
  */
 export async function dropLegacyObjectsForTest(pool: Pool): Promise<void> {
+  const opts =
+    (
+      pool as unknown as {
+        options?: {
+          connectionString?: string;
+          host?: string;
+          port?: number;
+          database?: string;
+          user?: string;
+        };
+      }
+    ).options ?? {};
+  const fromUrl =
+    opts.connectionString !== undefined ? targetFromUrl(opts.connectionString) : undefined;
+  const { rows } = await pool.query<{ db: string }>("SELECT current_database() AS db");
+  assertTestDbTarget({
+    database: rows[0]?.db ?? "",
+    host: fromUrl?.host ?? opts.host ?? "",
+    port: fromUrl?.port ?? opts.port ?? 5432,
+    ...(fromUrl?.user !== undefined || opts.user !== undefined
+      ? { user: fromUrl?.user ?? opts.user }
+      : {}),
+  });
   await pool.query("DROP TABLE IF EXISTS app.blueprint_versions");
   await pool.query(
     "ALTER TABLE IF EXISTS app.checkpoints DROP COLUMN IF EXISTS public_layout, DROP COLUMN IF EXISTS private_manifest"

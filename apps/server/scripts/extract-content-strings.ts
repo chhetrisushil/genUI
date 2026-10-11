@@ -61,12 +61,6 @@ async function collect(
   const { checkpointText } = await import("../app/services/experience");
   const { getAuthoringVersion } = await import("../app/store/authoringVersions");
   const { authoritativeProduction } = await import("../app/services/governance");
-  const { authoringReady } = await import("../app/store/authoringVersions");
-  // Refuse LOUDLY: skipping the authoring half would report a smaller estate as if it were all of it.
-  if (!(await authoringReady()))
-    throw new Error(
-      "authoring data is not migrated (this database predates 6.3): restore a 6.3-era database before this script"
-    );
 
   // Whole-estate by nature, so this reads the tables directly rather than through
   // the per-owner listings the product uses.
