@@ -1,4 +1,13 @@
+import * as os from "node:os";
 import type { Pool, PoolClient } from "pg";
+import {
+  NEW_HASH_CHECKS,
+  NEW_HASH_REGEX,
+  addCheckSql,
+  addNewHashChecks,
+  checkName,
+  validateCheckSql,
+} from "../newHashChecks";
 import { MIGRATION_ID as DASHBOARDS_ID } from "./2026-09-23-dashboards-experience";
 import { MIGRATION_ID as AUTHORING_ID } from "./2026-10-authoring-experience";
 import {
@@ -7,20 +16,32 @@ import {
   type LegacyArchiveKind,
   SCHEMA_GENERATION_ID,
   UNPROVEN_VERSION_KIND,
+  archiveDigestSql,
 } from "./archive";
-import { type ExportManifest, liveLegacyCounts } from "./dropExport";
+import {
+  type ExportManifest,
+  exportMismatches,
+  liveLegacyCounts,
+  readIdentity,
+} from "./dropExport";
+import { PgDumpError, verifyPgDump } from "./pgDump";
 import { type StatusReport, migrateStatus } from "./status";
 import {
   type LoadedWaivers,
   type SignedWaiver,
   type SigningOptions,
+  type SubjectPlan,
   WAIVER_KINDS,
   type WaiverKind,
   type WaiverSubject,
   sha256Hex,
   signatureProblem,
+  subjectPayloadSql,
+  subjectPlan,
   waiverSubject,
 } from "./waivers";
+
+export { NEW_HASH_CHECKS, NEW_HASH_REGEX, checkName };
 
 // ── 2026-10-drop-legacy (6.3 X1): the IRREVERSIBLE drop ───────────────────────
 // Removes the pre-6.2 world: `app.blueprint_versions`, and `app.checkpoints.public_layout` /
@@ -38,13 +59,18 @@ import {
 //   3. the in-lock re-check: 6.3 marker, export still matches the live counts, `migrateStatus(client)`
 //      on THIS client (every precondition, every blocker, every waiver signature) - abort if not ready
 //   4. every waiver's signature is verified AGAIN, by this module, before anything is written
-//   5. archive: unproven versions + every waived subject -> `legacy_archive`; each row is READ BACK and
-//      its payload digest + embedded signature verified (a pre-existing row is relied on only if it passes)
+//   5. archive: unproven versions + every waived subject -> `legacy_archive`, BYTE-FAITHFULLY: the
+//      payload is `to_jsonb(row)` built by Postgres in an `INSERT ... SELECT` (a row never becomes a JS
+//      value, so no big integer, long decimal or microsecond timestamp is rounded), and the digest is
+//      `archiveDigestSql` (sha256 of `payload::text`). Each row is READ BACK: digest, embedded signature,
+//      and `payload::text = to_jsonb(source)::text` in SQL (a pre-existing row is relied on only if it passes)
 //   6. delete what `authoring-lineage-remove` waivers cover (children first; counts must equal the archive)
 //   7. record the migrations a waiver left unrecorded
-//   8. DROP TABLE blueprint_versions · DROP COLUMN public_layout, private_manifest
-//   9. ADD CONSTRAINT ... CHECK (sha256:<64 hex>) NOT VALID, then VALIDATE
-//  10. INSERT the `2026-10-drop-legacy` row (last statement before COMMIT)
+//   8. VERIFY THE ARCHIVE AGAIN, in SQL, while every source still exists: each archived payload equals
+//      `to_jsonb(source)` and no unproven version is unarchived. Abort otherwise.
+//   9. DROP TABLE blueprint_versions · DROP COLUMN public_layout, private_manifest
+//  10. ADD CONSTRAINT ... CHECK (sha256 address) NOT VALID, then VALIDATE
+//  11. INSERT the `2026-10-drop-legacy` row (last statement before COMMIT)
 
 export const MIGRATION_ID = DROP_MIGRATION_ID;
 /** `pg_try_advisory_xact_lock` key; distinct from 6.1's 7302309231 and A3's 7302309232. */
@@ -57,6 +83,7 @@ export const DROP_STEPS = [
   "archived",
   "deleted",
   "recorded-migrations",
+  "verified-archive",
   "dropped",
   "constrained",
   "recorded",
@@ -70,6 +97,8 @@ export const LOCKED_TABLES = [
   "authoring_hash_map",
   "authoring_migration_audit",
   "authoring_public_links",
+  "authoring_report_map",
+  "authoring_versions",
   "blueprint_lineages",
   "blueprint_operations",
   "blueprint_promotions",
@@ -79,29 +108,11 @@ export const LOCKED_TABLES = [
   "schema_migrations",
 ] as const;
 
-/** The pointer columns that may hold ONLY a `sha256:` content address once the old world is gone. */
-export const NEW_HASH_CHECKS: readonly { table: string; column: string }[] = [
-  { table: "blueprint_lineages", column: "genesis_version" },
-  { table: "blueprint_lineages", column: "head_version" },
-  { table: "blueprint_lineages", column: "forked_from" },
-  { table: "blueprint_operations", column: "base_version" },
-  { table: "blueprint_operations", column: "result_version" },
-  { table: "presubmit_reports", column: "version_hash" },
-  { table: "approvals", column: "version_hash" },
-  { table: "blueprint_promotions", column: "version_hash" },
-];
-export const NEW_HASH_REGEX = "^sha256:[0-9a-f]{64}$";
-export const checkName = (t: { table: string; column: string }): string =>
-  `chk_${t.table}_${t.column}_new_hash`;
-
 /** The SQL the transaction runs for the drop itself (printed by the dry run). */
 export const DROP_SQL: readonly string[] = [
   "DROP TABLE app.blueprint_versions",
   "ALTER TABLE app.checkpoints DROP COLUMN IF EXISTS public_layout, DROP COLUMN IF EXISTS private_manifest",
-  ...NEW_HASH_CHECKS.map(
-    (t) =>
-      `ALTER TABLE app.${t.table} ADD CONSTRAINT ${checkName(t)} CHECK (${t.column} ~ '${NEW_HASH_REGEX}') NOT VALID; ALTER TABLE app.${t.table} VALIDATE CONSTRAINT ${checkName(t)}`
-  ),
+  ...NEW_HASH_CHECKS.map((t) => `${addCheckSql(t)}; ${validateCheckSql(t)}`),
 ];
 
 export class DropLockedError extends Error {
@@ -120,6 +131,18 @@ export class DropNotReadyError extends Error {
     this.name = "DropNotReadyError";
   }
 }
+/**
+ * The connection was lost while COMMIT was in flight: the transaction either committed or it did not,
+ * and this process cannot tell which. Exit 1 with "outcome unknown" - NEVER "rolled back".
+ */
+export class DropOutcomeUnknownError extends Error {
+  constructor(readonly cause: unknown) {
+    super(
+      `${MIGRATION_ID}: the connection was lost during COMMIT (${cause instanceof Error ? cause.message : String(cause)}); outcome unknown`
+    );
+    this.name = "DropOutcomeUnknownError";
+  }
+}
 /** Refused before any write: a bad waiver / signature / export / attestation. Exit 2. */
 export class DropRefusedError extends Error {
   constructor(message: string) {
@@ -132,8 +155,10 @@ export interface DropAttestation {
   manifest: ExportManifest;
   /** sha256 of MANIFEST.json's own bytes. */
   manifestSha256: string;
-  /** The operator's attested sha256 of the `pg_dump` file (this module does not take the dump). */
+  /** sha256 of the `pg_dump` file (the CLI hashes the file and requires it to equal the operator's attested value). */
   pgdumpSha256: string;
+  /** The `pg_dump -Fc` file. VERIFIED inside the transaction (`verifyPgDump`): this database, after the export, holds blueprint_versions. */
+  pgdumpFile: string;
 }
 
 export interface DropOptions {
@@ -165,6 +190,10 @@ export interface DropReport {
   pgdumpSha256?: string;
   waiverFileSha256?: string;
   operator?: string;
+  /** The database roles and OS user that ran it (the report is evidence of WHO). */
+  runAs?: { currentUser: string; sessionUser: string; osUser: string };
+  /** What the pg_dump header said (the dump was verified, not just hashed). */
+  pgdump?: { dbname: string; createdAt: string };
   /** What `migrateStatus` said inside the lock (the proof the drop was allowed). */
   readiness?: Pick<StatusReport, "readyToDrop" | "dashboards" | "authoring"> & {
     blockers: number;
@@ -180,9 +209,10 @@ const WAIVER_KIND_SET: ReadonlySet<string> = new Set(WAIVER_KINDS);
 interface ArchiveRowRead {
   kind: string;
   subject_id: string;
-  payload: unknown;
   payload_sha256: string;
   waiver: (Record<string, unknown> & { signature?: unknown }) | null;
+  /** `archiveDigestSql(payload) = payload_sha256`, evaluated by Postgres. */
+  digest_ok: boolean;
 }
 
 /** The stored `waiver` column: the six signed fields beside the signature. */
@@ -194,19 +224,19 @@ function embeddedEntry(w: ArchiveRowRead["waiver"]): SignedWaiver | undefined {
 
 /**
  * Why this `legacy_archive` row cannot be relied on, or `undefined` when it can. A WAIVED row must
- * (1) hold a payload whose sha256 is its `payload_sha256`; (2) carry the waiver for exactly this
- * kind and subject; (3) bind the payload to what was signed (`sha256({kind,id,rows:payload})` is the
- * waiver's `contentSha256`); and (4) carry a signature that verifies (the approver's real ssh
- * signature against the allowed signers, signer != operator). An UNPROVEN-version row carries no
- * waiver and only needs (1). Used on every row X1 writes AND every row it finds already there.
+ * (1) hold a payload whose `archiveDigestSql` is its `payload_sha256`; (2) carry the waiver for exactly
+ * this kind and subject; and (3) carry a signature that verifies (the approver's real ssh signature
+ * against the allowed signers, signer != operator). An UNPROVEN-version row carries no waiver and only
+ * needs (1). That the payload IS the source rows is checked separately, in SQL, against the live rows
+ * (`matches_source`), and the live subject's V1 digest is checked against the waiver's `contentSha256`
+ * before anything is written. Used on every row X1 writes AND every row it finds already there.
  */
 export function archiveRowProblem(
   row: ArchiveRowRead,
   signing: SigningOptions | undefined
 ): string | undefined {
   const name = `${row.kind}:${row.subject_id}`;
-  if (sha256Hex(row.payload) !== row.payload_sha256)
-    return `archive ${name}: payload_sha256 does not match its payload`;
+  if (!row.digest_ok) return `archive ${name}: payload_sha256 does not match its payload`;
   if (row.kind === UNPROVEN_VERSION_KIND)
     return row.waiver === null
       ? undefined
@@ -216,56 +246,123 @@ export function archiveRowProblem(
   if (entry === undefined) return `archive ${name}: no embedded waiver signature`;
   if (entry.waiver.kind !== row.kind || entry.waiver.id !== row.subject_id)
     return `archive ${name}: its waiver names ${entry.waiver.kind}:${entry.waiver.id}`;
-  const bound = sha256Hex({ kind: row.kind, id: row.subject_id, rows: row.payload });
-  if (bound !== entry.waiver.contentSha256)
-    return `archive ${name}: its payload is not what the waiver signed (contentSha256 mismatch)`;
   if (signing === undefined)
     return `archive ${name}: no allowed_signers / operator given, so its signature cannot be verified`;
   return signatureProblem(entry, signing);
 }
 
-async function writeArchive(
+/** What one archive row must equal: a jsonb expression over the live source rows (`params` bind `$1`...). */
+interface ArchiveTarget {
+  kind: LegacyArchiveKind;
+  subjectId: string;
+  expr: string;
+  params: unknown[];
+}
+const unprovenTarget = (oldHash: string): ArchiveTarget => ({
+  kind: UNPROVEN_VERSION_KIND,
+  subjectId: oldHash,
+  expr: "(SELECT to_jsonb(v) FROM app.blueprint_versions v WHERE v.version_hash = $1)",
+  params: [oldHash],
+});
+const waivedTarget = (plan: SubjectPlan): ArchiveTarget => ({
+  kind: plan.kind,
+  subjectId: plan.id,
+  expr: subjectPayloadSql(plan),
+  params: plan.params,
+});
+
+/** The row as stored, with Postgres' verdict on its digest and on whether it equals the live source. */
+async function readArchive(
   c: PoolClient,
-  row: {
-    kind: LegacyArchiveKind;
-    subjectId: string;
-    payload: unknown;
-    waiver: SignedWaiver | undefined;
-  },
-  signing: SigningOptions | undefined
-): Promise<void> {
-  const payload = norm(row.payload);
-  const digest = sha256Hex(payload);
-  const embedded =
-    row.waiver === undefined
-      ? null
-      : norm({ ...row.waiver.waiver, signature: row.waiver.signature });
-  await c.query(
-    `INSERT INTO app.legacy_archive (kind, subject_id, payload, payload_sha256, waiver)
-     VALUES ($1, $2, $3::jsonb, $4, $5::jsonb) ON CONFLICT (kind, subject_id) DO NOTHING`,
-    [
-      row.kind,
-      row.subjectId,
-      JSON.stringify(payload),
-      digest,
-      embedded === null ? null : JSON.stringify(embedded),
-    ]
-  );
-  // Read it back: this is the row the delete will rely on, whether this run wrote it or not.
-  const back = (
-    await c.query<ArchiveRowRead>(
-      "SELECT kind, subject_id, payload, payload_sha256, waiver FROM app.legacy_archive WHERE kind = $1 AND subject_id = $2",
-      [row.kind, row.subjectId]
+  t: ArchiveTarget
+): Promise<(ArchiveRowRead & { matches_source: boolean; source_exists: boolean }) | undefined> {
+  const n = t.params.length;
+  return (
+    await c.query(
+      `SELECT a.kind, a.subject_id, a.payload_sha256, a.waiver,
+              ${archiveDigestSql("a.payload")} = a.payload_sha256 AS digest_ok,
+              coalesce(a.payload::text = (${t.expr})::text, false) AS matches_source,
+              (${t.expr}) IS NOT NULL AS source_exists
+         FROM app.legacy_archive a WHERE a.kind = $${n + 1} AND a.subject_id = $1`,
+      [...t.params, t.kind]
     )
   ).rows[0];
+}
+
+async function writeArchive(
+  c: PoolClient,
+  t: ArchiveTarget,
+  waiver: SignedWaiver | undefined,
+  signing: SigningOptions | undefined
+): Promise<void> {
+  const embedded =
+    waiver === undefined ? null : norm({ ...waiver.waiver, signature: waiver.signature });
+  const n = t.params.length;
+  // The payload is built and hashed INSIDE Postgres: `to_jsonb(row)` is the original bytes.
+  await c.query(
+    `INSERT INTO app.legacy_archive (kind, subject_id, payload, payload_sha256, waiver)
+     SELECT $${n + 1}::text, $1::text, s.p, ${archiveDigestSql("s.p")}, $${n + 2}::jsonb
+       FROM (SELECT ${t.expr} AS p) s
+     ON CONFLICT (kind, subject_id) DO NOTHING`,
+    [...t.params, t.kind, embedded === null ? null : JSON.stringify(embedded)]
+  );
+  // Read it back: this is the row the delete will rely on, whether this run wrote it or not.
+  const back = await readArchive(c, t);
   if (back === undefined)
-    throw new DropRefusedError(`archive ${row.kind}:${row.subjectId} was not stored`);
-  if (back.payload_sha256 !== digest)
-    throw new DropRefusedError(
-      `archive ${row.kind}:${row.subjectId}: a different archive row is already stored for this subject (digest ${back.payload_sha256}, this run holds ${digest})`
-    );
+    throw new DropRefusedError(`archive ${t.kind}:${t.subjectId} was not stored`);
   const problem = archiveRowProblem(back, signing);
   if (problem !== undefined) throw new DropRefusedError(problem);
+  if (!back.matches_source)
+    throw new DropRefusedError(
+      `archive ${t.kind}:${t.subjectId}: its payload is not to_jsonb of the live source rows (a different archive row is already stored for this subject, or the source changed)`
+    );
+}
+
+/**
+ * Before the DROP, while every source still exists: each archived payload equals `to_jsonb(source)` in
+ * SQL, and no unproven version is without its archive row. Throws `DropRefusedError` (the caller's
+ * transaction rolls back). A subject whose rows a lineage-removal just deleted was compared when it was
+ * written, before the delete, and has no source left to compare to.
+ */
+async function assertArchiveMatchesSource(
+  c: PoolClient,
+  unproven: readonly string[],
+  waived: readonly SubjectPlan[]
+): Promise<void> {
+  const targets = [
+    ...unproven.map(unprovenTarget),
+    ...waived.filter((p) => p.kind !== "authoring-lineage-remove").map(waivedTarget),
+  ];
+  for (const t of targets) {
+    const back = await readArchive(c, t);
+    if (back === undefined)
+      throw new DropRefusedError(`archive ${t.kind}:${t.subjectId} is missing before the drop`);
+    if (!back.digest_ok)
+      throw new DropRefusedError(
+        `archive ${t.kind}:${t.subjectId}: payload_sha256 does not match its payload`
+      );
+    // an unproven version whose lineage a waiver just deleted has no source left; its row was compared when written
+    if (back.source_exists && !back.matches_source)
+      throw new DropRefusedError(
+        `archive ${t.kind}:${t.subjectId}: its payload no longer equals to_jsonb of the source row; nothing was dropped`
+      );
+  }
+  const missing = (
+    await c.query<{ old_hash: string }>(
+      `SELECT m.old_hash FROM app.authoring_hash_map m
+        WHERE m.proven IS NOT TRUE
+          AND EXISTS (SELECT 1 FROM app.blueprint_versions v WHERE v.version_hash = m.old_hash)
+          AND NOT EXISTS (SELECT 1 FROM app.legacy_archive a WHERE a.kind = $1 AND a.subject_id = m.old_hash)`,
+      [UNPROVEN_VERSION_KIND]
+    )
+  ).rows;
+  if (missing.length > 0)
+    throw new DropRefusedError(
+      `${missing.length} unproven version(s) are not archived (${missing
+        .slice(0, 3)
+        .map((m) => m.old_hash)
+        .join(", ")}${missing.length > 3 ? ", ..." : ""}); nothing was dropped`
+    );
 }
 
 // ── deleting what a lineage-removal waiver covers ───────────────────────────
@@ -357,7 +454,12 @@ export async function dropLegacy(pool: Pool, opts: DropOptions): Promise<DropRep
     await opts.onStep?.(s);
   };
   const c = await pool.connect();
+  // A connection that dies between statements emits 'error' with no query to give it to; without a
+  // listener that is an uncaught exception. The NEXT query (or COMMIT) fails with the real cause.
+  const onConnectionError = () => {};
+  c.on("error", onConnectionError);
   let committed = false;
+  let commitSent = false;
   try {
     await c.query("BEGIN");
     // A stray 6.2 server holding a lock must fail this run cleanly, not hang it.
@@ -396,7 +498,34 @@ export async function dropLegacy(pool: Pool, opts: DropOptions): Promise<DropRep
         `app.blueprint_versions does not exist and ${MIGRATION_ID} is not recorded: not a pre-6.3 database (or the table was dropped by hand). Nothing was changed.`
       );
 
-    // ── 2. locks ──
+    // ── 2. identity checks, then locks ──
+    // Everything that needs no table lock happens first (the dump check shells out to pg_restore).
+    const who = await readIdentity(c);
+    let dump: { dbname: string; createdAtSec: number } | undefined;
+    if (opts.attestation !== undefined) {
+      const m = opts.attestation.manifest;
+      if (m.database !== who.database)
+        throw new DropRefusedError(
+          `the export was taken from database "${m.database}", this is "${who.database}"`
+        );
+      if (m.systemIdentifier !== who.systemIdentifier)
+        throw new DropRefusedError(
+          `the export was taken from another cluster (system_identifier ${m.systemIdentifier}, this is ${who.systemIdentifier})`
+        );
+      if (m.databaseOid !== who.databaseOid)
+        throw new DropRefusedError(
+          `the export was taken from another incarnation of "${who.database}" (database oid ${m.databaseOid}, this is ${who.databaseOid}: dropped and re-created, or restored elsewhere)`
+        );
+      try {
+        dump = verifyPgDump(opts.attestation.pgdumpFile, {
+          database: who.database,
+          exportedAt: m.exportedAt,
+        });
+      } catch (e) {
+        if (e instanceof PgDumpError) throw new DropRefusedError(e.message);
+        throw e;
+      }
+    }
     await c.query(
       `LOCK TABLE ${LOCKED_TABLES.map((t) => `app.${t}`).join(", ")} IN ACCESS EXCLUSIVE MODE`
     );
@@ -411,17 +540,9 @@ export async function dropLegacy(pool: Pool, opts: DropOptions): Promise<DropRep
         `${SCHEMA_GENERATION_ID} is not recorded: no 6.3 server has booted against this database (start one, it writes the marker), then re-run`
       );
     const counts = await liveLegacyCounts(c);
-    const meta = (
-      await c.query<{ db: string; v: string }>(
-        "SELECT current_database() AS db, current_setting('server_version') AS v"
-      )
-    ).rows[0] as { db: string; v: string };
+    const meta = { db: who.database, v: who.serverVersion };
     if (opts.attestation !== undefined) {
       const m = opts.attestation.manifest;
-      if (m.database !== meta.db)
-        throw new DropRefusedError(
-          `the export was taken from database "${m.database}", this is "${meta.db}"`
-        );
       if (
         m.counts.blueprint_versions !== counts.blueprint_versions ||
         m.counts.checkpoints_with_legacy_columns !== counts.checkpoints_with_legacy_columns
@@ -448,6 +569,15 @@ export async function dropLegacy(pool: Pool, opts: DropOptions): Promise<DropRep
         status
       );
     }
+    if (opts.attestation !== undefined) {
+      // The export is deterministic (to_jsonb text, primary-key order): recompute every file from the
+      // LIVE rows, under the locks, and compare. Counts alone would miss an UPDATE.
+      const problems = await exportMismatches(c, opts.attestation.manifest, opts.waivers);
+      if (problems.length > 0)
+        throw new DropRefusedError(
+          `the export no longer matches the live rows (${problems.join("; ")}). Re-export, re-take the pg_dump, re-run.`
+        );
+    }
     await step("rechecked");
 
     // ── 4. the signatures, again, by this module, before anything is written ──
@@ -463,6 +593,8 @@ export async function dropLegacy(pool: Pool, opts: DropOptions): Promise<DropRep
 
     // ── 5. archive ──
     await c.query(LEGACY_ARCHIVE_DDL);
+    // The table the app role can write: nothing else may touch it while the archive is written and checked.
+    await c.query("LOCK TABLE app.legacy_archive IN ACCESS EXCLUSIVE MODE");
     const archived: DropReport["archived"] = {};
     const bump = (k: LegacyArchiveKind) => {
       archived[k] = (archived[k] ?? 0) + 1;
@@ -475,39 +607,28 @@ export async function dropLegacy(pool: Pool, opts: DropOptions): Promise<DropRep
             AND EXISTS (SELECT 1 FROM app.blueprint_versions v WHERE v.version_hash = m.old_hash)
           ORDER BY m.old_hash`
       )
-    ).rows;
-    for (const u of unproven) {
-      const row = (
-        await c.query("SELECT * FROM app.blueprint_versions WHERE version_hash = $1", [u.old_hash])
-      ).rows[0];
-      await writeArchive(
-        c,
-        {
-          kind: UNPROVEN_VERSION_KIND,
-          subjectId: u.old_hash,
-          payload: row,
-          waiver: undefined,
-        },
-        opts.signing
-      );
+    ).rows.map((u) => u.old_hash);
+    for (const oldHash of unproven) {
+      await writeArchive(c, unprovenTarget(oldHash), undefined, opts.signing);
       bump(UNPROVEN_VERSION_KIND);
     }
     const subjects: { entry: SignedWaiver; sub: WaiverSubject }[] = [];
+    const plans: SubjectPlan[] = [];
     for (const entry of entries) {
       const w = entry.waiver;
       const sub = await waiverSubject(c, w.kind, w.id);
-      if (sub === undefined)
+      const plan = await subjectPlan(c, w.kind, w.id);
+      if (sub === undefined || plan === undefined)
         throw new DropRefusedError(`waiver ${w.kind}:${w.id}: its subject no longer exists`);
+      // The signed digest is V1's (the stable projection through JS, minus `updated_at`); what is
+      // ARCHIVED is the full to_jsonb rows of the very same queries.
       if (sha256Hex(sub) !== w.contentSha256)
         throw new DropRefusedError(
           `waiver ${w.kind}:${w.id}: the subject changed since it was signed`
         );
       subjects.push({ entry, sub });
-      await writeArchive(
-        c,
-        { kind: w.kind, subjectId: w.id, payload: sub.rows, waiver: entry },
-        opts.signing
-      );
+      plans.push(plan);
+      await writeArchive(c, waivedTarget(plan), entry, opts.signing);
       bump(w.kind);
     }
     await step("archived");
@@ -552,32 +673,22 @@ export async function dropLegacy(pool: Pool, opts: DropOptions): Promise<DropRep
     }
     await step("recorded-migrations");
 
-    // ── 8. the drops ──
+    // ── 8. the archive, proven against the sources, before the sources are destroyed ──
+    await assertArchiveMatchesSource(c, unproven, plans);
+    await step("verified-archive");
+
+    // ── 9. the drops ──
     await c.query("DROP TABLE app.blueprint_versions");
     await c.query(
       "ALTER TABLE app.checkpoints DROP COLUMN IF EXISTS public_layout, DROP COLUMN IF EXISTS private_manifest"
     );
     await step("dropped");
 
-    // ── 9. no v_ pointer can be written again, by any code path ──
-    const constraints: string[] = [];
-    for (const t of NEW_HASH_CHECKS) {
-      const name = checkName(t);
-      const have = await c.query(
-        "SELECT 1 FROM pg_constraint WHERE conname = $1 AND conrelid = $2::regclass",
-        [name, `app.${t.table}`]
-      );
-      if ((have.rowCount ?? 0) === 0) {
-        await c.query(
-          `ALTER TABLE app.${t.table} ADD CONSTRAINT ${name} CHECK (${t.column} ~ '${NEW_HASH_REGEX}') NOT VALID`
-        );
-        await c.query(`ALTER TABLE app.${t.table} VALIDATE CONSTRAINT ${name}`);
-      }
-      constraints.push(name);
-    }
+    // ── 10. no v_ pointer can be written again, by any code path ──
+    const constraints = await addNewHashChecks(c, { strict: true });
     await step("constrained");
 
-    // ── 10. the record: last statement before COMMIT ──
+    // ── 11. the record: last statement before COMMIT ──
     const report: DropReport = {
       status: opts.dryRun ? "would-drop" : "dropped",
       serverVersion: meta.v,
@@ -602,6 +713,17 @@ export async function dropLegacy(pool: Pool, opts: DropOptions): Promise<DropRep
         exportManifestSha256: opts.attestation.manifestSha256,
         pgdumpSha256: opts.attestation.pgdumpSha256,
       }),
+      ...(dump !== undefined && {
+        pgdump: {
+          dbname: dump.dbname,
+          createdAt: new Date(dump.createdAtSec * 1000).toISOString(),
+        },
+      }),
+      runAs: {
+        currentUser: who.currentUser,
+        sessionUser: who.sessionUser,
+        osUser: osUser(),
+      },
       ...(opts.waivers !== undefined && { waiverFileSha256: opts.waivers.fileSha256 }),
       ...(opts.operator !== undefined && { operator: opts.operator }),
       readiness: {
@@ -622,11 +744,17 @@ export async function dropLegacy(pool: Pool, opts: DropOptions): Promise<DropRep
       await c.query("ROLLBACK");
       return report;
     }
-    await c.query("COMMIT");
+    commitSent = true;
+    try {
+      await c.query("COMMIT");
+    } catch (e) {
+      // The COMMIT statement was sent and no answer came back: it may or may not have committed.
+      throw new DropOutcomeUnknownError(e);
+    }
     committed = true;
     return report;
   } catch (e) {
-    if (!committed) {
+    if (!committed && !commitSent) {
       try {
         await c.query("ROLLBACK");
       } catch {
@@ -635,6 +763,17 @@ export async function dropLegacy(pool: Pool, opts: DropOptions): Promise<DropRep
     }
     throw e;
   } finally {
-    c.release();
+    c.removeListener("error", onConnectionError);
+    // a connection that died during COMMIT must not go back into the pool
+    c.release(commitSent && !committed ? true : undefined);
+  }
+}
+
+/** The operating-system user (best effort: `userInfo` throws for a uid with no passwd entry). */
+function osUser(): string {
+  try {
+    return os.userInfo().username;
+  } catch {
+    return process.env.USER ?? "unknown";
   }
 }

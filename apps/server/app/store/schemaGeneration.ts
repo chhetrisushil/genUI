@@ -1,7 +1,7 @@
 import type { PoolClient } from "pg";
 import type { Queryable } from "./content";
 import { appDb } from "./db";
-import { DROP_MIGRATION_ID, SCHEMA_GENERATION_ID } from "./migrations/archive";
+import { DROP_MIGRATION_ID, SCHEMA_GENERATION_ID, archiveDigestSql } from "./migrations/archive";
 import { verifyDashboards } from "./migrations/dashboardsVerify";
 import { type DropState, readDropState } from "./migrations/dropState";
 import { DEFAULT_ALLOWED_SIGNERS } from "./migrations/statusCli";
@@ -13,7 +13,6 @@ import {
   checkSignatures,
   evaluateWaivers,
   loadWaiverFile,
-  sha256Hex,
   waiverContentDigest,
   waiverKey,
 } from "./migrations/waivers";
@@ -27,7 +26,8 @@ import {
 //       (a) a REAL X1 archive row: `app.legacy_archive` holds a `checkpoint-archive` row for it
 //           with a non-null `waiver` AND a `payload_sha256` that matches its `payload` (what the
 //           drop migration writes before it deletes the legacy columns; after the drop this is the
-//           only evidence left), or
+//           only evidence left). "Matches" is the drop's own definition, evaluated by Postgres:
+//           `archiveDigestSql` = sha256 of the jsonb's text rendering (never a JS re-serialisation), or
 //       (b) a VALID SIGNED WAIVER, supplied now: `GENUI_WAIVE_FILE` names a waiver file, and the
 //           row's `checkpoint-archive` entry verifies exactly as `migrate:status` verifies it (an
 //           approver's ssh signature against `GENUI_ALLOWED_SIGNERS`, default
@@ -122,12 +122,7 @@ function waiverEnv(env: NodeJS.ProcessEnv): {
  * authorization: the app role can write this table (it can already write checkpoints), so the
  * signature is verified where it authorizes a deletion - in X1, before it deletes - not here.
  */
-function isRealArchive(a: {
-  subject_id: string;
-  payload: unknown;
-  payload_sha256: string;
-  waiver: unknown;
-}): boolean {
+function isRealArchive(a: { subject_id: string; digest_ok: boolean; waiver: unknown }): boolean {
   const w = a.waiver as { kind?: unknown; id?: unknown; contentSha256?: unknown } | null;
   return (
     typeof w === "object" &&
@@ -135,7 +130,7 @@ function isRealArchive(a: {
     w.kind === "checkpoint-archive" &&
     w.id === a.subject_id &&
     typeof w.contentSha256 === "string" &&
-    sha256Hex(a.payload) === a.payload_sha256
+    a.digest_ok
   );
 }
 
@@ -190,11 +185,11 @@ export async function readSchemaGeneration(
     if (ids.length > 0) {
       const { rows: arch } = await db.query<{
         subject_id: string;
-        payload: unknown;
-        payload_sha256: string;
+        digest_ok: boolean;
         waiver: unknown;
       }>(
-        `SELECT subject_id, payload, payload_sha256, waiver FROM app.legacy_archive
+        `SELECT subject_id, waiver, ${archiveDigestSql("payload")} = payload_sha256 AS digest_ok
+           FROM app.legacy_archive
           WHERE kind = 'checkpoint-archive' AND subject_id = ANY($1)`,
         [ids]
       );

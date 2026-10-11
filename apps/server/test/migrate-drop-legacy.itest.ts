@@ -23,6 +23,7 @@ import {
 import {
   MIGRATION_ID as DROP_ID,
   DROP_STEPS,
+  DropOutcomeUnknownError,
   type DropReport,
   type DropStep,
   MIGRATION_LOCK_KEY,
@@ -31,7 +32,13 @@ import {
   checkName,
   dropLegacy,
 } from "../app/store/migrations/2026-10-drop-legacy";
-import { LEGACY_ARCHIVE_DDL, SCHEMA_GENERATION_ID } from "../app/store/migrations/archive";
+import {
+  LEGACY_ARCHIVE_DDL,
+  SCHEMA_GENERATION_ID,
+  archiveDigestSql,
+} from "../app/store/migrations/archive";
+import { runAuthoringMigrationCli } from "../app/store/migrations/authoringCli";
+import { runMigrationCli } from "../app/store/migrations/cli";
 import { runDropCli } from "../app/store/migrations/dropCli";
 import { ManifestError, verifyManifest } from "../app/store/migrations/dropExport";
 import { ensureLegacyDdl } from "../app/store/migrations/legacy/ddl";
@@ -42,6 +49,7 @@ import {
   seedMainWorld,
   seedQuarantineWorld,
 } from "../app/store/migrations/legacy/legacySeed.test-support";
+import { findPgTool } from "../app/store/migrations/pgDump";
 import { inSnapshot } from "../app/store/migrations/snapshot";
 import { type StatusReport, migrateStatus } from "../app/store/migrations/status";
 import { runStatusCli } from "../app/store/migrations/statusCli";
@@ -53,8 +61,9 @@ import {
 import {
   type Waiver,
   loadWaiverFile,
-  sha256Hex,
   sshKeygenAvailable,
+  subjectPayloadSql,
+  subjectPlan,
   waiverSubject,
 } from "../app/store/migrations/waivers";
 import { assertSchemaGeneration, readDropState } from "../app/store/schemaGeneration";
@@ -96,6 +105,7 @@ let pool: Pool;
 let signing: SigningWorld;
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "genui-x1-"));
 const OPERATOR = "ops-9";
+/** A well-formed sha that matches no file: for the argument-parsing refusals. */
 const PGSHA = "d".repeat(64);
 
 beforeAll(async () => {
@@ -215,9 +225,17 @@ const exists = async (rel: string): Promise<boolean> =>
 const count = async (sql: string, p: unknown[] = []): Promise<number> =>
   Number((await pool.query(sql, p)).rows[0].n);
 
-async function cli(args: string[]): Promise<{ code: number; out: string }> {
+async function cli(
+  args: string[],
+  hooks?: Parameters<typeof runDropCli>[3]
+): Promise<{ code: number; out: string }> {
   const lines: string[] = [];
-  const code = await runDropCli(args, { DATABASE_URL_LOOM: scratch.url }, (l) => lines.push(l));
+  const code = await runDropCli(
+    args,
+    { DATABASE_URL_LOOM: scratch.url },
+    (l) => lines.push(l),
+    hooks
+  );
   return { code, out: lines.join("\n") };
 }
 const waiveArgs = (file: string, operator = OPERATOR): string[] => [
@@ -236,15 +254,34 @@ async function takeExport(extra: string[] = []): Promise<{ dir: string; manifest
   expect(r.code, r.out).toBe(0);
   return { dir, manifest: path.join(dir, "MANIFEST.json") };
 }
-const liveArgs = (manifest: string, extra: string[] = []): string[] => [
-  "--confirm-irreversible",
-  "--export-manifest",
-  manifest,
-  "--pgdump-sha256",
-  PGSHA,
-  ...(extra.includes("--operator") ? [] : ["--operator", OPERATOR]),
-  ...extra,
-];
+let dumpSeq = 0;
+const fileSha = (f: string): string =>
+  createHash("sha256").update(fs.readFileSync(f)).digest("hex");
+/** A REAL `pg_dump -Fc` of the scratch database, taken now (so: after the export the caller just took). */
+function takeDump(url: string = scratch.url, extra: string[] = []): { file: string; sha: string } {
+  const file = path.join(tmp, `dump-${++dumpSeq}.dump`);
+  execFileSync(findPgTool("pg_dump"), ["-Fc", ...extra, "-f", file, url]);
+  return { file, sha: fileSha(file) };
+}
+let lastDump: { file: string; sha: string } | undefined;
+/**
+ * The live run's arguments: a real pg_dump -Fc of the scratch database taken NOW, hashed. `extra` may
+ * supply its own `--pgdump-file` (then `--pgdump-sha256` is the unmatched PGSHA unless it supplies that too).
+ */
+const liveArgs = (manifest: string, extra: string[] = []): string[] => {
+  const own = extra.includes("--pgdump-file");
+  const d = own ? undefined : takeDump();
+  if (d !== undefined) lastDump = d;
+  return [
+    "--confirm-irreversible",
+    "--export-manifest",
+    manifest,
+    ...(extra.includes("--pgdump-sha256") ? [] : ["--pgdump-sha256", d?.sha ?? PGSHA]),
+    ...(d === undefined ? [] : ["--pgdump-file", d.file]),
+    ...(extra.includes("--operator") ? [] : ["--operator", OPERATOR]),
+    ...extra,
+  ];
+};
 const waiverFile = (ws: unknown[]): string => {
   const f = path.join(tmp, `w${Math.random().toString(36).slice(2)}.json`);
   fs.writeFileSync(f, JSON.stringify(ws));
@@ -288,8 +325,21 @@ describe("migrate:drop-legacy - refusals before anything runs", () => {
     await bad(["--export", path.join(tmp, "x"), "--dry-run"], /stands alone/);
     await bad(["--pgdump-sha256", PGSHA], /belongs to --confirm-irreversible/);
     await bad(["--confirm-irreversible"], /needs --export-manifest/);
+    // the dump file is REQUIRED for a live run (an attested hash alone is not a dump)
     await bad(
       ["--confirm-irreversible", "--export-manifest", "m.json", "--pgdump-sha256", PGSHA],
+      /needs --export-manifest .*--pgdump-file/
+    );
+    await bad(
+      [
+        "--confirm-irreversible",
+        "--export-manifest",
+        "m.json",
+        "--pgdump-sha256",
+        PGSHA,
+        "--pgdump-file",
+        "x.dump",
+      ],
       /needs --operator/
     );
     await bad(
@@ -299,6 +349,8 @@ describe("migrate:drop-legacy - refusals before anything runs", () => {
         "m.json",
         "--pgdump-sha256",
         "abc",
+        "--pgdump-file",
+        "x.dump",
         "--operator",
         "o",
       ],
@@ -311,6 +363,8 @@ describe("migrate:drop-legacy - refusals before anything runs", () => {
         path.join(tmp, "none.json"),
         "--pgdump-sha256",
         PGSHA,
+        "--pgdump-file",
+        "x.dump",
         "--operator",
         "o",
       ],
@@ -323,7 +377,7 @@ describe("migrate:drop-legacy - refusals before anything runs", () => {
     const { manifest } = await takeExport();
     const dump = path.join(tmp, "fake.dump");
     fs.writeFileSync(dump, "not really a dump");
-    const r = await cli([...liveArgs(manifest), "--pgdump-file", dump]);
+    const r = await cli(liveArgs(manifest, ["--pgdump-file", dump]));
     expect(r.code).toBe(2);
     expect(r.out).toMatch(/hashes to [0-9a-f]{64}, not the attested/);
     expect(await exists("app.blueprint_versions")).toBe(true);
@@ -488,17 +542,326 @@ describe("migrate:drop-legacy - dry run and export", () => {
 });
 
 // ═════════════════════════════════════════════════════════════════════════════
+describe("migrate:drop-legacy - the archive and the export are LOSSLESS (the original bytes, always)", () => {
+  it("a big integer, a long decimal, a huge exponent and a microsecond timestamp survive into the archive and the export exactly", async () => {
+    await readyWorld();
+    const hash = (
+      await pool.query(
+        `SELECT v.version_hash FROM app.blueprint_versions v
+           JOIN app.authoring_hash_map m ON m.old_hash = v.version_hash
+          WHERE m.proven IS NOT TRUE ORDER BY 1 LIMIT 1`
+      )
+    ).rows[0].version_hash as string;
+    await pool.query(
+      `UPDATE app.blueprint_versions
+          SET meta = '{"big": 12345678901234567891, "dec": 0.12345678901234567890123, "huge": 1e400}'::jsonb,
+              created_at = '2026-10-12 10:11:12.123456+00'
+        WHERE version_hash = $1`,
+      [hash]
+    );
+    expect((await status()).readyToDrop).toBe(true);
+    const src = (
+      await pool.query(
+        "SELECT to_jsonb(v)::text AS j FROM app.blueprint_versions v WHERE version_hash = $1",
+        [hash]
+      )
+    ).rows[0].j as string;
+    // the premise: a row read as JS values (node-pg + JSON) is NOT what is stored
+    const viaJs = JSON.stringify(
+      (await pool.query("SELECT * FROM app.blueprint_versions WHERE version_hash = $1", [hash]))
+        .rows[0]
+    );
+    expect(viaJs).not.toContain("12345678901234567891");
+    expect(viaJs).not.toContain("0.12345678901234567890123");
+    expect(viaJs).not.toContain(".123456+");
+    // ... and the source text really holds all four, exactly
+    expect(src).toContain("12345678901234567891");
+    expect(src).toContain("0.12345678901234567890123");
+    expect(src).toContain(`1${"0".repeat(400)}`);
+    expect(src).toMatch(/"created_at": "2026-10-12T\d\d:\d\d:12\.123456[+-]\d\d:\d\d"/);
+
+    const { manifest, dir } = await takeExport();
+    expect((await cli(liveArgs(manifest))).code).toBe(0);
+    const a = (
+      await pool.query(
+        `SELECT payload::text AS ptext, payload_sha256,
+                payload->'meta'->>'big' AS big, payload->'meta'->>'dec' AS dec,
+                payload->'meta'->>'huge' AS huge, payload->>'created_at' AS created
+           FROM app.legacy_archive WHERE kind = 'authoring-unproven-version' AND subject_id = $1`,
+        [hash]
+      )
+    ).rows[0];
+    expect(a.ptext).toBe(src);
+    expect(a.big).toBe("12345678901234567891");
+    expect(a.dec).toBe("0.12345678901234567890123");
+    expect(a.huge).toBe(`1${"0".repeat(400)}`);
+    expect(a.created).toMatch(/:12\.123456[+-]\d\d:\d\d$/);
+    // the digest is documented: sha256 of the payload's text, computed by Postgres
+    expect(a.payload_sha256).toBe(createHash("sha256").update(src, "utf8").digest("hex"));
+    // the export holds the SAME text, verbatim (compare lines as text: never parse them)
+    const lines = fs.readFileSync(path.join(dir, "blueprint_versions.jsonl"), "utf8").split("\n");
+    expect(lines).toContain(src);
+  }, 300_000);
+});
+
+// ═════════════════════════════════════════════════════════════════════════════
+describe("migrate:drop-legacy - the export is bound to THIS database and re-proven inside the lock", () => {
+  const edit = (manifest: string, f: (m: Record<string, unknown>) => void) => {
+    const m = JSON.parse(fs.readFileSync(manifest, "utf8")) as Record<string, unknown>;
+    f(m);
+    fs.writeFileSync(manifest, JSON.stringify(m));
+  };
+
+  it("an export from another CLUSTER (system_identifier) or another INCARNATION of the database (oid) is refused", async () => {
+    await readyWorld();
+    const id = (
+      await pool.query(
+        `SELECT (SELECT system_identifier::text FROM pg_control_system()) AS sid,
+                (SELECT oid::text FROM pg_database WHERE datname = current_database()) AS oid`
+      )
+    ).rows[0] as { sid: string; oid: string };
+    const { manifest } = await takeExport();
+    const m = verifyManifest(manifest).manifest;
+    expect(m.systemIdentifier).toBe(id.sid);
+    expect(m.databaseOid).toBe(id.oid);
+    const before = await fingerprint();
+    edit(manifest, (x) => {
+      x.systemIdentifier = "1234567890123456789";
+    });
+    const a = await cli(liveArgs(manifest));
+    expect(a.code, a.out).toBe(2);
+    expect(a.out).toMatch(/another cluster/);
+    edit(manifest, (x) => {
+      x.systemIdentifier = id.sid;
+      x.databaseOid = "424242";
+    });
+    const b = await cli(liveArgs(manifest));
+    expect(b.code, b.out).toBe(2);
+    expect(b.out).toMatch(/another incarnation/);
+    expect(await fingerprint()).toEqual(before);
+  }, 180_000);
+
+  it("an UPDATE after the export (same row count) is caught by recomputing every export file from the live rows", async () => {
+    await readyWorld();
+    const { manifest } = await takeExport();
+    const hash = (await pool.query("SELECT version_hash FROM app.blueprint_versions LIMIT 1"))
+      .rows[0].version_hash as string;
+    await pool.query(
+      `UPDATE app.blueprint_versions SET meta = meta || '{"touched-after-export": true}'::jsonb WHERE version_hash = $1`,
+      [hash]
+    );
+    const before = await fingerprint();
+    const r = await cli(liveArgs(manifest));
+    expect(r.code, r.out).toBe(2);
+    expect(r.out).toMatch(/the export no longer matches the live rows/);
+    expect(r.out).toMatch(/blueprint_versions\.jsonl/);
+    expect(await fingerprint()).toEqual(before);
+    expect(await exists("app.legacy_archive")).toBe(false);
+    // a fresh export of the SAME database is accepted again (the check is not over-strict)
+    const again = await takeExport();
+    expect((await cli(liveArgs(again.manifest))).code).toBe(0);
+  }, 240_000);
+});
+
+// ═════════════════════════════════════════════════════════════════════════════
+describe("migrate:drop-legacy - the pg_dump is VERIFIED (pg_restore -l), not just attested", () => {
+  const attempt = async (manifest: string, dump: { file: string; sha: string }, re: RegExp) => {
+    const before = await fingerprint();
+    const r = await cli(
+      liveArgs(manifest, ["--pgdump-file", dump.file, "--pgdump-sha256", dump.sha])
+    );
+    expect(r.code, r.out).toBe(2);
+    expect(r.out).toMatch(re);
+    expect(await fingerprint()).toEqual(before);
+    expect(await exists("app.blueprint_versions")).toBe(true);
+  };
+
+  it("refuses an empty file (even with the empty-file sha256), a plain-SQL dump, another database's dump, a dump older than the export, and a dump without the table's data", async () => {
+    await readyWorld();
+    const { manifest } = await takeExport();
+    // 1. a 0-byte file attested by its own (e3b0c442...) sha
+    const empty = path.join(tmp, "empty.dump");
+    fs.writeFileSync(empty, "");
+    expect(fileSha(empty)).toMatch(/^e3b0c442/);
+    await attempt(manifest, { file: empty, sha: fileSha(empty) }, /is empty \(0 bytes\)/);
+    // 2. plain SQL (pg_dump -Fp): not inspectable, so custom format is required and the operator is told
+    const plain = path.join(tmp, "plain.sql");
+    execFileSync(findPgTool("pg_dump"), ["-Fp", "-f", plain, scratch.url]);
+    await attempt(manifest, { file: plain, sha: fileSha(plain) }, /custom-format.*pg_dump -Fc/);
+    // 3. a dump of ANOTHER database
+    const other = JSON.parse(
+      execFileSync(process.execPath, [`${process.cwd()}/test/scratchDb.cjs`, "create", "x1dump"], {
+        encoding: "utf8",
+      })
+    ) as { name: string; url: string };
+    try {
+      const op = new PgPool({ connectionString: other.url, max: 1 });
+      await op.query("CREATE SCHEMA app; CREATE TABLE app.blueprint_versions (a int)");
+      await op.end();
+      const foreign = takeDump(other.url);
+      await attempt(manifest, foreign, new RegExp(`dump is of database "${other.name}"`));
+    } finally {
+      execFileSync(process.execPath, [`${process.cwd()}/test/scratchDb.cjs`, "drop", other.name]);
+    }
+    // 4. a dump older than the export: the manifest says it was exported an hour from now
+    const later = takeDump();
+    const m = JSON.parse(fs.readFileSync(manifest, "utf8")) as { exportedAt: string };
+    m.exportedAt = new Date(Date.now() + 3_600_000).toISOString();
+    fs.writeFileSync(manifest, JSON.stringify(m));
+    await attempt(manifest, later, /older than the export/);
+    // 5. no `TABLE DATA app blueprint_versions` entry (schema only / the table's data excluded)
+    const fresh = await takeExport();
+    const schemaOnly = takeDump(scratch.url, ["--schema-only"]);
+    await attempt(fresh.manifest, schemaOnly, /no `TABLE DATA app blueprint_versions` entry/);
+    const noData = takeDump(scratch.url, ["--exclude-table-data=app.blueprint_versions"]);
+    await attempt(fresh.manifest, noData, /no `TABLE DATA app blueprint_versions` entry/);
+    // ... and a REAL dump taken after the export is accepted
+    const ok = await cli(liveArgs(fresh.manifest));
+    expect(ok.code, ok.out).toBe(0);
+    expect(
+      JSON.parse(
+        JSON.stringify(
+          (await pool.query("SELECT report FROM app.schema_migrations WHERE id = $1", [DROP_ID]))
+            .rows[0].report
+        )
+      ).pgdump.dbname
+    ).toBe(scratch.name);
+  }, 300_000);
+});
+
+// ═════════════════════════════════════════════════════════════════════════════
+describe("migrate:drop-legacy - archive locking, outcome-unknown COMMIT, and the new CHECKs", () => {
+  it("app.legacy_archive is locked ACCESS EXCLUSIVE with the other tables (even when it already existed)", async () => {
+    await readyWorld();
+    await pool.query(LEGACY_ARCHIVE_DDL); // committed, visible to the observer below
+    let held = -1;
+    const r = await dropLegacy(pool, {
+      dryRun: true,
+      onStep: async (step) => {
+        if (step !== "archived") return;
+        held = Number(
+          (
+            await pool.query(
+              `SELECT count(*) AS n FROM pg_locks l JOIN pg_class c ON c.oid = l.relation
+                WHERE c.relname = 'legacy_archive' AND c.relnamespace = 'app'::regnamespace
+                  AND l.mode = 'AccessExclusiveLock' AND l.granted`
+            )
+          ).rows[0].n
+        );
+      },
+    });
+    expect(r.status).toBe("would-drop");
+    expect(held).toBe(1);
+  }, 180_000);
+
+  it("a connection lost during COMMIT is reported as OUTCOME UNKNOWN (re-run migrate:status), never as rolled back", async () => {
+    await readyWorld();
+    const { manifest } = await takeExport();
+    const args = liveArgs(manifest);
+    const before = await fingerprint();
+    const killTheDrop = async (step: DropStep) => {
+      if (step !== "recorded") return; // the last step: the next statement the drop sends is COMMIT
+      const key = String(MIGRATION_LOCK_KEY);
+      const pids = (
+        await pool.query(
+          `SELECT l.pid FROM pg_locks l
+            WHERE l.locktype = 'advisory' AND l.granted AND l.pid <> pg_backend_pid()
+              AND l.classid::bigint = ($1::bigint >> 32) AND l.objid::bigint = ($1::bigint & 4294967295)`,
+          [key]
+        )
+      ).rows.map((x) => x.pid as number);
+      expect(pids).toHaveLength(1);
+      await pool.query("SELECT pg_terminate_backend($1)", [pids[0]]);
+      // wait for the CONDITION (the backend is gone), not a fixed delay
+      for (let i = 0; i < 500; i++) {
+        const left = await pool.query("SELECT 1 FROM pg_stat_activity WHERE pid = $1", [pids[0]]);
+        if (left.rowCount === 0) break;
+        await new Promise((res) => setTimeout(res, 10));
+      }
+    };
+    const r = await cli(args, { onStep: killTheDrop });
+    expect(r.code, r.out).toBe(1);
+    expect(r.out).toMatch(/outcome unknown: re-run migrate:status/);
+    expect(r.out).not.toMatch(/rolled back, nothing changed|run aborted and rolled back/);
+    // the backend died before COMMIT was processed, so the database is exactly as it was
+    expect(await fingerprint()).toEqual(before);
+    expect(await exists("app.blueprint_versions")).toBe(true);
+  }, 240_000);
+
+  it("the CHECKs cover authoring_versions.version_hash, authoring_versions.parents and authoring_report_map.new_version, and leave the retired old_* columns alone", async () => {
+    await readyWorld();
+    const { manifest } = await takeExport();
+    expect((await cli(liveArgs(manifest))).code).toBe(0);
+    const good = `sha256:${"a".repeat(64)}`;
+    const inTx = async (sql: string, params: unknown[] = []): Promise<string | undefined> => {
+      const c = await pool.connect();
+      try {
+        await c.query("BEGIN");
+        await c.query(sql, params);
+        return undefined;
+      } catch (e) {
+        return (e as { code?: string }).code;
+      } finally {
+        await c.query("ROLLBACK");
+        c.release();
+      }
+    };
+    const v = (await pool.query("SELECT version_hash FROM app.authoring_versions LIMIT 1")).rows[0]
+      .version_hash as string;
+    // authoring_versions.version_hash
+    expect(
+      await inTx("UPDATE app.authoring_versions SET version_hash = $2 WHERE version_hash = $1", [
+        v,
+        `v_${"a".repeat(40)}`,
+      ])
+    ).toBe("23514");
+    // authoring_versions.parents: an array of sha256 addresses and nothing else
+    const setParents = (j: string) =>
+      inTx("UPDATE app.authoring_versions SET parents = $2::jsonb WHERE version_hash = $1", [v, j]);
+    expect(await setParents(JSON.stringify([`v_${"a".repeat(40)}`]))).toBe("23514");
+    expect(await setParents(JSON.stringify([good, `v_${"a".repeat(40)}`]))).toBe("23514");
+    expect(await setParents(JSON.stringify([1]))).toBe("23514");
+    expect(await setParents(JSON.stringify([null]))).toBe("23514");
+    expect(await setParents(JSON.stringify([[good]]))).toBe("23514");
+    expect(await setParents(JSON.stringify(good))).toBe("23514"); // a string, not an array
+    expect(await setParents("{}")).toBe("23514");
+    expect(await setParents("[]")).toBeUndefined(); // a genesis version
+    expect(await setParents(JSON.stringify([good, `sha256:${"b".repeat(64)}`]))).toBeUndefined();
+    // authoring_report_map.new_version (checked) vs old_version / old_report (the retired addresses: unchecked)
+    const ins = (oldVersion: string, newVersion: string) =>
+      inTx(
+        `INSERT INTO app.authoring_report_map (old_report, new_report, old_version, new_version, migration_id)
+         VALUES ('r_old', 'r_new', $1, $2, 'm')`,
+        [oldVersion, newVersion]
+      );
+    expect(await ins(`v_${"c".repeat(40)}`, `v_${"d".repeat(40)}`)).toBe("23514");
+    expect(await ins(`v_${"c".repeat(40)}`, good)).toBeUndefined();
+    const named = (
+      await pool.query(
+        `SELECT conrelid::regclass::text || '.' || conname AS c FROM pg_constraint
+          WHERE connamespace = 'app'::regnamespace AND conname LIKE 'chk\\_%\\_new\\_hash' AND convalidated`
+      )
+    ).rows.map((r) => r.c as string);
+    expect(named).toHaveLength(NEW_HASH_CHECKS.length);
+    expect(named.some((n) => /old_/.test(n))).toBe(false);
+  }, 240_000);
+});
+
+// ═════════════════════════════════════════════════════════════════════════════
 describe("migrate:drop-legacy - the live drop on a ready world", () => {
   it("drops the old world in ONE transaction, archives the unproven versions with correct digests, rejects v_ hashes, is idempotent, and the server boots and serves", async () => {
     await readyWorld();
     // What the archive must hold: every unproven version's original row.
+    // ... as Postgres renders it (to_jsonb text + the archive digest), BEFORE the table is dropped.
     const unprovenRows = (
       await pool.query(
-        `SELECT v.* FROM app.blueprint_versions v
+        `SELECT v.version_hash, to_jsonb(v)::text AS j,
+                encode(sha256(convert_to(to_jsonb(v)::text, 'UTF8')), 'hex') AS d
+           FROM app.blueprint_versions v
            JOIN app.authoring_hash_map m ON m.old_hash = v.version_hash
           WHERE m.proven IS NOT TRUE ORDER BY v.version_hash`
       )
-    ).rows;
+    ).rows as { version_hash: string; j: string; d: string }[];
     expect(unprovenRows.length).toBeGreaterThan(0); // not vacuous
     const versionsBefore = await count("SELECT count(*) AS n FROM app.blueprint_versions");
     const dashboardsBefore = await count("SELECT count(*) AS n FROM app.dashboards");
@@ -528,7 +891,15 @@ describe("migrate:drop-legacy - the live drop on a ready world", () => {
     const rec = (
       await pool.query("SELECT report FROM app.schema_migrations WHERE id = $1", [DROP_ID])
     ).rows[0].report as DropReport;
-    expect(rec.pgdumpSha256).toBe(PGSHA);
+    expect(rec.pgdumpSha256).toBe(lastDump?.sha);
+    expect(rec.pgdump?.dbname).toBe(scratch.name);
+    // who ran it: the database roles and the OS user
+    expect(rec.runAs).toMatchObject({
+      currentUser: expect.any(String),
+      sessionUser: expect.any(String),
+    });
+    expect(rec.runAs?.osUser.length).toBeGreaterThan(0);
+    expect(rec.runAs?.currentUser).toBe((await pool.query("SELECT current_user AS u")).rows[0].u);
     expect(rec.exportManifestSha256).toBe(
       createHash("sha256").update(fs.readFileSync(manifest)).digest("hex")
     );
@@ -541,14 +912,17 @@ describe("migrate:drop-legacy - the live drop on a ready world", () => {
     // archive: every unproven version, payload == the original row, digest recomputable, no waiver
     const archive = (
       await pool.query(
-        "SELECT * FROM app.legacy_archive WHERE kind = 'authoring-unproven-version' ORDER BY subject_id"
+        `SELECT *, payload::text AS ptext, ${archiveDigestSql("payload")} = payload_sha256 AS digest_ok
+           FROM app.legacy_archive WHERE kind = 'authoring-unproven-version' ORDER BY subject_id`
       )
     ).rows;
     expect(archive.map((a) => a.subject_id)).toEqual(unprovenRows.map((u) => u.version_hash));
     for (const [i, a] of archive.entries()) {
       expect(a.waiver).toBeNull();
-      expect(a.payload_sha256).toBe(sha256Hex(a.payload));
-      expect(a.payload).toEqual(JSON.parse(JSON.stringify(unprovenRows[i])));
+      // byte-faithful: the archived text IS to_jsonb(source) as Postgres rendered it, and the digest is
+      // the documented one (sha256 of that text), not a JS re-serialisation
+      expect(a.ptext).toBe(unprovenRows[i]?.j);
+      expect(a.payload_sha256).toBe(unprovenRows[i]?.d);
       expect(archiveRowProblem(a, undefined)).toBeUndefined();
     }
     expect(await count("SELECT count(*) AS n FROM app.legacy_archive")).toBe(unprovenRows.length);
@@ -610,6 +984,21 @@ describe("migrate:drop-legacy - the live drop on a ready world", () => {
     });
     expect((await cli([])).out).toMatch(/already dropped/);
     expect(await runStatusCli([], { DATABASE_URL_LOOM: scratch.url }, () => {})).toBe(0);
+    // the conversion CLIs have nothing left to convert and say so, instead of dying on a missing column
+    const env = { DATABASE_URL_LOOM: scratch.url };
+    for (const [name, run, args] of [
+      ["migrate:dashboards --dry-run", runMigrationCli, ["--dry-run"]],
+      ["migrate:dashboards --verify", runMigrationCli, ["--verify"]],
+      ["migrate:dashboards --confirm-live", runMigrationCli, ["--confirm-live"]],
+      ["migrate:authoring (default)", runAuthoringMigrationCli, []],
+      ["migrate:authoring --verify", runAuthoringMigrationCli, ["--verify"]],
+      ["migrate:authoring --confirm-live", runAuthoringMigrationCli, ["--confirm-live"]],
+    ] as const) {
+      const lines: string[] = [];
+      const code = await run([...args], env, (l: string) => lines.push(l));
+      expect(code, `${name}: ${lines.join("\n")}`).toBe(0);
+      expect(lines.join("\n"), name).toMatch(/the legacy model is already dropped/);
+    }
 
     // idempotent: a second run (dry or live) is a no-op that changes nothing
     const settled = await fingerprint();
@@ -654,37 +1043,95 @@ describe("migrate:drop-legacy - the live drop on a ready world", () => {
     }
   }, 300_000);
 
-  it("a fresh baseline and a dropped database have the same schema (apart from the drop's own table and CHECKs)", async () => {
+  it("a fresh baseline and a dropped database have the SAME full schema (tables, columns, defaults, indexes, constraints): pg_dump -s, normalised", async () => {
     await readyWorld();
     const { manifest } = await takeExport();
     expect((await cli(liveArgs(manifest))).code).toBe(0);
-    const shape = async (p: Pool) =>
-      (
-        await p.query(
-          `SELECT table_name || '.' || column_name || ' ' || data_type || ' ' || is_nullable AS c
-             FROM information_schema.columns
-            WHERE table_schema = 'app' AND table_name <> 'legacy_archive' ORDER BY 1`
+    // DECISION: the fresh baseline does NOT create app.legacy_archive. It exists to hold what the drop
+    // removes; a database that never had the legacy world has nothing to archive, and creating it
+    // there would make `migrate:status` (which must create no table) and the boot guard's "the archive
+    // table only exists once X1 created it" lie. So that one table is excluded from the comparison and
+    // checked on its own: the dropped database's copy is exactly LEGACY_ARCHIVE_DDL's.
+    const schema = (url: string): string =>
+      execFileSync(
+        findPgTool("pg_dump"),
+        ["-s", "--no-owner", "--no-privileges", "--exclude-table=app.legacy_archive", url],
+        { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }
+      )
+        .split("\n")
+        // comments (version banner), blank lines, psql meta-commands (\restrict tokens are random per dump)
+        // and session SETs are not schema
+        .filter(
+          (l) =>
+            l.trim() !== "" &&
+            !l.startsWith("--") &&
+            !l.startsWith("\\") &&
+            !/^SET /.test(l) &&
+            !l.startsWith("SELECT pg_catalog.set_config")
         )
-      ).rows.map((r) => r.c as string);
+        .join("\n");
     const other = JSON.parse(
       execFileSync(process.execPath, [`${process.cwd()}/test/scratchDb.cjs`, "create", "x1fresh"], {
         encoding: "utf8",
       })
     ) as { name: string; url: string };
-    const { Pool: PgPool } = await import("pg");
     const fresh = new PgPool({ connectionString: other.url, max: 2 });
     try {
       await bootstrapLoomDb(fresh);
-      expect(await shape(fresh)).toEqual(await shape(pool));
+      const dropped = schema(scratch.url);
+      const baseline = schema(other.url);
+      expect(dropped.length).toBeGreaterThan(5000); // not vacuous: the whole app schema
+      expect(dropped).toContain("chk_authoring_versions_parents_new_hash");
+      expect(baseline).toBe(dropped);
       expect(
         (await fresh.query("SELECT to_regclass('app.blueprint_versions') AS t")).rows[0].t
       ).toBeNull();
+      expect(
+        (await fresh.query("SELECT to_regclass('app.legacy_archive') AS t")).rows[0].t
+      ).toBeNull();
       expect((await readDropState(fresh)).state).toBe("fresh");
       expect((await assertSchemaGeneration(fresh, {})).dropState).toBe("fresh");
+      // every CHECK is there AND validated on the fresh baseline too
+      const checks = await fresh.query(
+        "SELECT conname FROM pg_constraint WHERE connamespace = 'app'::regnamespace AND conname LIKE 'chk\\_%\\_new\\_hash' AND convalidated ORDER BY 1"
+      );
+      expect(checks.rows.map((r) => r.conname as string)).toEqual(
+        NEW_HASH_CHECKS.map((t) => checkName(t)).sort()
+      );
+      // migrate:status on a baseline reports it, instead of dying on a column that never existed
+      const lines: string[] = [];
+      expect(await runStatusCli([], { DATABASE_URL_LOOM: other.url }, (l) => lines.push(l))).toBe(
+        0
+      );
+      expect(lines.join("\n")).toMatch(/fresh baseline/);
+      expect(lines.join("\n")).toMatch(/readyToDrop: true/);
+      // ... and so do the conversion CLIs
+      for (const run of [runMigrationCli, runAuthoringMigrationCli]) {
+        const out: string[] = [];
+        expect(
+          await run(["--dry-run"], { DATABASE_URL_LOOM: other.url }, (l: string) => out.push(l))
+        ).toBe(0);
+        expect(out.join("\n")).toMatch(/never had the legacy model/);
+      }
     } finally {
       await fresh.end();
       execFileSync(process.execPath, [`${process.cwd()}/test/scratchDb.cjs`, "drop", other.name]);
     }
+    // the one table the comparison skipped: the dropped database's copy is the contract's DDL
+    const cols = (
+      await pool.query(
+        `SELECT column_name || ' ' || data_type || ' ' || is_nullable AS c FROM information_schema.columns
+          WHERE table_schema = 'app' AND table_name = 'legacy_archive' ORDER BY ordinal_position`
+      )
+    ).rows.map((r) => r.c as string);
+    expect(cols).toEqual([
+      "kind text NO",
+      "subject_id text NO",
+      "payload jsonb NO",
+      "payload_sha256 text NO",
+      "waiver jsonb YES",
+      "archived_at timestamp with time zone NO",
+    ]);
   }, 240_000);
 });
 
@@ -718,7 +1165,7 @@ describe("migrate:drop-legacy - a crash mid-way rolls EVERYTHING back", () => {
           dryRun: false,
           waivers: loadWaiverFile(file),
           signing: { allowedSigners: signing.allowedSigners, operator: OPERATOR },
-          attestation: await attestation(),
+          attestation: await attestation(file),
           onStep: (s) => {
             if (s === failAfter) throw new Error(`simulated crash after ${s}`);
           },
@@ -732,7 +1179,7 @@ describe("migrate:drop-legacy - a crash mid-way rolls EVERYTHING back", () => {
         dryRun: false,
         waivers: loadWaiverFile(file),
         signing: { allowedSigners: signing.allowedSigners, operator: OPERATOR },
-        attestation: await attestation(),
+        attestation: await attestation(file),
       });
       expect(done.status).toBe("dropped");
     },
@@ -746,6 +1193,7 @@ describe("migrate:drop-legacy - a crash mid-way rolls EVERYTHING back", () => {
       "archived",
       "deleted",
       "recorded-migrations",
+      "verified-archive",
       "dropped",
       "constrained",
       "recorded",
@@ -763,10 +1211,16 @@ function uniqueSubjects() {
     return true;
   };
 }
-async function attestation() {
-  const { manifest } = await takeExport();
+async function attestation(waiveFile?: string) {
+  const { manifest } = await takeExport(waiveFile === undefined ? [] : waiveArgs(waiveFile));
   const v = verifyManifest(manifest);
-  return { manifest: v.manifest, manifestSha256: v.manifestSha256, pgdumpSha256: PGSHA };
+  const d = takeDump();
+  return {
+    manifest: v.manifest,
+    manifestSha256: v.manifestSha256,
+    pgdumpSha256: d.sha,
+    pgdumpFile: d.file,
+  };
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
@@ -793,14 +1247,23 @@ describe.skipIf(!haveSsh)(
       const kinds = new Set(blockers.map((b) => b.waiver?.kind));
       expect(kinds).toEqual(new Set(["authoring-lineage-remove", "checkpoint-archive"]));
       const file = waiverFile(blockers.map((b) => sign(b)));
-      // what each subject held at sign time (the archive must equal it)
-      const subjects = new Map<string, unknown>();
+      // what each subject held at sign time, as Postgres renders it (to_jsonb of the very same queries): the
+      // archive must equal it byte for byte, updated_at and all
+      const subjects = new Map<string, string>();
+      const subjectRows = new Map<string, Record<string, unknown[]>>();
       for (const b of blockers) {
-        const sub = await waiverSubject(pool, b.waiver?.kind as never, b.waiver?.id as string);
-        subjects.set(`${b.waiver?.kind}:${b.waiver?.id}`, JSON.parse(JSON.stringify(sub?.rows)));
+        const plan = await subjectPlan(pool, b.waiver?.kind as never, b.waiver?.id as string);
+        if (plan === undefined) throw new Error("subject gone");
+        subjects.set(
+          `${b.waiver?.kind}:${b.waiver?.id}`,
+          (await pool.query(`SELECT (${subjectPayloadSql(plan)})::text AS j`, plan.params)).rows[0]
+            .j
+        );
+        const sub = await waiverSubject(pool, plan.kind, plan.id);
+        subjectRows.set(`${plan.kind}:${plan.id}`, JSON.parse(JSON.stringify(sub?.rows)));
       }
       const lineageRows = (id: string) =>
-        (subjects.get(`authoring-lineage-remove:${id}`) as Record<string, unknown[]>) ?? {};
+        subjectRows.get(`authoring-lineage-remove:${id}`) ?? ({} as Record<string, unknown[]>);
       expect(lineageRows("bp_bad").blueprint_versions?.length).toBeGreaterThan(0);
       expect(lineageRows("bp_bad").approvals?.length).toBeGreaterThan(0);
 
@@ -809,13 +1272,21 @@ describe.skipIf(!haveSsh)(
       expect(out.code, out.out).toBe(0);
       expect(out.out).toMatch(/waiver authoring-lineage-remove:bp_bad signed by approver-1/);
 
-      const arch = (await pool.query("SELECT * FROM app.legacy_archive")).rows;
+      const arch = (
+        await pool.query(
+          `SELECT *, payload::text AS ptext, ${archiveDigestSql("payload")} = payload_sha256 AS digest_ok
+             FROM app.legacy_archive`
+        )
+      ).rows;
       for (const b of blockers) {
         const row = arch.find((a) => a.kind === b.waiver?.kind && a.subject_id === b.waiver?.id);
         expect(row, `${b.waiver?.kind}:${b.waiver?.id}`).toBeDefined();
         // payload == what was signed, digest recomputable, signature VERIFIES from the archive alone
-        expect(row.payload).toEqual(subjects.get(`${b.waiver?.kind}:${b.waiver?.id}`));
-        expect(row.payload_sha256).toBe(sha256Hex(row.payload));
+        expect(row.ptext).toBe(subjects.get(`${b.waiver?.kind}:${b.waiver?.id}`));
+        expect(row.digest_ok).toBe(true);
+        // FULL rows: the volatile updated_at the signed digest ignores is archived too
+        if (b.waiver?.kind === "authoring-lineage-remove")
+          expect(row.payload.blueprint_lineages[0].updated_at).toEqual(expect.any(String));
         expect(row.waiver.contentSha256).toBe(b.waiver?.contentSha256);
         expect(row.waiver.signature).toMatch(/BEGIN SSH SIGNATURE/);
         expect(
@@ -902,6 +1373,52 @@ describe.skipIf(!haveSsh)(
         ).toBe(1);
     }, 300_000);
 
+    it("the export's waived subjects must equal this run's waivers: an export taken WITHOUT the waivers (or with others) is refused", async () => {
+      const { blockers } = await quarantineWorld();
+      const file = waiverFile(blockers.map((b) => sign(b)));
+      const { manifest } = await takeExport(); // no --waive-file: nothing waived is in it
+      const before = await fingerprint();
+      const r = await cli(liveArgs(manifest, waiveArgs(file)));
+      expect(r.code, r.out).toBe(2);
+      expect(r.out).toMatch(/the export's waived subjects \[\] are not this run's waivers/);
+      expect(await fingerprint()).toEqual(before);
+      expect(await exists("app.legacy_archive")).toBe(false);
+      // the same waivers, exported WITH them: accepted
+      const ok = await takeExport(waiveArgs(file));
+      expect((await cli(liveArgs(ok.manifest, waiveArgs(file)))).code).toBe(0);
+    }, 300_000);
+
+    it("an archive row altered AFTER it was written is caught by the pre-DROP check (payload vs to_jsonb(source)), and nothing is dropped", async () => {
+      const { blockers } = await quarantineWorld();
+      const file = waiverFile(blockers.map((b) => sign(b)));
+      const { manifest } = await takeExport(waiveArgs(file));
+      // A trigger on a table the drop writes AFTER the archive step rewrites a stored payload AND its digest
+      // consistently, so only the equality-with-the-source check can see it.
+      await pool.query(`
+        CREATE OR REPLACE FUNCTION app.x1_tamper() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+          UPDATE app.legacy_archive
+             SET payload = '{"checkpoints": []}'::jsonb,
+                 payload_sha256 = encode(sha256(convert_to('{"checkpoints": []}'::jsonb::text, 'UTF8')), 'hex')
+           WHERE kind = 'checkpoint-archive';
+          RETURN NEW;
+        END $$;
+        CREATE TRIGGER x1_tamper AFTER INSERT ON app.authoring_migration_audit
+          FOR EACH ROW EXECUTE FUNCTION app.x1_tamper();`);
+      try {
+        const before = await fingerprint();
+        const r = await cli(liveArgs(manifest, waiveArgs(file)));
+        expect(r.code, r.out).toBe(2);
+        expect(r.out).toMatch(/no longer equals to_jsonb of the source row/);
+        expect(await fingerprint()).toEqual(before);
+        expect(await exists("app.blueprint_versions")).toBe(true);
+      } finally {
+        await pool.query(
+          "DROP TRIGGER IF EXISTS x1_tamper ON app.authoring_migration_audit; DROP FUNCTION IF EXISTS app.x1_tamper()"
+        );
+      }
+    }, 300_000);
+
     it("a FORGED or UNSIGNED waiver aborts before any delete: tampered, unknown signer, operator-signed, wrong digest, stale", async () => {
       const { blockers } = await quarantineWorld();
       const lineage = blockers.filter((b) => b.waiver?.kind === "authoring-lineage-remove");
@@ -962,23 +1479,35 @@ describe.skipIf(!haveSsh)(
       const ckpt = blockers.find((b) => b.waiver?.id === refused) as Blocker;
       const entry = sign(ckpt);
       const file = waiverFile([...blockers.filter((b) => b !== ckpt).map((b) => sign(b)), entry]);
-      const sub = await waiverSubject(pool, "checkpoint-archive", refused);
-      const payload = JSON.parse(JSON.stringify(sub?.rows));
+      const plan = await subjectPlan(pool, "checkpoint-archive", refused);
+      if (plan === undefined) throw new Error("subject gone");
       const seed = async (over: {
-        payload?: unknown;
+        /** a payload that is NOT the source rows */
+        other?: unknown;
         payload_sha256?: string;
         signature?: string;
       }) => {
         await pool.query("DROP TABLE IF EXISTS app.legacy_archive");
         await pool.query(LEGACY_ARCHIVE_DDL);
-        const p = over.payload ?? payload;
+        const n = plan.params.length;
+        const waiverJson = JSON.stringify({
+          ...entry.waiver,
+          signature: over.signature ?? entry.signature,
+        });
+        // the honest row is what the drop itself would write: built and hashed by Postgres from the source
         await pool.query(
-          "INSERT INTO app.legacy_archive (kind, subject_id, payload, payload_sha256, waiver) VALUES ('checkpoint-archive', $1, $2, $3, $4)",
+          over.other === undefined
+            ? `INSERT INTO app.legacy_archive (kind, subject_id, payload, payload_sha256, waiver)
+               SELECT 'checkpoint-archive', $1, s.p, coalesce($${n + 1}::text, ${archiveDigestSql("s.p")}), $${n + 2}::jsonb
+                 FROM (SELECT ${subjectPayloadSql(plan)} AS p) s`
+            : `INSERT INTO app.legacy_archive (kind, subject_id, payload, payload_sha256, waiver)
+               SELECT 'checkpoint-archive', $1, s.p, coalesce($${n + 1}::text, ${archiveDigestSql("s.p")}), $${n + 2}::jsonb
+                 FROM (SELECT $${n + 3}::jsonb AS p) s`,
           [
-            refused,
-            JSON.stringify(p),
-            over.payload_sha256 ?? sha256Hex(p),
-            JSON.stringify({ ...entry.waiver, signature: over.signature ?? entry.signature }),
+            ...plan.params,
+            over.payload_sha256 ?? null,
+            waiverJson,
+            ...(over.other === undefined ? [] : [JSON.stringify(over.other)]),
           ]
         );
       };
@@ -998,14 +1527,11 @@ describe.skipIf(!haveSsh)(
       await attempt("forged embedded signature", /signature rejected/);
       // a row whose payload differs from the subject (a different archive already holds this subject)
       const other = { checkpoints: [{ id: refused, label: "something else" }] };
-      await seed({ payload: other });
-      await attempt("different payload", /different archive row is already stored/);
+      await seed({ other });
+      await attempt("different payload", /not to_jsonb of the live source rows/);
       // a row whose payload does not match its own digest
       await seed({ payload_sha256: "f".repeat(64) });
-      await attempt(
-        "bad digest",
-        /different archive row is already stored|payload_sha256 does not match/
-      );
+      await attempt("bad digest", /payload_sha256 does not match/);
       // the same row, honestly written, is accepted
       await seed({});
       const ok = await cli(liveArgs(manifest, waiveArgs(file)));

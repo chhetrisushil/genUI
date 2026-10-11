@@ -149,95 +149,148 @@ export interface WaiverSubject {
   rows: WaiverRows;
 }
 
+/** One table's rows of a subject: the SQL that selects them (`$1` = the subject id, `$2` = the new hash). */
+export interface SubjectPart {
+  table: string;
+  sql: string;
+}
+export interface SubjectPlan {
+  kind: WaiverKind;
+  id: string;
+  /** The first part is the subject's ROOT: when it selects nothing, the subject does not exist. */
+  parts: SubjectPart[];
+  /** `[id]`, or `[id, newHash]` when a part uses `$2` (authority-dropped). */
+  params: unknown[];
+}
+
+/**
+ * The tables and rows (the SQL, nothing run yet) a waiver covers. ONE list, three readers: the signed
+ * digest (`waiverSubject`, which projects the rows through JS as V1 always did), the archive (X1 stores
+ * `to_jsonb(row)` of exactly these queries) and the export. `undefined` when the subject is gone.
+ */
+export async function subjectPlan(
+  db: Db,
+  kind: WaiverKind,
+  id: string
+): Promise<SubjectPlan | undefined> {
+  const plan = (parts: SubjectPart[], params: unknown[] = [id]): SubjectPlan => ({
+    kind,
+    id,
+    parts,
+    params,
+  });
+  switch (kind) {
+    case "checkpoint-archive":
+      return plan([{ table: "checkpoints", sql: "SELECT * FROM app.checkpoints WHERE id = $1" }]);
+    case "authoring-lineage-remove":
+    case "authoring-replay-acknowledged": {
+      const lineage: SubjectPart = {
+        table: "blueprint_lineages",
+        sql: "SELECT * FROM app.blueprint_lineages WHERE id = $1",
+      };
+      const operations: SubjectPart = {
+        table: "blueprint_operations",
+        sql: "SELECT * FROM app.blueprint_operations WHERE blueprint_id = $1 ORDER BY id",
+      };
+      if (kind === "authoring-replay-acknowledged")
+        return plan([
+          lineage,
+          operations,
+          {
+            table: "authoring_hash_map",
+            sql: "SELECT * FROM app.authoring_hash_map WHERE lineage_id = $1 ORDER BY old_hash",
+          },
+        ]);
+      return plan([
+        lineage,
+        operations,
+        {
+          table: "blueprint_versions",
+          sql: "SELECT * FROM app.blueprint_versions WHERE blueprint_id = $1 ORDER BY version_hash",
+        },
+        {
+          table: "presubmit_reports",
+          sql: "SELECT * FROM app.presubmit_reports WHERE blueprint_id = $1 ORDER BY report_hash",
+        },
+        {
+          table: "approvals",
+          sql: "SELECT * FROM app.approvals WHERE blueprint_id = $1 ORDER BY id",
+        },
+        {
+          table: "approval_votes",
+          sql: "SELECT * FROM app.approval_votes WHERE approval_id IN (SELECT id FROM app.approvals WHERE blueprint_id = $1) ORDER BY id",
+        },
+        {
+          table: "blueprint_promotions",
+          sql: "SELECT * FROM app.blueprint_promotions WHERE blueprint_id = $1 ORDER BY id",
+        },
+        {
+          table: "authoring_public_links",
+          sql: "SELECT * FROM app.authoring_public_links WHERE blueprint_id = $1 ORDER BY token",
+        },
+      ]);
+    }
+    case "authoring-authority-dropped": {
+      const map = (
+        await db.query("SELECT new_hash FROM app.authoring_hash_map WHERE old_hash = $1", [id])
+      ).rows[0] as { new_hash: string } | undefined;
+      if (map === undefined) return undefined;
+      return plan(
+        [
+          {
+            table: "authoring_hash_map",
+            sql: "SELECT * FROM app.authoring_hash_map WHERE old_hash = $1",
+          },
+          {
+            table: "approvals",
+            sql: "SELECT * FROM app.approvals WHERE version_hash = $2 ORDER BY id",
+          },
+          {
+            table: "approval_votes",
+            sql: "SELECT * FROM app.approval_votes WHERE approval_id IN (SELECT id FROM app.approvals WHERE version_hash = $2) ORDER BY id",
+          },
+          {
+            table: "blueprint_promotions",
+            sql: "SELECT * FROM app.blueprint_promotions WHERE version_hash = $2 ORDER BY id",
+          },
+        ],
+        [id, map.new_hash]
+      );
+    }
+  }
+}
+
+/**
+ * The jsonb a subject archives as, built BY POSTGRES: `{ table: [to_jsonb(row), ...] }` over every part
+ * of `plan`; bind `plan.params` as `$1` (and `$2`) and append any of your own after them.
+ */
+export const subjectPayloadSql = (plan: SubjectPlan): string =>
+  `jsonb_build_object(${plan.parts
+    .map(
+      (p) =>
+        `'${p.table}', (SELECT coalesce(jsonb_agg(to_jsonb(x)), '[]'::jsonb) FROM (${p.sql}) x)`
+    )
+    .join(", ")})`;
+
+/** The params to bind for one part: a statement that never mentions `$2` must not be handed it. */
+export const partParams = (plan: SubjectPlan, part: SubjectPart): unknown[] =>
+  part.sql.includes("$2") ? plan.params : plan.params.slice(0, 1);
+
 export async function waiverSubject(
   db: Db,
   kind: WaiverKind,
   id: string
 ): Promise<WaiverSubject | undefined> {
-  const q = async (sql: string, p: unknown[]) =>
-    stable((await db.query(sql, p)).rows as Record<string, unknown>[]);
-  switch (kind) {
-    case "checkpoint-archive": {
-      const checkpoints = await q("SELECT * FROM app.checkpoints WHERE id = $1", [id]);
-      return checkpoints.length === 0 ? undefined : { kind, id, rows: { checkpoints } };
-    }
-    case "authoring-lineage-remove":
-    case "authoring-replay-acknowledged": {
-      const lineage = await q("SELECT * FROM app.blueprint_lineages WHERE id = $1", [id]);
-      if (lineage.length === 0) return undefined;
-      const operations = await q(
-        "SELECT * FROM app.blueprint_operations WHERE blueprint_id = $1 ORDER BY id",
-        [id]
-      );
-      if (kind === "authoring-replay-acknowledged")
-        return {
-          kind,
-          id,
-          rows: {
-            blueprint_lineages: lineage,
-            blueprint_operations: operations,
-            authoring_hash_map: await q(
-              "SELECT * FROM app.authoring_hash_map WHERE lineage_id = $1 ORDER BY old_hash",
-              [id]
-            ),
-          },
-        };
-      return {
-        kind,
-        id,
-        rows: {
-          blueprint_lineages: lineage,
-          blueprint_operations: operations,
-          blueprint_versions: await q(
-            "SELECT * FROM app.blueprint_versions WHERE blueprint_id = $1 ORDER BY version_hash",
-            [id]
-          ),
-          presubmit_reports: await q(
-            "SELECT * FROM app.presubmit_reports WHERE blueprint_id = $1 ORDER BY report_hash",
-            [id]
-          ),
-          approvals: await q("SELECT * FROM app.approvals WHERE blueprint_id = $1 ORDER BY id", [
-            id,
-          ]),
-          approval_votes: await q(
-            "SELECT * FROM app.approval_votes WHERE approval_id IN (SELECT id FROM app.approvals WHERE blueprint_id = $1) ORDER BY id",
-            [id]
-          ),
-          blueprint_promotions: await q(
-            "SELECT * FROM app.blueprint_promotions WHERE blueprint_id = $1 ORDER BY id",
-            [id]
-          ),
-          authoring_public_links: await q(
-            "SELECT * FROM app.authoring_public_links WHERE blueprint_id = $1 ORDER BY token",
-            [id]
-          ),
-        },
-      };
-    }
-    case "authoring-authority-dropped": {
-      const map = await q("SELECT * FROM app.authoring_hash_map WHERE old_hash = $1", [id]);
-      const m = map[0] as { new_hash: string } | undefined;
-      if (m === undefined) return undefined;
-      return {
-        kind,
-        id,
-        rows: {
-          authoring_hash_map: map,
-          approvals: await q("SELECT * FROM app.approvals WHERE version_hash = $1 ORDER BY id", [
-            m.new_hash,
-          ]),
-          approval_votes: await q(
-            "SELECT * FROM app.approval_votes WHERE approval_id IN (SELECT id FROM app.approvals WHERE version_hash = $1) ORDER BY id",
-            [m.new_hash]
-          ),
-          blueprint_promotions: await q(
-            "SELECT * FROM app.blueprint_promotions WHERE version_hash = $1 ORDER BY id",
-            [m.new_hash]
-          ),
-        },
-      };
-    }
+  const plan = await subjectPlan(db, kind, id);
+  if (plan === undefined) return undefined;
+  const rows: WaiverRows = {};
+  for (const [i, part] of plan.parts.entries()) {
+    rows[part.table] = stable(
+      (await db.query(part.sql, partParams(plan, part))).rows as Record<string, unknown>[]
+    );
+    if (i === 0 && rows[part.table]?.length === 0) return undefined;
   }
+  return { kind, id, rows };
 }
 
 /** The canonical JSON the signer reads (and whose sha256 is `contentSha256`). */

@@ -1,4 +1,5 @@
 import type { Pool } from "pg";
+import { addNewHashChecks } from "./newHashChecks";
 
 // Idempotent app-schema migration run at boot (after loom's store migration).
 // Keeps existing databases current without a full `pnpm db:setup` — every
@@ -527,4 +528,12 @@ export async function migrateAppTables(pool: Pool): Promise<void> {
       report     jsonb
     );
   `);
+  // A database that never had the pre-6.2 version table (a fresh one, or one the 6.3 drop already
+  // converted) gets the same CHECKs the drop adds, so the two end in the SAME schema and no `v_`
+  // pointer can be written by any code path. A pre-drop database (blueprint_versions still there) must
+  // not: its lineages legitimately hold `v_` hashes until the drop migration converts the last of them.
+  const { rows } = await pool.query<{ fresh: boolean }>(
+    "SELECT to_regclass('app.blueprint_versions') IS NULL AS fresh"
+  );
+  if (rows[0]?.fresh === true) await addNewHashChecks(pool, { strict: false });
 }

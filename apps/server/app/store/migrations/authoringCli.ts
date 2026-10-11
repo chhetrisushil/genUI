@@ -8,6 +8,7 @@ import {
   verifyAuthoring,
 } from "./2026-10-authoring-experience";
 import { redactTarget } from "./cli";
+import { nothingToMigrate } from "./dropState";
 import { inSnapshot } from "./snapshot";
 
 // The authoring rehash CLI (A3). Logic lives under app/ so `pnpm typecheck` covers it.
@@ -122,6 +123,21 @@ export async function runAuthoringMigrationCli(
       throw e;
     }
   };
+  {
+    // Nothing to convert after the drop (or on a baseline that never had the legacy model): say so, exit 0.
+    const probe = new Pool({ connectionString: url, max: 1 });
+    try {
+      const msg = await nothingToMigrate(probe);
+      if (msg !== undefined) {
+        if (out !== undefined)
+          fs.writeFileSync(out, JSON.stringify({ nothingToMigrate: true, message: msg }, null, 2));
+        log(`${MIGRATION_ID}: ${msg}`);
+        return 0;
+      }
+    } finally {
+      await probe.end().catch(() => {});
+    }
+  }
   const pool = new Pool({ connectionString: url, max: 4 });
   try {
     if (mode === "--verify") {

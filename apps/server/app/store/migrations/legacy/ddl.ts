@@ -1,4 +1,5 @@
 import type { Pool } from "pg";
+import { NEW_HASH_CHECKS, checkName } from "../../newHashChecks";
 
 // ── The pre-6.3 schema objects, for the migrations' own tests ─────────────────
 // A fresh database no longer has `app.blueprint_versions` or the two legacy checkpoint columns
@@ -25,7 +26,16 @@ export const LEGACY_DDL = `
   ALTER TABLE app.checkpoints ADD COLUMN IF NOT EXISTS private_manifest jsonb;
 `;
 
-/** Make the database look like a pre-6.3 one (idempotent). */
+/**
+ * Make the database look like a pre-6.3 one (idempotent): the legacy objects exist and the
+ * `sha256:` CHECKs a fresh baseline (or the drop) adds do NOT - a pre-6.3 database holds `v_`
+ * pointers, which those CHECKs refuse. Call it BEFORE `migrateAppTables` (which adds the CHECKs to
+ * any database without `blueprint_versions`) and again after, wherever the tables may already exist.
+ */
 export async function ensureLegacyDdl(pool: Pick<Pool, "query">): Promise<void> {
   await pool.query(LEGACY_DDL);
+  for (const t of NEW_HASH_CHECKS)
+    await pool.query(
+      `ALTER TABLE IF EXISTS app.${t.table} DROP CONSTRAINT IF EXISTS ${checkName(t)}`
+    );
 }

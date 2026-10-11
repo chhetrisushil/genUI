@@ -7,6 +7,7 @@ import {
   migrateDashboards,
 } from "./2026-09-23-dashboards-experience";
 import { verifyDashboards } from "./dashboardsVerify";
+import { nothingToMigrate } from "./dropState";
 import { inSnapshot } from "./snapshot";
 
 // The CLI's logic lives under app/ so `pnpm typecheck` covers it (scripts/ is outside the
@@ -118,6 +119,21 @@ export async function runMigrationCli(
     } catch (e) {
       log(`--report ${out} is not writable: ${e instanceof Error ? e.message : String(e)}`);
       return 2;
+    }
+  }
+  {
+    // Nothing to convert after the drop (or on a baseline that never had the legacy model): say so, exit 0.
+    const probe = new Pool({ connectionString: url, max: 1 });
+    try {
+      const msg = await nothingToMigrate(probe);
+      if (msg !== undefined) {
+        if (out !== undefined)
+          fs.writeFileSync(out, JSON.stringify({ nothingToMigrate: true, message: msg }, null, 2));
+        log(`${MIGRATION_ID}: ${msg}`);
+        return 0;
+      }
+    } finally {
+      await probe.end().catch(() => {});
     }
   }
   if (verify) {

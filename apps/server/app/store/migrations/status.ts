@@ -18,6 +18,7 @@ import {
   UNPROVEN_VERSION_KIND,
 } from "./archive";
 import { verifyDashboards } from "./dashboardsVerify";
+import { readDropState } from "./dropState";
 import {
   type LoadedWaivers,
   type SigningOptions,
@@ -79,6 +80,8 @@ export interface StatusReport {
   readyToDrop: boolean;
   /** The drop migration already ran: there is nothing left to check (the recorded report is the answer). */
   dropped?: true;
+  /** A fresh baseline: the database never had the legacy world, so there is nothing to convert, drop or archive. */
+  fresh?: true;
   dashboards: { recorded: boolean; convertedAll: boolean };
   authoring: { recorded: boolean; convertedAll: boolean };
   blockers: Blocker[];
@@ -154,6 +157,23 @@ export async function migrateStatus(
       waiverErrors: [],
       archivePlan: { classes: [], totalArchiveRows: 0, unprovenVersions: [] },
     };
+  // A baseline that never had the legacy objects: every query below reads them and would throw
+  // ("column c.public_layout does not exist"). There is nothing to check.
+  const drop = await readDropState(c);
+  if (drop.state === "fresh")
+    return {
+      readyToDrop: true,
+      fresh: true,
+      dashboards: { recorded: false, convertedAll: true },
+      authoring: { recorded: false, convertedAll: true },
+      blockers: [],
+      waiverErrors: [],
+      archivePlan: { classes: [], totalArchiveRows: 0, unprovenVersions: [] },
+    };
+  if (drop.state === "inconsistent")
+    throw new Error(
+      `the database schema and the migration record disagree: ${drop.problem ?? "(unknown)"}`
+    );
   const dash = await verifyDashboards(c);
   const auth = await verifyAuthoring(c);
   const pending: Pending[] = [];
