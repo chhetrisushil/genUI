@@ -527,6 +527,7 @@ export async function dropLegacy(pool: Pool, opts: DropOptions): Promise<DropRep
         dump = verifyPgDump(opts.attestation.pgdumpFile, {
           database: who.database,
           nonce: m.nonce,
+          manifestSha256: opts.attestation.manifestSha256,
         });
       } catch (e) {
         if (e instanceof PgDumpError) throw new DropRefusedError(e.message);
