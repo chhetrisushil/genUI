@@ -1,5 +1,3 @@
-import { messageOf } from "@genui/i18n";
-import type { PublicLayoutSchema } from "@genui/shared";
 import { z } from "zod";
 
 // ── The rubric judge ─────────────────────────────────────────────────────────
@@ -51,30 +49,19 @@ export type JudgeVerdict = z.infer<typeof JudgeVerdictSchema>;
 
 const POINTS: Record<string, number> = { yes: 1, partly: 0.5, no: 0 };
 
-/**
- * A compact description of what was generated.
- *
- * Deliberately NOT the raw layout JSON: opaque handles, positions and configs
- * are noise a judge will happily comment on, and a judge distracted by grid
- * coordinates is not reading the titles. It sees what a reader would see.
- */
-export function describeLayout(layout: PublicLayoutSchema): string {
-  const widgets = layout.components.map(
-    (c) =>
-      `- ${c.type}: "${messageOf(c.title ?? c.id)}"${c.role === undefined ? "" : ` [${c.role}]`}`
-  );
-  return [`Title: ${messageOf(layout.title)}`, `Widgets (${widgets.length}):`, ...widgets].join(
-    "\n"
-  );
-}
-
 /** What a viewer was served for a dashboard: its title and each widget's type, title and role. */
 export interface JudgeWire {
   title: string;
   widgets: { type: string; title: string; role?: string }[];
 }
 
-/** The same compact description, from the served Blueprint's widgets (slice 6.2, R1). */
+/**
+ * A compact description of what was generated, from the served Blueprint's widgets (slice 6.2, R1).
+ *
+ * Deliberately NOT the raw tree: opaque handles, positions and configs are noise a judge will
+ * happily comment on, and a judge distracted by grid coordinates is not reading the titles. It
+ * sees what a reader would see.
+ */
 export function describeWire(wire: JudgeWire): string {
   const widgets = wire.widgets.map(
     (w) => `- ${w.type}: "${w.title}"${w.role === undefined ? "" : ` [${w.role}]`}`
@@ -82,10 +69,7 @@ export function describeWire(wire: JudgeWire): string {
   return [`Title: ${wire.title}`, `Widgets (${widgets.length}):`, ...widgets].join("\n");
 }
 
-const describeSubject = (subject: PublicLayoutSchema | JudgeWire): string =>
-  "components" in subject ? describeLayout(subject) : describeWire(subject);
-
-export function judgePrompt(userPrompt: string, layout: PublicLayoutSchema | JudgeWire): string {
+export function judgePrompt(userPrompt: string, wire: JudgeWire): string {
   return [
     "You are grading a generated dashboard against the request it was built from.",
     'Answer each question with exactly "yes", "partly" or "no". Be strict: "yes" means a competent analyst would have no note.',
@@ -93,7 +77,7 @@ export function judgePrompt(userPrompt: string, layout: PublicLayoutSchema | Jud
     `REQUEST: ${userPrompt}`,
     "",
     "GENERATED DASHBOARD:",
-    describeSubject(layout),
+    describeWire(wire),
     "",
     "QUESTIONS:",
     ...CRITERIA.map((c) => `- ${c.id}: ${c.question}`),
@@ -130,11 +114,11 @@ export function scoreVerdict(verdict: JudgeVerdict): JudgeResult {
 export async function judgeDashboard(
   complete: (prompt: string) => Promise<string>,
   userPrompt: string,
-  layout: PublicLayoutSchema | JudgeWire
+  wire: JudgeWire
 ): Promise<JudgeResult | undefined> {
   let raw: string;
   try {
-    raw = await complete(judgePrompt(userPrompt, layout));
+    raw = await complete(judgePrompt(userPrompt, wire));
   } catch {
     return undefined;
   }

@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { offlineTools } from "../../../test/fixtures";
 import { buildHarness, runFlow } from "../../../test/loomHarness";
 import { kindForShape } from "../../experience/catalog";
-import { artifactsToExperience, blockingFindings } from "../../experience/convert";
+import { blockingFindings, irToExperience } from "../../experience/convert";
 import { legacyFixtures } from "../../experience/fixtures.test-support";
 import { namedReshapers } from "../../experience/reshapers";
 import { OfflineLlmProvider } from "../../llm/offline";
@@ -58,7 +58,7 @@ async function drifting() {
       n.componentId === "stock_status" ? { ...n, reshape: { script: WRONG_SHAPE } } : n
     ),
   };
-  const conv = artifactsToExperience({
+  const conv = irToExperience({
     dashboardId: "dash_1",
     ownerId: "alice",
     layout: fx.layout,

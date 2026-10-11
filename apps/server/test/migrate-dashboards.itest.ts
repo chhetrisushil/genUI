@@ -3,8 +3,8 @@ import type { PublicLayoutSchema } from "@genui/shared";
 import type { Pool } from "pg";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { unregisterUserWidget, widgetEntryFor } from "../app/compose/catalogue";
-import type { PrivateExecutionManifest } from "../app/compose/manifest";
 import { legacyFixtures } from "../app/experience/fixtures.test-support";
+import type { PlanManifest } from "../app/planner/plan";
 import { PgContentStore } from "../app/store/content";
 import { createDashboard, getCheckpoint, getHead } from "../app/store/dashboards";
 import { experienceBlobs, getVersion } from "../app/store/experiences";
@@ -91,7 +91,7 @@ async function legacyCheckpoint(
   kind: string,
   label: string,
   layout: PublicLayoutSchema,
-  manifest: PrivateExecutionManifest,
+  manifest: PlanManifest,
   parent: string | null,
   editorLabel: string | null = null
 ): Promise<string> {
@@ -156,7 +156,7 @@ async function convertAhead(checkpointId: string): Promise<string | undefined> {
 
 /** A legacy dashboard: a generate then a visual edit that moves the first widget. */
 async function legacyDashboard(
-  fx: { ownerId: string; layout: PublicLayoutSchema; manifest: PrivateExecutionManifest },
+  fx: { ownerId: string; layout: PublicLayoutSchema; manifest: PlanManifest },
   genLabel: string,
   editorLabel: string | null = null
 ) {
@@ -189,13 +189,13 @@ type Spec = {
   /** Index (into the specs) of the parent checkpoint, or null. */
   parent: number | null;
   layout?: PublicLayoutSchema;
-  manifest?: PrivateExecutionManifest;
+  manifest?: PlanManifest;
   editorLabel?: string | null;
 };
 
 /** A legacy dashboard with an arbitrary checkpoint DAG (seq = index). Defaults to the fixture's own layout. */
 async function legacyChain(
-  fx: { ownerId: string; layout: PublicLayoutSchema; manifest: PrivateExecutionManifest },
+  fx: { ownerId: string; layout: PublicLayoutSchema; manifest: PlanManifest },
   specs: Spec[]
 ): Promise<{ id: string; cps: string[] }> {
   const title =

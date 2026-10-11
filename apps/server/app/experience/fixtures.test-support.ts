@@ -2,27 +2,25 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { messageOf } from "@genui/i18n";
-import type { PublicLayoutSchema } from "@genui/shared";
 import { type Experience, compile } from "@loom-ui/core";
 import { HYDRATION_PROJECTION_ID, HYDRATION_PROJECTION_VERSION } from "@loom-ui/hydration";
 import type { Blueprint } from "@loom/blueprint-runtime";
 import { jsonSchemaHash } from "@loom/core";
 import { offlineTools } from "../../test/fixtures";
 import { registerUserWidget } from "../compose/catalogue";
-import type { PrivateExecutionManifest } from "../compose/manifest";
-import { planToArtifacts } from "../compose/publicLayout";
 import { type GeneratePlan, GeneratePlanSchema } from "../compose/validate";
 import { makeDomainTools } from "../domain/tools";
 import { OfflineLlmProvider } from "../llm/offline";
 import { GENERATE_SYSTEM } from "../llm/prompts";
+import { type PlanLayout, type PlanManifest, planToIr } from "../planner/plan";
 import { catalogFor } from "./catalog";
-import { artifactsToExperience } from "./convert";
+import { irToExperience } from "./convert";
 
 export interface LegacyFixture {
   name: string;
   ownerId: string;
-  layout: PublicLayoutSchema;
-  manifest: PrivateExecutionManifest;
+  layout: PlanLayout;
+  manifest: PlanManifest;
   /** Finding codes the converter MUST report for this row (a row that must fail is still a fixture). */
   expectFindings?: string[];
 }
@@ -57,7 +55,7 @@ function artifactsOf(
   id: string,
   { pins, schemas }: ToolPins
 ): Pick<LegacyFixture, "layout" | "manifest"> {
-  const { layout, manifest } = planToArtifacts(plan, id, plan.title, pins, schemas);
+  const { layout, manifest } = planToIr(plan, id, plan.title, pins, schemas);
   return { layout, manifest };
 }
 
@@ -281,7 +279,7 @@ export async function legacyFixtures(): Promise<LegacyFixture[]> {
     },
     expectFindings: ["unresolved-template"],
   });
-  // A row whose manifest never got a pin (`planToArtifacts` writes `pins.get(tool) ?? ""`): the
+  // A row whose manifest never got a pin (`planToIr` writes `pins.get(tool) ?? ""`): the
   // converter refuses it rather than invent a hash; the migration reports it NOT converted.
   out.push({
     name: "unpinned-tool",
@@ -331,7 +329,7 @@ export function compiledFor(fx: LegacyFixture): {
   title: string;
   experience: Experience;
 } {
-  const r = artifactsToExperience({
+  const r = irToExperience({
     dashboardId: `dash_${fx.name}`,
     ownerId: fx.ownerId,
     layout: fx.layout,

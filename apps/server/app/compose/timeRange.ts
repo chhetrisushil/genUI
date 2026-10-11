@@ -1,12 +1,12 @@
-import type { TimeRange, TimeRangePreset } from "@genui/shared";
+import type { PlanTimeRange, PlanTimeRangePreset } from "../planner/plan";
 
 // ── Time-range resolution (picker → hydration override) ──────────────────────
 // A dashboard's widgets bake relative time tokens ("$now-7d" … "$now") into
 // their params. The time-range picker lets a viewer override that window for the
-// whole dashboard; here we resolve a picked TimeRange into concrete ISO
+// whole dashboard; here we resolve a picked PlanTimeRange into concrete ISO
 // instants, and derive a sensible default window from a generated manifest.
 
-export const PRESET_DAYS: Record<TimeRangePreset, number> = {
+export const PRESET_DAYS: Record<PlanTimeRangePreset, number> = {
   "24h": 1,
   "7d": 7,
   "30d": 30,
@@ -16,9 +16,9 @@ export const PRESET_DAYS: Record<TimeRangePreset, number> = {
 
 const DAY_MS = 86_400_000;
 
-/** Resolve a picked TimeRange into { fromIso, toIso }; undefined when empty. */
+/** Resolve a picked PlanTimeRange into { fromIso, toIso }; undefined when empty. */
 export function resolveRange(
-  tr: TimeRange | undefined,
+  tr: PlanTimeRange | undefined,
   now: Date
 ): { fromIso: string; toIso: string } | undefined {
   if (!tr) return undefined;
@@ -36,7 +36,7 @@ export function resolveRange(
 
 /** The smallest preset that fully covers `days` (so the default never hides
  * data a widget was generated to show). */
-export function presetForDays(days: number): TimeRangePreset {
+export function presetForDays(days: number): PlanTimeRangePreset {
   if (days <= 1) return "24h";
   if (days <= 7) return "7d";
   if (days <= 30) return "30d";
@@ -49,7 +49,7 @@ export function presetForDays(days: number): TimeRangePreset {
  * Returns undefined when no widget is time-bound (⇒ no picker is shown). */
 export function deriveDefaultRange(
   nodes: { params: Record<string, unknown> }[]
-): TimeRange | undefined {
+): PlanTimeRange | undefined {
   let maxDays = 0;
   let found = false;
   const scan = (v: unknown): void => {

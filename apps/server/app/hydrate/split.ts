@@ -12,11 +12,11 @@ import {
   type TransientInvoker,
   serveHandles,
 } from "@loom-ui/hydration";
-import { adaptiveGranularity } from "../compose/manifest";
 import { resolveRange } from "../compose/timeRange";
 import { catalogFor } from "../experience/catalog";
 import { namedReshapers } from "../experience/reshapers";
 import { type ContextRequirements, localeContextArgs, needsLocaleContext } from "../mcp/context";
+import { adaptiveGranularity } from "./timeTokens";
 
 // ── The /api/hydrate wire, answered by loom-ui's serveHandles ────────────────
 // The body keeps its shape (the client's filters and controls journeys assert it): a batch of

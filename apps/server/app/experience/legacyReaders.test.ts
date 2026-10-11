@@ -8,37 +8,17 @@ import { describe, expect, it } from "vitest";
 // `experienceToArtifacts`) were kept until 6.3. D1b made the SERVER stop reading and writing the
 // columns: services/, http/, store/dashboards.ts and main.ts are no longer on this list (zero hits,
 // asserted below), and the lazy conversion and dual-write bridge are gone. What is left is the
-// planner's INTERNAL artifact model (the composer; D1c) and the files that own or migrate the
-// columns. A new reader fails here; a reader that is deleted must come off the list (the counts are
-// exact, and only ever go down).
+// files that own or migrate the columns. (D1c turned the planner's artifact model into an internal
+// plan IR, `planner/plan.ts`, and renamed its entry points: `planToIr`, `irToPlan`, `irToExperience`,
+// `diffIr`, `experienceToIr`; no planner file reads a legacy projection any more.) A new reader
+// fails here; a reader that is deleted must come off the list (the counts are exact, and only ever
+// go down).
 
 type Why =
-  | "bridge" // the planner's artifact <-> Experience conversion (the composer's internal model), deleted in D1c
   | "columns" // the schema/migration code that owns the legacy columns
-  | "composer" // the generate/refine composer still works in artifacts and the bridge converts (D1c)
   | "authoring"; // the AUTHORING model's own `version.layout` (the A3 rehash, the old lineage store), not a checkpoint
 
 const ALLOWED: Record<string, { hits: number; why: Why; note: string }> = {
-  "app/compose/publicLayout.ts": {
-    hits: 7,
-    why: "bridge",
-    note: "planToArtifacts / planFromCheckpoint / injectUserRender: the legacy projection's definition",
-  },
-  "app/compose/validatePlan.ts": {
-    hits: 3,
-    why: "composer",
-    note: "validates a plan through its artifacts",
-  },
-  "app/experience/convert.ts": {
-    hits: 1,
-    why: "bridge",
-    note: "artifactsToExperience / experienceToArtifacts",
-  },
-  "app/planner/genuiPlanner.ts": {
-    hits: 10,
-    why: "composer",
-    note: "the planner composes artifacts, then materialises an Experience",
-  },
   "app/store/blueprints.ts": { hits: 1, why: "authoring", note: "authoring lineage store" },
   "app/store/migrate.ts": {
     hits: 2,
@@ -51,7 +31,7 @@ const ALLOWED: Record<string, { hits: number; why: Why; note: string }> = {
     note: "the one legacy-row conversion, now the batch migration's only (D1b removed the lazy dashboard path)",
   },
   "app/store/legacyIdentity.ts": {
-    hits: 9,
+    hits: 7,
     why: "columns",
     note: "6.3 V1: the content-identity proof reads the legacy row (+ the reverse projection it replaces as the gate); deleted with the legacy model in 6.3 (X1/E1)",
   },
@@ -211,6 +191,22 @@ describe("legacy projection readers", () => {
     "app/experience/blueprintWidgets.ts": {
       hits: 1,
       note: "blueprint.layout: the compiled Blueprint's own layout node",
+    },
+    // 6.3 D1c: the planner's INTERNAL plan IR is `{ layout: PlanLayout, manifest: PlanManifest }`
+    // (planner/plan.ts; never persisted, served or exported). These read that in-memory IR, not a
+    // checkpoint column; the regex above no longer lists any of these files (zero hits).
+    "app/compose/validatePlan.ts": { hits: 1, note: "ir.manifest: the plan IR's steps (sampling)" },
+    "app/experience/convert.ts": {
+      hits: 4,
+      note: "IR <-> Experience conversion reads/builds the plan IR's layout and manifest",
+    },
+    "app/planner/genuiPlanner.ts": {
+      hits: 16,
+      note: "the planner composes through the plan IR (layout + manifest) and materialises an Experience",
+    },
+    "app/planner/plan.ts": {
+      hits: 4,
+      note: "the plan IR's own definition and lowering (planToIr / irToPlan)",
     },
     "app/http/server.ts": { hits: 1, note: "serverI18n.manifest(): the i18n manifest, not a plan" },
   };

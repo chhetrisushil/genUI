@@ -2,7 +2,7 @@ import type { Experience } from "@loom-ui/core";
 import { putExperience, seal } from "@loom-ui/core/log";
 import { InMemoryContentStore } from "@loom/plugin-content";
 import { describe, expect, it } from "vitest";
-import { artifactsToExperience, blockingFindings } from "../experience/convert";
+import { blockingFindings, irToExperience } from "../experience/convert";
 import { legacyFixtures } from "../experience/fixtures.test-support";
 import { type Conversion, persistConversion } from "./legacyConversion";
 
@@ -21,7 +21,7 @@ function reversed(v: unknown): unknown {
 describe("persistConversion — one byte layout per Experience", () => {
   it("stores the converted Experience at the address putExperience gives the same Experience", async () => {
     const fx = (await legacyFixtures()).find((f) => f.name === "offline-plan")!;
-    const r = artifactsToExperience({
+    const r = irToExperience({
       dashboardId: "dash_1",
       ownerId: "alice",
       layout: fx.layout,

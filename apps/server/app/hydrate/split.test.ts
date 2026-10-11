@@ -10,7 +10,7 @@ import { InMemoryProjectionRuntime } from "@loom/projection-runtime";
 import { describe, expect, it, vi } from "vitest";
 import { DOMAIN_TOOL_RAW } from "../../test/fixtures";
 import { catalogFor } from "../experience/catalog";
-import { artifactsToExperience, blockingFindings } from "../experience/convert";
+import { blockingFindings, irToExperience } from "../experience/convert";
 import { legacyFixtures } from "../experience/fixtures.test-support";
 import { namedReshapers } from "../experience/reshapers";
 import { SANDBOX_LIMITS, scripts } from "../wiring";
@@ -19,7 +19,7 @@ import { genuiArgumentHook, requestsOf, serveDashboard, toHydrationResponse } fr
 const INTENT = { objective: "x", source: "user" as const };
 const META = { author: "alice", createdAt: "2026-09-23T00:00:00Z", sourceKind: "t" };
 
-// `artifactsToExperience` never throws and is already sealed when `experience` is present; it's
+// `irToExperience` never throws and is already sealed when `experience` is present; it's
 // undefined iff the ops didn't replay or conversion failed. These fixtures/manifests are
 // known-good, so treat an undefined result as a fixture regression, not a case to seal around.
 function mustConvert(r: { experience: Experience | undefined; findings: Finding[] }): Experience {
@@ -30,7 +30,7 @@ function mustConvert(r: { experience: Experience | undefined; findings: Finding[
 
 async function offlineExperience() {
   const fx = (await legacyFixtures()).find((f) => f.name === "offline-plan")!;
-  const conv = artifactsToExperience({
+  const conv = irToExperience({
     dashboardId: "dash_1",
     ownerId: "alice",
     layout: fx.layout,
@@ -482,7 +482,7 @@ describe("serveDashboard", () => {
       ],
     };
     const exp = mustConvert(
-      artifactsToExperience({
+      irToExperience({
         dashboardId: "d_win",
         ownerId: "alice",
         layout,
@@ -606,7 +606,7 @@ describe("serveDashboard", () => {
       ],
     };
     return mustConvert(
-      artifactsToExperience({
+      irToExperience({
         dashboardId: "d_p",
         ownerId: "alice",
         layout,

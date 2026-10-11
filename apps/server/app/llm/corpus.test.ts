@@ -3,8 +3,8 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { describe, expect, it } from "vitest";
 import { assertAllInvariants, scheduleAll } from "../../test/invariants";
-import { planToArtifacts } from "../compose/publicLayout";
 import { type ComposePlan, generatePlanSchema } from "../compose/validate";
+import { planToIr } from "../planner/plan";
 import { type CorpusEntry, CorpusLlmProvider, loadCorpus } from "./corpus";
 
 // The corpus is the regression ratchet for generated UI: every plan here either
@@ -78,12 +78,7 @@ describe.each(corpus.filter((e) => e.label !== "reject"))("$label: $name", (entr
     const tools = new Set(
       plan.components.flatMap((c) => (c.dataPlan === undefined ? [] : [c.dataPlan.tool]))
     );
-    const { manifest } = planToArtifacts(
-      plan,
-      "bp",
-      "t",
-      new Map([...tools].map((t) => [t, "sha"]))
-    );
+    const { manifest } = planToIr(plan, "bp", "t", new Map([...tools].map((t) => [t, "sha"])));
     const report = scheduleAll(manifest);
     // A cycle must be VISIBLE, not merely survivable: if this ever comes back
     // empty for a plan declared cyclic, the scheduler started pretending the

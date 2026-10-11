@@ -1,5 +1,4 @@
 // apps/server/app/experience/roundTrip.test.ts
-import type { PublicLayoutSchema, UIComponent } from "@genui/shared";
 import {
   type ContainerNode,
   type Experience,
@@ -8,13 +7,8 @@ import {
   isContainer,
 } from "@loom-ui/core";
 import { describe, expect, it } from "vitest";
-import type { ManifestNode, PrivateExecutionManifest } from "../compose/manifest";
-import {
-  type DashboardFields,
-  artifactsToExperience,
-  experienceToArtifacts,
-  viewContainerId,
-} from "./convert";
+import type { PlanComponent, PlanLayout, PlanManifest, PlanStep } from "../planner/plan";
+import { type DashboardFields, experienceToIr, irToExperience, viewContainerId } from "./convert";
 import { legacyFixtures } from "./fixtures.test-support";
 
 const META = { author: "alice", createdAt: "2026-09-23T00:00:00Z", sourceKind: "genui.dashboard" };
@@ -36,7 +30,7 @@ function templated(v: unknown, out: Set<string>): void {
  *   legacy, whose override rule already accepts `key in params || filterable.includes(key)`.
  * - `dependsOn` is the step's dependency list: sorted, and naming every node a template reads.
  */
-function asBridged(n: ManifestNode): ManifestNode {
+function asBridged(n: PlanStep): PlanStep {
   const fed = new Set<string>();
   for (const [k, v] of Object.entries(n.params)) {
     const t = new Set<string>();
@@ -58,7 +52,7 @@ function asBridged(n: ManifestNode): ManifestNode {
 
 /**
  * What the round trip may change — each item is a documented loss of the 6.1 bridge
- * (`experienceToArtifacts`' header):
+ * (`experienceToIr`' header):
  * - array order is free EXCEPT inside a flow view, where it is the rendered document order;
  * - a component in a NON-grid view has no placement in the Experience, so its x/y/h are not
  *   compared: the bridge writes `{x: 0, y: <running>, h: 2}`. The web (renderStack) and TUI draw
@@ -68,10 +62,10 @@ function asBridged(n: ManifestNode): ManifestNode {
  *   loss (ruling, B4 review I3). Its `w` IS compared, and so is its document order (`flowOrder`);
  * - manifest nodes come back `asBridged` (filterable widened, dependsOn normalised).
  */
-function comparable(layout: PublicLayoutSchema, manifest: PrivateExecutionManifest): unknown {
+function comparable(layout: PlanLayout, manifest: PlanManifest): unknown {
   const firstView = layout.views?.[0]?.id;
   const kindOf = new Map((layout.views ?? []).map((v) => [v.id, v.kind]));
-  const flow = (c: UIComponent) => (kindOf.get(c.viewId ?? firstView ?? "") ?? "grid") !== "grid";
+  const flow = (c: PlanComponent) => (kindOf.get(c.viewId ?? firstView ?? "") ?? "grid") !== "grid";
   const byId = <T extends { id: string }>(xs: T[]) =>
     [...xs].sort((a, b) => a.id.localeCompare(b.id));
   const flowOrder: Record<string, string[]> = {};
@@ -93,12 +87,8 @@ function must<T>(v: T | undefined): T {
   return v as T;
 }
 
-function roundTrip(
-  layout: PublicLayoutSchema,
-  manifest: PrivateExecutionManifest,
-  ownerId = "alice"
-) {
-  const fwd = artifactsToExperience({
+function roundTrip(layout: PlanLayout, manifest: PlanManifest, ownerId = "alice") {
+  const fwd = irToExperience({
     dashboardId: layout.blueprintId,
     ownerId,
     layout,
@@ -107,9 +97,7 @@ function roundTrip(
     meta: META,
   });
   expect(fwd.findings.filter((f) => f.severity === "error")).toEqual([]);
-  const back = experienceToArtifacts(must(fwd.experience), fwd.fields, (ref) =>
-    fwd.scripts.get(ref)
-  );
+  const back = experienceToIr(must(fwd.experience), fwd.fields, (ref) => fwd.scripts.get(ref));
   return { fwd, back };
 }
 
@@ -119,7 +107,7 @@ describe("legacy artifacts → Experience → legacy artifacts", () => {
     expect(fixtures.length).toBeGreaterThan(3);
     let templateDeps = 0;
     for (const fx of fixtures) {
-      const fwd = artifactsToExperience({
+      const fwd = irToExperience({
         dashboardId: fx.layout.blueprintId,
         ownerId: fx.ownerId,
         layout: fx.layout,
@@ -127,9 +115,7 @@ describe("legacy artifacts → Experience → legacy artifacts", () => {
         intent: INTENT,
         meta: META,
       });
-      const back = experienceToArtifacts(must(fwd.experience), fwd.fields, (ref) =>
-        fwd.scripts.get(ref)
-      );
+      const back = experienceToIr(must(fwd.experience), fwd.fields, (ref) => fwd.scripts.get(ref));
       expect(back.findings, fx.name).toEqual([]);
       // `asBridged` normalises dependsOn on BOTH sides, so it cannot see a reverse that drops a
       // template dependency: assert that on the raw output.
@@ -161,7 +147,7 @@ describe("legacy artifacts → Experience → legacy artifacts", () => {
       opaqueHandle: "OPQ_001",
       config: {},
     };
-    const node = (o: Partial<ManifestNode> = {}): ManifestNode => ({
+    const node = (o: Partial<PlanStep> = {}): PlanStep => ({
       id: "rev",
       componentId: "rev",
       componentType: "metric_card",
@@ -199,7 +185,7 @@ describe("legacy artifacts → Experience → legacy artifacts", () => {
           config: { notAProp: 1 },
         },
       ],
-    } satisfies PublicLayoutSchema;
+    } satisfies PlanLayout;
     const manifest = {
       nodes: [
         node(),
@@ -260,7 +246,7 @@ describe("legacy artifacts → Experience → legacy artifacts", () => {
 // ── The reverse projection on Experiences the forward converter never makes ─────────────────
 
 function base(): { exp: Experience; fields: DashboardFields; scripts: Map<string, string> } {
-  const layout: PublicLayoutSchema = {
+  const layout: PlanLayout = {
     blueprintId: "d",
     title: "t",
     views: [
@@ -287,7 +273,7 @@ function base(): { exp: Experience; fields: DashboardFields; scripts: Map<string
       },
     ],
   };
-  const manifest: PrivateExecutionManifest = {
+  const manifest: PlanManifest = {
     nodes: [
       {
         id: "rev",
@@ -303,7 +289,7 @@ function base(): { exp: Experience; fields: DashboardFields; scripts: Map<string
       },
     ],
   };
-  const fwd = artifactsToExperience({
+  const fwd = irToExperience({
     dashboardId: "d",
     ownerId: "alice",
     layout,
@@ -323,10 +309,10 @@ function semantic(exp: Experience, id: string): SemanticNode {
   return n;
 }
 
-describe("experienceToArtifacts — what the bridge refuses or reports", () => {
+describe("experienceToIr — what the bridge refuses or reports", () => {
   it("a wizard-roled column is a wizard view, a plain column a stack, when the stored views are silent", () => {
     const { exp, scripts } = base();
-    const r = experienceToArtifacts(exp, { title: "t" }, (ref) => scripts.get(ref));
+    const r = experienceToIr(exp, { title: "t" }, (ref) => scripts.get(ref));
     expect(r.findings).toEqual([]);
     expect(r.layout.views).toEqual([
       { id: "main", kind: "grid" },
@@ -337,7 +323,7 @@ describe("experienceToArtifacts — what the bridge refuses or reports", () => {
     if (steps === undefined || !isContainer(steps)) throw new Error("no steps view");
     steps.role = undefined;
     expect(
-      experienceToArtifacts(plain, { title: "t" }, (ref) => scripts.get(ref)).layout.views?.[1]
+      experienceToIr(plain, { title: "t" }, (ref) => scripts.get(ref)).layout.views?.[1]
     ).toEqual({
       id: "steps",
       kind: "stack",
@@ -354,7 +340,7 @@ describe("experienceToArtifacts — what the bridge refuses or reports", () => {
         { id: "steps", kind: "wizard" },
       ],
     };
-    const r = experienceToArtifacts(exp, lying, (ref) => scripts.get(ref));
+    const r = experienceToIr(exp, lying, (ref) => scripts.get(ref));
     expect(codes(r)).toEqual(["view-kind-mismatch"]);
     expect(r.findings[0]?.severity).toBe("warn");
     expect(r.layout.views?.[0]?.kind).toBe("grid");
@@ -370,24 +356,24 @@ describe("experienceToArtifacts — what the bridge refuses or reports", () => {
     const steps = findNode(plain.root, viewContainerId("steps"));
     if (steps === undefined || !isContainer(steps)) throw new Error("no steps view");
     steps.role = undefined;
-    const d = experienceToArtifacts(plain, doc, (ref) => scripts.get(ref));
+    const d = experienceToIr(plain, doc, (ref) => scripts.get(ref));
     expect(d.findings).toEqual([]);
     expect(d.layout.views?.[1]?.kind).toBe("doc");
   });
 
   it("a binding with no provider, a QuickJS script with no source, and a reshaper legacy cannot run are errors", () => {
     const { exp, fields, scripts } = base();
-    expect(codes(experienceToArtifacts(exp, fields, () => undefined))).toEqual(["script-missing"]);
+    expect(codes(experienceToIr(exp, fields, () => undefined))).toEqual(["script-missing"]);
 
     const noProvider = clone(exp);
     noProvider.providers = {};
-    expect(codes(experienceToArtifacts(noProvider, fields, (ref) => scripts.get(ref)))).toEqual([
+    expect(codes(experienceToIr(noProvider, fields, (ref) => scripts.get(ref)))).toEqual([
       "unknown-handle",
     ]);
 
     const jsonPath = clone(exp);
     jsonPath.providers.OPQ_001.reshaping = { engine: "JSONPath", scriptRef: "rows[0]" };
-    expect(codes(experienceToArtifacts(jsonPath, fields, (ref) => scripts.get(ref)))).toEqual([
+    expect(codes(experienceToIr(jsonPath, fields, (ref) => scripts.get(ref)))).toEqual([
       "unprojectable-reshaper",
     ]);
 
@@ -395,11 +381,11 @@ describe("experienceToArtifacts — what the bridge refuses or reports", () => {
     // silently run a different reshaper.
     const named = clone(exp);
     named.providers.OPQ_001.reshaping = { engine: "Named", scriptRef: "sales.summary|bar_chart" };
-    expect(codes(experienceToArtifacts(named, fields, (ref) => scripts.get(ref)))).toEqual([
+    expect(codes(experienceToIr(named, fields, (ref) => scripts.get(ref)))).toEqual([
       "unprojectable-reshaper",
     ]);
     named.providers.OPQ_001.reshaping = { engine: "Named", scriptRef: "sales.summary|metric_card" };
-    const ok = experienceToArtifacts(named, fields, (ref) => scripts.get(ref));
+    const ok = experienceToIr(named, fields, (ref) => scripts.get(ref));
     expect(ok.findings).toEqual([]);
     expect(ok.manifest.nodes[0]?.reshape).toEqual({});
   });
@@ -410,7 +396,7 @@ describe("experienceToArtifacts — what the bridge refuses or reports", () => {
     const main = findNode(twin.root, viewContainerId("main"));
     if (main === undefined || !isContainer(main)) throw new Error("no main view");
     main.children.push({ ...semantic(twin, "rev"), id: "rev2", order: "z", row: 3, column: 1 });
-    const r = experienceToArtifacts(twin, fields, (ref) => scripts.get(ref));
+    const r = experienceToIr(twin, fields, (ref) => scripts.get(ref));
     expect(codes(r)).toEqual(["shared-handle"]);
     expect(r.findings[0]?.severity).toBe("warn");
     expect(r.findings[0]?.nodeId).toBe("rev2");
@@ -435,7 +421,7 @@ describe("experienceToArtifacts — what the bridge refuses or reports", () => {
       row: 3,
       column: 1,
     });
-    const r = experienceToArtifacts(twin, fields, (ref) => scripts.get(ref));
+    const r = experienceToIr(twin, fields, (ref) => scripts.get(ref));
     expect(codes(r)).toEqual(["shared-handle-type-mismatch"]);
     expect(r.findings[0]?.severity).toBe("error");
     expect(r.findings[0]?.nodeId).toBe("chart");
@@ -445,7 +431,7 @@ describe("experienceToArtifacts — what the bridge refuses or reports", () => {
     const { exp, fields, scripts } = base();
     const odd = clone(exp);
     semantic(odd, "rev").props.role = "how";
-    const r = experienceToArtifacts(odd, fields, (ref) => scripts.get(ref));
+    const r = experienceToIr(odd, fields, (ref) => scripts.get(ref));
     expect(codes(r)).toEqual(["invalid-role"]);
     expect(r.findings[0]?.severity).toBe("warn");
     const rev = r.layout.components.find((c) => c.id === "rev");
@@ -453,7 +439,7 @@ describe("experienceToArtifacts — what the bridge refuses or reports", () => {
     expect(rev).not.toHaveProperty("role");
     expect(rev?.config).not.toHaveProperty("role");
     semantic(odd, "rev").props.role = "why";
-    const ok = experienceToArtifacts(odd, fields, (ref) => scripts.get(ref));
+    const ok = experienceToIr(odd, fields, (ref) => scripts.get(ref));
     expect(ok.findings).toEqual([]);
     expect(ok.layout.components.find((c) => c.id === "rev")?.role).toBe("why");
   });
@@ -474,7 +460,7 @@ describe("experienceToArtifacts — what the bridge refuses or reports", () => {
       span: 4,
     });
     loose.root.children.push({ ...semantic(loose, "s1"), id: "stray", order: "0" });
-    const r = experienceToArtifacts(loose, fields, (ref) => scripts.get(ref));
+    const r = experienceToIr(loose, fields, (ref) => scripts.get(ref));
     expect(codes(r)).toEqual(["root-node-in-first-view"]);
     const stray = r.layout.components.find((c) => c.id === "stray");
     expect(stray?.viewId).toBeUndefined();
@@ -484,7 +470,7 @@ describe("experienceToArtifacts — what the bridge refuses or reports", () => {
 
   // A pre-6.1 row after removing a widget another widget reads from: legacy's `stillNeeded`
   // kept node "a" with no component (applyOpsToArtifacts).
-  const keptDependency = (): Parameters<typeof artifactsToExperience>[0] => ({
+  const keptDependency = (): Parameters<typeof irToExperience>[0] => ({
     dashboardId: "d",
     ownerId: "alice",
     layout: {
@@ -534,11 +520,9 @@ describe("experienceToArtifacts — what the bridge refuses or reports", () => {
   });
 
   it("a step another provider inlines, whose own component is gone, is written back as a component-less node (legacy's stillNeeded shape)", () => {
-    const fwd = artifactsToExperience(keptDependency());
+    const fwd = irToExperience(keptDependency());
     expect(fwd.findings).toEqual([]);
-    const r = experienceToArtifacts(must(fwd.experience), fwd.fields, (ref) =>
-      fwd.scripts.get(ref)
-    );
+    const r = experienceToIr(must(fwd.experience), fwd.fields, (ref) => fwd.scripts.get(ref));
     expect(codes(r)).toEqual([]);
     expect(r.layout.components.map((c) => c.id)).toEqual(["c"]);
     expect(r.manifest.nodes.map((n) => n.id).sort()).toEqual(["a", "c"]);
@@ -559,7 +543,7 @@ describe("experienceToArtifacts — what the bridge refuses or reports", () => {
       sku: "{{nodes.a.output.rows[0].sku}}",
     });
     // And it round-trips: the written row converts to the same tree and providers.
-    const back = artifactsToExperience({
+    const back = irToExperience({
       ...keptDependency(),
       layout: r.layout,
       manifest: r.manifest,
@@ -570,7 +554,7 @@ describe("experienceToArtifacts — what the bridge refuses or reports", () => {
   });
 
   it("a kept node never shadows a live widget whose id equals its step id (readers index nodes by componentId)", () => {
-    const exp = must(artifactsToExperience(keptDependency()).experience);
+    const exp = must(irToExperience(keptDependency()).experience);
     // A live widget "a" whose own step is "s_a" — a planner's step ids need not be node ids.
     const c = exp.providers.OPQ_002 as Experience["providers"][string];
     const own = c.executionGraph.at(-1) as (typeof c.executionGraph)[number];
@@ -598,7 +582,7 @@ describe("experienceToArtifacts — what the bridge refuses or reports", () => {
         },
       },
     };
-    const r = experienceToArtifacts(live, { title: "t" }, () => undefined);
+    const r = experienceToIr(live, { title: "t" }, () => undefined);
     expect(codes(r)).toEqual([]);
     const byComponent = new Map(r.manifest.nodes.map((n) => [n.componentId, n]));
     expect(byComponent.get("a")?.id).toBe("s_a");
@@ -606,7 +590,7 @@ describe("experienceToArtifacts — what the bridge refuses or reports", () => {
   });
 
   it("an inlined step with no node of its own whose arguments legacy cannot express is still an error", () => {
-    const exp = must(artifactsToExperience(keptDependency()).experience);
+    const exp = must(irToExperience(keptDependency()).experience);
     const spec = exp.providers.OPQ_002 as Experience["providers"][string];
     const [dep, own] = spec.executionGraph;
     const broken: Experience = {
@@ -624,14 +608,14 @@ describe("experienceToArtifacts — what the bridge refuses or reports", () => {
         },
       },
     };
-    const r = experienceToArtifacts(broken, { title: "t" }, () => undefined);
+    const r = experienceToIr(broken, { title: "t" }, () => undefined);
     expect(codes(r)).toEqual(["dependency-not-projected"]);
     expect(r.findings[0]?.severity).toBe("error");
     expect(r.manifest.nodes.map((n) => n.id)).toEqual(["c"]);
   });
 
   it("an inlined step that differs from its own provider's step is a warn (legacy runs the node once, as its own)", () => {
-    const fwd = artifactsToExperience({
+    const fwd = irToExperience({
       dashboardId: "d",
       ownerId: "alice",
       layout: {
@@ -682,7 +666,7 @@ describe("experienceToArtifacts — what the bridge refuses or reports", () => {
     const own = exp.providers.OPQ_a.executionGraph[0];
     if (own === undefined) throw new Error("no step");
     own.arguments = { region: "EU" };
-    const r = experienceToArtifacts(exp, fwd.fields, (ref) => fwd.scripts.get(ref));
+    const r = experienceToIr(exp, fwd.fields, (ref) => fwd.scripts.get(ref));
     expect(codes(r)).toEqual(["inlined-step-diverged"]);
     expect(r.findings[0]?.severity).toBe("warn");
   });
@@ -710,7 +694,7 @@ describe("experienceToArtifacts — what the bridge refuses or reports", () => {
         },
       ],
     });
-    const r = experienceToArtifacts(nested, fields, (ref) => scripts.get(ref));
+    const r = experienceToIr(nested, fields, (ref) => scripts.get(ref));
     expect(codes(r)).toEqual(["nested-container"]);
     const inner = r.layout.components.find((c) => c.id === "inner");
     expect(inner).toMatchObject({
@@ -721,7 +705,7 @@ describe("experienceToArtifacts — what the bridge refuses or reports", () => {
   });
 
   it("never throws: anything unforeseen is one convert-failed error", () => {
-    const r = experienceToArtifacts({ root: null } as never, { title: "t" }, () => undefined);
+    const r = experienceToIr({ root: null } as never, { title: "t" }, () => undefined);
     expect(codes(r)).toEqual(["convert-failed"]);
     expect(r.layout.components).toEqual([]);
     expect(r.manifest.nodes).toEqual([]);

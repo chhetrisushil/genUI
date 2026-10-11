@@ -4,7 +4,7 @@ import { reviseForDrift } from "@loom-ui/planner";
 import { describe, expect, it } from "vitest";
 import { offlineTools } from "../../test/fixtures";
 import { catalogFor } from "../experience/catalog";
-import { artifactsToExperience, blockingFindings } from "../experience/convert";
+import { blockingFindings, irToExperience } from "../experience/convert";
 import { legacyFixtures } from "../experience/fixtures.test-support";
 import { namedReshapers } from "../experience/reshapers";
 import { scripts } from "../wiring";
@@ -27,7 +27,7 @@ describe("output drift on the head repairs through GenuiPlanner.revise", () => {
         n.componentId === "revenue_summary" ? { ...n, reshape: { script: WRONG_SHAPE } } : n
       ),
     };
-    const conv = artifactsToExperience({
+    const conv = irToExperience({
       dashboardId: "dash_1",
       ownerId: "alice",
       layout: row.layout,

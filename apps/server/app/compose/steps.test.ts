@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { resolveParams } from "./manifest";
-import type { ManifestNode } from "./manifest";
+import type { PlanStep } from "../planner/plan";
+import { resolveParams } from "./steps";
 
-const node = (params: Record<string, unknown>): ManifestNode => ({
+const node = (params: Record<string, unknown>): PlanStep => ({
   id: "n",
   componentId: "n",
   componentType: "timeseries_chart",
@@ -68,7 +68,7 @@ describe("resolveParams — time-window override", () => {
 });
 
 describe("resolveParams — control-panel filter overrides", () => {
-  const overrides = (o: Record<string, unknown>) => (n: ManifestNode) =>
+  const overrides = (o: Record<string, unknown>) => (n: PlanStep) =>
     resolveParams(n, empty, "alice", now, undefined, o);
 
   it("overrides a parameter the node declares", () => {

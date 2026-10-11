@@ -1,13 +1,7 @@
 import { expect } from "vitest";
-import {
-  type ManifestNode,
-  type PrivateExecutionManifest,
-  nodeByHandle,
-  resolveParams,
-  selectWaves,
-} from "../app/compose/manifest";
-import { planToArtifacts } from "../app/compose/publicLayout";
+import { nodeByHandle, resolveParams, selectWaves } from "../app/compose/steps";
 import type { ComposePlan } from "../app/compose/validate";
+import { type PlanManifest, type PlanStep, planToIr } from "../app/planner/plan";
 
 // ── What must hold for EVERY plan, whoever wrote it ──────────────────────────
 // The properties below are the pipeline's actual contract with the model. They
@@ -84,7 +78,7 @@ export function assertToolsArePinned(artifacts: ComposedFor, pinned: Set<string>
 }
 
 export interface WaveReport {
-  waves: ManifestNode[][];
+  waves: PlanStep[][];
   /** Node ids whose dependency is NOT satisfied by an earlier wave. Non-empty
    * exactly when the plan contains a cycle (topoWaves degrades rather than
    * looping, so the ordering silently stops being a valid topological one). */
@@ -98,7 +92,7 @@ export interface WaveReport {
  * asserts only that this RETURNS — the guarantee that matters there is that a
  * malformed plan cannot hang the scheduler.
  */
-export function scheduleAll(manifest: PrivateExecutionManifest): WaveReport {
+export function scheduleAll(manifest: PlanManifest): WaveReport {
   const waves = selectWaves(
     manifest,
     manifest.nodes.map((n) => n.outputHandle)
@@ -212,8 +206,8 @@ export function assertParamsResolve(
  * landing in the same object, so this asserts the injection wins over both —
  * an RBAC failure otherwise, since `__user` is what the tools scope on.
  */
-export function assertUserIdUnspoofable(node: ManifestNode): void {
-  const spoofed: ManifestNode = {
+export function assertUserIdUnspoofable(node: PlanStep): void {
+  const spoofed: PlanStep = {
     ...node,
     params: { ...node.params, __user: "u_attacker" },
     filterable: [...(node.filterable ?? []), "__user"],
@@ -224,7 +218,7 @@ export function assertUserIdUnspoofable(node: ManifestNode): void {
   expect(out.__user).toBe("u_real");
 }
 
-export type ComposedFor = ReturnType<typeof planToArtifacts>;
+export type ComposedFor = ReturnType<typeof planToIr>;
 
 /** Compose a plan against pins derived from its own tools, then assert everything. */
 export function assertAllInvariants(
@@ -243,7 +237,7 @@ export function assertAllInvariants(
     plan.components.flatMap((c) => (c.dataPlan === undefined ? [] : [c.dataPlan.tool]))
   );
   const pins = new Map([...tools].map((t) => [t, `sha-${t}`]));
-  const artifacts = planToArtifacts(plan, "bp_test", "Test", pins);
+  const artifacts = planToIr(plan, "bp_test", "Test", pins);
 
   assertGeometry(plan, artifacts);
   assertHandles(plan, artifacts);

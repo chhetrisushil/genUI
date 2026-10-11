@@ -1,9 +1,10 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { assertAllInvariants, scheduleAll } from "../../test/invariants";
-import { resolveParams, resolvePath, selectWaves } from "./manifest";
-import { normalizePositions, planToArtifacts } from "./publicLayout";
-import { type ComposePlan, type PlannedComponent, composePlanSchema } from "./validate";
+import { resolvePath } from "../compose/paths";
+import { resolveParams, selectWaves } from "../compose/steps";
+import { type ComposePlan, type PlannedComponent, composePlanSchema } from "../compose/validate";
+import { normalizePositions, planToIr } from "./plan";
 
 // ── Property tests over the plan space ───────────────────────────────────────
 // The golden corpus pins down the plans a model HAS produced. This pins down the
@@ -207,7 +208,7 @@ describe("any plan the schema accepts", () => {
         plan({ allowCycles: false }),
         fc.array(fc.integer({ min: 0, max: 9 }), { maxLength: 4 }),
         (p, picks) => {
-          const { manifest } = planToArtifacts(schema.parse(p), "bp", "t", pinsFor(p));
+          const { manifest } = planToIr(schema.parse(p), "bp", "t", pinsFor(p));
           if (manifest.nodes.length === 0) return;
           const requested = [
             ...new Set(picks.map((i) => manifest.nodes[i % manifest.nodes.length])),
@@ -239,7 +240,7 @@ describe("any plan, including a malformed one", () => {
   it("schedules without hanging even when dependencies cycle", () => {
     fc.assert(
       fc.property(plan({ allowCycles: true }), (p) => {
-        const { manifest } = planToArtifacts(schema.parse(p), "bp", "t", pinsFor(p));
+        const { manifest } = planToIr(schema.parse(p), "bp", "t", pinsFor(p));
         const report = scheduleAll(manifest);
         expect(report.waves.flat().length).toBe(manifest.nodes.length);
       }),

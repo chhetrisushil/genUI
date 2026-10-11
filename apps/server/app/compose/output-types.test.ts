@@ -1,6 +1,11 @@
-import type { PublicLayoutSchema, UIComponent } from "@genui/shared";
-import { groupByView, viewsOf } from "@genui/shared";
 import { describe, expect, it } from "vitest";
+import {
+  type PlanComponent,
+  type PlanIr,
+  type PlanLayout,
+  irToPlan,
+  planToIr,
+} from "../planner/plan";
 import {
   SHAPE_FOR_TYPE,
   defaultSizeFor,
@@ -8,10 +13,9 @@ import {
   knownWidgetTypes,
   registerWidget,
 } from "./catalogue";
-import { planFromCheckpoint, planToArtifacts } from "./publicLayout";
 import { ComposePlanSchema, type PlannedComponent } from "./validate";
 
-const comp = (id: string, over: Partial<UIComponent> = {}): UIComponent => ({
+const comp = (id: string, over: Partial<PlanComponent> = {}): PlanComponent => ({
   id,
   type: "metric_card",
   position: { x: 0, y: 0, w: 3, h: 2 },
@@ -19,37 +23,11 @@ const comp = (id: string, over: Partial<UIComponent> = {}): UIComponent => ({
   ...over,
 });
 
-const layout = (over: Partial<PublicLayoutSchema>): PublicLayoutSchema => ({
+const layout = (over: Partial<PlanLayout>): PlanLayout => ({
   blueprintId: "d",
   title: "t",
   components: [],
   ...over,
-});
-
-// ── The back-compat shim (shared helpers) ────────────────────────────────────
-describe("viewsOf / groupByView — legacy-grid shim", () => {
-  it("treats a viewless layout as one implicit grid", () => {
-    const l = layout({ components: [comp("a"), comp("b")] });
-    expect(viewsOf(l)).toEqual([{ id: "main", kind: "grid" }]);
-    const groups = groupByView(l);
-    expect(groups).toHaveLength(1);
-    expect(groups[0].view.kind).toBe("grid");
-    expect(groups[0].components.map((c) => c.id)).toEqual(["a", "b"]);
-  });
-
-  it("groups components by viewId, sending unassigned ones to the first view", () => {
-    const l = layout({
-      components: [comp("a", { viewId: "g" }), comp("b", { viewId: "f" }), comp("c")],
-      views: [
-        { id: "g", kind: "grid" },
-        { id: "f", kind: "form" },
-      ],
-    });
-    const groups = groupByView(l);
-    expect(groups.map((g) => g.view.id)).toEqual(["g", "f"]);
-    expect(groups[0].components.map((c) => c.id)).toEqual(["a", "c"]); // c unassigned → first
-    expect(groups[1].components.map((c) => c.id)).toEqual(["b"]);
-  });
 });
 
 // ── The widget registry (open component types) ───────────────────────────────
@@ -113,7 +91,7 @@ describe("ComposePlanSchema — open type + views", () => {
   });
 });
 
-// ── planToArtifacts / planFromCheckpoint ─────────────────────────────────────
+// ── planToIr / irToPlan ─────────────────────────────────────
 const pins = new Map([["sales.summary", "hash1"]]);
 const plannedComp = (id: string, viewId?: string): PlannedComponent => ({
   id,
@@ -127,9 +105,9 @@ const plannedComp = (id: string, viewId?: string): PlannedComponent => ({
   dataPlan: { tool: "sales.summary", params: {}, dependsOn: [] },
 });
 
-describe("planToArtifacts", () => {
+describe("planToIr", () => {
   it("does NOT emit views for a plain dashboard (byte-identical legacy shape)", () => {
-    const { layout: out } = planToArtifacts(
+    const { layout: out } = planToIr(
       { summary: "s", components: [plannedComp("a")] },
       "dash",
       "Title",
@@ -141,7 +119,7 @@ describe("planToArtifacts", () => {
   });
 
   it("emits views and carries viewId when the plan declares them", () => {
-    const { layout: out } = planToArtifacts(
+    const { layout: out } = planToIr(
       {
         summary: "s",
         components: [plannedComp("a", "sec")],
@@ -203,12 +181,12 @@ describe("static widgets (note)", () => {
     ).toThrow();
   });
 
-  it("planToArtifacts: a note gets NO handle and NO manifest node; handles stay contiguous", () => {
+  it("planToIr: a note gets NO handle and NO manifest node; handles stay contiguous", () => {
     const plan = ComposePlanSchema.parse({
       summary: "s",
       components: [noteComp("intro", "Overview."), dataComp("rev", "metric_card")],
     });
-    const { layout: out, manifest } = planToArtifacts(plan, "d", "T", pins);
+    const { layout: out, manifest } = planToIr(plan, "d", "T", pins);
     const note = out.components.find((c) => c.id === "intro");
     const metric = out.components.find((c) => c.id === "rev");
     expect(note?.opaqueHandle).toBeUndefined();
@@ -257,10 +235,9 @@ describe("form widgets", () => {
   });
 });
 
-describe("planFromCheckpoint round-trips views + viewId", () => {
-  it("reconstructs views and viewId from a stored checkpoint", () => {
-    const ckpt = {
-      label: "lbl",
+describe("irToPlan round-trips views + viewId", () => {
+  it("reconstructs views and viewId from the plan IR", () => {
+    const ir = {
       layout: layout({
         components: [comp("a", { viewId: "sec", type: "metric_card" })],
         views: [{ id: "sec", kind: "doc" }],
@@ -281,8 +258,9 @@ describe("planFromCheckpoint round-trips views + viewId", () => {
           },
         ],
       },
-    } as unknown as Parameters<typeof planFromCheckpoint>[0];
-    const plan = planFromCheckpoint(ckpt);
+    } satisfies PlanIr;
+    const plan = irToPlan(ir);
+    expect(plan.summary).toBe(""); // the structure only: no prior instruction reaches the refine prompt
     expect(plan.views).toEqual([{ id: "sec", kind: "doc" }]);
     expect(plan.components[0].viewId).toBe("sec");
   });

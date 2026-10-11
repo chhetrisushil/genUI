@@ -3,13 +3,9 @@ import type { PublicLayoutSchema } from "@genui/shared";
 import { type Experience, type Finding, compile, validateExperience } from "@loom-ui/core";
 import { putExperience, seal } from "@loom-ui/core/log";
 import { HYDRATION_PROJECTION_ID, HYDRATION_PROJECTION_VERSION } from "@loom-ui/hydration";
-import type { PrivateExecutionManifest } from "../compose/manifest";
 import { catalogFor } from "../experience/catalog";
-import {
-  type DashboardFields,
-  artifactsToExperience,
-  blockingFindings,
-} from "../experience/convert";
+import { type DashboardFields, blockingFindings, irToExperience } from "../experience/convert";
+import type { PlanManifest } from "../planner/plan";
 import { PgContentStore, type Queryable } from "./content";
 import { recordRefs, refsOf } from "./experiences";
 
@@ -29,7 +25,7 @@ export interface LegacyRow {
   kind: string;
   label: string;
   public_layout: PublicLayoutSchema;
-  private_manifest: PrivateExecutionManifest;
+  private_manifest: PlanManifest;
   parent_checkpoint_id: string | null;
   owner_id: string;
   created_at: Date;
@@ -66,7 +62,7 @@ export async function intentForDashboard(
   return intentFor(rows[0]?.label, title);
 }
 
-// `experience` is present iff `ok`: `artifactsToExperience` returns `experience: undefined` when
+// `experience` is present iff `ok`: `irToExperience` returns `experience: undefined` when
 // its ops don't replay or conversion fails outright, and never throws — so this must be a
 // discriminated union, never a `Conversion` that always carries an `experience`.
 /**
@@ -92,7 +88,7 @@ export function convertLegacyRow(
   intent: Experience["intent"],
   parentHash: string | undefined
 ): Conversion {
-  const r = artifactsToExperience({
+  const r = irToExperience({
     dashboardId: row.dashboard_id,
     ownerId: row.owner_id,
     layout: row.public_layout,

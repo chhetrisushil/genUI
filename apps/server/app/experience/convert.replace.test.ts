@@ -8,13 +8,7 @@ import {
 } from "@loom-ui/core";
 import { describe, expect, it } from "vitest";
 import { catalogFor } from "./catalog";
-import {
-  artifactsToExperience,
-  blockingFindings,
-  diffArtifacts,
-  experienceToArtifacts,
-  fieldsOf,
-} from "./convert";
+import { blockingFindings, diffIr, experienceToIr, fieldsOf, irToExperience } from "./convert";
 import {
   FIXTURE_USER_OWNER,
   legacyFixtures,
@@ -34,7 +28,7 @@ function must<T>(v: T | undefined): T {
 async function offline() {
   const fx = (await legacyFixtures()).find((f) => f.name === "offline-plan");
   if (fx === undefined) throw new Error("no offline-plan fixture");
-  const r = artifactsToExperience({
+  const r = irToExperience({
     dashboardId: "d",
     ownerId: "alice",
     layout: fx.layout,
@@ -52,7 +46,7 @@ const unordered = (n: ExperienceNode | undefined) => {
 };
 const codes = (fs: { code: string }[]) => fs.map((f) => f.code);
 
-describe("diffArtifacts — a node whose type changes, or that loses a prop, label or binding, is REPLACED under the same id", () => {
+describe("diffIr — a node whose type changes, or that loses a prop, label or binding, is REPLACED under the same id", () => {
   it("the variant checkpoint shape (buildWidgetVariantCheckpoint: same id, new type, new node + script) replaces the node, and the reverse writes the new type", async () => {
     const { fx, r, exp } = await offline();
     const id = "revenue_trend";
@@ -74,7 +68,7 @@ describe("diffArtifacts — a node whose type changes, or that loses a prop, lab
       ),
     };
     const input = { dashboardId: "d", ownerId: "alice", layout, manifest };
-    const d = diffArtifacts(exp, input);
+    const d = diffIr(exp, input);
     expect(blockingFindings(d.findings)).toEqual([]);
     const rm = d.ops.findIndex((o) => o.type === "removeNode" && o.nodeId === id);
     const ins = d.ops.findIndex((o) => o.type === "insertNode" && o.node.id === id);
@@ -83,12 +77,12 @@ describe("diffArtifacts — a node whose type changes, or that loses a prop, lab
     const after = replay(exp, d.ops);
     expect(after.ok).toBe(true);
     if (!after.ok) return;
-    const fresh = must(artifactsToExperience({ ...input, intent: INTENT, meta: META }).experience);
+    const fresh = must(irToExperience({ ...input, intent: INTENT, meta: META }).experience);
     expect(unordered(findNode(after.value.root, id))).toEqual(unordered(findNode(fresh.root, id)));
     expect(findNode(after.value.root, id)?.order).toBe(findNode(exp.root, id)?.order);
     expect(validateExperience(after.value, catalogFor("alice"), "web").ok).toBe(true);
     const scripts = new Map([...r.scripts, ...d.scripts]);
-    const back = experienceToArtifacts(after.value, fieldsOf(layout), (ref) => scripts.get(ref));
+    const back = experienceToIr(after.value, fieldsOf(layout), (ref) => scripts.get(ref));
     expect(blockingFindings(back.findings)).toEqual([]);
     expect(back.layout.components.find((c) => c.id === id)?.type).toBe("data_table");
     expect(back.manifest.nodes.find((n) => n.componentId === id)?.componentType).toBe("data_table");
@@ -124,7 +118,7 @@ describe("diffArtifacts — a node whose type changes, or that loses a prop, lab
   };
   const baseExp = (): Experience =>
     must(
-      artifactsToExperience({
+      irToExperience({
         dashboardId: "d",
         ownerId: "alice",
         layout: base,
@@ -173,7 +167,7 @@ describe("diffArtifacts — a node whose type changes, or that loses a prop, lab
   for (const [name, layout, manifest] of cases)
     it(`clears ${name} by replacement — no leftover, no *-not-cleared warn`, () => {
       const b = baseExp();
-      const d = diffArtifacts(b, { dashboardId: "d", ownerId: "alice", layout, manifest });
+      const d = diffIr(b, { dashboardId: "d", ownerId: "alice", layout, manifest });
       for (const c of ["label-not-cleared", "props-not-removed", "binding-not-cleared"])
         expect(codes(d.findings), name).not.toContain(c);
       expect(
@@ -183,7 +177,7 @@ describe("diffArtifacts — a node whose type changes, or that loses a prop, lab
       const after = replay(b, d.ops);
       expect(after.ok, name).toBe(true);
       if (!after.ok) return;
-      const fresh = artifactsToExperience({
+      const fresh = irToExperience({
         dashboardId: "d",
         ownerId: "alice",
         layout,
@@ -202,7 +196,7 @@ describe("diffArtifacts — a node whose type changes, or that loses a prop, lab
   it("an unchanged node is not replaced (the diff is idempotent)", () => {
     const b = baseExp();
     expect(
-      diffArtifacts(b, {
+      diffIr(b, {
         dashboardId: "d",
         ownerId: "alice",
         layout: base,
@@ -224,7 +218,7 @@ describe("blockingFindings — the one gate", () => {
   });
 
   const dangling = (params: Record<string, unknown>) =>
-    artifactsToExperience({
+    irToExperience({
       dashboardId: "d",
       ownerId: "alice",
       layout: {
@@ -277,7 +271,7 @@ describe("blockingFindings — the one gate", () => {
   });
 });
 
-describe("diffArtifacts — grid inserts mint order keys after the base siblings", () => {
+describe("diffIr — grid inserts mint order keys after the base siblings", () => {
   it("a note inserted into a populated grid gets an order key no base sibling has", async () => {
     const { fx, exp } = await offline();
     const note = {
@@ -298,7 +292,7 @@ describe("diffArtifacts — grid inserts mint order keys after the base siblings
         })),
       ],
     };
-    const d = diffArtifacts(exp, {
+    const d = diffIr(exp, {
       dashboardId: "d",
       ownerId: "alice",
       layout,
@@ -325,7 +319,7 @@ describe("templates follow legacy's DEP_TEMPLATE exactly", () => {
         n.id === depNode.id ? { ...n, params: { ...n.params, extra: `{{nodes.${up}.output}}` } } : n
       ),
     };
-    const r = artifactsToExperience({
+    const r = irToExperience({
       dashboardId: "d",
       ownerId: "alice",
       layout: fx.layout,
@@ -378,7 +372,7 @@ describe("text on every kind legacy draws it for (a handle-less component's conf
       },
     ];
     const layout = { blueprintId: "d", title: "t", components: comps };
-    const r = artifactsToExperience({
+    const r = irToExperience({
       dashboardId: "d",
       ownerId: FIXTURE_USER_OWNER,
       layout: layout as never,
@@ -394,7 +388,7 @@ describe("text on every kind legacy draws it for (a handle-less component's conf
     expect(findNode(exp.root, "k")).toMatchObject({ props: { text: { key: "Pick" } } });
     expect(findNode(exp.root, "u")).toMatchObject({ props: { text: { key: "Badge" } } });
     expect(validateExperience(exp, catalogFor(FIXTURE_USER_OWNER), "web").ok).toBe(true);
-    const back = experienceToArtifacts(exp, fieldsOf(layout as never), () => undefined);
+    const back = experienceToIr(exp, fieldsOf(layout as never), () => undefined);
     for (const [id, text] of [
       ["f", "Fill this in"],
       ["k", "Pick"],
@@ -404,7 +398,7 @@ describe("text on every kind legacy draws it for (a handle-less component's conf
   });
 });
 
-describe("experienceToArtifacts — a step reference legacy cannot resolve is never written", () => {
+describe("experienceToIr — a step reference legacy cannot resolve is never written", () => {
   it("a bare {{steps.a.output}} argument (no path; what a planner can write) is an unprojectable-template error naming the node and argument, and the node is not written", async () => {
     const { fx, exp } = await offline();
     const depNode = must(fx.manifest.nodes.find((n) => n.dependsOn.length > 0));
@@ -419,7 +413,7 @@ describe("experienceToArtifacts — a step reference legacy cannot resolve is ne
       ...exp,
       providers: { ...exp.providers, [depNode.outputHandle]: { ...spec, executionGraph: graph } },
     };
-    const back = experienceToArtifacts(edited, fieldsOf(fx.layout), () => "(() => ({}))()");
+    const back = experienceToIr(edited, fieldsOf(fx.layout), () => "(() => ({}))()");
     const f = back.findings.filter((x) => x.code === "unprojectable-template");
     expect(f).toHaveLength(1);
     expect(f[0].severity).toBe("error");
@@ -432,7 +426,7 @@ describe("experienceToArtifacts — a step reference legacy cannot resolve is ne
 
   it("a full-path step reference still projects to legacy's node template", async () => {
     const { fx, exp, r } = await offline();
-    const back = experienceToArtifacts(exp, fieldsOf(fx.layout), (ref) => r.scripts.get(ref));
+    const back = experienceToIr(exp, fieldsOf(fx.layout), (ref) => r.scripts.get(ref));
     expect(back.findings.filter((x) => x.code === "unprojectable-template")).toEqual([]);
     const dep = must(back.manifest.nodes.find((n) => n.dependsOn.length > 0));
     expect(JSON.stringify(dep.params)).toMatch(/\{\{nodes\.[^.}]+\.output\.[^}]+\}\}/);
@@ -462,7 +456,7 @@ describe("provider-template-unknown-step exemption is safe only because template
       reshape: { script: "(() => ({ type: 'status', level: 'ok', headline: 'x' }))()" },
       priority: "P1" as const,
     });
-    const r = artifactsToExperience({
+    const r = irToExperience({
       dashboardId: "d",
       ownerId: "alice",
       layout: {

@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 vi.mock("../store/dashboards", () => ({ saveCheckpoint: vi.fn(), getCheckpoint: vi.fn() }));
 vi.mock("../store/experiences", () => ({ getVersion: vi.fn(), putVersion: vi.fn() }));
 
-import { artifactsToExperience } from "../experience/convert";
+import { irToExperience } from "../experience/convert";
 import { legacyFixtures } from "../experience/fixtures.test-support";
 import { saveCheckpoint } from "../store/dashboards";
 import { scripts } from "../wiring";
@@ -14,7 +14,7 @@ import { writeCheckpoint } from "./experience";
 
 async function fixture() {
   const fx = (await legacyFixtures()).find((f) => f.name === "offline-plan")!;
-  const fwd = artifactsToExperience({
+  const fwd = irToExperience({
     dashboardId: "d",
     ownerId: "alice",
     layout: fx.layout,

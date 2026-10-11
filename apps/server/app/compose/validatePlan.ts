@@ -1,14 +1,14 @@
 import type { CanonicalDataShape } from "@genui/shared";
 import { TypedFailure } from "@loom/core";
 import { describeEffectFailure, rethrowIfControl } from "../errors";
+import { builtinReshape } from "../experience/reshapers";
+import { type PlanIr, planToIr } from "../planner/plan";
 import type { ToolInfo } from "../wiring";
 import { ensureScript } from "../wiring";
 import { shapeFor } from "./catalogue";
 import type { PlanExecutor } from "./executor";
-import { type PrivateExecutionManifest, resolveParams, selectWaves } from "./manifest";
 import type { PlanDiagnostic, PlanFailureKind } from "./outcome";
-import { planToArtifacts } from "./publicLayout";
-import { builtinReshape } from "./reshapers";
+import { resolveParams, selectWaves } from "./steps";
 import { CanonicalDataShapeSchema, type ComposePlan } from "./validate";
 
 // Shared generate/refine validation: execute every planned node once against
@@ -18,7 +18,8 @@ import { CanonicalDataShapeSchema, type ComposePlan } from "./validate";
 // output doubles as the dashboard's first data payload.
 
 export interface PlanValidationResult {
-  artifacts: ReturnType<typeof planToArtifacts>;
+  /** The plan lowered to the planner IR (layout + steps); the validated dashboard, before it is an Experience. */
+  ir: PlanIr;
   /** handle → canonical shape from the validation pass (free first hydration). */
   data: Record<string, CanonicalDataShape>;
   /** Human-readable failures, fed back to the LLM on the retry attempt. */
@@ -105,10 +106,10 @@ export async function validatePlan(
   }
   const pins = new Map(tools.map((t) => [t.name, t.schemaHash]));
   const schemas = new Map(tools.map((t) => [t.name, t.inputSchema]));
-  const artifacts = planToArtifacts(plan, blueprintId, title, pins, schemas);
-  if (failures.length > 0) return { artifacts, data: {}, failures, diagnostics };
+  const ir = planToIr(plan, blueprintId, title, pins, schemas);
+  if (failures.length > 0) return { ir, data: {}, failures, diagnostics };
 
-  const { manifest } = artifacts;
+  const { manifest } = ir;
   const now = new Date(nowIso);
   const raw = new Map<string, unknown>();
   const waves = selectWaves(
@@ -128,7 +129,7 @@ export async function validatePlan(
     } catch (err) {
       if (err instanceof TypedFailure) {
         fail("toolCallFailed", `tool call failed (${err.channel}): ${JSON.stringify(err.payload)}`);
-        return { artifacts, data: {}, failures, diagnostics };
+        return { ir, data: {}, failures, diagnostics };
       }
       throw err;
     }
@@ -220,7 +221,5 @@ export async function validatePlan(
     data[node.outputHandle] = parsed.data;
   });
 
-  return { artifacts, data, failures, diagnostics };
+  return { ir, data, failures, diagnostics };
 }
-
-export type { PrivateExecutionManifest };

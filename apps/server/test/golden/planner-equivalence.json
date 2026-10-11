@@ -19,11 +19,7 @@
               },
               "dependsOn": [],
               "idempotent": true,
-              "overridable": [
-                "from",
-                "granularity",
-                "to"
-              ]
+              "overridable": ["from", "granularity", "to"]
             }
           ],
           "reshaping": {
@@ -55,10 +51,7 @@
               },
               "dependsOn": [],
               "idempotent": true,
-              "overridable": [
-                "from",
-                "to"
-              ]
+              "overridable": ["from", "to"]
             }
           ],
           "reshaping": {
@@ -91,11 +84,7 @@
               },
               "dependsOn": [],
               "idempotent": true,
-              "overridable": [
-                "from",
-                "limit",
-                "to"
-              ]
+              "overridable": ["from", "limit", "to"]
             },
             {
               "stepId": "stock_status",
@@ -108,9 +97,7 @@
                   "{{steps.top_products.output.rows[1].sku}}"
                 ]
               },
-              "dependsOn": [
-                "top_products"
-              ],
+              "dependsOn": ["top_products"],
               "idempotent": true
             }
           ],
@@ -142,9 +129,7 @@
               },
               "dependsOn": [],
               "idempotent": true,
-              "overridable": [
-                "low_stock_only"
-              ]
+              "overridable": ["low_stock_only"]
             }
           ],
           "reshaping": {
@@ -176,10 +161,7 @@
               },
               "dependsOn": [],
               "idempotent": true,
-              "overridable": [
-                "from",
-                "to"
-              ]
+              "overridable": ["from", "to"]
             }
           ],
           "reshaping": {
@@ -212,11 +194,7 @@
               },
               "dependsOn": [],
               "idempotent": true,
-              "overridable": [
-                "from",
-                "limit",
-                "to"
-              ]
+              "overridable": ["from", "limit", "to"]
             }
           ],
           "reshaping": {
@@ -459,31 +437,10 @@
       },
       "OPQ_004": {
         "type": "table",
-        "columns": [
-          "SKU",
-          "Product",
-          "Warehouse",
-          "Region",
-          "Qty",
-          "Reorder at"
-        ],
+        "columns": ["SKU", "Product", "Warehouse", "Region", "Qty", "Reorder at"],
         "rows": [
-          [
-            "SKU-ALPHA",
-            "Alpha",
-            "Reno",
-            "NA",
-            4,
-            10
-          ],
-          [
-            "SKU-BRAVO",
-            "Bravo",
-            "Columbus",
-            "NA",
-            40,
-            10
-          ]
+          ["SKU-ALPHA", "Alpha", "Reno", "NA", 4, 10],
+          ["SKU-BRAVO", "Bravo", "Columbus", "NA", 40, 10]
         ]
       },
       "OPQ_005": {
@@ -502,28 +459,10 @@
       },
       "OPQ_006": {
         "type": "table",
-        "columns": [
-          "SKU",
-          "Product",
-          "Category",
-          "Units",
-          "Revenue"
-        ],
+        "columns": ["SKU", "Product", "Category", "Units", "Revenue"],
         "rows": [
-          [
-            "SKU-ALPHA",
-            "Alpha",
-            "Widgets",
-            320,
-            9000
-          ],
-          [
-            "SKU-BRAVO",
-            "Bravo",
-            "Gadgets",
-            210,
-            6000
-          ]
+          ["SKU-ALPHA", "Alpha", "Widgets", 320, 9000],
+          ["SKU-BRAVO", "Bravo", "Gadgets", 210, 6000]
         ]
       }
     },
@@ -558,10 +497,7 @@
               },
               "dependsOn": [],
               "idempotent": true,
-              "overridable": [
-                "from",
-                "to"
-              ]
+              "overridable": ["from", "to"]
             }
           ],
           "reshaping": {
@@ -657,11 +593,7 @@
               },
               "dependsOn": [],
               "idempotent": true,
-              "overridable": [
-                "from",
-                "granularity",
-                "to"
-              ]
+              "overridable": ["from", "granularity", "to"]
             }
           ],
           "reshaping": {
@@ -693,10 +625,7 @@
               },
               "dependsOn": [],
               "idempotent": true,
-              "overridable": [
-                "from",
-                "to"
-              ]
+              "overridable": ["from", "to"]
             }
           ],
           "reshaping": {
@@ -886,9 +815,7 @@
     "outcome": {
       "attempts": 2,
       "parseRetries": 0,
-      "failureKinds": [
-        "unknownTool"
-      ],
+      "failureKinds": ["unknownTool"],
       "result": "failed",
       "widgetsPlanned": 3,
       "widgetsKept": 0
@@ -914,11 +841,7 @@
               },
               "dependsOn": [],
               "idempotent": true,
-              "overridable": [
-                "from",
-                "granularity",
-                "to"
-              ]
+              "overridable": ["from", "granularity", "to"]
             }
           ],
           "reshaping": {
@@ -950,10 +873,7 @@
               },
               "dependsOn": [],
               "idempotent": true,
-              "overridable": [
-                "from",
-                "to"
-              ]
+              "overridable": ["from", "to"]
             }
           ],
           "reshaping": {
@@ -984,9 +904,7 @@
               },
               "dependsOn": [],
               "idempotent": true,
-              "overridable": [
-                "low_stock_only"
-              ]
+              "overridable": ["low_stock_only"]
             }
           ],
           "reshaping": {
@@ -1018,10 +936,7 @@
               },
               "dependsOn": [],
               "idempotent": true,
-              "overridable": [
-                "from",
-                "to"
-              ]
+              "overridable": ["from", "to"]
             }
           ],
           "reshaping": {
@@ -1204,31 +1119,10 @@
       },
       "OPQ_003": {
         "type": "table",
-        "columns": [
-          "SKU",
-          "Product",
-          "Warehouse",
-          "Region",
-          "Qty",
-          "Reorder at"
-        ],
+        "columns": ["SKU", "Product", "Warehouse", "Region", "Qty", "Reorder at"],
         "rows": [
-          [
-            "SKU-ALPHA",
-            "Alpha",
-            "Reno",
-            "NA",
-            4,
-            10
-          ],
-          [
-            "SKU-BRAVO",
-            "Bravo",
-            "Columbus",
-            "NA",
-            40,
-            10
-          ]
+          ["SKU-ALPHA", "Alpha", "Reno", "NA", 4, 10],
+          ["SKU-BRAVO", "Bravo", "Columbus", "NA", 40, 10]
         ]
       },
       "OPQ_004": {
@@ -1275,10 +1169,7 @@
               },
               "dependsOn": [],
               "idempotent": true,
-              "overridable": [
-                "from",
-                "to"
-              ]
+              "overridable": ["from", "to"]
             }
           ],
           "reshaping": {
@@ -1310,10 +1201,7 @@
               },
               "dependsOn": [],
               "idempotent": true,
-              "overridable": [
-                "from",
-                "to"
-              ]
+              "overridable": ["from", "to"]
             }
           ],
           "reshaping": {
@@ -1491,11 +1379,7 @@
               },
               "dependsOn": [],
               "idempotent": true,
-              "overridable": [
-                "from",
-                "granularity",
-                "to"
-              ]
+              "overridable": ["from", "granularity", "to"]
             }
           ],
           "reshaping": {
@@ -1527,10 +1411,7 @@
               },
               "dependsOn": [],
               "idempotent": true,
-              "overridable": [
-                "from",
-                "to"
-              ]
+              "overridable": ["from", "to"]
             }
           ],
           "reshaping": {
@@ -1562,10 +1443,7 @@
               },
               "dependsOn": [],
               "idempotent": true,
-              "overridable": [
-                "from",
-                "to"
-              ]
+              "overridable": ["from", "to"]
             }
           ],
           "reshaping": {
@@ -1764,11 +1642,7 @@
               },
               "dependsOn": [],
               "idempotent": true,
-              "overridable": [
-                "from",
-                "granularity",
-                "to"
-              ]
+              "overridable": ["from", "granularity", "to"]
             }
           ],
           "reshaping": {
@@ -1800,10 +1674,7 @@
               },
               "dependsOn": [],
               "idempotent": true,
-              "overridable": [
-                "from",
-                "to"
-              ]
+              "overridable": ["from", "to"]
             }
           ],
           "reshaping": {
@@ -1969,9 +1840,7 @@
     "outcome": {
       "attempts": 2,
       "parseRetries": 0,
-      "failureKinds": [
-        "wrongShapeForWidget"
-      ],
+      "failureKinds": ["wrongShapeForWidget"],
       "result": "partial",
       "widgetsPlanned": 4,
       "widgetsKept": 3
@@ -2021,10 +1890,7 @@
             "kind": "text",
             "control": "param",
             "required": false,
-            "appliesTo": [
-              "revenue_trend",
-              "leader_stock"
-            ],
+            "appliesTo": ["revenue_trend", "leader_stock"],
             "scope": "dashboard"
           }
         ],
@@ -2036,10 +1902,7 @@
               "kind": "text",
               "control": "param",
               "required": false,
-              "appliesTo": [
-                "revenue_trend",
-                "leader_stock"
-              ],
+              "appliesTo": ["revenue_trend", "leader_stock"],
               "scope": "dashboard"
             }
           ],
@@ -2050,10 +1913,7 @@
               "kind": "text",
               "control": "param",
               "required": false,
-              "appliesTo": [
-                "revenue_trend",
-                "leader_stock"
-              ],
+              "appliesTo": ["revenue_trend", "leader_stock"],
               "scope": "dashboard"
             }
           ]
@@ -2077,9 +1937,7 @@
           "expectedSchemaHash": "sha:sales.revenue_timeseries",
           "reshape": {},
           "priority": "P0",
-          "filterable": [
-            "region"
-          ]
+          "filterable": ["region"]
         },
         {
           "id": "leader_stock",
@@ -2088,19 +1946,13 @@
           "outputHandle": "OPQ_002",
           "tool": "inventory.levels",
           "params": {
-            "skus": [
-              "{{nodes.best_sellers.output.rows[0].sku}}"
-            ]
+            "skus": ["{{nodes.best_sellers.output.rows[0].sku}}"]
           },
-          "dependsOn": [
-            "best_sellers"
-          ],
+          "dependsOn": ["best_sellers"],
           "expectedSchemaHash": "sha:inventory.levels",
           "reshape": {},
           "priority": "P1",
-          "filterable": [
-            "region"
-          ]
+          "filterable": ["region"]
         }
       ]
     }
@@ -2149,10 +2001,7 @@
             "kind": "text",
             "control": "param",
             "required": false,
-            "appliesTo": [
-              "top_sellers",
-              "low_stock"
-            ],
+            "appliesTo": ["top_sellers", "low_stock"],
             "scope": "dashboard"
           }
         ],
@@ -2164,10 +2013,7 @@
               "kind": "text",
               "control": "param",
               "required": false,
-              "appliesTo": [
-                "top_sellers",
-                "low_stock"
-              ],
+              "appliesTo": ["top_sellers", "low_stock"],
               "scope": "dashboard"
             }
           ],
@@ -2178,10 +2024,7 @@
               "kind": "text",
               "control": "param",
               "required": false,
-              "appliesTo": [
-                "top_sellers",
-                "low_stock"
-              ],
+              "appliesTo": ["top_sellers", "low_stock"],
               "scope": "dashboard"
             }
           ]
@@ -2199,19 +2042,13 @@
           "params": {
             "from": "$now-30d",
             "to": "$now",
-            "skus": [
-              "{{nodes.low_stock.output.items[0].sku}}"
-            ]
+            "skus": ["{{nodes.low_stock.output.items[0].sku}}"]
           },
-          "dependsOn": [
-            "low_stock"
-          ],
+          "dependsOn": ["low_stock"],
           "expectedSchemaHash": "sha:sales.top_products",
           "reshape": {},
           "priority": "P0",
-          "filterable": [
-            "region"
-          ]
+          "filterable": ["region"]
         },
         {
           "id": "low_stock",
@@ -2220,19 +2057,13 @@
           "outputHandle": "OPQ_002",
           "tool": "inventory.levels",
           "params": {
-            "skus": [
-              "{{nodes.top_sellers.output.rows[0].sku}}"
-            ]
+            "skus": ["{{nodes.top_sellers.output.rows[0].sku}}"]
           },
-          "dependsOn": [
-            "top_sellers"
-          ],
+          "dependsOn": ["top_sellers"],
           "expectedSchemaHash": "sha:inventory.levels",
           "reshape": {},
           "priority": "P1",
-          "filterable": [
-            "region"
-          ]
+          "filterable": ["region"]
         }
       ]
     }
@@ -2296,11 +2127,7 @@
             "kind": "text",
             "control": "param",
             "required": false,
-            "appliesTo": [
-              "top_products",
-              "leader_stock",
-              "leader_trend"
-            ],
+            "appliesTo": ["top_products", "leader_stock", "leader_trend"],
             "scope": "dashboard"
           }
         ],
@@ -2312,11 +2139,7 @@
               "kind": "text",
               "control": "param",
               "required": false,
-              "appliesTo": [
-                "top_products",
-                "leader_stock",
-                "leader_trend"
-              ],
+              "appliesTo": ["top_products", "leader_stock", "leader_trend"],
               "scope": "dashboard"
             }
           ],
@@ -2327,11 +2150,7 @@
               "kind": "text",
               "control": "param",
               "required": false,
-              "appliesTo": [
-                "top_products",
-                "leader_stock",
-                "leader_trend"
-              ],
+              "appliesTo": ["top_products", "leader_stock", "leader_trend"],
               "scope": "dashboard"
             }
           ],
@@ -2342,11 +2161,7 @@
               "kind": "text",
               "control": "param",
               "required": false,
-              "appliesTo": [
-                "top_products",
-                "leader_stock",
-                "leader_trend"
-              ],
+              "appliesTo": ["top_products", "leader_stock", "leader_trend"],
               "scope": "dashboard"
             }
           ]
@@ -2370,9 +2185,7 @@
           "expectedSchemaHash": "sha:sales.top_products",
           "reshape": {},
           "priority": "P0",
-          "filterable": [
-            "region"
-          ]
+          "filterable": ["region"]
         },
         {
           "id": "leader_stock",
@@ -2381,19 +2194,13 @@
           "outputHandle": "OPQ_002",
           "tool": "inventory.levels",
           "params": {
-            "skus": [
-              "{{nodes.top_products.output.rows[0].sku}}"
-            ]
+            "skus": ["{{nodes.top_products.output.rows[0].sku}}"]
           },
-          "dependsOn": [
-            "top_products"
-          ],
+          "dependsOn": ["top_products"],
           "expectedSchemaHash": "sha:inventory.levels",
           "reshape": {},
           "priority": "P1",
-          "filterable": [
-            "region"
-          ]
+          "filterable": ["region"]
         },
         {
           "id": "leader_trend",
@@ -2407,15 +2214,11 @@
             "granularity": "day",
             "warehouse": "{{nodes.leader_stock.output.items[0].warehouse}}"
           },
-          "dependsOn": [
-            "leader_stock"
-          ],
+          "dependsOn": ["leader_stock"],
           "expectedSchemaHash": "sha:inventory.timeseries",
           "reshape": {},
           "priority": "P2",
-          "filterable": [
-            "region"
-          ]
+          "filterable": ["region"]
         }
       ]
     }
@@ -2467,9 +2270,7 @@
               "kind": "text",
               "control": "param",
               "required": false,
-              "appliesTo": [
-                "callout_stock"
-              ],
+              "appliesTo": ["callout_stock"],
               "scope": "widget"
             }
           ]
@@ -2485,19 +2286,13 @@
           "outputHandle": "OPQ_001",
           "tool": "inventory.levels",
           "params": {
-            "skus": [
-              "{{nodes.commentary.output.sku}}"
-            ]
+            "skus": ["{{nodes.commentary.output.sku}}"]
           },
-          "dependsOn": [
-            "commentary"
-          ],
+          "dependsOn": ["commentary"],
           "expectedSchemaHash": "sha:inventory.levels",
           "reshape": {},
           "priority": "P1",
-          "filterable": [
-            "region"
-          ]
+          "filterable": ["region"]
         }
       ]
     }
@@ -2891,9 +2686,7 @@
           "expectedSchemaHash": "sha:sales.revenue_timeseries",
           "reshape": {},
           "priority": "P0",
-          "filterable": [
-            "region"
-          ]
+          "filterable": ["region"]
         },
         {
           "id": "revenue_summary",
@@ -2909,9 +2702,7 @@
           "expectedSchemaHash": "sha:sales.summary",
           "reshape": {},
           "priority": "P0",
-          "filterable": [
-            "region"
-          ]
+          "filterable": ["region"]
         },
         {
           "id": "stock_status",
@@ -2928,9 +2719,7 @@
             "script": "(() => { const low = input.items.filter(i => i.qty <= i.reorder_point); return { type: \"status\", level: low.length > 1 ? \"critical\" : low.length === 1 ? \"warning\" : \"ok\", headline: low.length + \" position(s) at reorder point\", detail: low.slice(0, 3).map(i => i.sku).join(\", \") || undefined }; })()"
           },
           "priority": "P2",
-          "filterable": [
-            "region"
-          ]
+          "filterable": ["region"]
         },
         {
           "id": "by_region",
@@ -2946,9 +2735,7 @@
           "expectedSchemaHash": "sha:sales.revenue_by_region",
           "reshape": {},
           "priority": "P1",
-          "filterable": [
-            "region"
-          ]
+          "filterable": ["region"]
         },
         {
           "id": "top_products",
@@ -2965,9 +2752,7 @@
           "expectedSchemaHash": "sha:sales.top_products",
           "reshape": {},
           "priority": "P1",
-          "filterable": [
-            "region"
-          ]
+          "filterable": ["region"]
         },
         {
           "id": "stock_levels",
@@ -2982,9 +2767,7 @@
           "expectedSchemaHash": "sha:inventory.levels",
           "reshape": {},
           "priority": "P1",
-          "filterable": [
-            "region"
-          ]
+          "filterable": ["region"]
         },
         {
           "id": "stock_trend",
@@ -3001,9 +2784,7 @@
           "expectedSchemaHash": "sha:inventory.timeseries",
           "reshape": {},
           "priority": "P2",
-          "filterable": [
-            "region"
-          ]
+          "filterable": ["region"]
         },
         {
           "id": "catalogue",
@@ -3016,9 +2797,7 @@
           "expectedSchemaHash": "sha:products.list",
           "reshape": {},
           "priority": "P2",
-          "filterable": [
-            "region"
-          ]
+          "filterable": ["region"]
         },
         {
           "id": "regions",
@@ -3031,9 +2810,7 @@
           "expectedSchemaHash": "sha:regions.list",
           "reshape": {},
           "priority": "P2",
-          "filterable": [
-            "region"
-          ]
+          "filterable": ["region"]
         }
       ]
     }
@@ -3112,12 +2889,7 @@
             "kind": "text",
             "control": "param",
             "required": false,
-            "appliesTo": [
-              "a_trend",
-              "b_summary",
-              "d_stock",
-              "c_regions"
-            ],
+            "appliesTo": ["a_trend", "b_summary", "d_stock", "c_regions"],
             "scope": "dashboard"
           }
         ],
@@ -3129,12 +2901,7 @@
               "kind": "text",
               "control": "param",
               "required": false,
-              "appliesTo": [
-                "a_trend",
-                "b_summary",
-                "d_stock",
-                "c_regions"
-              ],
+              "appliesTo": ["a_trend", "b_summary", "d_stock", "c_regions"],
               "scope": "dashboard"
             }
           ],
@@ -3145,12 +2912,7 @@
               "kind": "text",
               "control": "param",
               "required": false,
-              "appliesTo": [
-                "a_trend",
-                "b_summary",
-                "d_stock",
-                "c_regions"
-              ],
+              "appliesTo": ["a_trend", "b_summary", "d_stock", "c_regions"],
               "scope": "dashboard"
             }
           ],
@@ -3161,12 +2923,7 @@
               "kind": "text",
               "control": "param",
               "required": false,
-              "appliesTo": [
-                "a_trend",
-                "b_summary",
-                "d_stock",
-                "c_regions"
-              ],
+              "appliesTo": ["a_trend", "b_summary", "d_stock", "c_regions"],
               "scope": "dashboard"
             }
           ],
@@ -3177,12 +2934,7 @@
               "kind": "text",
               "control": "param",
               "required": false,
-              "appliesTo": [
-                "a_trend",
-                "b_summary",
-                "d_stock",
-                "c_regions"
-              ],
+              "appliesTo": ["a_trend", "b_summary", "d_stock", "c_regions"],
               "scope": "dashboard"
             }
           ]
@@ -3206,9 +2958,7 @@
           "expectedSchemaHash": "sha:sales.revenue_timeseries",
           "reshape": {},
           "priority": "P0",
-          "filterable": [
-            "region"
-          ]
+          "filterable": ["region"]
         },
         {
           "id": "b_summary",
@@ -3224,9 +2974,7 @@
           "expectedSchemaHash": "sha:sales.summary",
           "reshape": {},
           "priority": "P1",
-          "filterable": [
-            "region"
-          ]
+          "filterable": ["region"]
         },
         {
           "id": "d_stock",
@@ -3241,9 +2989,7 @@
           "expectedSchemaHash": "sha:inventory.levels",
           "reshape": {},
           "priority": "P2",
-          "filterable": [
-            "region"
-          ]
+          "filterable": ["region"]
         },
         {
           "id": "c_regions",
@@ -3259,9 +3005,7 @@
           "expectedSchemaHash": "sha:sales.revenue_by_region",
           "reshape": {},
           "priority": "P1",
-          "filterable": [
-            "region"
-          ]
+          "filterable": ["region"]
         }
       ]
     }
@@ -3341,11 +3085,7 @@
             "kind": "text",
             "control": "param",
             "required": false,
-            "appliesTo": [
-              "revenue_trend",
-              "headline",
-              "by_region"
-            ],
+            "appliesTo": ["revenue_trend", "headline", "by_region"],
             "scope": "dashboard"
           }
         ],
@@ -3357,11 +3097,7 @@
               "kind": "text",
               "control": "param",
               "required": false,
-              "appliesTo": [
-                "revenue_trend",
-                "headline",
-                "by_region"
-              ],
+              "appliesTo": ["revenue_trend", "headline", "by_region"],
               "scope": "dashboard"
             }
           ],
@@ -3372,11 +3108,7 @@
               "kind": "text",
               "control": "param",
               "required": false,
-              "appliesTo": [
-                "revenue_trend",
-                "headline",
-                "by_region"
-              ],
+              "appliesTo": ["revenue_trend", "headline", "by_region"],
               "scope": "dashboard"
             }
           ],
@@ -3387,11 +3119,7 @@
               "kind": "text",
               "control": "param",
               "required": false,
-              "appliesTo": [
-                "revenue_trend",
-                "headline",
-                "by_region"
-              ],
+              "appliesTo": ["revenue_trend", "headline", "by_region"],
               "scope": "dashboard"
             }
           ]
@@ -3415,9 +3143,7 @@
           "expectedSchemaHash": "sha:sales.revenue_timeseries",
           "reshape": {},
           "priority": "P0",
-          "filterable": [
-            "region"
-          ]
+          "filterable": ["region"]
         },
         {
           "id": "headline",
@@ -3435,9 +3161,7 @@
             "script": "(() => ({ type: \"bars\", unit: \"USD\", bars: [ { label: \"Gross\", value: input.gross_cents / 100 } ] }))()"
           },
           "priority": "P1",
-          "filterable": [
-            "region"
-          ]
+          "filterable": ["region"]
         },
         {
           "id": "by_region",
@@ -3453,9 +3177,7 @@
           "expectedSchemaHash": "sha:sales.revenue_by_region",
           "reshape": {},
           "priority": "P1",
-          "filterable": [
-            "region"
-          ]
+          "filterable": ["region"]
         }
       ]
     }
@@ -3519,11 +3241,7 @@
             "kind": "text",
             "control": "param",
             "required": false,
-            "appliesTo": [
-              "rtl_trend",
-              "long_title",
-              "emoji_title"
-            ],
+            "appliesTo": ["rtl_trend", "long_title", "emoji_title"],
             "scope": "dashboard"
           }
         ],
@@ -3535,11 +3253,7 @@
               "kind": "text",
               "control": "param",
               "required": false,
-              "appliesTo": [
-                "rtl_trend",
-                "long_title",
-                "emoji_title"
-              ],
+              "appliesTo": ["rtl_trend", "long_title", "emoji_title"],
               "scope": "dashboard"
             }
           ],
@@ -3550,11 +3264,7 @@
               "kind": "text",
               "control": "param",
               "required": false,
-              "appliesTo": [
-                "rtl_trend",
-                "long_title",
-                "emoji_title"
-              ],
+              "appliesTo": ["rtl_trend", "long_title", "emoji_title"],
               "scope": "dashboard"
             }
           ],
@@ -3565,11 +3275,7 @@
               "kind": "text",
               "control": "param",
               "required": false,
-              "appliesTo": [
-                "rtl_trend",
-                "long_title",
-                "emoji_title"
-              ],
+              "appliesTo": ["rtl_trend", "long_title", "emoji_title"],
               "scope": "dashboard"
             }
           ]
@@ -3593,9 +3299,7 @@
           "expectedSchemaHash": "sha:sales.revenue_timeseries",
           "reshape": {},
           "priority": "P0",
-          "filterable": [
-            "region"
-          ]
+          "filterable": ["region"]
         },
         {
           "id": "long_title",
@@ -3611,9 +3315,7 @@
           "expectedSchemaHash": "sha:sales.summary",
           "reshape": {},
           "priority": "P1",
-          "filterable": [
-            "region"
-          ]
+          "filterable": ["region"]
         },
         {
           "id": "emoji_title",
@@ -3629,9 +3331,7 @@
           "expectedSchemaHash": "sha:sales.revenue_by_region",
           "reshape": {},
           "priority": "P2",
-          "filterable": [
-            "region"
-          ]
+          "filterable": ["region"]
         }
       ]
     }
@@ -3667,9 +3367,7 @@
               "kind": "text",
               "control": "param",
               "required": false,
-              "appliesTo": [
-                "revenue"
-              ],
+              "appliesTo": ["revenue"],
               "scope": "widget"
             }
           ]
@@ -3692,9 +3390,7 @@
           "expectedSchemaHash": "sha:sales.summary",
           "reshape": {},
           "priority": "P0",
-          "filterable": [
-            "region"
-          ]
+          "filterable": ["region"]
         }
       ]
     }
@@ -3759,10 +3455,7 @@
             "kind": "text",
             "control": "param",
             "required": false,
-            "appliesTo": [
-              "revenue_trend",
-              "by_region"
-            ],
+            "appliesTo": ["revenue_trend", "by_region"],
             "scope": "dashboard"
           }
         ],
@@ -3774,10 +3467,7 @@
               "kind": "text",
               "control": "param",
               "required": false,
-              "appliesTo": [
-                "revenue_trend",
-                "by_region"
-              ],
+              "appliesTo": ["revenue_trend", "by_region"],
               "scope": "dashboard"
             }
           ],
@@ -3788,10 +3478,7 @@
               "kind": "text",
               "control": "param",
               "required": false,
-              "appliesTo": [
-                "revenue_trend",
-                "by_region"
-              ],
+              "appliesTo": ["revenue_trend", "by_region"],
               "scope": "dashboard"
             }
           ]
@@ -3815,9 +3502,7 @@
           "expectedSchemaHash": "sha:sales.revenue_timeseries",
           "reshape": {},
           "priority": "P0",
-          "filterable": [
-            "region"
-          ]
+          "filterable": ["region"]
         },
         {
           "id": "by_region",
@@ -3833,9 +3518,7 @@
           "expectedSchemaHash": "sha:sales.revenue_by_region",
           "reshape": {},
           "priority": "P1",
-          "filterable": [
-            "region"
-          ]
+          "filterable": ["region"]
         }
       ]
     }
@@ -3899,11 +3582,7 @@
             "kind": "text",
             "control": "param",
             "required": false,
-            "appliesTo": [
-              "revenue_trend",
-              "churn",
-              "by_region"
-            ],
+            "appliesTo": ["revenue_trend", "churn", "by_region"],
             "scope": "dashboard"
           }
         ],
@@ -3915,11 +3594,7 @@
               "kind": "text",
               "control": "param",
               "required": false,
-              "appliesTo": [
-                "revenue_trend",
-                "churn",
-                "by_region"
-              ],
+              "appliesTo": ["revenue_trend", "churn", "by_region"],
               "scope": "dashboard"
             }
           ],
@@ -3930,11 +3605,7 @@
               "kind": "text",
               "control": "param",
               "required": false,
-              "appliesTo": [
-                "revenue_trend",
-                "churn",
-                "by_region"
-              ],
+              "appliesTo": ["revenue_trend", "churn", "by_region"],
               "scope": "dashboard"
             }
           ],
@@ -3945,11 +3616,7 @@
               "kind": "text",
               "control": "param",
               "required": false,
-              "appliesTo": [
-                "revenue_trend",
-                "churn",
-                "by_region"
-              ],
+              "appliesTo": ["revenue_trend", "churn", "by_region"],
               "scope": "dashboard"
             }
           ]
@@ -3973,9 +3640,7 @@
           "expectedSchemaHash": "sha:sales.revenue_timeseries",
           "reshape": {},
           "priority": "P0",
-          "filterable": [
-            "region"
-          ]
+          "filterable": ["region"]
         },
         {
           "id": "churn",
@@ -3991,9 +3656,7 @@
           "expectedSchemaHash": "sha:sales.churn_rate",
           "reshape": {},
           "priority": "P1",
-          "filterable": [
-            "region"
-          ]
+          "filterable": ["region"]
         },
         {
           "id": "by_region",
@@ -4009,9 +3672,7 @@
           "expectedSchemaHash": "sha:sales.revenue_by_region",
           "reshape": {},
           "priority": "P1",
-          "filterable": [
-            "region"
-          ]
+          "filterable": ["region"]
         }
       ]
     }
@@ -4086,10 +3747,7 @@
             "kind": "text",
             "control": "param",
             "required": false,
-            "appliesTo": [
-              "headline",
-              "by_region"
-            ],
+            "appliesTo": ["headline", "by_region"],
             "scope": "dashboard"
           }
         ],
@@ -4101,10 +3759,7 @@
               "kind": "text",
               "control": "param",
               "required": false,
-              "appliesTo": [
-                "headline",
-                "by_region"
-              ],
+              "appliesTo": ["headline", "by_region"],
               "scope": "dashboard"
             }
           ],
@@ -4115,10 +3770,7 @@
               "kind": "text",
               "control": "param",
               "required": false,
-              "appliesTo": [
-                "headline",
-                "by_region"
-              ],
+              "appliesTo": ["headline", "by_region"],
               "scope": "dashboard"
             }
           ]
@@ -4141,9 +3793,7 @@
           "expectedSchemaHash": "sha:sales.summary",
           "reshape": {},
           "priority": "P0",
-          "filterable": [
-            "region"
-          ]
+          "filterable": ["region"]
         },
         {
           "id": "by_region",
@@ -4159,9 +3809,7 @@
           "expectedSchemaHash": "sha:sales.revenue_by_region",
           "reshape": {},
           "priority": "P1",
-          "filterable": [
-            "region"
-          ]
+          "filterable": ["region"]
         }
       ]
     }
@@ -4210,10 +3858,7 @@
             "kind": "text",
             "control": "param",
             "required": false,
-            "appliesTo": [
-              "revenue_trend",
-              "stock_trend"
-            ],
+            "appliesTo": ["revenue_trend", "stock_trend"],
             "scope": "dashboard"
           }
         ],
@@ -4225,10 +3870,7 @@
               "kind": "text",
               "control": "param",
               "required": false,
-              "appliesTo": [
-                "revenue_trend",
-                "stock_trend"
-              ],
+              "appliesTo": ["revenue_trend", "stock_trend"],
               "scope": "dashboard"
             }
           ],
@@ -4239,10 +3881,7 @@
               "kind": "text",
               "control": "param",
               "required": false,
-              "appliesTo": [
-                "revenue_trend",
-                "stock_trend"
-              ],
+              "appliesTo": ["revenue_trend", "stock_trend"],
               "scope": "dashboard"
             }
           ]
@@ -4268,9 +3907,7 @@
             "script": "(() => ({ type: \"bars\", unit: \"USD\", bars: input.buckets.map(b => ({ label: b.ts, value: b.gross_cents / 100 })) }))()"
           },
           "priority": "P0",
-          "filterable": [
-            "region"
-          ]
+          "filterable": ["region"]
         },
         {
           "id": "stock_trend",
@@ -4289,9 +3926,7 @@
             "script": "(() => ({ type: \"timeseries\", series: [ { label: \"Stock on hand\", unit: \"units\", points: input.buckets.map(b => ({ timestamp: b.ts, value: String(b.total_qty) })) } ] }))()"
           },
           "priority": "P1",
-          "filterable": [
-            "region"
-          ]
+          "filterable": ["region"]
         }
       ]
     }
@@ -4365,9 +4000,7 @@
               "{{nodes.top_products.output.rows[1].sku}}"
             ]
           },
-          "dependsOn": [
-            "top_products"
-          ],
+          "dependsOn": ["top_products"],
           "reshapeScript": "(() => { const low = input.items.filter(i => i.qty <= i.reorder_point); return { type: \"status\", level: low.length > 1 ? \"critical\" : low.length === 1 ? \"warning\" : \"ok\", headline: low.length === 0 ? \"Top sellers well stocked\" : low.length + \" top-seller position(s) at reorder point\", detail: low.slice(0, 3).map(i => i.sku + \" @ \" + i.warehouse).join(\", \") || undefined }; })()"
         }
       },
@@ -4464,12 +4097,7 @@
                   },
                   "dependsOn": [],
                   "idempotent": true,
-                  "overridable": [
-                    "from",
-                    "granularity",
-                    "region",
-                    "to"
-                  ]
+                  "overridable": ["from", "granularity", "region", "to"]
                 }
               ],
               "reshaping": {
@@ -4502,11 +4130,7 @@
                   },
                   "dependsOn": [],
                   "idempotent": true,
-                  "overridable": [
-                    "from",
-                    "region",
-                    "to"
-                  ]
+                  "overridable": ["from", "region", "to"]
                 }
               ],
               "reshaping": {
@@ -4540,12 +4164,7 @@
                   },
                   "dependsOn": [],
                   "idempotent": true,
-                  "overridable": [
-                    "from",
-                    "limit",
-                    "region",
-                    "to"
-                  ]
+                  "overridable": ["from", "limit", "region", "to"]
                 },
                 {
                   "stepId": "stock_status",
@@ -4559,13 +4178,9 @@
                     ],
                     "region": "EMEA"
                   },
-                  "dependsOn": [
-                    "top_products"
-                  ],
+                  "dependsOn": ["top_products"],
                   "idempotent": true,
-                  "overridable": [
-                    "region"
-                  ]
+                  "overridable": ["region"]
                 }
               ],
               "reshaping": {
@@ -4597,10 +4212,7 @@
                   },
                   "dependsOn": [],
                   "idempotent": true,
-                  "overridable": [
-                    "low_stock_only",
-                    "region"
-                  ]
+                  "overridable": ["low_stock_only", "region"]
                 }
               ],
               "reshaping": {
@@ -4634,12 +4246,7 @@
                   },
                   "dependsOn": [],
                   "idempotent": true,
-                  "overridable": [
-                    "from",
-                    "limit",
-                    "region",
-                    "to"
-                  ]
+                  "overridable": ["from", "limit", "region", "to"]
                 }
               ],
               "reshaping": {
@@ -4727,31 +4334,10 @@
       },
       "OPQ_004": {
         "type": "table",
-        "columns": [
-          "SKU",
-          "Product",
-          "Warehouse",
-          "Region",
-          "Qty",
-          "Reorder at"
-        ],
+        "columns": ["SKU", "Product", "Warehouse", "Region", "Qty", "Reorder at"],
         "rows": [
-          [
-            "SKU-ALPHA",
-            "Alpha",
-            "Reno",
-            "NA",
-            4,
-            10
-          ],
-          [
-            "SKU-BRAVO",
-            "Bravo",
-            "Columbus",
-            "NA",
-            40,
-            10
-          ]
+          ["SKU-ALPHA", "Alpha", "Reno", "NA", 4, 10],
+          ["SKU-BRAVO", "Bravo", "Columbus", "NA", 40, 10]
         ]
       },
       "OPQ_005": {
@@ -4770,28 +4356,10 @@
       },
       "OPQ_006": {
         "type": "table",
-        "columns": [
-          "SKU",
-          "Product",
-          "Category",
-          "Units",
-          "Revenue"
-        ],
+        "columns": ["SKU", "Product", "Category", "Units", "Revenue"],
         "rows": [
-          [
-            "SKU-ALPHA",
-            "Alpha",
-            "Widgets",
-            320,
-            9000
-          ],
-          [
-            "SKU-BRAVO",
-            "Bravo",
-            "Gadgets",
-            210,
-            6000
-          ]
+          ["SKU-ALPHA", "Alpha", "Widgets", 320, 9000],
+          ["SKU-BRAVO", "Bravo", "Gadgets", 210, 6000]
         ]
       }
     },
