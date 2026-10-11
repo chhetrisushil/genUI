@@ -5,8 +5,8 @@ import {
   DROP_SQL,
   DropLockedError,
   DropNotReadyError,
-  type DropReport,
   DropRefusedError,
+  type DropReport,
   MIGRATION_ID,
   dropLegacy,
 } from "./2026-10-drop-legacy";

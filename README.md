@@ -461,6 +461,78 @@ back. A reverse finding is lifted only when its code is on an explicit list
 difference between the row and the Experience; any other blocking reverse finding keeps the row
 legacy (`refused`, named).
 
+### The legacy drop (6.3 X1) - `migrate:drop-legacy` (IRREVERSIBLE; the operator runs it, never an agent)
+
+Removes the pre-6.2 world: the table `app.blueprint_versions` and the columns
+`app.checkpoints.public_layout` / `private_manifest`, and adds CHECK constraints so a `v_<sha1>`
+pointer can never be written again (`blueprint_lineages.genesis_version|head_version|forked_from`,
+`blueprint_operations.base_version|result_version`, and `version_hash` on `presubmit_reports`,
+`approvals`, `blueprint_promotions` must match `^sha256:[0-9a-f]{64}$`). Before it deletes anything it
+copies into the in-database `app.legacy_archive` (payload JSON, `payload_sha256`, the signed waiver):
+EVERY unproven authoring version (always, no waiver needed), and every waived checkpoint, lineage,
+replay-acknowledgement and authority drop. A fresh database never has the old objects at all
+(`store/migrate.ts` and `scripts/app-tables.sql` stopped creating them); the migrations' own tests
+recreate them through `store/migrations/legacy/ddl.ts`. A fresh database also has no CHECKs (they are
+added by the drop, because the migration tests seed `v_` rows into the same tables).
+
+**State plainly: after COMMIT nothing in genUI can undo this.** Rollback is: restore the `pg_dump` you
+took below AND deploy the previous release (6.2), whose code reads those tables. The JSONL export keeps
+the old bytes readable but 6.3 has no code that re-ingests them (deliberately).
+
+Runbook (every step is yours; `DATABASE_URL_LOOM` or `--database-url` names the target):
+
+1. **Stop every server** that uses the database (a running 6.2 server would block on the locks; a 6.3
+   server is not needed to run the drop).
+2. **Back up**: `pg_dump -Fc genui_loom > ~/.genui/backups/pre-drop-$(date +%F).dump`, then
+   `shasum -a 256` of the file. Keep both.
+3. **Boot a 6.3 server once** against the database (it refuses to start while a checkpoint is
+   unconverted, which is the point) and stop it: that writes `2026-10-schema-generation-6.3`, the
+   proof the drop requires. Run `migrate:dashboards` / `migrate:authoring` first if it refuses.
+4. **Status**: `pnpm --filter @genui/server migrate:status` must print `readyToDrop: true` (exit 0).
+   For a blocker you cannot resolve, have an approver sign a waiver (section above) and pass
+   `--waive-file waivers.json --operator YOU`. **A waiver holds at boot only while `GENUI_WAIVE_FILE`
+   (+ `GENUI_OPERATOR`) is supplied at EVERY server boot, until the drop archives the row**; after the
+   drop the archive row alone covers it and the file is no longer needed (nor honoured).
+5. **Dry run** (the default; runs every step inside the transaction, then ROLLS BACK, so the SQL and
+   the CHECK validation are proven on your real data): `pnpm --filter @genui/server migrate:drop-legacy
+   [-- --waive-file waivers.json --operator YOU]`. Read the plan it prints.
+6. **Export** (read-only): `... migrate:drop-legacy -- --export ~/.genui/exports/pre-drop
+   [--waive-file waivers.json --operator YOU]` writes `blueprint_versions.jsonl`,
+   `checkpoints.legacy.jsonl`, `waived/*.jsonl` and `MANIFEST.json` (row count + sha256 of each file,
+   the database, the live counts). The directory must be new or empty.
+7. **Live**: `... migrate:drop-legacy -- --confirm-irreversible --export-manifest
+   ~/.genui/exports/pre-drop/MANIFEST.json --pgdump-sha256 <sha of step 2> --operator YOU
+   [--pgdump-file <the dump>] [--waive-file waivers.json]`. It refuses unless the manifest verifies
+   (every file's sha256, size and row count) and still equals the live counts INSIDE the locked
+   transaction, and `--pgdump-file` (recommended) hashes to the attested sha. It does not take the dump
+   itself; the sha is recorded in `schema_migrations.report` so the attestation is auditable.
+8. **Verify**: `migrate:status` now says the drop already ran; start the server. A second
+   `migrate:drop-legacy` is a no-op (exit 0, "already dropped").
+
+What the live run does, in ONE transaction (any failure, a crash or `--dry-run` leaves the database
+untouched): advisory lock; already dropped? no-op; `lock_timeout 15s` and ACCESS EXCLUSIVE on the
+tables it touches; the in-lock re-check (the 6.3 marker, the export vs live counts, then
+`migrateStatus` on the same client: every precondition, blocker and waiver signature); every waiver
+signature verified again; the archive inserts (each READ BACK, digest and embedded signature verified,
+including a row that was already there); the deletes a lineage-removal waiver covers (children first,
+each count equal to the archive; refused if some other table cascades into an unarchived row); the
+migrations a waiver left unrecorded are recorded; `DROP TABLE`, `DROP COLUMN`; the CHECKs (`NOT VALID`
+then `VALIDATE`); the `2026-10-drop-legacy` row, last.
+
+Exit codes: `0` dry run succeeded / dropped / already dropped; `1` not ready, or the run failed and
+rolled back, or the schema and the record disagree; `2` refused before any write (bad arguments, an
+unusable export or attestation, a waiver or signature that does not verify, another run holds the
+lock). Flags: `--dry-run`, `--export DIR`, `--confirm-irreversible`, `--export-manifest FILE`,
+`--pgdump-sha256 HEX`, `--pgdump-file FILE`, `--waive-file FILE`, `--operator ID` (or
+`$GENUI_OPERATOR`), `--allowed-signers FILE`, `--database-url URL`, `--report FILE`.
+
+After the drop the boot guard (`store/schemaGeneration.ts`) knows three states: fresh baseline,
+pre-drop (drop pending), post-drop. It REFUSES to start when the schema and the record disagree: the
+drop recorded but the old objects present (a restored older dump), or the old objects gone with no
+drop recorded (dropped by hand). `app.legacy_archive` rows count there as integrity evidence only (the
+app role can write that table); the signature that authorizes a deletion is verified by the drop,
+before it deletes.
+
 ## Testing
 
 A full hermetic, deterministic suite spans unit → integration → browser e2e, plus a

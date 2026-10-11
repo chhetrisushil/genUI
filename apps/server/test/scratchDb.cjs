@@ -55,7 +55,7 @@ async function create(tag) {
     }
   }
   throw new Error(
-    `cannot create a scratch database (tried the test role and "postgres"): ${lastErr && lastErr.message}`
+    `cannot create a scratch database (tried the test role and "postgres"): ${lastErr?.message}`
   );
 }
 
