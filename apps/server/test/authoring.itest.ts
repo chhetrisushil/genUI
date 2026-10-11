@@ -17,6 +17,7 @@ import {
   seedQuarantineWorld,
 } from "../app/store/migrations/legacy/legacySeed.test-support";
 import { migrateLoomDb, resetAppTables } from "./db";
+import { assertNoLegacyHashes } from "./legacyHashCensus";
 import { type ApiClient, apiClient, login, startTestServer } from "./server";
 
 // Slice 6.2 / A4b against the REAL server: the authoring routes on the new store.
@@ -113,6 +114,8 @@ beforeAll(async () => {
 afterAll(async () => {
   await close?.();
   if (pool !== undefined) {
+    // G-H (runtime): every authoring route has been exercised; no legacy v_<sha1> may remain.
+    await assertNoLegacyHashes(pool);
     await resetAppTables(pool);
     await pool.end();
   }

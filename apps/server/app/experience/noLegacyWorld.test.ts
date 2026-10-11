@@ -802,3 +802,121 @@ describe("G-F2: only schemaGeneration.ts, the migration scripts and tests import
     expect(run('import { a } from "../store/migrationsX/y";')).toEqual([]);
   });
 });
+
+// ── G-D: no e2e spec selects a gx-* element (6.3 Z) ──────────────────────────────────────────────
+// G-C already refuses a `gx-` definition or `querySelector("gx-…")` in any source INCLUDING e2e. This
+// guard is the e2e-wide net: a Playwright `locator("gx-chart")`, a `page.$("gx-…")`, a CSS string with
+// `gx-` as a tag, anywhere in `e2e/**`. `--gx-*` custom properties and `data-gx-*` attributes are the
+// published-page theming contract and stay legal (a tag is not preceded by "-" or a word character).
+
+const GX_TAG_IN_E2E = /(?<![-\w])gx-[a-z][\w-]*/g;
+
+/** `gx-<tag>` mentions in an e2e source string, comments removed. */
+function e2eGxSelectorViolations(source: string): string[] {
+  return stripComments(source).match(GX_TAG_IN_E2E) ?? [];
+}
+
+describe("G-D: no e2e spec selects a gx-* element", () => {
+  it("nothing under e2e/ names a gx-* tag", () => {
+    const files = walk(path.join(REPO, "e2e")).filter((f) => /\.tsx?$/.test(f));
+    expect(files.length).toBeGreaterThan(20); // 22 journeys + the harness: not vacuous
+    const bad = files.flatMap((f) =>
+      e2eGxSelectorViolations(fs.readFileSync(f, "utf8")).map(
+        (m) => `${path.relative(REPO, f)}: ${m}`
+      )
+    );
+    expect(bad).toEqual([]);
+  });
+
+  it("fires on a locator, a CSS string and a page.$ (negative cases)", () => {
+    expect(e2eGxSelectorViolations('await page.locator("gx-chart").click();')).toEqual([
+      "gx-chart",
+    ]);
+    expect(e2eGxSelectorViolations("const s = 'div > gx-table-row';")).toEqual(["gx-table-row"]);
+    expect(e2eGxSelectorViolations('await page.$("gx-kpi");')).toEqual(["gx-kpi"]);
+    expect(e2eGxSelectorViolations('page.locator("[gx-widget]")')).toEqual(["gx-widget"]);
+  });
+
+  it("ignores --gx-* tokens, data-gx-* attributes and comments", () => {
+    expect(e2eGxSelectorViolations('getPropertyValue("--gx-accent")')).toEqual([]);
+    expect(e2eGxSelectorViolations('page.locator("[data-gx-tooltip]")')).toEqual([]);
+    expect(e2eGxSelectorViolations("// the old gx-chart element\nconst a = 1;")).toEqual([]);
+  });
+});
+
+// ── G-F (a): nothing imports a deleted module or a deleted shared symbol (6.3 Z) ──────────────────
+// tsc already fails an import of a package that no longer resolves; this fails EARLIER and by NAME, in
+// source, tests, scripts and the e2e harness alike, and it also catches a symbol that `@genui/shared`
+// no longer exports being re-added and imported (the vendored copies live under
+// `store/migrations/legacy/` and are imported by relative path, never from the shared barrel).
+
+const DELETED_SYMBOLS = new Set([
+  "applyOperation",
+  "foldOperations",
+  "mergeThreePlane",
+  "blueprintArtifact",
+  "PublicLayout",
+  "PublicLayoutSchema",
+  "ExecutionManifest",
+  "PrivateExecutionManifest",
+  "LayoutNode",
+  "WidgetNode",
+]);
+
+/** Imports of a deleted package, or of a deleted symbol from the shared barrel. */
+function deletedImportViolations(source: string, fileRel: string): string[] {
+  const sf = ts.createSourceFile("x.ts", source, ts.ScriptTarget.Latest, true);
+  const out: string[] = [];
+  const isShared = (s: string): boolean => s === "@genui/shared" || s.startsWith("@genui/shared/");
+  const visit = (n: ts.Node): void => {
+    if (
+      (ts.isImportDeclaration(n) || ts.isExportDeclaration(n)) &&
+      n.moduleSpecifier !== undefined &&
+      ts.isStringLiteralLike(n.moduleSpecifier) &&
+      isShared(n.moduleSpecifier.text)
+    ) {
+      const clause = ts.isImportDeclaration(n) ? n.importClause?.namedBindings : n.exportClause;
+      if (clause !== undefined && (ts.isNamedImports(clause) || ts.isNamedExports(clause)))
+        for (const el of clause.elements) {
+          const imported = (el.propertyName ?? el.name).text;
+          if (DELETED_SYMBOLS.has(imported))
+            out.push(`${fileRel} takes deleted symbol ${imported} from ${n.moduleSpecifier.text}`);
+        }
+    }
+    ts.forEachChild(n, visit);
+  };
+  visit(sf);
+  for (const spec of moduleSpecifiers(source))
+    if (DELETED_SCOPES.some((s) => spec === s || spec.startsWith(`${s}/`)))
+      out.push(`${fileRel} imports the deleted package ${spec}`);
+  return out;
+}
+
+describe("G-F (a): no import of a deleted package or a deleted shared symbol", () => {
+  it("none anywhere in the repo's source, tests, scripts and e2e", () => {
+    const files = [
+      ...sourceRoots().flatMap((r) => walk(r)),
+      ...walk(path.join(REPO, "apps/server/test")),
+    ].filter((f) => /\.tsx?$/.test(f));
+    expect(files.length).toBeGreaterThan(300); // not vacuous
+    const bad = files.flatMap((f) =>
+      deletedImportViolations(fs.readFileSync(f, "utf8"), path.relative(REPO, f))
+    );
+    expect(bad).toEqual([]);
+  });
+
+  it("fires on each way of reaching a deleted module (negative cases)", () => {
+    const run = (src: string) => deletedImportViolations(src, "apps/web/src/x.ts");
+    expect(run('import { GenUIClient } from "@genui/ui-sdk";')).toHaveLength(1);
+    expect(run('export * from "@genui/widgets-lit/register";')).toHaveLength(1);
+    expect(run('const m = await import("@genui/renderer-terminal");')).toHaveLength(1);
+    expect(run('import { applyOperation, other } from "@genui/shared";')).toHaveLength(1);
+    expect(run('export { PublicLayoutSchema } from "@genui/shared";')).toHaveLength(1);
+    expect(run('import { PublicLayoutSchema as P } from "@genui/shared/blueprint";')).toHaveLength(
+      1
+    );
+    // Allowed: a live symbol from the barrel, and the compiled IR's `Blueprint` from loom.
+    expect(run('import { ApiError } from "@genui/shared";')).toEqual([]);
+    expect(run('import type { Blueprint } from "@loom/blueprint-runtime";')).toEqual([]);
+  });
+});

@@ -24,22 +24,54 @@ const TOOL_ID =
 const NAMED_RESHAPER = /\b(sales|inventory|products|regions)\.[a-z_]+\|[a-z_]+\b/;
 const RESHAPE_SCRIPT = /input\.(items|rows|buckets)\b/;
 
-test("no browser bundle contains provider content, and none ships a wasm sandbox", () => {
-  const files = bundles();
-  expect(files.length).toBeGreaterThan(1);
+const PROVIDER_CONTENT = [
+  ["a domain tool id", TOOL_ID],
+  ["a Named reshaper key", NAMED_RESHAPER],
+  ["a reshape script's source", RESHAPE_SCRIPT],
+] as const;
+
+const expectNoProviderContent = (files: string[]): void => {
   for (const file of files) {
     const text = fs.readFileSync(file, "utf8");
-    for (const [name, re] of [
-      ["a domain tool id", TOOL_ID],
-      ["a Named reshaper key", NAMED_RESHAPER],
-      ["a reshape script's source", RESHAPE_SCRIPT],
-    ] as const) {
+    for (const [name, re] of PROVIDER_CONTENT) {
       const hit = re.exec(text);
       expect(hit, `${path.basename(file)} contains ${name}: ${hit?.[0]}`).toBeNull();
     }
   }
+};
+
+test("no browser bundle contains provider content, and none ships a wasm sandbox", () => {
+  const files = bundles();
+  expect(files.length).toBeGreaterThan(1);
+  expectNoProviderContent(files);
   const wasm = fs.readdirSync(DIST, { recursive: true }).filter((f) => String(f).endsWith(".wasm"));
   expect(wasm).toEqual([]);
+});
+
+// ── G-I (6.3 Z): the authoring app's production bundle is scanned too ─────────────────────────────
+// The spec above only covered `apps/web/dist`; `apps/authoring/dist` is a second browser artifact
+// (the authoring console, the public page and the preview). `apps/authoring/scripts/assert-build.mjs`
+// checks it at build time; this is the same content grep over the SAME built files, in the e2e job,
+// so a provider leak fails here as well as in the build.
+const AUTHORING_DIST = path.resolve(__dirname, "../../apps/authoring/dist");
+
+test("the authoring app's production bundle contains no provider content and no wasm sandbox", () => {
+  const js = (fs.readdirSync(AUTHORING_DIST, { recursive: true }) as string[])
+    .filter((f) => String(f).endsWith(".js"))
+    .map((f) => path.join(AUTHORING_DIST, String(f)));
+  expect(js.length, "apps/authoring/dist holds no .js: was it built?").toBeGreaterThan(0);
+  expectNoProviderContent(js);
+  const wasm = fs
+    .readdirSync(AUTHORING_DIST, { recursive: true })
+    .filter((f) => String(f).endsWith(".wasm"));
+  expect(wasm).toEqual([]);
+});
+
+// The scan itself is not vacuous: each content pattern fires on a sample of what it guards.
+test("the provider-content patterns fire on a sample of each leak", () => {
+  expect(TOOL_ID.test('call("sales.summary")')).toBe(true);
+  expect(NAMED_RESHAPER.test("sales.summary|kpis")).toBe(true);
+  expect(RESHAPE_SCRIPT.test("return input.rows.map(f)")).toBe(true);
 });
 
 // ── The distributable embed has a size ceiling and ships no zod ──────────────

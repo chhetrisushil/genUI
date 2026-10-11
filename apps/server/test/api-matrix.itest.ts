@@ -1,6 +1,8 @@
 import type { CommentInfo, GenerateResponse } from "@genui/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { TEST_LOOM_URL } from "./db";
 import { headView } from "./headView";
+import { assertNoLegacyHashesOn } from "./legacyHashCensus";
 import { expectNoLegacyLayout } from "./noLayout";
 import { type ApiClient, apiClient, login, startTestServer } from "./server";
 
@@ -39,6 +41,8 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await close?.();
+  // G-H (runtime): every route in the matrix has run; no legacy v_<sha1> may remain anywhere.
+  await assertNoLegacyHashesOn(TEST_LOOM_URL);
 });
 
 describe("refine", () => {
