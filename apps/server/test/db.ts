@@ -61,7 +61,23 @@ export async function migrateLoomDb(): Promise<Pool> {
 export async function bootstrapLoomDb(pool: Pool): Promise<void> {
   await migratePostgresStores(pool);
   await pool.query(readFileSync(APP_TABLES_SQL_PATH, "utf8"));
-  await migrateAppTables(pool);
+  await dropLegacyObjectsForTest(pool);
+  await migrateAppTables(pool); // re-adds the `v_` CHECK constraints the legacy DDL of an older branch removed
+}
+
+/**
+ * Test DB only: an older branch's test infra may have recreated legacy objects (the pre-6.3 table
+ * `app.blueprint_versions`, the `public_layout` / `private_manifest` checkpoint columns, and it also
+ * removes the `v_` CHECK constraints). The shared test database is used by every branch, so every test
+ * bootstrap normalises it to the post-6.3 baseline: drop them here, then `migrateAppTables` re-adds the
+ * CHECKs. NEVER import this from production code: the server's `legacyGuard` REFUSES such a database
+ * (noLegacyWorld.test.ts asserts `app/` never reaches this file).
+ */
+export async function dropLegacyObjectsForTest(pool: Pool): Promise<void> {
+  await pool.query("DROP TABLE IF EXISTS app.blueprint_versions");
+  await pool.query(
+    "ALTER TABLE IF EXISTS app.checkpoints DROP COLUMN IF EXISTS public_layout, DROP COLUMN IF EXISTS private_manifest"
+  );
 }
 
 /** The history the legacy drop left in a migrated database: never truncated by a suite. */
