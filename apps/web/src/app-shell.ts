@@ -22,7 +22,7 @@ import "./pages/changelists-page.js";
 import "./pages/experiment-page.js";
 import "./pages/console-page.js";
 import "./pages/console-app-page.js";
-import "./genui-locale-picker.js";
+import "@genui/client/locale-picker";
 import "./notifications-bell.js";
 
 @customElement("genui-app")

@@ -1,3 +1,4 @@
+import { handleOfWidget, projectValue } from "@genui/client";
 import { t } from "@genui/i18n/browser";
 import { localized } from "@genui/i18n/lit";
 import type {
@@ -11,7 +12,6 @@ import type {
   ToolCatalogEntry,
 } from "@genui/shared";
 import { filterFields, filterParams, hydrationErrorFor } from "@genui/shared";
-import { handleOfWidget, projectValue } from "@genui/ui-sdk";
 import type { Operation } from "@loom-ui/core";
 import type { BindingStatus, Widget, WidgetAction } from "@loom/blueprint-runtime";
 import { LitElement, css, html, nothing } from "lit";

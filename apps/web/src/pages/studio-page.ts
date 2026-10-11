@@ -1,3 +1,10 @@
+import {
+  ApiError,
+  type DashboardHydration,
+  WriteTimeoutError,
+  createDashboardHydration,
+  handleOfWidget,
+} from "@genui/client";
 import { msg, t } from "@genui/i18n/browser";
 import { localized } from "@genui/i18n/lit";
 import type {
@@ -12,14 +19,6 @@ import type {
   ToolCatalogEntry,
 } from "@genui/shared";
 import { formatTokens, trySubWidgetProjection } from "@genui/shared";
-import {
-  ApiError,
-  type DashboardHydration,
-  DashboardStore,
-  WriteTimeoutError,
-  createDashboardHydration,
-  handleOfWidget,
-} from "@genui/ui-sdk";
 import type { Operation } from "@loom-ui/core";
 import type { Widget } from "@loom/blueprint-runtime";
 import "@loom-ui/renderer-lit/elements/lu-time-range-picker"; // the top bar's lu-time-range-picker
@@ -29,6 +28,7 @@ import { watch } from "../lib/signal-controller.js";
 import { go } from "../router.js";
 import { client, session, showToast } from "../state.js";
 import "../studio/dashboard-canvas.js";
+import { DashboardStore } from "../studio/dashboard-store.js";
 import "../studio/legacy-notice.js";
 import "../studio/chat-panel.js";
 import "../studio/history-drawer.js";
@@ -309,11 +309,9 @@ export class StudioPage extends LitElement {
       ...(session.get() !== null && { principalId: session.get()?.id }),
       ...(this.guestShareToken && { shareToken: this.guestShareToken }),
     });
-    // No legacy HydrationController: this surface hydrates through the loom-ui facade above.
-    this.store = new DashboardStore(client, undefined, this.dashboardId);
+    this.store = new DashboardStore(client, this.dashboardId);
     watch(
       this,
-      this.store.layout,
       this.store.wire,
       this.store.chat,
       this.store.agentPanels,
@@ -397,9 +395,7 @@ export class StudioPage extends LitElement {
   }
 
   /** Land a mutation's response: its wire when it carries one, else re-read the head. */
-  private async landResponse(
-    res: Parameters<typeof wireOf>[0] & { layout: unknown }
-  ): Promise<void> {
+  private async landResponse(res: Parameters<typeof wireOf>[0]): Promise<void> {
     const next = wireOf(res);
     if (next === null) {
       await this.reloadWire();
@@ -417,7 +413,6 @@ export class StudioPage extends LitElement {
       this.published = res.meta.published;
       this.unpublishedChanges = res.meta.hasUnpublishedChanges;
       this.totalTokens = res.meta.totalTokens ?? { input: 0, output: 0 };
-      this.store.layout.set(res.layout ?? null);
       // Seed hydration data handed over from the generation hop BEFORE the wire lands, so the
       // first paint already has it.
       const seedRaw = sessionStorage.getItem(`genui.seed.${this.dashboardId}`);
@@ -522,7 +517,6 @@ export class StudioPage extends LitElement {
     const { componentId, tool, params, done } = e.detail;
     try {
       const res = await client.remap(this.dashboardId, componentId, { tool, params });
-      this.store.layout.set(res.layout);
       // The fresh data first, then the Blueprint that binds it: no skeleton flash.
       this.hydration.seed(res.data);
       await this.landResponse(res);
@@ -875,7 +869,6 @@ export class StudioPage extends LitElement {
         context ?? undefined
       );
       this.store.clearProgress();
-      this.store.layout.set(res.layout);
       // Surface this refine's token cost + the updated running total.
       if (res.totalTokens) this.totalTokens = res.totalTokens;
       this.lastRefineTokens = res.tokens ?? null;

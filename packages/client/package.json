@@ -1,0 +1,41 @@
+{
+  "name": "@genui/client",
+  "private": true,
+  "version": "0.0.1",
+  "type": "module",
+  "sideEffects": ["./dist/locale-picker.js"],
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./locale-picker": {
+      "types": "./dist/locale-picker.d.ts",
+      "import": "./dist/locale-picker.js",
+      "default": "./dist/locale-picker.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "dev": "tsc -b --watch",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@genui/i18n": "workspace:*",
+    "@genui/shared": "workspace:*",
+    "@loom-ui/core": "*",
+    "@loom-ui/hydration": "*",
+    "@loom/blueprint-runtime": "link:../../../loom/packages/blueprint-runtime",
+    "@loom/projection-runtime": "link:../../../loom/packages/projection-runtime",
+    "lit": "^3.2.1"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.3",
+    "vitest": "^2.1.8"
+  }
+}

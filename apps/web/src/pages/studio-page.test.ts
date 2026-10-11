@@ -1,5 +1,5 @@
+import { WriteTimeoutError } from "@genui/client";
 import type { DashboardDetail } from "@genui/shared";
-import { WriteTimeoutError } from "@genui/ui-sdk";
 import { type Blueprint, blueprint$, cell, grid } from "@loom/blueprint-runtime";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { client, toast } from "../state.js";

@@ -20,6 +20,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@genui/client": "workspace:*",
     "@genui/shared": "workspace:*",
     "@loom-ui/core": "*",
     "@loom-ui/hydration": "*",

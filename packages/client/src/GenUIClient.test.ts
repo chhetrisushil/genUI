@@ -39,3 +39,15 @@ describe("GenUIClient.getDashboard", () => {
     expect((f.mock.calls[0]?.[1] as { signal?: AbortSignal }).signal).toBeDefined();
   });
 });
+
+describe("GenUIClient — reads", () => {
+  it("carry no abort signal (only writes are bounded)", async () => {
+    const fetchMock = vi.fn(async (_u: string, _i: { signal?: AbortSignal }) => ({
+      ok: true,
+      json: async () => ({}),
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    await new GenUIClient("").listDashboards();
+    expect(fetchMock.mock.calls[0]?.[1].signal).toBeUndefined();
+  });
+});

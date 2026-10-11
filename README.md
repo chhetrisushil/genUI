@@ -95,7 +95,8 @@ schema-drift auto-repair.
 | `apps/server` | The loom app: flows, MCP domain server, HTTP + SSE API |
 | `apps/web` | Lit + Vite frontend (imports one loom pkg, `@loom/projection-runtime`, transitively via the SDK's reactive store; vite interops its CJS) |
 | `packages/shared` | Public UI schema contract (opaque-handle boundary) |
-| `packages/ui-sdk` | Headless client SDK: transport, projection-backed hydration (loom `subscribeSelector`), batching |
+| `packages/client` | `@genui/client`: the HTTP client, signals, the loom-ui hydration facade over `/api/hydrate`, the display projection and the shared locale picker (`@genui/client/locale-picker`) |
+| `packages/ui-sdk` | Legacy store + hydration controller, kept for the TUI until C2 deletes it |
 
 ## Embedding pages into an external app
 

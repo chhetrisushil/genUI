@@ -1,6 +1,6 @@
 import { t } from "@genui/i18n/browser";
 import { localized } from "@genui/i18n/lit";
-import type { CommentInfo, UIComponent } from "@genui/shared";
+import type { CommentInfo } from "@genui/shared";
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 
@@ -12,7 +12,7 @@ import { customElement, property, state } from "lit/decorators.js";
 @customElement("comments-panel")
 export class CommentsPanel extends LitElement {
   @property({ attribute: false }) comments: CommentInfo[] = [];
-  @property({ attribute: false }) components: UIComponent[] = [];
+  @property({ attribute: false }) components: { id: string; title: string }[] = [];
   @property() focusedComponent: string | null = null;
   @state() private draft = "";
   constructor() {
