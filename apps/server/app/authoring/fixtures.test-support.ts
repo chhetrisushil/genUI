@@ -357,7 +357,22 @@ export const scenarios: Scenario[] = [
     ],
   },
   {
+    // Tied keys stored in id order: loom-ui's (order, id) render order IS the stored order.
     name: "tied-order-keys",
+    genesis: draft(
+      container("root", "U", [
+        widget("a", "M", { props: { title: "a" } }),
+        widget("b", "M", { props: { title: "b" } }),
+        widget("c", "M", { props: { title: "c" } }),
+      ])
+    ),
+    ops: [
+      { type: "insertNode", parentId: "root", node: widget("d", "M", { props: { title: "d" } }) },
+    ],
+  },
+  {
+    // Tied keys stored OUT of id order: the old preview drew c,a,b; loom-ui draws a,b,c. Refused.
+    name: "tied-order-keys-reorders",
     genesis: draft(
       container("root", "U", [
         widget("c", "M", { props: { title: "c" } }),
@@ -365,9 +380,8 @@ export const scenarios: Scenario[] = [
         widget("b", "M", { props: { title: "b" } }),
       ])
     ),
-    ops: [
-      { type: "insertNode", parentId: "root", node: widget("d", "M", { props: { title: "d" } }) },
-    ],
+    ops: [],
+    blocking: ["tied-order-reorders"],
   },
   {
     name: "non-base-62-order-key-remapped",

@@ -106,9 +106,36 @@ export function convertProps(
   return { ...(label !== undefined && { label }), props: out };
 }
 
+/**
+ * Tied sibling order keys. loom-ui renders siblings by (order, id); the old preview rendered the
+ * stored array order. Where a tie's array order is not id order the two disagree, so the render
+ * order would change and an approval would carry onto a layout the approver never saw. The
+ * converter does not re-key (the family remap is keyed by KEY, and ops address keys); it fails
+ * closed with `tied-order-reorders` instead.
+ */
+function checkTiedOrder(n: Extract<LayoutNode, { kind: "container" }>, env: NodeEnv): void {
+  const lastId = new Map<string, string>();
+  for (const c of n.children) {
+    const key = env.orderKeys?.get(c.order) ?? c.order;
+    const prev = lastId.get(key);
+    if (prev !== undefined && c.id < prev) {
+      env.findings.push(
+        err(
+          "tied-order-reorders",
+          `container "${n.id}": siblings "${prev}" and "${c.id}" share order key ${JSON.stringify(c.order)} and are stored out of id order; loom-ui renders ties by id, so the render order would change`,
+          n.id
+        )
+      );
+      return;
+    }
+    lastId.set(key, c.id);
+  }
+}
+
 export function convertNode(n: LayoutNode, env: NodeEnv): ExperienceNode {
   const order = mapOrderKey(n.order, env, n.id);
-  if (n.kind === "container")
+  if (n.kind === "container") {
+    checkTiedOrder(n, env);
     return {
       id: n.id,
       order,
@@ -118,6 +145,7 @@ export function convertNode(n: LayoutNode, env: NodeEnv): ExperienceNode {
       ...(n.gap !== undefined && { gap: n.gap }),
       children: n.children.map((c) => convertNode(c, env)),
     };
+  }
   if (!env.types.has(n.component.name))
     env.findings.push(
       err(

@@ -62,8 +62,10 @@ For a conversion with **no error finding**, `R(F(B))` equals `B` except for exac
 1. The renames above (invertible, lossless).
 2. Messages: a bare string ≡ `key = text`; a localized value whose `key === defaultMessage` comes
    back as the bare string. `params` never survive (refused, or accepted and listed).
-3. Sibling arrays are compared after the stable sort by order key (the hash path's own order;
-   tied keys keep the stored array order).
+3. Sibling arrays are compared in RENDER order: sorted by (order key, node id), as loom-ui
+   compiles them. A tie whose stored array order is not id order is NOT normalised away: the
+   forward pass reports the error finding `tied-order-reorders` (the old preview drew array
+   order, loom-ui draws id order), so such a layout is refused rather than carried.
 4. `reshaping.engine` is the meaning the runtime gave it (`scriptRef` non-empty ⇒ `QuickJS`,
    empty ⇒ `JSONPath`); the Named key and the content address are derived data, and the script
    BYTES are compared (the migration reads them back from the content store).
@@ -71,10 +73,18 @@ For a conversion with **no error finding**, `R(F(B))` equals `B` except for exac
 6. Order keys: identity, or through the family remap (compared through it).
 7. Added fields: `intent`, the corrected `experienceId`, the `sha256:` hash and the new `parents`.
 
-Behaviour that is NOT in the canonical form but does differ, by design: at render time loom-ui
-breaks order-key ties by node id (the old renderer used array order); the hash path uses stable
-array order, so hashes are unaffected. Template whitespace (`{{ steps.x.output }}`) is carried
+Behaviour that is NOT in the canonical form but does differ, by design: template whitespace (`{{ steps.x.output }}`) is carried
 verbatim; loom-ui's checks read the strict form.
+
+### What the proof does NOT cover
+
+`proveIdentity` compares `layout` and `providers` (and the script bytes). The reverse projection
+rebuilds `blueprintId`, `parents` and `vocabularyFloor` from the forward sidecar, so comparing
+those planes proves nothing, and the floor is not part of the Experience hash. Consequently old to
+new is MANY-TO-ONE: two versions that differ only in `vocabularyFloor`, or only in a bare
+`"Revenue"` versus `{key: "Revenue", defaultMessage: "Revenue"}` (which render identically),
+produce the same new `versionHash`. A migration must detect a colliding new hash itself, and keep
+the sidecar (floor) beside the row.
 
 ## Tests
 
