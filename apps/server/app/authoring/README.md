@@ -65,7 +65,9 @@ For a conversion with **no error finding**, `R(F(B))` equals `B` except for exac
 3. Sibling arrays are compared in RENDER order: sorted by (order key, node id), as loom-ui
    compiles them. A tie whose stored array order is not id order is NOT normalised away: the
    forward pass reports the error finding `tied-order-reorders` (the old preview drew array
-   order, loom-ui draws id order), so such a layout is refused rather than carried.
+   order, loom-ui draws id order), so such a layout is refused rather than carried. Siblings
+   stored out of KEY order (no tie) are refused the same way with `sibling-order-reorders`
+   (the old fold key-sorts, so only a hand-built blueprint has that shape).
 4. `reshaping.engine` is the meaning the runtime gave it (`scriptRef` non-empty ⇒ `QuickJS`,
    empty ⇒ `JSONPath`); the Named key and the content address are derived data, and the script
    BYTES are compared (the migration reads them back from the content store).

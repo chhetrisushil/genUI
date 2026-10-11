@@ -155,6 +155,13 @@ describe("tied sibling order keys (render order is (order, id))", () => {
     expect(p.findings.map((f) => f.code)).toContain("tied-order-reorders");
   });
 
+  it("untied siblings stored out of key order are refused with sibling-order-reorders", () => {
+    const bp = draft(container("root", "U", [widget("a", "N"), widget("b", "M")]));
+    const p = proveIdentity(bp, ctx);
+    expect(p.ok).toBe(false);
+    expect(p.findings.map((f) => f.code)).toContain("sibling-order-reorders");
+  });
+
   it("the comparator itself reports a tie that reorders as a layout difference", () => {
     const bp = tied(["a", "b", "c"]);
     const back = backOf(bp);
