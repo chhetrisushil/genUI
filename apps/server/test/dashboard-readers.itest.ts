@@ -13,6 +13,7 @@ import { flattenWidgets } from "../app/experience/blueprintWidgets";
 import { boundNodeById, semanticNodes } from "../app/experience/providerView";
 import { experienceOf, loadScriptSources } from "../app/services/experience";
 import { getHead } from "../app/store/dashboards";
+import { ensureDurableContent } from "./headView";
 import { type ApiClient, MCP_APPS_TOKEN, apiClient, login, startTestServer } from "./server";
 
 // Slice 6.2, R1 — the dashboard-path readers that used to read the legacy `layout`/`manifest`
@@ -28,6 +29,7 @@ let dashboardId: string;
 let publicToken: string;
 
 beforeAll(async () => {
+  ensureDurableContent();
   const server = await startTestServer();
   baseUrl = server.baseUrl;
   mcpUrl = server.mcpAppsUrl;

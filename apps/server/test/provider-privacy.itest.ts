@@ -139,7 +139,10 @@ beforeAll(async () => {
   const moved = await alice.json<{ checkpointId: string }>(
     "PATCH",
     `/api/dashboards/${dashboardId}/layout`,
-    { ops: [{ op: "move", componentId: "revenue_summary", x: 0, y: 12 }], label: "move" }
+    {
+      ops: [{ type: "setPlacement", nodeId: "revenue_summary", row: 13, column: 1 }],
+      label: "move",
+    }
   );
   editCheckpoint = moved.checkpointId;
 }, 60_000);
@@ -375,7 +378,7 @@ describe("every viewer-reachable route, as a viewer (fix round 1)", () => {
       (await fetch(`${baseUrl}/api/dashboards/${refusedDash}`, { headers: refusedHeaders })).status
     ).toBe(403);
     await alice.json("PATCH", `/api/dashboards/${refusedDash}/layout`, {
-      ops: [{ op: "move", componentId: "revenue_summary", x: 0, y: 30 }],
+      ops: [{ type: "setPlacement", nodeId: "revenue_summary", row: 31, column: 1 }],
       label: "move",
     });
 
