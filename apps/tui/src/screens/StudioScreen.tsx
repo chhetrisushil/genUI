@@ -77,7 +77,7 @@ export function StudioScreen({ dashboardId }: { dashboardId: string }): React.Re
         // Restore and fork need edit rights (a fork copies the providers into a dashboard the
         // forker owns); the server refuses a viewer either way — the keys follow suit.
         ui.canEdit.set(res.access === "owner" || res.access === "edit");
-        store.layout.set(res.layout);
+        store.layout.set(res.layout ?? null);
         const served = wireOf(res);
         // Seed first-paint data handed over from a generate() hop BEFORE the wire binds, so the
         // first load keeps it on screen.
@@ -167,7 +167,7 @@ export function StudioScreen({ dashboardId }: { dashboardId: string }): React.Re
               (served.inventory.versionHash !== shown?.inventory.versionHash ||
                 JSON.stringify(served.dashboard) !== JSON.stringify(shown?.dashboard))
             ) {
-              store.layout.set(res.layout);
+              store.layout.set(res.layout ?? null);
               store.wire.set(served);
             }
             await store.refreshCheckpoints(dashboardId);
@@ -243,7 +243,7 @@ function StudioBody(): React.ReactElement {
     try {
       const res = await client.refine(dashboardId, prompt, `req_${Date.now()}`, ctx ?? undefined);
       store.clearProgress();
-      store.layout.set(res.layout);
+      store.layout.set(res.layout ?? null);
       // Targeted update: seed fresh data straight to "ready" (no invalidate → no
       // dashboard-wide skeleton flash), then bind the recomposed wire, which re-asks only the
       // handles whose revision moved.
@@ -330,7 +330,7 @@ function StudioBody(): React.ReactElement {
     try {
       const res = await client.restoreCheckpoint(dashboardId, ckpt.id);
       await viewCheckpoint(null);
-      store.layout.set(res.layout);
+      store.layout.set(res.layout ?? null);
       // The restore answers with the legacy layout only: the new head's wire is a re-read.
       const served = wireOf(await client.getDashboard(dashboardId));
       if (served) store.wire.set(served);

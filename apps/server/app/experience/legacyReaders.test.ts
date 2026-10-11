@@ -1,5 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
 // ── The remaining readers of the legacy projection (slice 6.2, R1) ───────────
@@ -96,6 +97,50 @@ const ALLOWED: Record<string, { hits: number; why: Why; note: string }> = {
 const READER =
   /\b(public_layout|private_manifest|experienceToArtifacts|planFromCheckpoint|planToArtifacts|saveArtifacts|applyOpsToArtifacts|legacyHydrate|injectUserRender)\b|\b(head|checkpoint|ckpt|source|src|served|cp|kept|written|next|row|r|c)\.(layout|manifest)\b/g;
 
+// ── Viewer-facing directories: ANY legacy-named property, whatever the receiver ──────────────
+// The READER regex above only knows some receiver names (`snap.layout`, `ck.layout` or
+// `const { layout } = ckpt` escape it). Where a response is built for a VIEWER nothing may touch
+// the columns at all, so these files are scanned by AST for ANY `.layout|manifest|public_layout|
+// private_manifest` access (dot or string-literal element access) and any destructuring of those
+// keys. The few hits below read something that is NOT a checkpoint; the counts are exact.
+const VIEWER_DIRS = ["app/mcp/", "app/surface/", "app/codegen/", "app/eval/", "scripts/"];
+const VIEWER_FILES = ["app/services/codegen.ts", "app/services/experiments.ts"];
+const LEGACY_KEYS = new Set(["layout", "manifest", "public_layout", "private_manifest"]);
+
+const VIEWER_ALLOWED: Record<string, { hits: number; note: string }> = {
+  "app/mcp/resolve.ts": {
+    hits: 1,
+    note: "page.layout: the compiled Blueprint's own layout node, not a checkpoint column",
+  },
+  "scripts/localization-spec.ts": { hits: 1, note: "version.layout: the AUTHORING version (A4b)" },
+  "scripts/extract-content-strings.ts": {
+    hits: 1,
+    note: "version.layout: the AUTHORING version (A4b)",
+  },
+};
+
+/** Property reads / element reads / destructurings naming a legacy key, in one source text. */
+function legacyKeyAccesses(source: string): number {
+  const sf = ts.createSourceFile("x.ts", source, ts.ScriptTarget.Latest, true);
+  let n = 0;
+  const visit = (node: ts.Node): void => {
+    if (ts.isPropertyAccessExpression(node) && LEGACY_KEYS.has(node.name.text)) n++;
+    else if (
+      ts.isElementAccessExpression(node) &&
+      ts.isStringLiteralLike(node.argumentExpression) &&
+      LEGACY_KEYS.has(node.argumentExpression.text)
+    )
+      n++;
+    else if (ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent)) {
+      const key = node.propertyName ?? node.name;
+      if ((ts.isIdentifier(key) || ts.isStringLiteralLike(key)) && LEGACY_KEYS.has(key.text)) n++;
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  return n;
+}
+
 function stripComments(src: string): string {
   return src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|\s)\/\/.*$/gm, "$1");
 }
@@ -130,6 +175,85 @@ describe("legacy projection readers", () => {
       Object.entries(ALLOWED).map(([f, v]) => [f, v.hits] as const)
     );
     expect(actual).toEqual(expected);
+  });
+
+  it("viewer-facing directories touch NO legacy-named property, bar the listed non-checkpoint reads", () => {
+    const actual: Record<string, number> = {};
+    const files = [
+      ...VIEWER_DIRS.flatMap((d) => walk(path.join(root, d))),
+      ...VIEWER_FILES.map((f) => path.join(root, f)),
+    ];
+    for (const file of files) {
+      const hits = legacyKeyAccesses(fs.readFileSync(file, "utf8"));
+      if (hits > 0) actual[path.relative(root, file)] = hits;
+    }
+    const expected = Object.fromEntries(
+      Object.entries(VIEWER_ALLOWED).map(([f, v]) => [f, v.hits])
+    );
+    expect(actual).toEqual(expected);
+    for (const [f, v] of Object.entries(VIEWER_ALLOWED))
+      expect(v.note.length, f).toBeGreaterThan(10);
+  });
+
+  // The READER regex above only knows some receiver names. This is the AST version of the same
+  // question, repo-wide: ANY module that touches a legacy-named property must be one the lists
+  // above already account for, or be one of the reviewed reads below that are NOT a checkpoint
+  // column (exact counts). A new reader behind an unlisted receiver name fails here.
+  const NOT_A_CHECKPOINT: Record<string, { hits: number; note: string }> = {
+    "app/authoring/forward.ts": {
+      hits: 2,
+      note: "bp.layout / state.layout: the Blueprint's own layout node (authoring forward)",
+    },
+    "app/authoring/provider.ts": {
+      hits: 1,
+      note: "bp.layout: the Blueprint's own layout node (authoring providers)",
+    },
+    "app/authoring/roundtrip.ts": {
+      hits: 1,
+      note: "bp.layout: the Blueprint's own layout node (round-trip canonicalisation)",
+    },
+    "app/experience/blueprintWidgets.ts": {
+      hits: 1,
+      note: "blueprint.layout: the compiled Blueprint's own layout node",
+    },
+    "app/flows/refine-dashboard/flow.ts": {
+      hits: 2,
+      note: "the refine flow's own result artifacts, handed to the composer (legacy-fallback path)",
+    },
+    "app/http/server.ts": { hits: 1, note: "serverI18n.manifest(): the i18n manifest, not a plan" },
+    "app/services/publish.ts": { hits: 1, note: "version.layout: the AUTHORING version (A4b)" },
+    "app/services/release-locales.ts": {
+      hits: 1,
+      note: "version.layout: the AUTHORING version (A4b)",
+    },
+  };
+  it("repo-wide, every module touching a legacy-named property is listed, whatever the receiver", () => {
+    const actual: Record<string, number> = {};
+    for (const dir of ["app", "scripts"])
+      for (const file of walk(path.join(root, dir))) {
+        if (file.endsWith("fixtures.test-support.ts")) continue;
+        const hits = legacyKeyAccesses(fs.readFileSync(file, "utf8"));
+        if (hits > 0) actual[path.relative(root, file)] = hits;
+      }
+    // The listed modules may hold MORE AST hits than regex hits (other receivers); an unlisted
+    // module may hold only the reviewed non-checkpoint reads.
+    const unlisted = Object.keys(actual).filter(
+      (f) => !(f in ALLOWED) && !(f in VIEWER_ALLOWED) && !(f in NOT_A_CHECKPOINT)
+    );
+    expect(unlisted).toEqual([]);
+    for (const [f, v] of Object.entries(NOT_A_CHECKPOINT)) {
+      expect(actual[f], f).toBe(v.hits);
+      expect(v.note.length, f).toBeGreaterThan(10);
+    }
+  });
+
+  it("the viewer scan catches any receiver name, destructuring and element access", () => {
+    expect(legacyKeyAccesses("const a = snap.layout;")).toBe(1);
+    expect(legacyKeyAccesses("const a = ck.layout; const b = x.manifest;")).toBe(2);
+    expect(legacyKeyAccesses("const { layout } = ckpt;")).toBe(1);
+    expect(legacyKeyAccesses("const { layout: l, public_layout } = ckpt;")).toBe(2);
+    expect(legacyKeyAccesses('const a = row["private_manifest"];')).toBe(1);
+    expect(legacyKeyAccesses("const { title, other } = ckpt; const a = x.layouts;")).toBe(0);
   });
 
   it("no viewer-facing reader is on the list", () => {

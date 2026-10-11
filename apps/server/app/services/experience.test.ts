@@ -3,6 +3,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 // DB-free: `experienceWire` reads the sealed version through `getVersion`, stubbed here.
 vi.mock("../store/experiences", () => ({ getVersion: vi.fn() }));
+vi.mock("../store/db", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../store/db")>()),
+  appDb: { query: vi.fn() },
+}));
 
 import { createHash } from "node:crypto";
 import { registerUserWidget, unregisterUserWidget } from "../compose/catalogue";
@@ -10,9 +14,11 @@ import { artifactsToExperience, blockingFindings } from "../experience/convert";
 import { legacyFixtures } from "../experience/fixtures.test-support";
 import { serverI18n } from "../i18n";
 import type { CheckpointRecord } from "../store/dashboards";
+import { appDb } from "../store/db";
 import { getVersion } from "../store/experiences";
 import {
   collectLocalized,
+  experienceForCopy,
   experienceWire,
   inventoryOf,
   labelResolver,
@@ -428,5 +434,65 @@ describe("serving an Experience", () => {
       // The handle and fingerprint are delimited: moving a byte across the boundary changes it.
       expect(revisionOf("ha", "b")).not.toBe(revisionOf("h", "ab"));
     });
+  });
+});
+
+// Review P2-B: reading an UNCONVERTED row converts it in memory; rows are immutable, so that work
+// (2-3 queries + the conversion + the log line) is done once per row, refusals included.
+describe("in-memory conversion of a legacy row is memoized by checkpoint id", () => {
+  afterEach(() => vi.restoreAllMocks());
+  const query = vi.mocked(appDb.query) as unknown as ReturnType<typeof vi.fn>;
+  const rowCalls = () =>
+    query.mock.calls.filter(([sql]) => String(sql).includes("FROM app.checkpoints c JOIN")).length;
+  const legacy = (id: string, layout: CheckpointRecord["layout"]): CheckpointRecord => ({
+    id,
+    dashboardId: "dash_m",
+    seq: 1,
+    kind: "generate" as CheckpointRecord["kind"],
+    label: "l",
+    layout,
+    manifest: { nodes: [] },
+  });
+
+  it("N reads of one row convert once; a refused row is remembered and warns once", async () => {
+    const fx = (await legacyFixtures()).find((f) => f.name === "offline-plan")!;
+    const row = (id: string, layout: unknown) => ({
+      id,
+      dashboard_id: "dash_m",
+      seq: 1,
+      kind: "generate",
+      label: "l",
+      public_layout: layout,
+      private_manifest: fx.manifest,
+      parent_checkpoint_id: null,
+      owner_id: fx.ownerId,
+      created_at: new Date(0),
+    });
+    query.mockReset();
+    query.mockImplementation(async (sql: string, params: string[]) => ({
+      rows: String(sql).includes("FROM app.checkpoints c JOIN")
+        ? params[0] === "ck_memo_ok"
+          ? [row("ck_memo_ok", fx.layout)]
+          : params[0] === "ck_memo_refused"
+            ? [row("ck_memo_refused", { blueprintId: "x", title: "t", components: "not-a-list" })]
+            : []
+        : [],
+    }));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const first = await experienceForCopy(legacy("ck_memo_ok", fx.layout));
+    expect(first).toBeDefined();
+    for (let i = 0; i < 5; i++) await experienceForCopy(legacy("ck_memo_ok", fx.layout));
+    expect(rowCalls()).toBe(1);
+
+    for (let i = 0; i < 4; i++)
+      expect(await experienceForCopy(legacy("ck_memo_missing", fx.layout))).toBeUndefined();
+    expect(rowCalls()).toBe(2); // a missing row is remembered too
+
+    warn.mockClear();
+    for (let i = 0; i < 4; i++)
+      await experienceForCopy(legacy("ck_memo_refused", fx.layout)).catch(() => undefined);
+    expect(rowCalls()).toBe(3);
+    expect(warn.mock.calls.length).toBeLessThanOrEqual(1);
   });
 });

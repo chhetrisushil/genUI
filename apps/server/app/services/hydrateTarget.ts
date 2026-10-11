@@ -9,7 +9,13 @@ import { getShare } from "../store/shares";
  * included, whoever is viewing) and whether it is the live head (the only view that repairs).
  */
 export async function hydrateTarget(
-  req: Pick<HydrateRequest, "dashboardId" | "shareToken" | "checkpointId">
+  req: Pick<HydrateRequest, "dashboardId" | "shareToken" | "checkpointId">,
+  /**
+   * The checkpoint the caller's SNAPSHOT link froze (from the request's resolved access, however
+   * the token arrived: body, header or query). When set it is the ONLY target: the head and any
+   * other checkpoint are 404, and a body token is moot.
+   */
+  frozenCheckpointId?: string
 ): Promise<{
   checkpoint: store.CheckpointRecord;
   dashboardOwner: string | undefined;
@@ -18,7 +24,15 @@ export async function hydrateTarget(
   let checkpoint: store.CheckpointRecord | undefined;
   let dashboardOwner: string | undefined;
   let isHead = false;
-  if (req.shareToken !== undefined) {
+  if (frozenCheckpointId !== undefined) {
+    if (req.checkpointId !== undefined && req.checkpointId !== frozenCheckpointId)
+      throw new UserFacingError("checkpoint not found", 404);
+    checkpoint = await store.getCheckpoint(frozenCheckpointId);
+    if (checkpoint && checkpoint.dashboardId !== req.dashboardId) checkpoint = undefined;
+    const dash = await store.getDashboard(req.dashboardId);
+    dashboardOwner = dash?.ownerId;
+    isHead = dash?.currentCheckpointId === frozenCheckpointId;
+  } else if (req.shareToken !== undefined) {
     const share = await getShare(req.shareToken);
     if (!share || share.mode !== "live") throw new UserFacingError("share link not found", 404);
     // A token opens ITS dashboard only. The route resolved the caller's access against the

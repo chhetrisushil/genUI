@@ -417,7 +417,7 @@ export class StudioPage extends LitElement {
       this.published = res.meta.published;
       this.unpublishedChanges = res.meta.hasUnpublishedChanges;
       this.totalTokens = res.meta.totalTokens ?? { input: 0, output: 0 };
-      this.store.layout.set(res.layout);
+      this.store.layout.set(res.layout ?? null);
       // Seed hydration data handed over from the generation hop BEFORE the wire lands, so the
       // first paint already has it.
       const seedRaw = sessionStorage.getItem(`genui.seed.${this.dashboardId}`);

@@ -37,6 +37,7 @@ import type { ContentRef } from "@loom/plugin-content";
 import { widgetEntryFor } from "../compose/catalogue";
 import type { PrivateExecutionManifest } from "../compose/manifest";
 import { UserFacingError } from "../errors";
+import { memoizeLru } from "../experience/boundedMemo";
 import { catalogFor } from "../experience/catalog";
 import {
   type DashboardFields,
@@ -53,6 +54,7 @@ import type { CheckpointRecord } from "../store/dashboards";
 import { appDb } from "../store/db";
 import { getVersion } from "../store/experiences";
 import {
+  CONVERTER_VERSION,
   type Conversion,
   LEGACY_ROW_COLUMNS,
   type LegacyRow,
@@ -544,33 +546,55 @@ export async function experienceForCopy(
   const converted = await convertInMemory(ckpt);
   if (converted === undefined) return undefined;
   const { conversion: c } = converted;
+  // The memoized conversion is SHARED across callers (ensureExperience persists it read-only, and
+  // the memo hands the same object to every reader), so a copy that a writer may keep or edit gets
+  // its own: a caller mutating `scripts` or the experience cannot poison the next reader.
   return {
-    experience: c.experience,
-    fields: c.fields,
+    experience: structuredClone(c.experience),
+    fields: structuredClone(c.fields),
     versionHash: c.experience.versionHash,
-    scripts: c.scripts,
+    scripts: new Map(c.scripts),
   };
 }
 
-/** A legacy row's conversion (read-only): the migration's rules plus a faithful reverse projection. */
-async function convertInMemory(
-  ckpt: CheckpointRecord
+/** How many legacy rows' conversions (and refusals) are remembered. */
+const CONVERSION_CACHE_SIZE = 256;
+
+/**
+ * A legacy row's conversion (read-only): the migration's rules plus a faithful reverse projection.
+ * Memoized by checkpoint id — a row is immutable, and every read of an unconverted row (a public
+ * page, an MCP token) would otherwise repeat 2-3 queries, the conversion and the compile. A
+ * refusal is cached too, so the warn below logs once per row, not once per read.
+ */
+const convertedByKey = memoizeLru(convertInMemoryUncached, CONVERSION_CACHE_SIZE);
+
+/**
+ * The memo key. A row is immutable but its PARENT's `version_hash` is not (the parent can be
+ * converted later, and the converter cites it), and the converter itself changes between
+ * releases: key on all three, so a stale conversion — a cached refusal included — is never served
+ * after either moves. Fields are NUL-joined (ids and hashes never contain one).
+ */
+async function convertInMemory(ckpt: CheckpointRecord) {
+  const { rows } = await appDb.query<{ parent_hash: string | null }>(
+    `SELECT p.version_hash AS parent_hash FROM app.checkpoints c
+       LEFT JOIN app.checkpoints p ON p.id = c.parent_checkpoint_id WHERE c.id = $1`,
+    [ckpt.id]
+  );
+  return convertedByKey(`${ckpt.id}\u0000${rows[0]?.parent_hash ?? ""}\u0000${CONVERTER_VERSION}`);
+}
+
+async function convertInMemoryUncached(
+  key: string
 ): Promise<{ row: LegacyRow; conversion: Extract<Conversion, { ok: true }> } | undefined> {
+  const [checkpointId, parentHash] = key.split("\u0000");
   const { rows } = await appDb.query<LegacyRow>(
     `SELECT ${LEGACY_ROW_COLUMNS} FROM app.checkpoints c JOIN app.dashboards d ON d.id = c.dashboard_id WHERE c.id = $1`,
-    [ckpt.id]
+    [checkpointId]
   );
   const row = rows[0];
   if (row === undefined) return undefined;
-  const parent =
-    row.parent_checkpoint_id === null
-      ? undefined
-      : ((
-          await appDb.query<{ version_hash: string | null }>(
-            "SELECT version_hash FROM app.checkpoints WHERE id = $1",
-            [row.parent_checkpoint_id]
-          )
-        ).rows[0]?.version_hash ?? undefined);
+  // The parent's hash is part of the memo key (above), so the conversion cites exactly it.
+  const parent = parentHash === "" ? undefined : parentHash;
   const c = convertLegacyRow(
     row,
     await intentForDashboard(appDb, row.dashboard_id, row.public_layout.title),

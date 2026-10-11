@@ -5,6 +5,7 @@ import {
   flattenWidgets,
   handleOf,
   inReadingOrder,
+  isRedacted,
   textProp,
   typeOf,
 } from "../experience/blueprintWidgets";
@@ -146,6 +147,8 @@ export function widgetsFromBlueprint(
   data: Record<string, CanonicalDataShape>
 ): DashboardWidget[] {
   return inReadingOrder(flattenWidgets(blueprint)).map(({ widget, span }) => {
+    if (isRedacted(widget))
+      return { id: widget.id, type: "redacted", span: clampSpan(span), unavailable: "withheld" };
     const handle = handleOf(widget);
     const text = textProp(widget, "text");
     return widgetFrom({

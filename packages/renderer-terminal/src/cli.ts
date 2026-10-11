@@ -44,6 +44,10 @@ async function main(): Promise<void> {
   await client.login(userId);
   const detail = await client.getDashboard(dashboardId);
 
+  if (detail.layout === undefined) {
+    process.stderr.write(`${t("this dashboard's layout is only served to its editors")}\n`);
+    process.exit(1);
+  }
   const hydration = new HydrationController((req) => client.hydrate(req), dashboardId);
   const renderer = new TerminalRenderer({
     layout: detail.layout,

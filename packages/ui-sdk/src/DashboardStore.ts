@@ -335,8 +335,8 @@ export class DashboardStore {
         // non-`ifChanged` re-read (restore, reload) always re-lands.
         if (next === null && shown === null) return false;
       }
-      this.confirmed = detail.layout;
-      this.layout.set(detail.layout);
+      this.confirmed = detail.layout ?? null;
+      this.layout.set(detail.layout ?? null);
       this.wire.set(next);
       return true;
     })();

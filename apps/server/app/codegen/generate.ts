@@ -5,7 +5,12 @@ import type {
   CodegenTarget,
   ExperienceWire,
 } from "@genui/shared";
-import { flattenWidgets, handleOf, inReadingOrder } from "../experience/blueprintWidgets";
+import {
+  flattenWidgets,
+  handleOf,
+  inReadingOrder,
+  isRedacted,
+} from "../experience/blueprintWidgets";
 
 // ── Legacy code generation (Flow 2 §3.3) ─────────────────────────────────────
 // Deterministically compile a blueprint into standalone frontend code that does
@@ -57,7 +62,7 @@ function cellsOf(source: CodegenSource): Cell[] {
     used = Math.max(used, y + h);
     out.push({
       id: f.widget.id,
-      title: f.widget.title ?? f.widget.id,
+      title: isRedacted(f.widget) ? f.widget.id : (f.widget.title ?? f.widget.id),
       handle: handleOf(f.widget) ?? "",
       x,
       y: base + y,
@@ -73,7 +78,11 @@ export function generateCode(
   data: Record<string, CanonicalDataShape>,
   target: CodegenTarget
 ): CodegenResult {
-  return target === "react" ? reactTarget(source, data) : htmlTarget(source, data);
+  // Embed the snapshot of the handles the cells read — a withheld (redacted) widget binds none, so
+  // whatever the caller passed for it never reaches the generated file.
+  const read = new Set(cellsOf(source).map((c) => c.handle));
+  const shown = Object.fromEntries(Object.entries(data).filter(([h]) => read.has(h)));
+  return target === "react" ? reactTarget(source, shown) : htmlTarget(source, shown);
 }
 
 /** Shared: a compact vanilla-JS renderer for canonical shapes (inline SVG). */

@@ -221,7 +221,7 @@ describe("an Experience dashboard: every writer dual-writes", () => {
     expect(detail.inventory?.versionHash).toBe(head.versionHash);
     expect(detail.dashboard?.title).toEqual(expect.any(String));
     expect(detail.dashboard?.title).not.toContain(PROMPT);
-    expect(detail.layout.components.length).toBeGreaterThan(0); // the old web still reads it
+    expect(detail.layout?.components.length).toBeGreaterThan(0); // the old web still reads it
 
     const { checkpoints } = await alice.json<{ checkpoints: CheckpointDetail[] }>(
       "GET",
@@ -626,6 +626,298 @@ describe("who may repair the head", () => {
     const owned = await hydrate(dashboardId, head.layout);
     expect(owned.results.find((r) => r.opaqueHandle === handle)?.status).toBe("REPAIRED");
     expect((await headOf(dashboardId)).kind).toBe("repair");
+  });
+});
+
+// Review P2-A: the compat `layout` is the HEAD's legacy layout (with the owner's user render defs)
+// — edit rights only. A SNAPSHOT recipient holds a frozen checkpoint and is served only that one:
+// not the live head, not another checkpoint of the dashboard.
+describe("what a viewer's dashboard detail carries", () => {
+  let dashboardId: string;
+  let bobToken: string;
+  let frozenId: string;
+  let frozenHash: string;
+  let snapToken: string;
+  const detailAs = (token: string, share: string, query = "") =>
+    fetch(`${serverUrl}/api/dashboards/${dashboardId}${query}`, {
+      headers: { authorization: `Bearer ${token}`, "x-share-token": share },
+    });
+  const shareTok = async (req: object) =>
+    (await alice.json<{ token: string }>("POST", `/api/dashboards/${dashboardId}/share`, req))
+      .token;
+
+  beforeAll(async () => {
+    bobToken = await login(serverUrl, "bob");
+    dashboardId = (
+      await alice.json<GenerateResponse>("POST", "/api/generate", {
+        prompt: "viewer detail reads",
+        requestId: "dx-viewer-detail",
+      })
+    ).dashboardId;
+    snapToken = await shareTok({ mode: "snapshot" });
+    const row = (
+      await pool.query<{ checkpoint_id: string; snapshot_id: string }>(
+        "SELECT checkpoint_id, snapshot_id FROM app.share_links WHERE token = $1",
+        [snapToken]
+      )
+    ).rows[0];
+    frozenId = row.checkpoint_id;
+    frozenHash = (await versionHashOf(frozenId)) as string;
+    // a scope Bob (EMEA) covers, so the token grants him the review seat
+    await pool.query("UPDATE app.snapshots SET scope_regions = $2 WHERE id = $1", [
+      row.snapshot_id,
+      ["EMEA"],
+    ]);
+    // The head moves on after the snapshot was taken.
+    const head = await headOf(dashboardId);
+    const exp = await getVersion(head.versionHash as string);
+    await saveCheckpoint({
+      dashboardId,
+      kind: "visual",
+      label: "after the snapshot",
+      layout: head.layout,
+      manifest: head.manifest,
+      experience: { ...exp, versionHash: "", parents: [exp.versionHash] },
+      fields: head.fields,
+      parentCheckpointId: head.id,
+      expectedHeadId: head.id,
+    });
+  }, 60_000);
+
+  it("a snapshot recipient gets ONLY the frozen checkpoint's wire and no `layout`", async () => {
+    const head = await headOf(dashboardId);
+    expect(head.id).not.toBe(frozenId);
+    const res = await detailAs(bobToken, snapToken);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as DashboardDetail;
+    expect(body.access).toBe("review");
+    expect(body.inventory?.versionHash).toBe(frozenHash); // not the head's
+    expect(body.inventory?.versionHash).not.toBe(head.versionHash);
+    expect(body.layout).toBeUndefined();
+    // Naming its own checkpoint is fine; any other checkpoint (the head's included) is refused.
+    expect((await detailAs(bobToken, snapToken, `?checkpointId=${frozenId}`)).status).toBe(200);
+    for (const id of [head.id, "ckpt_nope"]) {
+      const other = await detailAs(bobToken, snapToken, `?checkpointId=${id}`);
+      expect(other.status, id).toBe(404);
+      const text = await other.text();
+      expect(text).not.toContain('"blueprint"');
+      expect(text).not.toContain('"layout"');
+    }
+  });
+
+  it("a review (live) recipient gets the head's wire, history previews, and no `layout`; an editor keeps `layout`", async () => {
+    const head = await headOf(dashboardId);
+    const review = await shareTok({ mode: "live", access: "review" });
+    const body = (await (await detailAs(bobToken, review)).json()) as DashboardDetail;
+    expect(body.access).toBe("review");
+    expect(body.inventory?.versionHash).toBe(head.versionHash);
+    expect(body.layout).toBeUndefined();
+    const preview = await detailAs(bobToken, review, `?checkpointId=${frozenId}`);
+    expect(preview.status).toBe(200);
+    const pbody = (await preview.json()) as DashboardDetail;
+    expect(pbody.inventory?.versionHash).toBe(frozenHash);
+    expect(pbody.layout).toBeUndefined();
+
+    const edit = await shareTok({ mode: "live", access: "edit" });
+    const editor = (await (await detailAs(bobToken, edit)).json()) as DashboardDetail;
+    expect(editor.access).toBe("edit");
+    expect(editor.layout?.components.length).toBeGreaterThan(0);
+    const owner = await alice.json<DashboardDetail>("GET", `/api/dashboards/${dashboardId}`);
+    expect(owner.layout?.components.length).toBeGreaterThan(0);
+  });
+});
+
+// Review round 2 (P2-1/2/3): the snapshot constraint is carried by the request's RESOLVED access,
+// not per route. A snapshot token — in the body, the X-Share-Token header or `?share=` — reaches
+// the frozen checkpoint on every content route and nothing of the live head: a marker planted in
+// the head AFTER the snapshot is frozen must never appear in a response.
+describe("a snapshot recipient never reaches the live head, whichever route or token carrier", () => {
+  const HEAD_ONLY = `HEADONLY-${Date.now().toString(36)}-okapi`;
+  let dashboardId: string;
+  let bobToken: string;
+  let snapToken: string;
+  let frozenId: string;
+  let headId: string;
+  const dashPath = (rest: string) => `/api/dashboards/${dashboardId}${rest}`;
+  type Carrier = "header" | "query" | "body";
+  const CARRIERS: Carrier[] = ["header", "query", "body"];
+  /** One request as Bob, carrying the snapshot token the given way (a body carrier needs a POST body). */
+  const call = (
+    carrier: Carrier,
+    method: string,
+    pathname: string,
+    body: Record<string, unknown> = {},
+    token = snapToken
+  ) => {
+    const headers: Record<string, string> = {
+      authorization: `Bearer ${bobToken}`,
+      "content-type": "application/json",
+      ...(carrier === "header" && { "x-share-token": token }),
+    };
+    const url = `${serverUrl}${pathname}${
+      carrier === "query" ? `${pathname.includes("?") ? "&" : "?"}share=${token}` : ""
+    }`;
+    return fetch(url, {
+      method,
+      headers,
+      ...(method !== "GET" && {
+        body: JSON.stringify(carrier === "body" ? { ...body, shareToken: token } : body),
+      }),
+    });
+  };
+  const bodyOf = async (res: Response) => res.text();
+
+  beforeAll(async () => {
+    bobToken = await login(serverUrl, "bob");
+    dashboardId = (
+      await alice.json<GenerateResponse>("POST", "/api/generate", {
+        prompt: "snapshot constraint on every route",
+        requestId: "dx-snapshot-routes",
+      })
+    ).dashboardId;
+    snapToken = (
+      await alice.json<{ token: string }>("POST", dashPath("/share"), { mode: "snapshot" })
+    ).token;
+    const row = (
+      await pool.query<{ checkpoint_id: string; snapshot_id: string }>(
+        "SELECT checkpoint_id, snapshot_id FROM app.share_links WHERE token = $1",
+        [snapToken]
+      )
+    ).rows[0];
+    frozenId = row.checkpoint_id;
+    await pool.query("UPDATE app.snapshots SET scope_regions = $2 WHERE id = $1", [
+      row.snapshot_id,
+      ["EMEA"],
+    ]);
+    // The head moves on after the freeze, carrying content the frozen checkpoint never had.
+    const head = await headOf(dashboardId);
+    const exp = await getVersion(head.versionHash as string);
+    const saved = await saveCheckpoint({
+      dashboardId,
+      kind: "visual",
+      label: `after the snapshot ${HEAD_ONLY}`,
+      editorLabel: HEAD_ONLY,
+      layout: { ...head.layout, title: HEAD_ONLY },
+      manifest: head.manifest,
+      experience: { ...exp, versionHash: "", parents: [exp.versionHash] },
+      fields: { ...head.fields, title: HEAD_ONLY },
+      parentCheckpointId: head.id,
+      expectedHeadId: head.id,
+    });
+    headId = saved.id;
+    expect(headId).not.toBe(frozenId);
+  }, 60_000);
+
+  it("sanity: the live head DOES carry the marker for the owner", async () => {
+    expect(await bodyOf(await alice("GET", dashPath("")))).toContain(HEAD_ONLY);
+  });
+
+  for (const carrier of CARRIERS) {
+    describe(`token via ${carrier}`, () => {
+      it("GET /api/a2ui/dashboards/:id serves the frozen checkpoint, never the head", async () => {
+        const res = await call(carrier, "GET", `/api/a2ui/dashboards/${dashboardId}`);
+        // a body carrier has no body on a GET: it falls back to nothing, which is no access at all
+        if (carrier === "body") return expect([403, 404]).toContain(res.status);
+        expect(res.status).toBe(200);
+        expect(await bodyOf(res)).not.toContain(HEAD_ONLY);
+      });
+
+      it("POST /api/a2ui/dashboards/:id/action is refused (404)", async () => {
+        const res = await call(carrier, "POST", `/api/a2ui/dashboards/${dashboardId}/action`, {
+          version: "v0.9",
+        });
+        expect(res.status).toBe(carrier === "body" ? 403 : 404);
+        expect(await bodyOf(res)).not.toContain(HEAD_ONLY);
+      });
+
+      it("POST /api/hydrate is 404 for a snapshot recipient: never the head, never live data", async () => {
+        const frozen = await getCheckpoint(frozenId);
+        const requests = requestsOf((frozen as NonNullable<typeof frozen>).layout);
+        expect(requests.length).toBeGreaterThan(0);
+        for (const checkpointId of [undefined, headId, frozenId, "ckpt_nope"]) {
+          const res = await call(carrier, "POST", "/api/hydrate", {
+            batchId: `snap-${carrier}`,
+            dashboardId,
+            ...(checkpointId !== undefined && { checkpointId }),
+            requests,
+          });
+          expect(res.status, String(checkpointId)).toBe(404);
+          expect(await bodyOf(res)).not.toContain(HEAD_ONLY);
+        }
+      });
+
+      it("GET /checkpoints lists only the frozen checkpoint, with no `layout` and no head label", async () => {
+        const res = await call(carrier, "GET", dashPath("/checkpoints"));
+        if (carrier === "body") return expect([403, 404]).toContain(res.status);
+        expect(res.status).toBe(200);
+        const text = await bodyOf(res);
+        expect(text).not.toContain(HEAD_ONLY);
+        const { checkpoints } = JSON.parse(text) as { checkpoints: CheckpointDetail[] };
+        expect(checkpoints.map((c) => c.id)).toEqual([frozenId]);
+        expect(checkpoints.every((c) => c.layout === undefined)).toBe(true);
+      });
+
+      it("GET /agent-surface, GET /chat and GET /experiments are 404", async () => {
+        if (carrier === "body") return; // GETs carry no body
+        for (const rest of ["/agent-surface", "/chat", "/experiments"]) {
+          const res = await call(carrier, "GET", dashPath(rest));
+          expect(res.status, rest).toBe(404);
+          expect(await bodyOf(res)).not.toContain(HEAD_ONLY);
+        }
+      });
+
+      it("POST /ask and POST /respond are 404", async () => {
+        for (const rest of ["/ask", "/respond"]) {
+          const res = await call(carrier, "POST", dashPath(rest), {
+            question: "what is in the head?",
+            executionId: "exec_x",
+          });
+          // (only /api/hydrate reads a body token: elsewhere a body carrier is no access at all)
+          expect(res.status, rest).toBe(carrier === "body" ? 403 : 404);
+        }
+      });
+
+      it("comments stay open to a snapshot recipient (reviewers comment; comments are user-authored)", async () => {
+        if (carrier === "body") return;
+        const posted = await call(carrier, "POST", dashPath("/comments"), {
+          body: `looks right ${carrier}`,
+        });
+        expect(posted.status).toBe(200);
+        const listed = await call(carrier, "GET", dashPath("/comments"));
+        expect(listed.status).toBe(200);
+        expect(await bodyOf(listed)).toContain(`looks right ${carrier}`);
+      });
+    });
+  }
+
+  it("the owner and an editor keep the head, the history and `layout`", async () => {
+    const history = await alice.json<{ checkpoints: CheckpointDetail[] }>(
+      "GET",
+      dashPath("/checkpoints")
+    );
+    expect(history.checkpoints.map((c) => c.id)).toContain(headId);
+    expect(history.checkpoints.every((c) => c.layout !== undefined)).toBe(true);
+    const edit = (
+      await alice.json<{ token: string }>("POST", dashPath("/share"), {
+        mode: "live",
+        access: "edit",
+      })
+    ).token;
+    const asEditor = await call("header", "GET", dashPath("/checkpoints"), {}, edit);
+    const eh = (await asEditor.json()) as { checkpoints: CheckpointDetail[] };
+    expect(eh.checkpoints.map((c) => c.id)).toContain(headId);
+    expect(eh.checkpoints.every((c) => c.layout !== undefined)).toBe(true);
+    // A live REVIEW recipient is not frozen: the full history, but no `layout`.
+    const review = (
+      await alice.json<{ token: string }>("POST", dashPath("/share"), {
+        mode: "live",
+        access: "review",
+      })
+    ).token;
+    const asReviewer = await call("query", "GET", dashPath("/checkpoints"), {}, review);
+    const rh = (await asReviewer.json()) as { checkpoints: CheckpointDetail[] };
+    expect(rh.checkpoints.map((c) => c.id)).toContain(headId);
+    expect(rh.checkpoints.every((c) => c.layout === undefined)).toBe(true);
   });
 });
 
@@ -1089,7 +1381,7 @@ describe("legacy rows (pre-flight P16): converted on their first write, never re
     expect(head.versionHash).toBeUndefined();
     // GET answers a legacy row exactly as before: the layout, and no wire.
     const detail = await alice.json<DashboardDetail>("GET", `/api/dashboards/${id}`);
-    expect(detail.layout.components.length).toBe(head.layout.components.length);
+    expect(detail.layout?.components.length).toBe(head.layout.components.length);
     for (const k of ["blueprint", "inventory", "dashboard"]) expect(detail).not.toHaveProperty(k);
     const res = await hydrate(id, head.layout);
     for (const r of res.results) expect(r.status, r.componentId).toBe("SUCCESS");
