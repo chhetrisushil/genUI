@@ -5,6 +5,7 @@ import * as path from "node:path";
 import { serverI18n } from "../i18n";
 import { HTTP_PORT } from "../wiring";
 import { createAuthoringStatic } from "./authoringStatic";
+import { realInside, resolveInside } from "./containment";
 import { CONTENT_TYPES } from "./contentTypes";
 import { type RouteContext, createApiRouter } from "./routes";
 
@@ -120,11 +121,20 @@ function serveStatic(res: http.ServerResponse, urlPath: string): void {
     return;
   }
   const rel = urlPath === "/" ? "index.html" : urlPath.replace(/^\/+/, "");
-  const filePath = path.join(distDir, rel);
-  if (!filePath.startsWith(distDir)) {
+  const filePath = resolveInside(distDir, rel);
+  if (filePath === null) {
     res.writeHead(403).end();
     return;
   }
+  // A symlink inside the dist must not lead outside it; a missing file (realpath rejects) falls
+  // through to the SPA shell below, as before.
+  realInside(distDir, filePath).then(
+    (real) => (real === null ? res.writeHead(403).end() : sendFile(res, filePath)),
+    () => sendFile(res, filePath)
+  );
+}
+
+function sendFile(res: http.ServerResponse, filePath: string): void {
   fs.readFile(filePath, (err, data) => {
     if (err) {
       fs.readFile(path.join(distDir, "index.html"), (err2, html) => {

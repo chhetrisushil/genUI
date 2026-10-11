@@ -15,6 +15,17 @@ import { type Page, expect, test } from "@playwright/test";
 // Selector-only (role / text / css). Playwright's engines pierce the open shadow roots every
 // authoring component uses.
 
+// The server sends a strict CSP on the authoring HTML (script-src 'self', frame-ancestors 'none'…).
+// A violation does not fail a page by itself - the browser just logs it - so watch for it.
+const cspViolations = (page: Page, sink: string[]): void => {
+  page.on("console", (m) => {
+    if (/Content[ -]Security[ -]Policy|violates the following/i.test(m.text())) sink.push(m.text());
+  });
+  page.on("pageerror", (e) => {
+    if (/Content[ -]Security[ -]Policy/i.test(e.message)) sink.push(e.message);
+  });
+};
+
 const login = async (page: Page, who: RegExp): Promise<void> => {
   await page.goto("./");
   await page.getByRole("button", { name: who }).click();
@@ -37,7 +48,10 @@ test("author a blueprint, get a second person's approval, promote, publish, and 
   request,
   baseURL,
 }) => {
+  const violations: string[] = [];
   const title = `Journey board ${Date.now().toString(36)}`;
+
+  cspViolations(page, violations);
 
   // ── Alice creates a blueprint from a prompt ──────────────────────────────────
   await login(page, /Sign in as Alice/);
@@ -128,6 +142,7 @@ test("author a blueprint, get a second person's approval, promote, publish, and 
   // "Awaiting your approval" inbox, and he reviews the version and approves THROUGH THE UI.
   const bobContext = await browser.newContext({ baseURL });
   const bobPage = await bobContext.newPage();
+  cspViolations(bobPage, violations);
   await login(bobPage, /Sign in as Bob/);
   await expect(bobPage.locator(".bp", { hasText: title })).toHaveCount(0);
   await bobPage.locator(".seg", { hasText: "Awaiting your approval" }).click();
@@ -176,6 +191,7 @@ test("author a blueprint, get a second person's approval, promote, publish, and 
   // ── The public page: login-free, the compiled Blueprint, in two languages ────
   const publicContext = await browser.newContext({ baseURL });
   const pub = await publicContext.newPage();
+  cspViolations(pub, violations);
   await pub.goto(href);
   await expect(pub.locator("public-dashboard h1")).toContainText(title);
   await expect(pub.locator("preview-canvas lu-kpi").first()).toBeVisible();
@@ -199,4 +215,5 @@ test("author a blueprint, get a second person's approval, promote, publish, and 
   await pub.goto(`${href}?locale=zz`);
   await expect(pub.locator("preview-canvas")).toContainText("[human] Umsatz (30T)");
   await publicContext.close();
+  expect(violations, "no Content-Security-Policy violation on any authoring page").toEqual([]);
 });

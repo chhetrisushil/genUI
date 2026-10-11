@@ -21,9 +21,9 @@ interface Res {
   headers: http.IncomingHttpHeaders;
   body: string;
 }
-const get = (p: string, method = "GET"): Promise<Res> =>
+const get = (p: string, method = "GET", headers: http.OutgoingHttpHeaders = {}): Promise<Res> =>
   new Promise((resolve, reject) => {
-    const req = http.request({ host: "127.0.0.1", port, path: p, method }, (r) => {
+    const req = http.request({ host: "127.0.0.1", port, path: p, method, headers }, (r) => {
       let body = "";
       r.setEncoding("utf8");
       r.on("data", (c) => (body += c));
@@ -51,9 +51,9 @@ beforeAll(async () => {
   fs.mkdirSync(path.join(dist, "assets"), { recursive: true });
   fs.writeFileSync(path.join(dist, "index.html"), "<!doctype html>SHELL");
   fs.writeFileSync(path.join(dist, "public.html"), "<!doctype html>PUBLIC");
-  fs.writeFileSync(path.join(dist, "assets", "main-AbC123_-x.js"), "console.log(1)");
-  fs.writeFileSync(path.join(dist, "assets", "main-AbC123_-x.css"), "a{}");
-  fs.writeFileSync(path.join(dist, "assets", "main-AbC123_-x.js.map"), "{}");
+  fs.writeFileSync(path.join(dist, "assets", "main-AbC123_x.js"), "console.log(1)");
+  fs.writeFileSync(path.join(dist, "assets", "main-AbC123_x.css"), "a{}");
+  fs.writeFileSync(path.join(dist, "assets", "main-AbC123_x.js.map"), "{}");
   fs.writeFileSync(OUTSIDE(), "SECRET=1");
   server = await listen(createAuthoringStatic(dist, (m) => warnings.push(m)));
   port = (server.address() as { port: number }).port;
@@ -77,11 +77,11 @@ describe("authoring static serving", () => {
   });
 
   it("serves a hashed asset immutable, with the right content type", async () => {
-    const js = await get("/authoring/assets/main-AbC123_-x.js");
+    const js = await get("/authoring/assets/main-AbC123_x.js");
     expect(js.status).toBe(200);
     expect(js.headers["cache-control"]).toBe("public, max-age=31536000, immutable");
     expect(js.headers["content-type"]).toBe("text/javascript; charset=utf-8");
-    const css = await get("/authoring/assets/main-AbC123_-x.css");
+    const css = await get("/authoring/assets/main-AbC123_x.css");
     expect(css.headers["content-type"]).toBe("text/css; charset=utf-8");
     expect(css.headers["cache-control"]).toContain("immutable");
   });
@@ -89,6 +89,84 @@ describe("authoring static serving", () => {
   it("does not make an unhashed file immutable", async () => {
     fs.writeFileSync(path.join(dist, "assets", "plain.js"), "1");
     expect((await get("/authoring/assets/plain.js")).headers["cache-control"]).toBe("no-cache");
+    // a hyphenated name whose tail is not an 8-char hash
+    fs.writeFileSync(path.join(dist, "assets", "my-component.js"), "1");
+    fs.writeFileSync(path.join(dist, "assets", "my-comp.js"), "1");
+    for (const f of ["my-component.js", "my-comp.js"]) {
+      expect((await get(`/authoring/assets/${f}`)).headers["cache-control"], f).toBe("no-cache");
+    }
+  });
+
+  it("sends a CSP, X-Frame-Options and Referrer-Policy on every HTML response", async () => {
+    const csp =
+      "frame-ancestors 'none'; default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; object-src 'none'";
+    for (const p of [
+      "/authoring/",
+      "/authoring/index.html",
+      "/authoring/blueprints/b1", // SPA fallback
+      "/authoring/a/tok_123", // public.html: same policy, not embeddable
+    ]) {
+      const r = await get(p);
+      expect(r.status, p).toBe(200);
+      expect(r.headers["content-security-policy"], p).toBe(csp);
+      expect(r.headers["x-frame-options"], p).toBe("DENY");
+      expect(r.headers["referrer-policy"], p).toBe("no-referrer");
+    }
+    // a script is not a document: no framing headers needed there
+    expect(
+      (await get("/authoring/assets/main-AbC123_x.js")).headers["x-frame-options"]
+    ).toBeUndefined();
+  });
+
+  it("refuses dotfiles at any depth with a 404", async () => {
+    fs.mkdirSync(path.join(dist, ".vite"), { recursive: true });
+    fs.writeFileSync(path.join(dist, ".vite", "manifest.json"), "MANIFEST");
+    fs.writeFileSync(path.join(dist, ".env.local"), "SECRET=1");
+    fs.writeFileSync(path.join(dist, ".npmrc.bak"), "SECRET=1");
+    fs.mkdirSync(path.join(dist, "a", ".hidden"), { recursive: true });
+    fs.writeFileSync(path.join(dist, "a", ".hidden", "x.js"), "SECRET=1");
+    for (const p of [
+      "/authoring/.env.local",
+      "/authoring/.vite/manifest.json",
+      "/authoring/.npmrc.bak",
+      "/authoring/a/.hidden/x.js",
+      "/authoring/assets/.hidden",
+    ]) {
+      const r = await get(p);
+      expect(r.status, p).toBe(404);
+      expect(r.body, p).not.toContain("SECRET");
+      expect(r.body, p).not.toContain("MANIFEST");
+    }
+  });
+
+  it("answers 404 for a symlink (file or directory) that resolves outside the dist", async () => {
+    fs.symlinkSync(OUTSIDE(), path.join(dist, "assets", "link.txt"));
+    const outDir = path.join(tmp, "outdir");
+    fs.mkdirSync(outDir, { recursive: true });
+    fs.writeFileSync(path.join(outDir, "x.txt"), "SECRET=1");
+    fs.symlinkSync(outDir, path.join(dist, "linkdir"));
+    for (const p of ["/authoring/assets/link.txt", "/authoring/linkdir/x.txt"]) {
+      const r = await get(p);
+      expect(r.status, p).toBe(404);
+      expect(r.body, p).not.toContain("SECRET");
+    }
+    // a symlink that stays inside is fine
+    fs.symlinkSync(path.join(dist, "assets", "plain.js"), path.join(dist, "assets", "inside.js"));
+    expect((await get("/authoring/assets/inside.js")).status).toBe(200);
+  });
+
+  it("revalidates no-cache responses with an ETag (304 on If-None-Match)", async () => {
+    const first = await get("/authoring/");
+    const etag = first.headers.etag;
+    expect(etag).toMatch(/^"[A-Za-z0-9_-]+"$/);
+    const again = await get("/authoring/", "GET", { "if-none-match": etag as string });
+    expect(again.status).toBe(304);
+    expect(again.body).toBe("");
+    expect(again.headers.etag).toBe(etag);
+    const stale = await get("/authoring/", "GET", { "if-none-match": '"other"' });
+    expect(stale.status).toBe(200);
+    // the immutable hashed asset needs no validator
+    expect((await get("/authoring/assets/main-AbC123_x.js")).headers.etag).toBeUndefined();
   });
 
   it("falls back to the shell for an app route, and to public.html for /a/:token", async () => {
@@ -102,13 +180,16 @@ describe("authoring static serving", () => {
   });
 
   it("answers a missing file (with an extension) with 404, not the shell", async () => {
-    const r = await get("/authoring/assets/missing-AbC123_-x.js");
+    const r = await get("/authoring/assets/missing-AbC123_x.js");
     expect(r.status).toBe(404);
     expect(r.body).not.toContain("SHELL");
+    // a built dist gets a plain 404, not the "not built" page
+    expect(r.body).not.toContain("not built");
+    expect(r.headers["content-type"]).toContain("text/plain");
   });
 
   it("never serves source maps", async () => {
-    expect((await get("/authoring/assets/main-AbC123_-x.js.map")).status).toBe(404);
+    expect((await get("/authoring/assets/main-AbC123_x.js.map")).status).toBe(404);
   });
 
   it("refuses directory traversal, raw and encoded", async () => {
@@ -168,7 +249,7 @@ describe("authoring static serving with no dist", () => {
     const saved = port;
     port = p;
     try {
-      for (const u of ["/authoring/", "/authoring/assets/a-AbC123_-x.js", "/authoring/a/tok"]) {
+      for (const u of ["/authoring/", "/authoring/assets/a-AbC123_x.js", "/authoring/a/tok"]) {
         const r = await get(u);
         expect(r.status, u).toBe(404);
         expect(r.headers["content-type"]).toContain("text/html");
