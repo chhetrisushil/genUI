@@ -1,0 +1,4802 @@
+{
+  "compose: sales & inventory overview": {
+    "ops": [
+      {
+        "type": "remapProvider",
+        "handle": "OPQ_001",
+        "spec": {
+          "handle": "OPQ_001",
+          "executionGraph": [
+            {
+              "stepId": "revenue_trend",
+              "toolName": "sales.revenue_timeseries",
+              "toolVersion": "1.0.0",
+              "toolSchemaHash": "hash-sales.revenue_timeseries",
+              "arguments": {
+                "from": "$now-30d",
+                "to": "$now",
+                "granularity": "day"
+              },
+              "dependsOn": [],
+              "idempotent": true,
+              "overridable": [
+                "from",
+                "granularity",
+                "to"
+              ]
+            }
+          ],
+          "reshaping": {
+            "engine": "Named",
+            "scriptRef": "sales.revenue_timeseries|timeseries_chart"
+          },
+          "outputShapeHash": "",
+          "outputCheck": "contract",
+          "cachePolicy": {
+            "ttlSeconds": 0,
+            "scope": "principal"
+          }
+        }
+      },
+      {
+        "type": "remapProvider",
+        "handle": "OPQ_002",
+        "spec": {
+          "handle": "OPQ_002",
+          "executionGraph": [
+            {
+              "stepId": "revenue_summary",
+              "toolName": "sales.summary",
+              "toolVersion": "1.0.0",
+              "toolSchemaHash": "hash-sales.summary",
+              "arguments": {
+                "from": "$now-30d",
+                "to": "$now"
+              },
+              "dependsOn": [],
+              "idempotent": true,
+              "overridable": [
+                "from",
+                "to"
+              ]
+            }
+          ],
+          "reshaping": {
+            "engine": "Named",
+            "scriptRef": "sales.summary|metric_card"
+          },
+          "outputShapeHash": "",
+          "outputCheck": "contract",
+          "cachePolicy": {
+            "ttlSeconds": 0,
+            "scope": "principal"
+          }
+        }
+      },
+      {
+        "type": "remapProvider",
+        "handle": "OPQ_003",
+        "spec": {
+          "handle": "OPQ_003",
+          "executionGraph": [
+            {
+              "stepId": "top_products",
+              "toolName": "sales.top_products",
+              "toolVersion": "1.0.0",
+              "toolSchemaHash": "hash-sales.top_products",
+              "arguments": {
+                "from": "$now-30d",
+                "to": "$now",
+                "limit": 8
+              },
+              "dependsOn": [],
+              "idempotent": true,
+              "overridable": [
+                "from",
+                "limit",
+                "to"
+              ]
+            },
+            {
+              "stepId": "stock_status",
+              "toolName": "inventory.levels",
+              "toolVersion": "1.0.0",
+              "toolSchemaHash": "hash-inventory.levels",
+              "arguments": {
+                "skus": [
+                  "{{steps.top_products.output.rows[0].sku}}",
+                  "{{steps.top_products.output.rows[1].sku}}"
+                ]
+              },
+              "dependsOn": [
+                "top_products"
+              ],
+              "idempotent": true
+            }
+          ],
+          "reshaping": {
+            "engine": "QuickJS",
+            "scriptRef": "sha256:aba7ff92c0f6c5997743f54e4847922da512710bf91ec79846733babbda04615"
+          },
+          "outputShapeHash": "",
+          "outputCheck": "contract",
+          "cachePolicy": {
+            "ttlSeconds": 0,
+            "scope": "principal"
+          }
+        }
+      },
+      {
+        "type": "remapProvider",
+        "handle": "OPQ_004",
+        "spec": {
+          "handle": "OPQ_004",
+          "executionGraph": [
+            {
+              "stepId": "low_stock",
+              "toolName": "inventory.levels",
+              "toolVersion": "1.0.0",
+              "toolSchemaHash": "hash-inventory.levels",
+              "arguments": {
+                "low_stock_only": true
+              },
+              "dependsOn": [],
+              "idempotent": true,
+              "overridable": [
+                "low_stock_only"
+              ]
+            }
+          ],
+          "reshaping": {
+            "engine": "Named",
+            "scriptRef": "inventory.levels|data_table"
+          },
+          "outputShapeHash": "",
+          "outputCheck": "contract",
+          "cachePolicy": {
+            "ttlSeconds": 0,
+            "scope": "principal"
+          }
+        }
+      },
+      {
+        "type": "remapProvider",
+        "handle": "OPQ_005",
+        "spec": {
+          "handle": "OPQ_005",
+          "executionGraph": [
+            {
+              "stepId": "by_region",
+              "toolName": "sales.revenue_by_region",
+              "toolVersion": "1.0.0",
+              "toolSchemaHash": "hash-sales.revenue_by_region",
+              "arguments": {
+                "from": "$now-30d",
+                "to": "$now"
+              },
+              "dependsOn": [],
+              "idempotent": true,
+              "overridable": [
+                "from",
+                "to"
+              ]
+            }
+          ],
+          "reshaping": {
+            "engine": "Named",
+            "scriptRef": "sales.revenue_by_region|bar_chart"
+          },
+          "outputShapeHash": "",
+          "outputCheck": "contract",
+          "cachePolicy": {
+            "ttlSeconds": 0,
+            "scope": "principal"
+          }
+        }
+      },
+      {
+        "type": "remapProvider",
+        "handle": "OPQ_006",
+        "spec": {
+          "handle": "OPQ_006",
+          "executionGraph": [
+            {
+              "stepId": "top_products",
+              "toolName": "sales.top_products",
+              "toolVersion": "1.0.0",
+              "toolSchemaHash": "hash-sales.top_products",
+              "arguments": {
+                "from": "$now-30d",
+                "to": "$now",
+                "limit": 8
+              },
+              "dependsOn": [],
+              "idempotent": true,
+              "overridable": [
+                "from",
+                "limit",
+                "to"
+              ]
+            }
+          ],
+          "reshaping": {
+            "engine": "Named",
+            "scriptRef": "sales.top_products|data_table"
+          },
+          "outputShapeHash": "",
+          "outputCheck": "contract",
+          "cachePolicy": {
+            "ttlSeconds": 0,
+            "scope": "principal"
+          }
+        }
+      },
+      {
+        "type": "insertNode",
+        "parentId": "root",
+        "node": {
+          "id": "revenue_trend",
+          "order": "V",
+          "kind": "semantic",
+          "type": "timeseries_chart",
+          "typeVersion": "1.0.0",
+          "span": 8,
+          "row": 1,
+          "rowSpan": 4,
+          "column": 1,
+          "label": {
+            "key": "Revenue & Orders — daily",
+            "fallback": "Revenue & Orders — daily"
+          },
+          "props": {
+            "role": "what"
+          },
+          "binding": {
+            "handle": "OPQ_001",
+            "priority": "P0"
+          }
+        }
+      },
+      {
+        "type": "insertNode",
+        "parentId": "root",
+        "node": {
+          "id": "revenue_summary",
+          "order": "k",
+          "kind": "semantic",
+          "type": "metric_card",
+          "typeVersion": "1.0.0",
+          "span": 4,
+          "row": 1,
+          "rowSpan": 2,
+          "column": 9,
+          "label": {
+            "key": "Revenue (30d)",
+            "fallback": "Revenue (30d)"
+          },
+          "props": {
+            "role": "what"
+          },
+          "binding": {
+            "handle": "OPQ_002",
+            "priority": "P1"
+          }
+        }
+      },
+      {
+        "type": "insertNode",
+        "parentId": "root",
+        "node": {
+          "id": "stock_status",
+          "order": "s",
+          "kind": "semantic",
+          "type": "status_card",
+          "typeVersion": "1.0.0",
+          "span": 4,
+          "row": 3,
+          "rowSpan": 2,
+          "column": 9,
+          "label": {
+            "key": "Top-seller stock health",
+            "fallback": "Top-seller stock health"
+          },
+          "props": {
+            "role": "why"
+          },
+          "binding": {
+            "handle": "OPQ_003",
+            "priority": "P1"
+          }
+        }
+      },
+      {
+        "type": "insertNode",
+        "parentId": "root",
+        "node": {
+          "id": "low_stock",
+          "order": "w",
+          "kind": "semantic",
+          "type": "data_table",
+          "typeVersion": "1.0.0",
+          "span": 6,
+          "row": 5,
+          "rowSpan": 4,
+          "column": 1,
+          "label": {
+            "key": "Stockout risk",
+            "fallback": "Stockout risk"
+          },
+          "props": {
+            "role": "why"
+          },
+          "binding": {
+            "handle": "OPQ_004",
+            "priority": "P1"
+          }
+        }
+      },
+      {
+        "type": "insertNode",
+        "parentId": "root",
+        "node": {
+          "id": "by_region",
+          "order": "y",
+          "kind": "semantic",
+          "type": "bar_chart",
+          "typeVersion": "1.0.0",
+          "span": 6,
+          "row": 5,
+          "rowSpan": 4,
+          "column": 7,
+          "label": {
+            "key": "Revenue by region (30d)",
+            "fallback": "Revenue by region (30d)"
+          },
+          "props": {
+            "role": "why"
+          },
+          "binding": {
+            "handle": "OPQ_005",
+            "priority": "P1"
+          }
+        }
+      },
+      {
+        "type": "insertNode",
+        "parentId": "root",
+        "node": {
+          "id": "top_products",
+          "order": "z",
+          "kind": "semantic",
+          "type": "data_table",
+          "typeVersion": "1.0.0",
+          "span": 12,
+          "row": 9,
+          "rowSpan": 4,
+          "column": 1,
+          "label": {
+            "key": "Top products (30d)",
+            "fallback": "Top products (30d)"
+          },
+          "props": {
+            "role": "why"
+          },
+          "binding": {
+            "handle": "OPQ_006",
+            "priority": "P2"
+          }
+        }
+      }
+    ],
+    "findings": [],
+    "fields": {
+      "title": "Sales & Inventory Overview",
+      "timeRange": {
+        "preset": "30d"
+      },
+      "filters": {
+        "dashboard": [],
+        "byComponent": {
+          "revenue_trend": [],
+          "revenue_summary": [],
+          "stock_status": [],
+          "low_stock": [],
+          "by_region": [],
+          "top_products": []
+        }
+      }
+    },
+    "title": "Sales & Inventory Overview",
+    "summary": "Standard sales & inventory dashboard. (Offline fallback — Gemini was unavailable, so I built a standard sales & inventory overview. Refine it or retry when the model is back.)",
+    "data": {
+      "OPQ_001": {
+        "type": "timeseries",
+        "series": [
+          {
+            "label": "Revenue",
+            "unit": "USD",
+            "axis": "left",
+            "points": [
+              {
+                "timestamp": "2026-01-01",
+                "value": 12000
+              },
+              {
+                "timestamp": "2026-01-02",
+                "value": 9800
+              }
+            ]
+          },
+          {
+            "label": "Orders",
+            "unit": "orders",
+            "axis": "right",
+            "points": [
+              {
+                "timestamp": "2026-01-01",
+                "value": 120
+              },
+              {
+                "timestamp": "2026-01-02",
+                "value": 95
+              }
+            ]
+          }
+        ]
+      },
+      "OPQ_002": {
+        "type": "metric",
+        "value": 42000,
+        "unit": "USD",
+        "label": "Gross revenue",
+        "deltaPct": -14.9
+      },
+      "OPQ_003": {
+        "type": "status",
+        "level": "warning",
+        "headline": "1 top-seller position(s) at reorder point",
+        "detail": "SKU-ALPHA @ Reno"
+      },
+      "OPQ_004": {
+        "type": "table",
+        "columns": [
+          "SKU",
+          "Product",
+          "Warehouse",
+          "Region",
+          "Qty",
+          "Reorder at"
+        ],
+        "rows": [
+          [
+            "SKU-ALPHA",
+            "Alpha",
+            "Reno",
+            "NA",
+            4,
+            10
+          ],
+          [
+            "SKU-BRAVO",
+            "Bravo",
+            "Columbus",
+            "NA",
+            40,
+            10
+          ]
+        ]
+      },
+      "OPQ_005": {
+        "type": "bars",
+        "unit": "USD",
+        "bars": [
+          {
+            "label": "NA",
+            "value": 20000
+          },
+          {
+            "label": "EMEA",
+            "value": 11000
+          }
+        ]
+      },
+      "OPQ_006": {
+        "type": "table",
+        "columns": [
+          "SKU",
+          "Product",
+          "Category",
+          "Units",
+          "Revenue"
+        ],
+        "rows": [
+          [
+            "SKU-ALPHA",
+            "Alpha",
+            "Widgets",
+            320,
+            9000
+          ],
+          [
+            "SKU-BRAVO",
+            "Bravo",
+            "Gadgets",
+            210,
+            6000
+          ]
+        ]
+      }
+    },
+    "scripts": {
+      "sha256:aba7ff92c0f6c5997743f54e4847922da512710bf91ec79846733babbda04615": "(() => { const low = input.items.filter(i => i.qty <= i.reorder_point); return { type: \"status\", level: low.length > 1 ? \"critical\" : low.length === 1 ? \"warning\" : \"ok\", headline: low.length === 0 ? \"Top sellers well stocked\" : low.length + \" top-seller position(s) at reorder point\", detail: low.slice(0, 3).map(i => i.sku + \" @ \" + i.warehouse).join(\", \") || undefined }; })()"
+    },
+    "outcome": {
+      "attempts": 1,
+      "parseRetries": 0,
+      "failureKinds": [],
+      "result": "clean",
+      "widgetsPlanned": 6,
+      "widgetsKept": 6
+    }
+  },
+  "compose: corpus:single-metric": {
+    "ops": [
+      {
+        "type": "remapProvider",
+        "handle": "OPQ_001",
+        "spec": {
+          "handle": "OPQ_001",
+          "executionGraph": [
+            {
+              "stepId": "revenue",
+              "toolName": "sales.summary",
+              "toolVersion": "1.0.0",
+              "toolSchemaHash": "hash-sales.summary",
+              "arguments": {
+                "from": "$now-30d",
+                "to": "$now"
+              },
+              "dependsOn": [],
+              "idempotent": true,
+              "overridable": [
+                "from",
+                "to"
+              ]
+            }
+          ],
+          "reshaping": {
+            "engine": "Named",
+            "scriptRef": "sales.summary|metric_card"
+          },
+          "outputShapeHash": "",
+          "outputCheck": "contract",
+          "cachePolicy": {
+            "ttlSeconds": 0,
+            "scope": "principal"
+          }
+        }
+      },
+      {
+        "type": "insertNode",
+        "parentId": "root",
+        "node": {
+          "id": "revenue",
+          "order": "V",
+          "kind": "semantic",
+          "type": "metric_card",
+          "typeVersion": "1.0.0",
+          "span": 4,
+          "row": 1,
+          "rowSpan": 2,
+          "column": 1,
+          "label": {
+            "key": "Revenue (30d)",
+            "fallback": "Revenue (30d)"
+          },
+          "props": {
+            "role": "what"
+          },
+          "binding": {
+            "handle": "OPQ_001",
+            "priority": "P0"
+          }
+        }
+      }
+    ],
+    "findings": [],
+    "fields": {
+      "title": "Revenue",
+      "timeRange": {
+        "preset": "30d"
+      },
+      "filters": {
+        "dashboard": [],
+        "byComponent": {
+          "revenue": []
+        }
+      }
+    },
+    "title": "Revenue",
+    "summary": "Gross revenue over the last 30 days.",
+    "data": {
+      "OPQ_001": {
+        "type": "metric",
+        "value": 42000,
+        "unit": "USD",
+        "label": "Gross revenue",
+        "deltaPct": -14.9
+      }
+    },
+    "scripts": {},
+    "outcome": {
+      "attempts": 1,
+      "parseRetries": 0,
+      "failureKinds": [],
+      "result": "clean",
+      "widgetsPlanned": 1,
+      "widgetsKept": 1
+    }
+  },
+  "compose: corpus:static-mixed": {
+    "ops": [
+      {
+        "type": "remapProvider",
+        "handle": "OPQ_001",
+        "spec": {
+          "handle": "OPQ_001",
+          "executionGraph": [
+            {
+              "stepId": "revenue_trend",
+              "toolName": "sales.revenue_timeseries",
+              "toolVersion": "1.0.0",
+              "toolSchemaHash": "hash-sales.revenue_timeseries",
+              "arguments": {
+                "from": "$now-30d",
+                "to": "$now",
+                "granularity": "day"
+              },
+              "dependsOn": [],
+              "idempotent": true,
+              "overridable": [
+                "from",
+                "granularity",
+                "to"
+              ]
+            }
+          ],
+          "reshaping": {
+            "engine": "Named",
+            "scriptRef": "sales.revenue_timeseries|timeseries_chart"
+          },
+          "outputShapeHash": "",
+          "outputCheck": "contract",
+          "cachePolicy": {
+            "ttlSeconds": 0,
+            "scope": "principal"
+          }
+        }
+      },
+      {
+        "type": "remapProvider",
+        "handle": "OPQ_002",
+        "spec": {
+          "handle": "OPQ_002",
+          "executionGraph": [
+            {
+              "stepId": "by_region",
+              "toolName": "sales.revenue_by_region",
+              "toolVersion": "1.0.0",
+              "toolSchemaHash": "hash-sales.revenue_by_region",
+              "arguments": {
+                "from": "$now-30d",
+                "to": "$now"
+              },
+              "dependsOn": [],
+              "idempotent": true,
+              "overridable": [
+                "from",
+                "to"
+              ]
+            }
+          ],
+          "reshaping": {
+            "engine": "Named",
+            "scriptRef": "sales.revenue_by_region|bar_chart"
+          },
+          "outputShapeHash": "",
+          "outputCheck": "contract",
+          "cachePolicy": {
+            "ttlSeconds": 0,
+            "scope": "principal"
+          }
+        }
+      },
+      {
+        "type": "insertNode",
+        "parentId": "root",
+        "node": {
+          "id": "revenue_trend",
+          "order": "V",
+          "kind": "semantic",
+          "type": "timeseries_chart",
+          "typeVersion": "1.0.0",
+          "span": 12,
+          "row": 1,
+          "rowSpan": 4,
+          "column": 1,
+          "label": {
+            "key": "Revenue — daily",
+            "fallback": "Revenue — daily"
+          },
+          "props": {
+            "role": "what"
+          },
+          "binding": {
+            "handle": "OPQ_001",
+            "priority": "P0"
+          }
+        }
+      },
+      {
+        "type": "insertNode",
+        "parentId": "root",
+        "node": {
+          "id": "caveat",
+          "order": "k",
+          "kind": "semantic",
+          "type": "note",
+          "typeVersion": "1.0.0",
+          "span": 12,
+          "row": 5,
+          "rowSpan": 2,
+          "column": 1,
+          "label": {
+            "key": "How to read this",
+            "fallback": "How to read this"
+          },
+          "props": {
+            "text": {
+              "key": "Revenue is gross and excludes refunds settled after the period close.",
+              "fallback": "Revenue is gross and excludes refunds settled after the period close."
+            },
+            "role": "why"
+          }
+        }
+      },
+      {
+        "type": "insertNode",
+        "parentId": "root",
+        "node": {
+          "id": "by_region",
+          "order": "s",
+          "kind": "semantic",
+          "type": "bar_chart",
+          "typeVersion": "1.0.0",
+          "span": 12,
+          "row": 7,
+          "rowSpan": 4,
+          "column": 1,
+          "label": {
+            "key": "Revenue by region (30d)",
+            "fallback": "Revenue by region (30d)"
+          },
+          "props": {
+            "role": "why"
+          },
+          "binding": {
+            "handle": "OPQ_002",
+            "priority": "P1"
+          }
+        }
+      }
+    ],
+    "findings": [],
+    "fields": {
+      "title": "Weekly readout",
+      "timeRange": {
+        "preset": "30d"
+      },
+      "filters": {
+        "dashboard": [],
+        "byComponent": {
+          "revenue_trend": [],
+          "by_region": []
+        }
+      }
+    },
+    "title": "Weekly readout",
+    "summary": "Revenue trend with an explanatory note and a supporting table.",
+    "data": {
+      "OPQ_001": {
+        "type": "timeseries",
+        "series": [
+          {
+            "label": "Revenue",
+            "unit": "USD",
+            "axis": "left",
+            "points": [
+              {
+                "timestamp": "2026-01-01",
+                "value": 12000
+              },
+              {
+                "timestamp": "2026-01-02",
+                "value": 9800
+              }
+            ]
+          },
+          {
+            "label": "Orders",
+            "unit": "orders",
+            "axis": "right",
+            "points": [
+              {
+                "timestamp": "2026-01-01",
+                "value": 120
+              },
+              {
+                "timestamp": "2026-01-02",
+                "value": 95
+              }
+            ]
+          }
+        ]
+      },
+      "OPQ_002": {
+        "type": "bars",
+        "unit": "USD",
+        "bars": [
+          {
+            "label": "NA",
+            "value": 20000
+          },
+          {
+            "label": "EMEA",
+            "value": 11000
+          }
+        ]
+      }
+    },
+    "scripts": {},
+    "outcome": {
+      "attempts": 1,
+      "parseRetries": 0,
+      "failureKinds": [],
+      "result": "clean",
+      "widgetsPlanned": 3,
+      "widgetsKept": 3
+    }
+  },
+  "compose: corpus:dependent-chain": {
+    "ops": [],
+    "findings": [
+      {
+        "code": "plan-failed",
+        "severity": "error",
+        "message": "I couldn't build that dashboard. Last problem: The previous plan failed validation:\n- component \"leader_trend\": tool \"inventory.timeseries\" does not exist"
+      }
+    ],
+    "fields": {
+      "title": ""
+    },
+    "title": "",
+    "summary": "",
+    "data": {},
+    "scripts": {},
+    "outcome": {
+      "attempts": 2,
+      "parseRetries": 0,
+      "failureKinds": [
+        "unknownTool"
+      ],
+      "result": "failed",
+      "widgetsPlanned": 3,
+      "widgetsKept": 0
+    }
+  },
+  "compose: corpus:overlapping-positions": {
+    "ops": [
+      {
+        "type": "remapProvider",
+        "handle": "OPQ_001",
+        "spec": {
+          "handle": "OPQ_001",
+          "executionGraph": [
+            {
+              "stepId": "a_trend",
+              "toolName": "sales.revenue_timeseries",
+              "toolVersion": "1.0.0",
+              "toolSchemaHash": "hash-sales.revenue_timeseries",
+              "arguments": {
+                "from": "$now-30d",
+                "to": "$now",
+                "granularity": "day"
+              },
+              "dependsOn": [],
+              "idempotent": true,
+              "overridable": [
+                "from",
+                "granularity",
+                "to"
+              ]
+            }
+          ],
+          "reshaping": {
+            "engine": "Named",
+            "scriptRef": "sales.revenue_timeseries|timeseries_chart"
+          },
+          "outputShapeHash": "",
+          "outputCheck": "contract",
+          "cachePolicy": {
+            "ttlSeconds": 0,
+            "scope": "principal"
+          }
+        }
+      },
+      {
+        "type": "remapProvider",
+        "handle": "OPQ_002",
+        "spec": {
+          "handle": "OPQ_002",
+          "executionGraph": [
+            {
+              "stepId": "b_summary",
+              "toolName": "sales.summary",
+              "toolVersion": "1.0.0",
+              "toolSchemaHash": "hash-sales.summary",
+              "arguments": {
+                "from": "$now-30d",
+                "to": "$now"
+              },
+              "dependsOn": [],
+              "idempotent": true,
+              "overridable": [
+                "from",
+                "to"
+              ]
+            }
+          ],
+          "reshaping": {
+            "engine": "Named",
+            "scriptRef": "sales.summary|metric_card"
+          },
+          "outputShapeHash": "",
+          "outputCheck": "contract",
+          "cachePolicy": {
+            "ttlSeconds": 0,
+            "scope": "principal"
+          }
+        }
+      },
+      {
+        "type": "remapProvider",
+        "handle": "OPQ_003",
+        "spec": {
+          "handle": "OPQ_003",
+          "executionGraph": [
+            {
+              "stepId": "d_stock",
+              "toolName": "inventory.levels",
+              "toolVersion": "1.0.0",
+              "toolSchemaHash": "hash-inventory.levels",
+              "arguments": {
+                "low_stock_only": true
+              },
+              "dependsOn": [],
+              "idempotent": true,
+              "overridable": [
+                "low_stock_only"
+              ]
+            }
+          ],
+          "reshaping": {
+            "engine": "Named",
+            "scriptRef": "inventory.levels|data_table"
+          },
+          "outputShapeHash": "",
+          "outputCheck": "contract",
+          "cachePolicy": {
+            "ttlSeconds": 0,
+            "scope": "principal"
+          }
+        }
+      },
+      {
+        "type": "remapProvider",
+        "handle": "OPQ_004",
+        "spec": {
+          "handle": "OPQ_004",
+          "executionGraph": [
+            {
+              "stepId": "c_regions",
+              "toolName": "sales.revenue_by_region",
+              "toolVersion": "1.0.0",
+              "toolSchemaHash": "hash-sales.revenue_by_region",
+              "arguments": {
+                "from": "$now-30d",
+                "to": "$now"
+              },
+              "dependsOn": [],
+              "idempotent": true,
+              "overridable": [
+                "from",
+                "to"
+              ]
+            }
+          ],
+          "reshaping": {
+            "engine": "Named",
+            "scriptRef": "sales.revenue_by_region|bar_chart"
+          },
+          "outputShapeHash": "",
+          "outputCheck": "contract",
+          "cachePolicy": {
+            "ttlSeconds": 0,
+            "scope": "principal"
+          }
+        }
+      },
+      {
+        "type": "insertNode",
+        "parentId": "root",
+        "node": {
+          "id": "a_trend",
+          "order": "V",
+          "kind": "semantic",
+          "type": "timeseries_chart",
+          "typeVersion": "1.0.0",
+          "span": 8,
+          "row": 1,
+          "rowSpan": 4,
+          "column": 1,
+          "label": {
+            "key": "Revenue — daily",
+            "fallback": "Revenue — daily"
+          },
+          "props": {
+            "role": "what"
+          },
+          "binding": {
+            "handle": "OPQ_001",
+            "priority": "P0"
+          }
+        }
+      },
+      {
+        "type": "insertNode",
+        "parentId": "root",
+        "node": {
+          "id": "b_summary",
+          "order": "k",
+          "kind": "semantic",
+          "type": "metric_card",
+          "typeVersion": "1.0.0",
+          "span": 4,
+          "row": 5,
+          "rowSpan": 2,
+          "column": 1,
+          "label": {
+            "key": "Revenue (30d)",
+            "fallback": "Revenue (30d)"
+          },
+          "props": {
+            "role": "what"
+          },
+          "binding": {
+            "handle": "OPQ_002",
+            "priority": "P1"
+          }
+        }
+      },
+      {
+        "type": "insertNode",
+        "parentId": "root",
+        "node": {
+          "id": "d_stock",
+          "order": "s",
+          "kind": "semantic",
+          "type": "data_table",
+          "typeVersion": "1.0.0",
+          "span": 6,
+          "row": 7,
+          "rowSpan": 4,
+          "column": 1,
+          "label": {
+            "key": "Stockout risk",
+            "fallback": "Stockout risk"
+          },
+          "props": {
+            "role": "why"
+          },
+          "binding": {
+            "handle": "OPQ_003",
+            "priority": "P2"
+          }
+        }
+      },
+      {
+        "type": "insertNode",
+        "parentId": "root",
+        "node": {
+          "id": "c_regions",
+          "order": "w",
+          "kind": "semantic",
+          "type": "bar_chart",
+          "typeVersion": "1.0.0",
+          "span": 10,
+          "row": 11,
+          "rowSpan": 4,
+          "column": 3,
+          "label": {
+            "key": "Revenue by region",
+            "fallback": "Revenue by region"
+          },
+          "props": {
+            "role": "why"
+          },
+          "binding": {
+            "handle": "OPQ_004",
+            "priority": "P1"
+          }
+        }
+      }
+    ],
+    "findings": [],
+    "fields": {
+      "title": "Stacked overview",
+      "timeRange": {
+        "preset": "30d"
+      },
+      "filters": {
+        "dashboard": [],
+        "byComponent": {
+          "a_trend": [],
+          "b_summary": [],
+          "d_stock": [],
+          "c_regions": []
+        }
+      }
+    },
+    "title": "Stacked overview",
+    "summary": "Four widgets a model placed on top of each other.",
+    "data": {
+      "OPQ_001": {
+        "type": "timeseries",
+        "series": [
+          {
+            "label": "Revenue",
+            "unit": "USD",
+            "axis": "left",
+            "points": [
+              {
+                "timestamp": "2026-01-01",
+                "value": 12000
+              },
+              {
+                "timestamp": "2026-01-02",
+                "value": 9800
+              }
+            ]
+          },
+          {
+            "label": "Orders",
+            "unit": "orders",
+            "axis": "right",
+            "points": [
+              {
+                "timestamp": "2026-01-01",
+                "value": 120
+              },
+              {
+                "timestamp": "2026-01-02",
+                "value": 95
+              }
+            ]
+          }
+        ]
+      },
+      "OPQ_002": {
+        "type": "metric",
+        "value": 42000,
+        "unit": "USD",
+        "label": "Gross revenue",
+        "deltaPct": -14.9
+      },
+      "OPQ_003": {
+        "type": "table",
+        "columns": [
+          "SKU",
+          "Product",
+          "Warehouse",
+          "Region",
+          "Qty",
+          "Reorder at"
+        ],
+        "rows": [
+          [
+            "SKU-ALPHA",
+            "Alpha",
+            "Reno",
+            "NA",
+            4,
+            10
+          ],
+          [
+            "SKU-BRAVO",
+            "Bravo",
+            "Columbus",
+            "NA",
+            40,
+            10
+          ]
+        ]
+      },
+      "OPQ_004": {
+        "type": "bars",
+        "unit": "USD",
+        "bars": [
+          {
+            "label": "NA",
+            "value": 20000
+          },
+          {
+            "label": "EMEA",
+            "value": 11000
+          }
+        ]
+      }
+    },
+    "scripts": {},
+    "outcome": {
+      "attempts": 1,
+      "parseRetries": 0,
+      "failureKinds": [],
+      "result": "clean",
+      "widgetsPlanned": 4,
+      "widgetsKept": 4
+    }
+  },
+  "compose: corpus:wizard-view": {
+    "ops": [
+      {
+        "type": "remapProvider",
+        "handle": "OPQ_001",
+        "spec": {
+          "handle": "OPQ_001",
+          "executionGraph": [
+            {
+              "stepId": "headline",
+              "toolName": "sales.summary",
+              "toolVersion": "1.0.0",
+              "toolSchemaHash": "hash-sales.summary",
+              "arguments": {
+                "from": "$now-30d",
+                "to": "$now"
+              },
+              "dependsOn": [],
+              "idempotent": true,
+              "overridable": [
+                "from",
+                "to"
+              ]
+            }
+          ],
+          "reshaping": {
+            "engine": "Named",
+            "scriptRef": "sales.summary|metric_card"
+          },
+          "outputShapeHash": "",
+          "outputCheck": "contract",
+          "cachePolicy": {
+            "ttlSeconds": 0,
+            "scope": "principal"
+          }
+        }
+      },
+      {
+        "type": "remapProvider",
+        "handle": "OPQ_002",
+        "spec": {
+          "handle": "OPQ_002",
+          "executionGraph": [
+            {
+              "stepId": "by_region",
+              "toolName": "sales.revenue_by_region",
+              "toolVersion": "1.0.0",
+              "toolSchemaHash": "hash-sales.revenue_by_region",
+              "arguments": {
+                "from": "$now-30d",
+                "to": "$now"
+              },
+              "dependsOn": [],
+              "idempotent": true,
+              "overridable": [
+                "from",
+                "to"
+              ]
+            }
+          ],
+          "reshaping": {
+            "engine": "Named",
+            "scriptRef": "sales.revenue_by_region|bar_chart"
+          },
+          "outputShapeHash": "",
+          "outputCheck": "contract",
+          "cachePolicy": {
+            "ttlSeconds": 0,
+            "scope": "principal"
+          }
+        }
+      },
+      {
+        "type": "insertNode",
+        "parentId": "root",
+        "node": {
+          "id": "view:steps",
+          "order": "V",
+          "kind": "container",
+          "direction": "column",
+          "span": 12,
+          "title": {
+            "key": "Walkthrough",
+            "fallback": "Walkthrough"
+          },
+          "role": "wizard",
+          "children": []
+        }
+      },
+      {
+        "type": "insertNode",
+        "parentId": "view:steps",
+        "node": {
+          "id": "headline",
+          "order": "V",
+          "kind": "semantic",
+          "type": "metric_card",
+          "typeVersion": "1.0.0",
+          "span": 12,
+          "label": {
+            "key": "Revenue (30d)",
+            "fallback": "Revenue (30d)"
+          },
+          "props": {
+            "role": "what"
+          },
+          "binding": {
+            "handle": "OPQ_001",
+            "priority": "P0"
+          }
+        }
+      },
+      {
+        "type": "insertNode",
+        "parentId": "view:steps",
+        "node": {
+          "id": "by_region",
+          "order": "k",
+          "kind": "semantic",
+          "type": "bar_chart",
+          "typeVersion": "1.0.0",
+          "span": 12,
+          "label": {
+            "key": "Revenue by region",
+            "fallback": "Revenue by region"
+          },
+          "props": {
+            "role": "why"
+          },
+          "binding": {
+            "handle": "OPQ_002",
+            "priority": "P1"
+          }
+        }
+      },
+      {
+        "type": "insertNode",
+        "parentId": "view:steps",
+        "node": {
+          "id": "caveat",
+          "order": "s",
+          "kind": "semantic",
+          "type": "note",
+          "typeVersion": "1.0.0",
+          "span": 12,
+          "label": {
+            "key": "How to read this",
+            "fallback": "How to read this"
+          },
+          "props": {
+            "text": {
+              "key": "Revenue is gross and excludes refunds settled after the period close.",
+              "fallback": "Revenue is gross and excludes refunds settled after the period close."
+            },
+            "role": "why"
+          }
+        }
+      }
+    ],
+    "findings": [],
+    "fields": {
+      "title": "Revenue walkthrough",
+      "timeRange": {
+        "preset": "30d"
+      },
+      "filters": {
+        "dashboard": [],
+        "byComponent": {
+          "headline": [],
+          "by_region": []
+        }
+      },
+      "views": [
+        {
+          "id": "steps",
+          "kind": "wizard",
+          "title": "Walkthrough"
+        }
+      ]
+    },
+    "title": "Revenue walkthrough",
+    "summary": "Headline revenue, then where it comes from, then how to read it.",
+    "data": {
+      "OPQ_001": {
+        "type": "metric",
+        "value": 42000,
+        "unit": "USD",
+        "label": "Gross revenue",
+        "deltaPct": -14.9
+      },
+      "OPQ_002": {
+        "type": "bars",
+        "unit": "USD",
+        "bars": [
+          {
+            "label": "NA",
+            "value": 20000
+          },
+          {
+            "label": "EMEA",
+            "value": 11000
+          }
+        ]
+      }
+    },
+    "scripts": {},
+    "outcome": {
+      "attempts": 1,
+      "parseRetries": 0,
+      "failureKinds": [],
+      "result": "clean",
+      "widgetsPlanned": 3,
+      "widgetsKept": 3
+    }
+  },
+  "compose: corpus:rtl-and-long-titles": {
+    "ops": [
+      {
+        "type": "remapProvider",
+        "handle": "OPQ_001",
+        "spec": {
+          "handle": "OPQ_001",
+          "executionGraph": [
+            {
+              "stepId": "rtl_trend",
+              "toolName": "sales.revenue_timeseries",
+              "toolVersion": "1.0.0",
+              "toolSchemaHash": "hash-sales.revenue_timeseries",
+              "arguments": {
+                "from": "$now-30d",
+                "to": "$now",
+                "granularity": "day"
+              },
+              "dependsOn": [],
+              "idempotent": true,
+              "overridable": [
+                "from",
+                "granularity",
+                "to"
+              ]
+            }
+          ],
+          "reshaping": {
+            "engine": "Named",
+            "scriptRef": "sales.revenue_timeseries|timeseries_chart"
+          },
+          "outputShapeHash": "",
+          "outputCheck": "contract",
+          "cachePolicy": {
+            "ttlSeconds": 0,
+            "scope": "principal"
+          }
+        }
+      },
+      {
+        "type": "remapProvider",
+        "handle": "OPQ_002",
+        "spec": {
+          "handle": "OPQ_002",
+          "executionGraph": [
+            {
+              "stepId": "long_title",
+              "toolName": "sales.summary",
+              "toolVersion": "1.0.0",
+              "toolSchemaHash": "hash-sales.summary",
+              "arguments": {
+                "from": "$now-30d",
+                "to": "$now"
+              },
+              "dependsOn": [],
+              "idempotent": true,
+              "overridable": [
+                "from",
+                "to"
+              ]
+            }
+          ],
+          "reshaping": {
+            "engine": "Named",
+            "scriptRef": "sales.summary|metric_card"
+          },
+          "outputShapeHash": "",
+          "outputCheck": "contract",
+          "cachePolicy": {
+            "ttlSeconds": 0,
+            "scope": "principal"
+          }
+        }
+      },
+      {
+        "type": "remapProvider",
+        "handle": "OPQ_003",
+        "spec": {
+          "handle": "OPQ_003",
+          "executionGraph": [
+            {
+              "stepId": "emoji_title",
+              "toolName": "sales.revenue_by_region",
+              "toolVersion": "1.0.0",
+              "toolSchemaHash": "hash-sales.revenue_by_region",
+              "arguments": {
+                "from": "$now-30d",
+                "to": "$now"
+              },
+              "dependsOn": [],
+              "idempotent": true,
+              "overridable": [
+                "from",
+                "to"
+              ]
+            }
+          ],
+          "reshaping": {
+            "engine": "Named",
+            "scriptRef": "sales.revenue_by_region|bar_chart"
+          },
+          "outputShapeHash": "",
+          "outputCheck": "contract",
+          "cachePolicy": {
+            "ttlSeconds": 0,
+            "scope": "principal"
+          }
+        }
+      },
+      {
+        "type": "insertNode",
+        "parentId": "root",
+        "node": {
+          "id": "rtl_trend",
+          "order": "V",
+          "kind": "semantic",
+          "type": "timeseries_chart",
+          "typeVersion": "1.0.0",
+          "span": 12,
+          "row": 1,
+          "rowSpan": 4,
+          "column": 1,
+          "label": {
+            "key": "الإيرادات اليومية على مدى الثلاثين يوماً الماضية",
+            "fallback": "الإيرادات اليومية على مدى الثلاثين يوماً الماضية"
+          },
+          "props": {
+            "role": "what"
+          },
+          "binding": {
+            "handle": "OPQ_001",
+            "priority": "P0"
+          }
+        }
+      },
+      {
+        "type": "insertNode",
+        "parentId": "root",
+        "node": {
+          "id": "long_title",
+          "order": "k",
+          "kind": "semantic",
+          "type": "metric_card",
+          "typeVersion": "1.0.0",
+          "span": 4,
+          "row": 5,
+          "rowSpan": 2,
+          "column": 1,
+          "label": {
+            "key": "Gross revenue across every region, channel and product category, last 30 days",
+            "fallback": "Gross revenue across every region, channel and product category, last 30 days"
+          },
+          "props": {
+            "role": "what"
+          },
+          "binding": {
+            "handle": "OPQ_002",
+            "priority": "P1"
+          }
+        }
+      },
+      {
+        "type": "insertNode",
+        "parentId": "root",
+        "node": {
+          "id": "emoji_title",
+          "order": "s",
+          "kind": "semantic",
+          "type": "bar_chart",
+          "typeVersion": "1.0.0",
+          "span": 8,
+          "row": 5,
+          "rowSpan": 4,
+          "column": 5,
+          "label": {
+            "key": "📈 Revenue by region — Å Ω 汉字 عربى",
+            "fallback": "📈 Revenue by region — Å Ω 汉字 عربى"
+          },
+          "props": {
+            "role": "why"
+          },
+          "binding": {
+            "handle": "OPQ_003",
+            "priority": "P2"
+          }
+        }
+      }
+    ],
+    "findings": [],
+    "fields": {
+      "title": "تقرير المبيعات والمخزون",
+      "timeRange": {
+        "preset": "30d"
+      },
+      "filters": {
+        "dashboard": [],
+        "byComponent": {
+          "rtl_trend": [],
+          "long_title": [],
+          "emoji_title": []
+        }
+      }
+    },
+    "title": "تقرير المبيعات والمخزون",
+    "summary": "A dashboard whose generated titles stress text handling rather than data.",
+    "data": {
+      "OPQ_001": {
+        "type": "timeseries",
+        "series": [
+          {
+            "label": "Revenue",
+            "unit": "USD",
+            "axis": "left",
+            "points": [
+              {
+                "timestamp": "2026-01-01",
+                "value": 12000
+              },
+              {
+                "timestamp": "2026-01-02",
+                "value": 9800
+              }
+            ]
+          },
+          {
+            "label": "Orders",
+            "unit": "orders",
+            "axis": "right",
+            "points": [
+              {
+                "timestamp": "2026-01-01",
+                "value": 120
+              },
+              {
+                "timestamp": "2026-01-02",
+                "value": 95
+              }
+            ]
+          }
+        ]
+      },
+      "OPQ_002": {
+        "type": "metric",
+        "value": 42000,
+        "unit": "USD",
+        "label": "Gross revenue",
+        "deltaPct": -14.9
+      },
+      "OPQ_003": {
+        "type": "bars",
+        "unit": "USD",
+        "bars": [
+          {
+            "label": "NA",
+            "value": 20000
+          },
+          {
+            "label": "EMEA",
+            "value": 11000
+          }
+        ]
+      }
+    },
+    "scripts": {},
+    "outcome": {
+      "attempts": 1,
+      "parseRetries": 0,
+      "failureKinds": [],
+      "result": "clean",
+      "widgetsPlanned": 3,
+      "widgetsKept": 3
+    }
+  },
+  "compose: corpus:partial-drop": {
+    "ops": [
+      {
+        "type": "remapProvider",
+        "handle": "OPQ_001",
+        "spec": {
+          "handle": "OPQ_001",
+          "executionGraph": [
+            {
+              "stepId": "revenue_trend",
+              "toolName": "sales.revenue_timeseries",
+              "toolVersion": "1.0.0",
+              "toolSchemaHash": "hash-sales.revenue_timeseries",
+              "arguments": {
+                "from": "$now-30d",
+                "to": "$now",
+                "granularity": "day"
+              },
+              "dependsOn": [],
+              "idempotent": true,
+              "overridable": [
+                "from",
+                "granularity",
+                "to"
+              ]
+            }
+          ],
+          "reshaping": {
+            "engine": "Named",
+            "scriptRef": "sales.revenue_timeseries|timeseries_chart"
+          },
+          "outputShapeHash": "",
+          "outputCheck": "contract",
+          "cachePolicy": {
+            "ttlSeconds": 0,
+            "scope": "principal"
+          }
+        }
+      },
+      {
+        "type": "remapProvider",
+        "handle": "OPQ_003",
+        "spec": {
+          "handle": "OPQ_003",
+          "executionGraph": [
+            {
+              "stepId": "by_region",
+              "toolName": "sales.revenue_by_region",
+              "toolVersion": "1.0.0",
+              "toolSchemaHash": "hash-sales.revenue_by_region",
+              "arguments": {
+                "from": "$now-30d",
+                "to": "$now"
+              },
+              "dependsOn": [],
+              "idempotent": true,
+              "overridable": [
+                "from",
+                "to"
+              ]
+            }
+          ],
+          "reshaping": {
+            "engine": "Named",
+            "scriptRef": "sales.revenue_by_region|bar_chart"
+          },
+          "outputShapeHash": "",
+          "outputCheck": "contract",
+          "cachePolicy": {
+            "ttlSeconds": 0,
+            "scope": "principal"
+          }
+        }
+      },
+      {
+        "type": "insertNode",
+        "parentId": "root",
+        "node": {
+          "id": "revenue_trend",
+          "order": "V",
+          "kind": "semantic",
+          "type": "timeseries_chart",
+          "typeVersion": "1.0.0",
+          "span": 12,
+          "row": 1,
+          "rowSpan": 4,
+          "column": 1,
+          "label": {
+            "key": "Revenue — daily",
+            "fallback": "Revenue — daily"
+          },
+          "props": {
+            "role": "what"
+          },
+          "binding": {
+            "handle": "OPQ_001",
+            "priority": "P0"
+          }
+        }
+      },
+      {
+        "type": "insertNode",
+        "parentId": "root",
+        "node": {
+          "id": "by_region",
+          "order": "k",
+          "kind": "semantic",
+          "type": "bar_chart",
+          "typeVersion": "1.0.0",
+          "span": 8,
+          "row": 5,
+          "rowSpan": 4,
+          "column": 5,
+          "label": {
+            "key": "Revenue by region (30d)",
+            "fallback": "Revenue by region (30d)"
+          },
+          "props": {
+            "role": "why"
+          },
+          "binding": {
+            "handle": "OPQ_003",
+            "priority": "P1"
+          }
+        }
+      },
+      {
+        "type": "insertNode",
+        "parentId": "root",
+        "node": {
+          "id": "caveat",
+          "order": "s",
+          "kind": "semantic",
+          "type": "note",
+          "typeVersion": "1.0.0",
+          "span": 12,
+          "row": 9,
+          "rowSpan": 2,
+          "column": 1,
+          "label": {
+            "key": "How to read this",
+            "fallback": "How to read this"
+          },
+          "props": {
+            "text": {
+              "key": "Revenue is gross and excludes refunds settled after the period close.",
+              "fallback": "Revenue is gross and excludes refunds settled after the period close."
+            },
+            "role": "why"
+          }
+        }
+      }
+    ],
+    "findings": [],
+    "fields": {
+      "title": "Revenue overview",
+      "timeRange": {
+        "preset": "30d"
+      },
+      "filters": {
+        "dashboard": [],
+        "byComponent": {
+          "revenue_trend": [],
+          "headline": [],
+          "by_region": []
+        }
+      }
+    },
+    "title": "Revenue overview",
+    "summary": "Revenue over time, by region, and as a headline figure. (I dropped 1 widget(s) whose data wiring failed validation.)",
+    "data": {
+      "OPQ_001": {
+        "type": "timeseries",
+        "series": [
+          {
+            "label": "Revenue",
+            "unit": "USD",
+            "axis": "left",
+            "points": [
+              {
+                "timestamp": "2026-01-01",
+                "value": 12000
+              },
+              {
+                "timestamp": "2026-01-02",
+                "value": 9800
+              }
+            ]
+          },
+          {
+            "label": "Orders",
+            "unit": "orders",
+            "axis": "right",
+            "points": [
+              {
+                "timestamp": "2026-01-01",
+                "value": 120
+              },
+              {
+                "timestamp": "2026-01-02",
+                "value": 95
+              }
+            ]
+          }
+        ]
+      },
+      "OPQ_003": {
+        "type": "bars",
+        "unit": "USD",
+        "bars": [
+          {
+            "label": "NA",
+            "value": 20000
+          },
+          {
+            "label": "EMEA",
+            "value": 11000
+          }
+        ]
+      }
+    },
+    "scripts": {},
+    "outcome": {
+      "attempts": 2,
+      "parseRetries": 0,
+      "failureKinds": [
+        "wrongShapeForWidget"
+      ],
+      "result": "partial",
+      "widgetsPlanned": 4,
+      "widgetsKept": 3
+    }
+  },
+  "ir: dangling-dependency": {
+    "layout": {
+      "blueprintId": "bp",
+      "title": "Best seller stock",
+      "components": [
+        {
+          "id": "revenue_trend",
+          "type": "timeseries_chart",
+          "title": "Revenue — daily",
+          "role": "what",
+          "position": {
+            "x": 0,
+            "y": 0,
+            "w": 12,
+            "h": 4
+          },
+          "priority": "P0",
+          "config": {},
+          "opaqueHandle": "OPQ_001"
+        },
+        {
+          "id": "leader_stock",
+          "type": "data_table",
+          "title": "Stock for the best seller",
+          "role": "why",
+          "position": {
+            "x": 0,
+            "y": 4,
+            "w": 12,
+            "h": 4
+          },
+          "priority": "P1",
+          "config": {},
+          "opaqueHandle": "OPQ_002"
+        }
+      ],
+      "filters": {
+        "dashboard": [
+          {
+            "name": "region",
+            "label": "Region",
+            "kind": "text",
+            "control": "param",
+            "required": false,
+            "appliesTo": [
+              "revenue_trend",
+              "leader_stock"
+            ],
+            "scope": "dashboard"
+          }
+        ],
+        "byComponent": {
+          "revenue_trend": [
+            {
+              "name": "region",
+              "label": "Region",
+              "kind": "text",
+              "control": "param",
+              "required": false,
+              "appliesTo": [
+                "revenue_trend",
+                "leader_stock"
+              ],
+              "scope": "dashboard"
+            }
+          ],
+          "leader_stock": [
+            {
+              "name": "region",
+              "label": "Region",
+              "kind": "text",
+              "control": "param",
+              "required": false,
+              "appliesTo": [
+                "revenue_trend",
+                "leader_stock"
+              ],
+              "scope": "dashboard"
+            }
+          ]
+        }
+      }
+    },
+    "manifest": {
+      "nodes": [
+        {
+          "id": "revenue_trend",
+          "componentId": "revenue_trend",
+          "componentType": "timeseries_chart",
+          "outputHandle": "OPQ_001",
+          "tool": "sales.revenue_timeseries",
+          "params": {
+            "from": "$now-30d",
+            "to": "$now",
+            "granularity": "day"
+          },
+          "dependsOn": [],
+          "expectedSchemaHash": "sha:sales.revenue_timeseries",
+          "reshape": {},
+          "priority": "P0",
+          "filterable": [
+            "region"
+          ]
+        },
+        {
+          "id": "leader_stock",
+          "componentId": "leader_stock",
+          "componentType": "data_table",
+          "outputHandle": "OPQ_002",
+          "tool": "inventory.levels",
+          "params": {
+            "skus": [
+              "{{nodes.best_sellers.output.rows[0].sku}}"
+            ]
+          },
+          "dependsOn": [
+            "best_sellers"
+          ],
+          "expectedSchemaHash": "sha:inventory.levels",
+          "reshape": {},
+          "priority": "P1",
+          "filterable": [
+            "region"
+          ]
+        }
+      ]
+    }
+  },
+  "ir: dependency-cycle": {
+    "layout": {
+      "blueprintId": "bp",
+      "title": "Cross-referenced revenue and stock",
+      "components": [
+        {
+          "id": "top_sellers",
+          "type": "data_table",
+          "title": "Top sellers among low-stock items",
+          "role": "what",
+          "position": {
+            "x": 0,
+            "y": 0,
+            "w": 12,
+            "h": 4
+          },
+          "priority": "P0",
+          "config": {},
+          "opaqueHandle": "OPQ_001"
+        },
+        {
+          "id": "low_stock",
+          "type": "data_table",
+          "title": "Stock for the top sellers",
+          "role": "why",
+          "position": {
+            "x": 0,
+            "y": 4,
+            "w": 12,
+            "h": 4
+          },
+          "priority": "P1",
+          "config": {},
+          "opaqueHandle": "OPQ_002"
+        }
+      ],
+      "filters": {
+        "dashboard": [
+          {
+            "name": "region",
+            "label": "Region",
+            "kind": "text",
+            "control": "param",
+            "required": false,
+            "appliesTo": [
+              "top_sellers",
+              "low_stock"
+            ],
+            "scope": "dashboard"
+          }
+        ],
+        "byComponent": {
+          "top_sellers": [
+            {
+              "name": "region",
+              "label": "Region",
+              "kind": "text",
+              "control": "param",
+              "required": false,
+              "appliesTo": [
+                "top_sellers",
+                "low_stock"
+              ],
+              "scope": "dashboard"
+            }
+          ],
+          "low_stock": [
+            {
+              "name": "region",
+              "label": "Region",
+              "kind": "text",
+              "control": "param",
+              "required": false,
+              "appliesTo": [
+                "top_sellers",
+                "low_stock"
+              ],
+              "scope": "dashboard"
+            }
+          ]
+        }
+      }
+    },
+    "manifest": {
+      "nodes": [
+        {
+          "id": "top_sellers",
+          "componentId": "top_sellers",
+          "componentType": "data_table",
+          "outputHandle": "OPQ_001",
+          "tool": "sales.top_products",
+          "params": {
+            "from": "$now-30d",
+            "to": "$now",
+            "skus": [
+              "{{nodes.low_stock.output.items[0].sku}}"
+            ]
+          },
+          "dependsOn": [
+            "low_stock"
+          ],
+          "expectedSchemaHash": "sha:sales.top_products",
+          "reshape": {},
+          "priority": "P0",
+          "filterable": [
+            "region"
+          ]
+        },
+        {
+          "id": "low_stock",
+          "componentId": "low_stock",
+          "componentType": "data_table",
+          "outputHandle": "OPQ_002",
+          "tool": "inventory.levels",
+          "params": {
+            "skus": [
+              "{{nodes.top_sellers.output.rows[0].sku}}"
+            ]
+          },
+          "dependsOn": [
+            "top_sellers"
+          ],
+          "expectedSchemaHash": "sha:inventory.levels",
+          "reshape": {},
+          "priority": "P1",
+          "filterable": [
+            "region"
+          ]
+        }
+      ]
+    }
+  },
+  "ir: dependent-chain": {
+    "layout": {
+      "blueprintId": "bp",
+      "title": "Top product deep dive",
+      "components": [
+        {
+          "id": "top_products",
+          "type": "data_table",
+          "title": "Top products (30d)",
+          "role": "what",
+          "position": {
+            "x": 0,
+            "y": 0,
+            "w": 12,
+            "h": 4
+          },
+          "priority": "P0",
+          "config": {},
+          "opaqueHandle": "OPQ_001"
+        },
+        {
+          "id": "leader_stock",
+          "type": "data_table",
+          "title": "Stock for the leading SKU",
+          "role": "why",
+          "position": {
+            "x": 0,
+            "y": 4,
+            "w": 6,
+            "h": 4
+          },
+          "priority": "P1",
+          "config": {},
+          "opaqueHandle": "OPQ_002"
+        },
+        {
+          "id": "leader_trend",
+          "type": "timeseries_chart",
+          "title": "Stock trend for that SKU",
+          "role": "why",
+          "position": {
+            "x": 6,
+            "y": 4,
+            "w": 6,
+            "h": 4
+          },
+          "priority": "P2",
+          "config": {},
+          "opaqueHandle": "OPQ_003"
+        }
+      ],
+      "filters": {
+        "dashboard": [
+          {
+            "name": "region",
+            "label": "Region",
+            "kind": "text",
+            "control": "param",
+            "required": false,
+            "appliesTo": [
+              "top_products",
+              "leader_stock",
+              "leader_trend"
+            ],
+            "scope": "dashboard"
+          }
+        ],
+        "byComponent": {
+          "top_products": [
+            {
+              "name": "region",
+              "label": "Region",
+              "kind": "text",
+              "control": "param",
+              "required": false,
+              "appliesTo": [
+                "top_products",
+                "leader_stock",
+                "leader_trend"
+              ],
+              "scope": "dashboard"
+            }
+          ],
+          "leader_stock": [
+            {
+              "name": "region",
+              "label": "Region",
+              "kind": "text",
+              "control": "param",
+              "required": false,
+              "appliesTo": [
+                "top_products",
+                "leader_stock",
+                "leader_trend"
+              ],
+              "scope": "dashboard"
+            }
+          ],
+          "leader_trend": [
+            {
+              "name": "region",
+              "label": "Region",
+              "kind": "text",
+              "control": "param",
+              "required": false,
+              "appliesTo": [
+                "top_products",
+                "leader_stock",
+                "leader_trend"
+              ],
+              "scope": "dashboard"
+            }
+          ]
+        }
+      }
+    },
+    "manifest": {
+      "nodes": [
+        {
+          "id": "top_products",
+          "componentId": "top_products",
+          "componentType": "data_table",
+          "outputHandle": "OPQ_001",
+          "tool": "sales.top_products",
+          "params": {
+            "from": "$now-30d",
+            "to": "$now",
+            "limit": 5
+          },
+          "dependsOn": [],
+          "expectedSchemaHash": "sha:sales.top_products",
+          "reshape": {},
+          "priority": "P0",
+          "filterable": [
+            "region"
+          ]
+        },
+        {
+          "id": "leader_stock",
+          "componentId": "leader_stock",
+          "componentType": "data_table",
+          "outputHandle": "OPQ_002",
+          "tool": "inventory.levels",
+          "params": {
+            "skus": [
+              "{{nodes.top_products.output.rows[0].sku}}"
+            ]
+          },
+          "dependsOn": [
+            "top_products"
+          ],
+          "expectedSchemaHash": "sha:inventory.levels",
+          "reshape": {},
+          "priority": "P1",
+          "filterable": [
+            "region"
+          ]
+        },
+        {
+          "id": "leader_trend",
+          "componentId": "leader_trend",
+          "componentType": "timeseries_chart",
+          "outputHandle": "OPQ_003",
+          "tool": "inventory.timeseries",
+          "params": {
+            "from": "$now-30d",
+            "to": "$now",
+            "granularity": "day",
+            "warehouse": "{{nodes.leader_stock.output.items[0].warehouse}}"
+          },
+          "dependsOn": [
+            "leader_stock"
+          ],
+          "expectedSchemaHash": "sha:inventory.timeseries",
+          "reshape": {},
+          "priority": "P2",
+          "filterable": [
+            "region"
+          ]
+        }
+      ]
+    }
+  },
+  "ir: depends-on-static": {
+    "layout": {
+      "blueprintId": "bp",
+      "title": "Commentary and stock",
+      "components": [
+        {
+          "id": "commentary",
+          "type": "note",
+          "title": "This week's callout",
+          "role": "what",
+          "position": {
+            "x": 0,
+            "y": 0,
+            "w": 12,
+            "h": 2
+          },
+          "priority": "P0",
+          "config": {
+            "text": "SKU-1042 has been selling through unusually fast."
+          }
+        },
+        {
+          "id": "callout_stock",
+          "type": "data_table",
+          "title": "Stock for the called-out SKU",
+          "role": "why",
+          "position": {
+            "x": 0,
+            "y": 2,
+            "w": 12,
+            "h": 4
+          },
+          "priority": "P1",
+          "config": {},
+          "opaqueHandle": "OPQ_001"
+        }
+      ],
+      "filters": {
+        "dashboard": [],
+        "byComponent": {
+          "callout_stock": [
+            {
+              "name": "region",
+              "label": "Region",
+              "kind": "text",
+              "control": "param",
+              "required": false,
+              "appliesTo": [
+                "callout_stock"
+              ],
+              "scope": "widget"
+            }
+          ]
+        }
+      }
+    },
+    "manifest": {
+      "nodes": [
+        {
+          "id": "callout_stock",
+          "componentId": "callout_stock",
+          "componentType": "data_table",
+          "outputHandle": "OPQ_001",
+          "tool": "inventory.levels",
+          "params": {
+            "skus": [
+              "{{nodes.commentary.output.sku}}"
+            ]
+          },
+          "dependsOn": [
+            "commentary"
+          ],
+          "expectedSchemaHash": "sha:inventory.levels",
+          "reshape": {},
+          "priority": "P1",
+          "filterable": [
+            "region"
+          ]
+        }
+      ]
+    }
+  },
+  "ir: max-components": {
+    "layout": {
+      "blueprintId": "bp",
+      "title": "Full sales & inventory readout",
+      "components": [
+        {
+          "id": "revenue_trend",
+          "type": "timeseries_chart",
+          "title": "Revenue — daily",
+          "role": "what",
+          "position": {
+            "x": 0,
+            "y": 0,
+            "w": 8,
+            "h": 4
+          },
+          "priority": "P0",
+          "config": {},
+          "opaqueHandle": "OPQ_001"
+        },
+        {
+          "id": "revenue_summary",
+          "type": "metric_card",
+          "title": "Revenue (30d)",
+          "role": "what",
+          "position": {
+            "x": 8,
+            "y": 0,
+            "w": 4,
+            "h": 2
+          },
+          "priority": "P0",
+          "config": {},
+          "opaqueHandle": "OPQ_002"
+        },
+        {
+          "id": "stock_status",
+          "type": "status_card",
+          "title": "Top-seller stock health",
+          "role": "why",
+          "position": {
+            "x": 8,
+            "y": 2,
+            "w": 4,
+            "h": 2
+          },
+          "priority": "P2",
+          "config": {},
+          "opaqueHandle": "OPQ_003"
+        },
+        {
+          "id": "by_region",
+          "type": "bar_chart",
+          "title": "Revenue by region (30d)",
+          "role": "why",
+          "position": {
+            "x": 0,
+            "y": 4,
+            "w": 6,
+            "h": 4
+          },
+          "priority": "P1",
+          "config": {},
+          "opaqueHandle": "OPQ_004"
+        },
+        {
+          "id": "top_products",
+          "type": "data_table",
+          "title": "Top products (30d)",
+          "role": "why",
+          "position": {
+            "x": 6,
+            "y": 4,
+            "w": 6,
+            "h": 4
+          },
+          "priority": "P1",
+          "config": {},
+          "opaqueHandle": "OPQ_005"
+        },
+        {
+          "id": "stock_levels",
+          "type": "data_table",
+          "title": "Stockout risk",
+          "role": "why",
+          "position": {
+            "x": 0,
+            "y": 8,
+            "w": 6,
+            "h": 4
+          },
+          "priority": "P1",
+          "config": {},
+          "opaqueHandle": "OPQ_006"
+        },
+        {
+          "id": "stock_trend",
+          "type": "timeseries_chart",
+          "title": "Stock on hand — daily",
+          "role": "why",
+          "position": {
+            "x": 6,
+            "y": 8,
+            "w": 6,
+            "h": 4
+          },
+          "priority": "P2",
+          "config": {},
+          "opaqueHandle": "OPQ_007"
+        },
+        {
+          "id": "catalogue",
+          "type": "data_table",
+          "title": "Product catalogue",
+          "role": "why",
+          "position": {
+            "x": 0,
+            "y": 12,
+            "w": 8,
+            "h": 4
+          },
+          "priority": "P2",
+          "config": {},
+          "opaqueHandle": "OPQ_008"
+        },
+        {
+          "id": "regions",
+          "type": "data_table",
+          "title": "Regions",
+          "role": "why",
+          "position": {
+            "x": 8,
+            "y": 12,
+            "w": 4,
+            "h": 4
+          },
+          "priority": "P2",
+          "config": {},
+          "opaqueHandle": "OPQ_009"
+        },
+        {
+          "id": "method",
+          "type": "note",
+          "title": "Method",
+          "role": "why",
+          "position": {
+            "x": 0,
+            "y": 16,
+            "w": 12,
+            "h": 2
+          },
+          "priority": "P2",
+          "config": {
+            "text": "All figures are gross and exclude refunds settled after period close."
+          }
+        }
+      ],
+      "filters": {
+        "dashboard": [
+          {
+            "name": "region",
+            "label": "Region",
+            "kind": "text",
+            "control": "param",
+            "required": false,
+            "appliesTo": [
+              "revenue_trend",
+              "revenue_summary",
+              "stock_status",
+              "by_region",
+              "top_products",
+              "stock_levels",
+              "stock_trend",
+              "catalogue",
+              "regions"
+            ],
+            "scope": "dashboard"
+          }
+        ],
+        "byComponent": {
+          "revenue_trend": [
+            {
+              "name": "region",
+              "label": "Region",
+              "kind": "text",
+              "control": "param",
+              "required": false,
+              "appliesTo": [
+                "revenue_trend",
+                "revenue_summary",
+                "stock_status",
+                "by_region",
+                "top_products",
+                "stock_levels",
+                "stock_trend",
+                "catalogue",
+                "regions"
+              ],
+              "scope": "dashboard"
+            }
+          ],
+          "revenue_summary": [
+            {
+              "name": "region",
+              "label": "Region",
+              "kind": "text",
+              "control": "param",
+              "required": false,
+              "appliesTo": [
+                "revenue_trend",
+                "revenue_summary",
+                "stock_status",
+                "by_region",
+                "top_products",
+                "stock_levels",
+                "stock_trend",
+                "catalogue",
+                "regions"
+              ],
+              "scope": "dashboard"
+            }
+          ],
+          "stock_status": [
+            {
+              "name": "region",
+              "label": "Region",
+              "kind": "text",
+              "control": "param",
+              "required": false,
+              "appliesTo": [
+                "revenue_trend",
+                "revenue_summary",
+                "stock_status",
+                "by_region",
+                "top_products",
+                "stock_levels",
+                "stock_trend",
+                "catalogue",
+                "regions"
+              ],
+              "scope": "dashboard"
+            }
+          ],
+          "by_region": [
+            {
+              "name": "region",
+              "label": "Region",
+              "kind": "text",
+              "control": "param",
+              "required": false,
+              "appliesTo": [
+                "revenue_trend",
+                "revenue_summary",
+                "stock_status",
+                "by_region",
+                "top_products",
+                "stock_levels",
+                "stock_trend",
+                "catalogue",
+                "regions"
+              ],
+              "scope": "dashboard"
+            }
+          ],
+          "top_products": [
+            {
+              "name": "region",
+              "label": "Region",
+              "kind": "text",
+              "control": "param",
+              "required": false,
+              "appliesTo": [
+                "revenue_trend",
+                "revenue_summary",
+                "stock_status",
+                "by_region",
+                "top_products",
+                "stock_levels",
+                "stock_trend",
+                "catalogue",
+                "regions"
+              ],
+              "scope": "dashboard"
+            }
+          ],
+          "stock_levels": [
+            {
+              "name": "region",
+              "label": "Region",
+              "kind": "text",
+              "control": "param",
+              "required": false,
+              "appliesTo": [
+                "revenue_trend",
+                "revenue_summary",
+                "stock_status",
+                "by_region",
+                "top_products",
+                "stock_levels",
+                "stock_trend",
+                "catalogue",
+                "regions"
+              ],
+              "scope": "dashboard"
+            }
+          ],
+          "stock_trend": [
+            {
+              "name": "region",
+              "label": "Region",
+              "kind": "text",
+              "control": "param",
+              "required": false,
+              "appliesTo": [
+                "revenue_trend",
+                "revenue_summary",
+                "stock_status",
+                "by_region",
+                "top_products",
+                "stock_levels",
+                "stock_trend",
+                "catalogue",
+                "regions"
+              ],
+              "scope": "dashboard"
+            }
+          ],
+          "catalogue": [
+            {
+              "name": "region",
+              "label": "Region",
+              "kind": "text",
+              "control": "param",
+              "required": false,
+              "appliesTo": [
+                "revenue_trend",
+                "revenue_summary",
+                "stock_status",
+                "by_region",
+                "top_products",
+                "stock_levels",
+                "stock_trend",
+                "catalogue",
+                "regions"
+              ],
+              "scope": "dashboard"
+            }
+          ],
+          "regions": [
+            {
+              "name": "region",
+              "label": "Region",
+              "kind": "text",
+              "control": "param",
+              "required": false,
+              "appliesTo": [
+                "revenue_trend",
+                "revenue_summary",
+                "stock_status",
+                "by_region",
+                "top_products",
+                "stock_levels",
+                "stock_trend",
+                "catalogue",
+                "regions"
+              ],
+              "scope": "dashboard"
+            }
+          ]
+        }
+      }
+    },
+    "manifest": {
+      "nodes": [
+        {
+          "id": "revenue_trend",
+          "componentId": "revenue_trend",
+          "componentType": "timeseries_chart",
+          "outputHandle": "OPQ_001",
+          "tool": "sales.revenue_timeseries",
+          "params": {
+            "from": "$now-30d",
+            "to": "$now",
+            "granularity": "day"
+          },
+          "dependsOn": [],
+          "expectedSchemaHash": "sha:sales.revenue_timeseries",
+          "reshape": {},
+          "priority": "P0",
+          "filterable": [
+            "region"
+          ]
+        },
+        {
+          "id": "revenue_summary",
+          "componentId": "revenue_summary",
+          "componentType": "metric_card",
+          "outputHandle": "OPQ_002",
+          "tool": "sales.summary",
+          "params": {
+            "from": "$now-30d",
+            "to": "$now"
+          },
+          "dependsOn": [],
+          "expectedSchemaHash": "sha:sales.summary",
+          "reshape": {},
+          "priority": "P0",
+          "filterable": [
+            "region"
+          ]
+        },
+        {
+          "id": "stock_status",
+          "componentId": "stock_status",
+          "componentType": "status_card",
+          "outputHandle": "OPQ_003",
+          "tool": "inventory.levels",
+          "params": {
+            "low_stock_only": true
+          },
+          "dependsOn": [],
+          "expectedSchemaHash": "sha:inventory.levels",
+          "reshape": {
+            "script": "(() => { const low = input.items.filter(i => i.qty <= i.reorder_point); return { type: \"status\", level: low.length > 1 ? \"critical\" : low.length === 1 ? \"warning\" : \"ok\", headline: low.length + \" position(s) at reorder point\", detail: low.slice(0, 3).map(i => i.sku).join(\", \") || undefined }; })()"
+          },
+          "priority": "P2",
+          "filterable": [
+            "region"
+          ]
+        },
+        {
+          "id": "by_region",
+          "componentId": "by_region",
+          "componentType": "bar_chart",
+          "outputHandle": "OPQ_004",
+          "tool": "sales.revenue_by_region",
+          "params": {
+            "from": "$now-30d",
+            "to": "$now"
+          },
+          "dependsOn": [],
+          "expectedSchemaHash": "sha:sales.revenue_by_region",
+          "reshape": {},
+          "priority": "P1",
+          "filterable": [
+            "region"
+          ]
+        },
+        {
+          "id": "top_products",
+          "componentId": "top_products",
+          "componentType": "data_table",
+          "outputHandle": "OPQ_005",
+          "tool": "sales.top_products",
+          "params": {
+            "from": "$now-30d",
+            "to": "$now",
+            "limit": 8
+          },
+          "dependsOn": [],
+          "expectedSchemaHash": "sha:sales.top_products",
+          "reshape": {},
+          "priority": "P1",
+          "filterable": [
+            "region"
+          ]
+        },
+        {
+          "id": "stock_levels",
+          "componentId": "stock_levels",
+          "componentType": "data_table",
+          "outputHandle": "OPQ_006",
+          "tool": "inventory.levels",
+          "params": {
+            "low_stock_only": true
+          },
+          "dependsOn": [],
+          "expectedSchemaHash": "sha:inventory.levels",
+          "reshape": {},
+          "priority": "P1",
+          "filterable": [
+            "region"
+          ]
+        },
+        {
+          "id": "stock_trend",
+          "componentId": "stock_trend",
+          "componentType": "timeseries_chart",
+          "outputHandle": "OPQ_007",
+          "tool": "inventory.timeseries",
+          "params": {
+            "from": "$now-30d",
+            "to": "$now",
+            "granularity": "day"
+          },
+          "dependsOn": [],
+          "expectedSchemaHash": "sha:inventory.timeseries",
+          "reshape": {},
+          "priority": "P2",
+          "filterable": [
+            "region"
+          ]
+        },
+        {
+          "id": "catalogue",
+          "componentId": "catalogue",
+          "componentType": "data_table",
+          "outputHandle": "OPQ_008",
+          "tool": "products.list",
+          "params": {},
+          "dependsOn": [],
+          "expectedSchemaHash": "sha:products.list",
+          "reshape": {},
+          "priority": "P2",
+          "filterable": [
+            "region"
+          ]
+        },
+        {
+          "id": "regions",
+          "componentId": "regions",
+          "componentType": "data_table",
+          "outputHandle": "OPQ_009",
+          "tool": "regions.list",
+          "params": {},
+          "dependsOn": [],
+          "expectedSchemaHash": "sha:regions.list",
+          "reshape": {},
+          "priority": "P2",
+          "filterable": [
+            "region"
+          ]
+        }
+      ]
+    }
+  },
+  "ir: overlapping-positions": {
+    "layout": {
+      "blueprintId": "bp",
+      "title": "Stacked overview",
+      "components": [
+        {
+          "id": "a_trend",
+          "type": "timeseries_chart",
+          "title": "Revenue — daily",
+          "role": "what",
+          "position": {
+            "x": 0,
+            "y": 0,
+            "w": 8,
+            "h": 4
+          },
+          "priority": "P0",
+          "config": {},
+          "opaqueHandle": "OPQ_001"
+        },
+        {
+          "id": "b_summary",
+          "type": "metric_card",
+          "title": "Revenue (30d)",
+          "role": "what",
+          "position": {
+            "x": 0,
+            "y": 4,
+            "w": 4,
+            "h": 2
+          },
+          "priority": "P1",
+          "config": {},
+          "opaqueHandle": "OPQ_002"
+        },
+        {
+          "id": "d_stock",
+          "type": "data_table",
+          "title": "Stockout risk",
+          "role": "why",
+          "position": {
+            "x": 0,
+            "y": 6,
+            "w": 6,
+            "h": 4
+          },
+          "priority": "P2",
+          "config": {},
+          "opaqueHandle": "OPQ_003"
+        },
+        {
+          "id": "c_regions",
+          "type": "bar_chart",
+          "title": "Revenue by region",
+          "role": "why",
+          "position": {
+            "x": 2,
+            "y": 10,
+            "w": 10,
+            "h": 4
+          },
+          "priority": "P1",
+          "config": {},
+          "opaqueHandle": "OPQ_004"
+        }
+      ],
+      "filters": {
+        "dashboard": [
+          {
+            "name": "region",
+            "label": "Region",
+            "kind": "text",
+            "control": "param",
+            "required": false,
+            "appliesTo": [
+              "a_trend",
+              "b_summary",
+              "d_stock",
+              "c_regions"
+            ],
+            "scope": "dashboard"
+          }
+        ],
+        "byComponent": {
+          "a_trend": [
+            {
+              "name": "region",
+              "label": "Region",
+              "kind": "text",
+              "control": "param",
+              "required": false,
+              "appliesTo": [
+                "a_trend",
+                "b_summary",
+                "d_stock",
+                "c_regions"
+              ],
+              "scope": "dashboard"
+            }
+          ],
+          "b_summary": [
+            {
+              "name": "region",
+              "label": "Region",
+              "kind": "text",
+              "control": "param",
+              "required": false,
+              "appliesTo": [
+                "a_trend",
+                "b_summary",
+                "d_stock",
+                "c_regions"
+              ],
+              "scope": "dashboard"
+            }
+          ],
+          "d_stock": [
+            {
+              "name": "region",
+              "label": "Region",
+              "kind": "text",
+              "control": "param",
+              "required": false,
+              "appliesTo": [
+                "a_trend",
+                "b_summary",
+                "d_stock",
+                "c_regions"
+              ],
+              "scope": "dashboard"
+            }
+          ],
+          "c_regions": [
+            {
+              "name": "region",
+              "label": "Region",
+              "kind": "text",
+              "control": "param",
+              "required": false,
+              "appliesTo": [
+                "a_trend",
+                "b_summary",
+                "d_stock",
+                "c_regions"
+              ],
+              "scope": "dashboard"
+            }
+          ]
+        }
+      }
+    },
+    "manifest": {
+      "nodes": [
+        {
+          "id": "a_trend",
+          "componentId": "a_trend",
+          "componentType": "timeseries_chart",
+          "outputHandle": "OPQ_001",
+          "tool": "sales.revenue_timeseries",
+          "params": {
+            "from": "$now-30d",
+            "to": "$now",
+            "granularity": "day"
+          },
+          "dependsOn": [],
+          "expectedSchemaHash": "sha:sales.revenue_timeseries",
+          "reshape": {},
+          "priority": "P0",
+          "filterable": [
+            "region"
+          ]
+        },
+        {
+          "id": "b_summary",
+          "componentId": "b_summary",
+          "componentType": "metric_card",
+          "outputHandle": "OPQ_002",
+          "tool": "sales.summary",
+          "params": {
+            "from": "$now-30d",
+            "to": "$now"
+          },
+          "dependsOn": [],
+          "expectedSchemaHash": "sha:sales.summary",
+          "reshape": {},
+          "priority": "P1",
+          "filterable": [
+            "region"
+          ]
+        },
+        {
+          "id": "d_stock",
+          "componentId": "d_stock",
+          "componentType": "data_table",
+          "outputHandle": "OPQ_003",
+          "tool": "inventory.levels",
+          "params": {
+            "low_stock_only": true
+          },
+          "dependsOn": [],
+          "expectedSchemaHash": "sha:inventory.levels",
+          "reshape": {},
+          "priority": "P2",
+          "filterable": [
+            "region"
+          ]
+        },
+        {
+          "id": "c_regions",
+          "componentId": "c_regions",
+          "componentType": "bar_chart",
+          "outputHandle": "OPQ_004",
+          "tool": "sales.revenue_by_region",
+          "params": {
+            "from": "$now-30d",
+            "to": "$now"
+          },
+          "dependsOn": [],
+          "expectedSchemaHash": "sha:sales.revenue_by_region",
+          "reshape": {},
+          "priority": "P1",
+          "filterable": [
+            "region"
+          ]
+        }
+      ]
+    }
+  },
+  "ir: partial-drop": {
+    "layout": {
+      "blueprintId": "bp",
+      "title": "Revenue overview",
+      "components": [
+        {
+          "id": "revenue_trend",
+          "type": "timeseries_chart",
+          "title": "Revenue — daily",
+          "role": "what",
+          "position": {
+            "x": 0,
+            "y": 0,
+            "w": 12,
+            "h": 4
+          },
+          "priority": "P0",
+          "config": {},
+          "opaqueHandle": "OPQ_001"
+        },
+        {
+          "id": "headline",
+          "type": "metric_card",
+          "title": "Revenue (30d)",
+          "role": "what",
+          "position": {
+            "x": 0,
+            "y": 4,
+            "w": 4,
+            "h": 2
+          },
+          "priority": "P1",
+          "config": {},
+          "opaqueHandle": "OPQ_002"
+        },
+        {
+          "id": "by_region",
+          "type": "bar_chart",
+          "title": "Revenue by region (30d)",
+          "role": "why",
+          "position": {
+            "x": 4,
+            "y": 4,
+            "w": 8,
+            "h": 4
+          },
+          "priority": "P1",
+          "config": {},
+          "opaqueHandle": "OPQ_003"
+        },
+        {
+          "id": "caveat",
+          "type": "note",
+          "title": "How to read this",
+          "role": "why",
+          "position": {
+            "x": 0,
+            "y": 8,
+            "w": 12,
+            "h": 2
+          },
+          "priority": "P2",
+          "config": {
+            "text": "Revenue is gross and excludes refunds settled after the period close."
+          }
+        }
+      ],
+      "filters": {
+        "dashboard": [
+          {
+            "name": "region",
+            "label": "Region",
+            "kind": "text",
+            "control": "param",
+            "required": false,
+            "appliesTo": [
+              "revenue_trend",
+              "headline",
+              "by_region"
+            ],
+            "scope": "dashboard"
+          }
+        ],
+        "byComponent": {
+          "revenue_trend": [
+            {
+              "name": "region",
+              "label": "Region",
+              "kind": "text",
+              "control": "param",
+              "required": false,
+              "appliesTo": [
+                "revenue_trend",
+                "headline",
+                "by_region"
+              ],
+              "scope": "dashboard"
+            }
+          ],
+          "headline": [
+            {
+              "name": "region",
+              "label": "Region",
+              "kind": "text",
+              "control": "param",
+              "required": false,
+              "appliesTo": [
+                "revenue_trend",
+                "headline",
+                "by_region"
+              ],
+              "scope": "dashboard"
+            }
+          ],
+          "by_region": [
+            {
+              "name": "region",
+              "label": "Region",
+              "kind": "text",
+              "control": "param",
+              "required": false,
+              "appliesTo": [
+                "revenue_trend",
+                "headline",
+                "by_region"
+              ],
+              "scope": "dashboard"
+            }
+          ]
+        }
+      }
+    },
+    "manifest": {
+      "nodes": [
+        {
+          "id": "revenue_trend",
+          "componentId": "revenue_trend",
+          "componentType": "timeseries_chart",
+          "outputHandle": "OPQ_001",
+          "tool": "sales.revenue_timeseries",
+          "params": {
+            "from": "$now-30d",
+            "to": "$now",
+            "granularity": "day"
+          },
+          "dependsOn": [],
+          "expectedSchemaHash": "sha:sales.revenue_timeseries",
+          "reshape": {},
+          "priority": "P0",
+          "filterable": [
+            "region"
+          ]
+        },
+        {
+          "id": "headline",
+          "componentId": "headline",
+          "componentType": "metric_card",
+          "outputHandle": "OPQ_002",
+          "tool": "sales.summary",
+          "params": {
+            "from": "$now-30d",
+            "to": "$now"
+          },
+          "dependsOn": [],
+          "expectedSchemaHash": "sha:sales.summary",
+          "reshape": {
+            "script": "(() => ({ type: \"bars\", unit: \"USD\", bars: [ { label: \"Gross\", value: input.gross_cents / 100 } ] }))()"
+          },
+          "priority": "P1",
+          "filterable": [
+            "region"
+          ]
+        },
+        {
+          "id": "by_region",
+          "componentId": "by_region",
+          "componentType": "bar_chart",
+          "outputHandle": "OPQ_003",
+          "tool": "sales.revenue_by_region",
+          "params": {
+            "from": "$now-30d",
+            "to": "$now"
+          },
+          "dependsOn": [],
+          "expectedSchemaHash": "sha:sales.revenue_by_region",
+          "reshape": {},
+          "priority": "P1",
+          "filterable": [
+            "region"
+          ]
+        }
+      ]
+    }
+  },
+  "ir: rtl-and-long-titles": {
+    "layout": {
+      "blueprintId": "bp",
+      "title": "تقرير المبيعات والمخزون",
+      "components": [
+        {
+          "id": "rtl_trend",
+          "type": "timeseries_chart",
+          "title": "الإيرادات اليومية على مدى الثلاثين يوماً الماضية",
+          "role": "what",
+          "position": {
+            "x": 0,
+            "y": 0,
+            "w": 12,
+            "h": 4
+          },
+          "priority": "P0",
+          "config": {},
+          "opaqueHandle": "OPQ_001"
+        },
+        {
+          "id": "long_title",
+          "type": "metric_card",
+          "title": "Gross revenue across every region, channel and product category, last 30 days",
+          "role": "what",
+          "position": {
+            "x": 0,
+            "y": 4,
+            "w": 4,
+            "h": 2
+          },
+          "priority": "P1",
+          "config": {},
+          "opaqueHandle": "OPQ_002"
+        },
+        {
+          "id": "emoji_title",
+          "type": "bar_chart",
+          "title": "📈 Revenue by region — Å Ω 汉字 عربى",
+          "role": "why",
+          "position": {
+            "x": 4,
+            "y": 4,
+            "w": 8,
+            "h": 4
+          },
+          "priority": "P2",
+          "config": {},
+          "opaqueHandle": "OPQ_003"
+        }
+      ],
+      "filters": {
+        "dashboard": [
+          {
+            "name": "region",
+            "label": "Region",
+            "kind": "text",
+            "control": "param",
+            "required": false,
+            "appliesTo": [
+              "rtl_trend",
+              "long_title",
+              "emoji_title"
+            ],
+            "scope": "dashboard"
+          }
+        ],
+        "byComponent": {
+          "rtl_trend": [
+            {
+              "name": "region",
+              "label": "Region",
+              "kind": "text",
+              "control": "param",
+              "required": false,
+              "appliesTo": [
+                "rtl_trend",
+                "long_title",
+                "emoji_title"
+              ],
+              "scope": "dashboard"
+            }
+          ],
+          "long_title": [
+            {
+              "name": "region",
+              "label": "Region",
+              "kind": "text",
+              "control": "param",
+              "required": false,
+              "appliesTo": [
+                "rtl_trend",
+                "long_title",
+                "emoji_title"
+              ],
+              "scope": "dashboard"
+            }
+          ],
+          "emoji_title": [
+            {
+              "name": "region",
+              "label": "Region",
+              "kind": "text",
+              "control": "param",
+              "required": false,
+              "appliesTo": [
+                "rtl_trend",
+                "long_title",
+                "emoji_title"
+              ],
+              "scope": "dashboard"
+            }
+          ]
+        }
+      }
+    },
+    "manifest": {
+      "nodes": [
+        {
+          "id": "rtl_trend",
+          "componentId": "rtl_trend",
+          "componentType": "timeseries_chart",
+          "outputHandle": "OPQ_001",
+          "tool": "sales.revenue_timeseries",
+          "params": {
+            "from": "$now-30d",
+            "to": "$now",
+            "granularity": "day"
+          },
+          "dependsOn": [],
+          "expectedSchemaHash": "sha:sales.revenue_timeseries",
+          "reshape": {},
+          "priority": "P0",
+          "filterable": [
+            "region"
+          ]
+        },
+        {
+          "id": "long_title",
+          "componentId": "long_title",
+          "componentType": "metric_card",
+          "outputHandle": "OPQ_002",
+          "tool": "sales.summary",
+          "params": {
+            "from": "$now-30d",
+            "to": "$now"
+          },
+          "dependsOn": [],
+          "expectedSchemaHash": "sha:sales.summary",
+          "reshape": {},
+          "priority": "P1",
+          "filterable": [
+            "region"
+          ]
+        },
+        {
+          "id": "emoji_title",
+          "componentId": "emoji_title",
+          "componentType": "bar_chart",
+          "outputHandle": "OPQ_003",
+          "tool": "sales.revenue_by_region",
+          "params": {
+            "from": "$now-30d",
+            "to": "$now"
+          },
+          "dependsOn": [],
+          "expectedSchemaHash": "sha:sales.revenue_by_region",
+          "reshape": {},
+          "priority": "P2",
+          "filterable": [
+            "region"
+          ]
+        }
+      ]
+    }
+  },
+  "ir: single-metric": {
+    "layout": {
+      "blueprintId": "bp",
+      "title": "Revenue",
+      "components": [
+        {
+          "id": "revenue",
+          "type": "metric_card",
+          "title": "Revenue (30d)",
+          "role": "what",
+          "position": {
+            "x": 0,
+            "y": 0,
+            "w": 4,
+            "h": 2
+          },
+          "priority": "P0",
+          "config": {},
+          "opaqueHandle": "OPQ_001"
+        }
+      ],
+      "filters": {
+        "dashboard": [],
+        "byComponent": {
+          "revenue": [
+            {
+              "name": "region",
+              "label": "Region",
+              "kind": "text",
+              "control": "param",
+              "required": false,
+              "appliesTo": [
+                "revenue"
+              ],
+              "scope": "widget"
+            }
+          ]
+        }
+      }
+    },
+    "manifest": {
+      "nodes": [
+        {
+          "id": "revenue",
+          "componentId": "revenue",
+          "componentType": "metric_card",
+          "outputHandle": "OPQ_001",
+          "tool": "sales.summary",
+          "params": {
+            "from": "$now-30d",
+            "to": "$now"
+          },
+          "dependsOn": [],
+          "expectedSchemaHash": "sha:sales.summary",
+          "reshape": {},
+          "priority": "P0",
+          "filterable": [
+            "region"
+          ]
+        }
+      ]
+    }
+  },
+  "ir: static-mixed": {
+    "layout": {
+      "blueprintId": "bp",
+      "title": "Weekly readout",
+      "components": [
+        {
+          "id": "revenue_trend",
+          "type": "timeseries_chart",
+          "title": "Revenue — daily",
+          "role": "what",
+          "position": {
+            "x": 0,
+            "y": 0,
+            "w": 12,
+            "h": 4
+          },
+          "priority": "P0",
+          "config": {},
+          "opaqueHandle": "OPQ_001"
+        },
+        {
+          "id": "caveat",
+          "type": "note",
+          "title": "How to read this",
+          "role": "why",
+          "position": {
+            "x": 0,
+            "y": 4,
+            "w": 12,
+            "h": 2
+          },
+          "priority": "P2",
+          "config": {
+            "text": "Revenue is gross and excludes refunds settled after the period close."
+          }
+        },
+        {
+          "id": "by_region",
+          "type": "bar_chart",
+          "title": "Revenue by region (30d)",
+          "role": "why",
+          "position": {
+            "x": 0,
+            "y": 6,
+            "w": 12,
+            "h": 4
+          },
+          "priority": "P1",
+          "config": {},
+          "opaqueHandle": "OPQ_002"
+        }
+      ],
+      "filters": {
+        "dashboard": [
+          {
+            "name": "region",
+            "label": "Region",
+            "kind": "text",
+            "control": "param",
+            "required": false,
+            "appliesTo": [
+              "revenue_trend",
+              "by_region"
+            ],
+            "scope": "dashboard"
+          }
+        ],
+        "byComponent": {
+          "revenue_trend": [
+            {
+              "name": "region",
+              "label": "Region",
+              "kind": "text",
+              "control": "param",
+              "required": false,
+              "appliesTo": [
+                "revenue_trend",
+                "by_region"
+              ],
+              "scope": "dashboard"
+            }
+          ],
+          "by_region": [
+            {
+              "name": "region",
+              "label": "Region",
+              "kind": "text",
+              "control": "param",
+              "required": false,
+              "appliesTo": [
+                "revenue_trend",
+                "by_region"
+              ],
+              "scope": "dashboard"
+            }
+          ]
+        }
+      }
+    },
+    "manifest": {
+      "nodes": [
+        {
+          "id": "revenue_trend",
+          "componentId": "revenue_trend",
+          "componentType": "timeseries_chart",
+          "outputHandle": "OPQ_001",
+          "tool": "sales.revenue_timeseries",
+          "params": {
+            "from": "$now-30d",
+            "to": "$now",
+            "granularity": "day"
+          },
+          "dependsOn": [],
+          "expectedSchemaHash": "sha:sales.revenue_timeseries",
+          "reshape": {},
+          "priority": "P0",
+          "filterable": [
+            "region"
+          ]
+        },
+        {
+          "id": "by_region",
+          "componentId": "by_region",
+          "componentType": "bar_chart",
+          "outputHandle": "OPQ_002",
+          "tool": "sales.revenue_by_region",
+          "params": {
+            "from": "$now-30d",
+            "to": "$now"
+          },
+          "dependsOn": [],
+          "expectedSchemaHash": "sha:sales.revenue_by_region",
+          "reshape": {},
+          "priority": "P1",
+          "filterable": [
+            "region"
+          ]
+        }
+      ]
+    }
+  },
+  "ir: unknown-tool": {
+    "layout": {
+      "blueprintId": "bp",
+      "title": "Revenue and churn",
+      "components": [
+        {
+          "id": "revenue_trend",
+          "type": "timeseries_chart",
+          "title": "Revenue — daily",
+          "role": "what",
+          "position": {
+            "x": 0,
+            "y": 0,
+            "w": 12,
+            "h": 4
+          },
+          "priority": "P0",
+          "config": {},
+          "opaqueHandle": "OPQ_001"
+        },
+        {
+          "id": "churn",
+          "type": "metric_card",
+          "title": "Churn rate (30d)",
+          "role": "what",
+          "position": {
+            "x": 0,
+            "y": 4,
+            "w": 4,
+            "h": 2
+          },
+          "priority": "P1",
+          "config": {},
+          "opaqueHandle": "OPQ_002"
+        },
+        {
+          "id": "by_region",
+          "type": "bar_chart",
+          "title": "Revenue by region (30d)",
+          "role": "why",
+          "position": {
+            "x": 4,
+            "y": 4,
+            "w": 8,
+            "h": 4
+          },
+          "priority": "P1",
+          "config": {},
+          "opaqueHandle": "OPQ_003"
+        }
+      ],
+      "filters": {
+        "dashboard": [
+          {
+            "name": "region",
+            "label": "Region",
+            "kind": "text",
+            "control": "param",
+            "required": false,
+            "appliesTo": [
+              "revenue_trend",
+              "churn",
+              "by_region"
+            ],
+            "scope": "dashboard"
+          }
+        ],
+        "byComponent": {
+          "revenue_trend": [
+            {
+              "name": "region",
+              "label": "Region",
+              "kind": "text",
+              "control": "param",
+              "required": false,
+              "appliesTo": [
+                "revenue_trend",
+                "churn",
+                "by_region"
+              ],
+              "scope": "dashboard"
+            }
+          ],
+          "churn": [
+            {
+              "name": "region",
+              "label": "Region",
+              "kind": "text",
+              "control": "param",
+              "required": false,
+              "appliesTo": [
+                "revenue_trend",
+                "churn",
+                "by_region"
+              ],
+              "scope": "dashboard"
+            }
+          ],
+          "by_region": [
+            {
+              "name": "region",
+              "label": "Region",
+              "kind": "text",
+              "control": "param",
+              "required": false,
+              "appliesTo": [
+                "revenue_trend",
+                "churn",
+                "by_region"
+              ],
+              "scope": "dashboard"
+            }
+          ]
+        }
+      }
+    },
+    "manifest": {
+      "nodes": [
+        {
+          "id": "revenue_trend",
+          "componentId": "revenue_trend",
+          "componentType": "timeseries_chart",
+          "outputHandle": "OPQ_001",
+          "tool": "sales.revenue_timeseries",
+          "params": {
+            "from": "$now-30d",
+            "to": "$now",
+            "granularity": "day"
+          },
+          "dependsOn": [],
+          "expectedSchemaHash": "sha:sales.revenue_timeseries",
+          "reshape": {},
+          "priority": "P0",
+          "filterable": [
+            "region"
+          ]
+        },
+        {
+          "id": "churn",
+          "componentId": "churn",
+          "componentType": "metric_card",
+          "outputHandle": "OPQ_002",
+          "tool": "sales.churn_rate",
+          "params": {
+            "from": "$now-30d",
+            "to": "$now"
+          },
+          "dependsOn": [],
+          "expectedSchemaHash": "sha:sales.churn_rate",
+          "reshape": {},
+          "priority": "P1",
+          "filterable": [
+            "region"
+          ]
+        },
+        {
+          "id": "by_region",
+          "componentId": "by_region",
+          "componentType": "bar_chart",
+          "outputHandle": "OPQ_003",
+          "tool": "sales.revenue_by_region",
+          "params": {
+            "from": "$now-30d",
+            "to": "$now"
+          },
+          "dependsOn": [],
+          "expectedSchemaHash": "sha:sales.revenue_by_region",
+          "reshape": {},
+          "priority": "P1",
+          "filterable": [
+            "region"
+          ]
+        }
+      ]
+    }
+  },
+  "ir: wizard-view": {
+    "layout": {
+      "blueprintId": "bp",
+      "title": "Revenue walkthrough",
+      "components": [
+        {
+          "id": "headline",
+          "type": "metric_card",
+          "title": "Revenue (30d)",
+          "role": "what",
+          "position": {
+            "x": 0,
+            "y": 0,
+            "w": 12,
+            "h": 2
+          },
+          "viewId": "steps",
+          "priority": "P0",
+          "config": {},
+          "opaqueHandle": "OPQ_001"
+        },
+        {
+          "id": "by_region",
+          "type": "bar_chart",
+          "title": "Revenue by region",
+          "role": "why",
+          "position": {
+            "x": 0,
+            "y": 2,
+            "w": 12,
+            "h": 4
+          },
+          "viewId": "steps",
+          "priority": "P1",
+          "config": {},
+          "opaqueHandle": "OPQ_002"
+        },
+        {
+          "id": "caveat",
+          "type": "note",
+          "title": "How to read this",
+          "role": "why",
+          "position": {
+            "x": 0,
+            "y": 6,
+            "w": 12,
+            "h": 2
+          },
+          "viewId": "steps",
+          "priority": "P2",
+          "config": {
+            "text": "Revenue is gross and excludes refunds settled after the period close."
+          }
+        }
+      ],
+      "views": [
+        {
+          "id": "steps",
+          "kind": "wizard",
+          "title": "Walkthrough"
+        }
+      ],
+      "filters": {
+        "dashboard": [
+          {
+            "name": "region",
+            "label": "Region",
+            "kind": "text",
+            "control": "param",
+            "required": false,
+            "appliesTo": [
+              "headline",
+              "by_region"
+            ],
+            "scope": "dashboard"
+          }
+        ],
+        "byComponent": {
+          "headline": [
+            {
+              "name": "region",
+              "label": "Region",
+              "kind": "text",
+              "control": "param",
+              "required": false,
+              "appliesTo": [
+                "headline",
+                "by_region"
+              ],
+              "scope": "dashboard"
+            }
+          ],
+          "by_region": [
+            {
+              "name": "region",
+              "label": "Region",
+              "kind": "text",
+              "control": "param",
+              "required": false,
+              "appliesTo": [
+                "headline",
+                "by_region"
+              ],
+              "scope": "dashboard"
+            }
+          ]
+        }
+      }
+    },
+    "manifest": {
+      "nodes": [
+        {
+          "id": "headline",
+          "componentId": "headline",
+          "componentType": "metric_card",
+          "outputHandle": "OPQ_001",
+          "tool": "sales.summary",
+          "params": {
+            "from": "$now-30d",
+            "to": "$now"
+          },
+          "dependsOn": [],
+          "expectedSchemaHash": "sha:sales.summary",
+          "reshape": {},
+          "priority": "P0",
+          "filterable": [
+            "region"
+          ]
+        },
+        {
+          "id": "by_region",
+          "componentId": "by_region",
+          "componentType": "bar_chart",
+          "outputHandle": "OPQ_002",
+          "tool": "sales.revenue_by_region",
+          "params": {
+            "from": "$now-30d",
+            "to": "$now"
+          },
+          "dependsOn": [],
+          "expectedSchemaHash": "sha:sales.revenue_by_region",
+          "reshape": {},
+          "priority": "P1",
+          "filterable": [
+            "region"
+          ]
+        }
+      ]
+    }
+  },
+  "ir: wrong-shape-reshape": {
+    "layout": {
+      "blueprintId": "bp",
+      "title": "Revenue trend",
+      "components": [
+        {
+          "id": "revenue_trend",
+          "type": "timeseries_chart",
+          "title": "Revenue — daily",
+          "role": "what",
+          "position": {
+            "x": 0,
+            "y": 0,
+            "w": 12,
+            "h": 4
+          },
+          "priority": "P0",
+          "config": {},
+          "opaqueHandle": "OPQ_001"
+        },
+        {
+          "id": "stock_trend",
+          "type": "timeseries_chart",
+          "title": "Stock on hand — daily",
+          "role": "why",
+          "position": {
+            "x": 0,
+            "y": 4,
+            "w": 12,
+            "h": 4
+          },
+          "priority": "P1",
+          "config": {},
+          "opaqueHandle": "OPQ_002"
+        }
+      ],
+      "filters": {
+        "dashboard": [
+          {
+            "name": "region",
+            "label": "Region",
+            "kind": "text",
+            "control": "param",
+            "required": false,
+            "appliesTo": [
+              "revenue_trend",
+              "stock_trend"
+            ],
+            "scope": "dashboard"
+          }
+        ],
+        "byComponent": {
+          "revenue_trend": [
+            {
+              "name": "region",
+              "label": "Region",
+              "kind": "text",
+              "control": "param",
+              "required": false,
+              "appliesTo": [
+                "revenue_trend",
+                "stock_trend"
+              ],
+              "scope": "dashboard"
+            }
+          ],
+          "stock_trend": [
+            {
+              "name": "region",
+              "label": "Region",
+              "kind": "text",
+              "control": "param",
+              "required": false,
+              "appliesTo": [
+                "revenue_trend",
+                "stock_trend"
+              ],
+              "scope": "dashboard"
+            }
+          ]
+        }
+      }
+    },
+    "manifest": {
+      "nodes": [
+        {
+          "id": "revenue_trend",
+          "componentId": "revenue_trend",
+          "componentType": "timeseries_chart",
+          "outputHandle": "OPQ_001",
+          "tool": "sales.revenue_timeseries",
+          "params": {
+            "from": "$now-30d",
+            "to": "$now",
+            "granularity": "day"
+          },
+          "dependsOn": [],
+          "expectedSchemaHash": "sha:sales.revenue_timeseries",
+          "reshape": {
+            "script": "(() => ({ type: \"bars\", unit: \"USD\", bars: input.buckets.map(b => ({ label: b.ts, value: b.gross_cents / 100 })) }))()"
+          },
+          "priority": "P0",
+          "filterable": [
+            "region"
+          ]
+        },
+        {
+          "id": "stock_trend",
+          "componentId": "stock_trend",
+          "componentType": "timeseries_chart",
+          "outputHandle": "OPQ_002",
+          "tool": "inventory.timeseries",
+          "params": {
+            "from": "$now-30d",
+            "to": "$now",
+            "granularity": "day"
+          },
+          "dependsOn": [],
+          "expectedSchemaHash": "sha:inventory.timeseries",
+          "reshape": {
+            "script": "(() => ({ type: \"timeseries\", series: [ { label: \"Stock on hand\", unit: \"units\", points: input.buckets.map(b => ({ timestamp: b.ts, value: String(b.total_qty) })) } ] }))()"
+          },
+          "priority": "P1",
+          "filterable": [
+            "region"
+          ]
+        }
+      ]
+    }
+  },
+  "projection: planFromExperience": {
+    "summary": "",
+    "components": [
+      {
+        "id": "revenue_trend",
+        "type": "timeseries_chart",
+        "title": "Revenue & Orders — daily",
+        "role": "what",
+        "position": {
+          "x": 0,
+          "y": 0,
+          "w": 8,
+          "h": 4
+        },
+        "priority": "P0",
+        "config": {},
+        "dataPlan": {
+          "tool": "sales.revenue_timeseries",
+          "params": {
+            "from": "$now-30d",
+            "granularity": "day",
+            "to": "$now"
+          },
+          "dependsOn": []
+        }
+      },
+      {
+        "id": "revenue_summary",
+        "type": "metric_card",
+        "title": "Revenue (30d)",
+        "role": "what",
+        "position": {
+          "x": 8,
+          "y": 0,
+          "w": 4,
+          "h": 2
+        },
+        "priority": "P1",
+        "config": {},
+        "dataPlan": {
+          "tool": "sales.summary",
+          "params": {
+            "from": "$now-30d",
+            "to": "$now"
+          },
+          "dependsOn": []
+        }
+      },
+      {
+        "id": "stock_status",
+        "type": "status_card",
+        "title": "Top-seller stock health",
+        "role": "why",
+        "position": {
+          "x": 8,
+          "y": 2,
+          "w": 4,
+          "h": 2
+        },
+        "priority": "P1",
+        "config": {},
+        "dataPlan": {
+          "tool": "inventory.levels",
+          "params": {
+            "skus": [
+              "{{nodes.top_products.output.rows[0].sku}}",
+              "{{nodes.top_products.output.rows[1].sku}}"
+            ]
+          },
+          "dependsOn": [
+            "top_products"
+          ],
+          "reshapeScript": "(() => { const low = input.items.filter(i => i.qty <= i.reorder_point); return { type: \"status\", level: low.length > 1 ? \"critical\" : low.length === 1 ? \"warning\" : \"ok\", headline: low.length === 0 ? \"Top sellers well stocked\" : low.length + \" top-seller position(s) at reorder point\", detail: low.slice(0, 3).map(i => i.sku + \" @ \" + i.warehouse).join(\", \") || undefined }; })()"
+        }
+      },
+      {
+        "id": "low_stock",
+        "type": "data_table",
+        "title": "Stockout risk",
+        "role": "why",
+        "position": {
+          "x": 0,
+          "y": 4,
+          "w": 6,
+          "h": 4
+        },
+        "priority": "P1",
+        "config": {},
+        "dataPlan": {
+          "tool": "inventory.levels",
+          "params": {
+            "low_stock_only": true
+          },
+          "dependsOn": []
+        }
+      },
+      {
+        "id": "by_region",
+        "type": "bar_chart",
+        "title": "Revenue by region (30d)",
+        "role": "why",
+        "position": {
+          "x": 6,
+          "y": 4,
+          "w": 6,
+          "h": 4
+        },
+        "priority": "P1",
+        "config": {},
+        "dataPlan": {
+          "tool": "sales.revenue_by_region",
+          "params": {
+            "from": "$now-30d",
+            "to": "$now"
+          },
+          "dependsOn": []
+        }
+      },
+      {
+        "id": "top_products",
+        "type": "data_table",
+        "title": "Top products (30d)",
+        "role": "why",
+        "position": {
+          "x": 0,
+          "y": 8,
+          "w": 12,
+          "h": 4
+        },
+        "priority": "P2",
+        "config": {},
+        "dataPlan": {
+          "tool": "sales.top_products",
+          "params": {
+            "from": "$now-30d",
+            "limit": 8,
+            "to": "$now"
+          },
+          "dependsOn": []
+        }
+      }
+    ]
+  },
+  "revise: filter to EMEA": {
+    "ops": [
+      {
+        "type": "prompt",
+        "text": "filter everything to EMEA",
+        "materialized": [
+          {
+            "type": "remapProvider",
+            "handle": "OPQ_001",
+            "spec": {
+              "handle": "OPQ_001",
+              "executionGraph": [
+                {
+                  "stepId": "revenue_trend",
+                  "toolName": "sales.revenue_timeseries",
+                  "toolVersion": "1.0.0",
+                  "toolSchemaHash": "hash-sales.revenue_timeseries",
+                  "arguments": {
+                    "from": "$now-30d",
+                    "granularity": "day",
+                    "to": "$now",
+                    "region": "EMEA"
+                  },
+                  "dependsOn": [],
+                  "idempotent": true,
+                  "overridable": [
+                    "from",
+                    "granularity",
+                    "region",
+                    "to"
+                  ]
+                }
+              ],
+              "reshaping": {
+                "engine": "Named",
+                "scriptRef": "sales.revenue_timeseries|timeseries_chart"
+              },
+              "outputShapeHash": "",
+              "outputCheck": "contract",
+              "cachePolicy": {
+                "ttlSeconds": 0,
+                "scope": "principal"
+              }
+            }
+          },
+          {
+            "type": "remapProvider",
+            "handle": "OPQ_002",
+            "spec": {
+              "handle": "OPQ_002",
+              "executionGraph": [
+                {
+                  "stepId": "revenue_summary",
+                  "toolName": "sales.summary",
+                  "toolVersion": "1.0.0",
+                  "toolSchemaHash": "hash-sales.summary",
+                  "arguments": {
+                    "from": "$now-30d",
+                    "to": "$now",
+                    "region": "EMEA"
+                  },
+                  "dependsOn": [],
+                  "idempotent": true,
+                  "overridable": [
+                    "from",
+                    "region",
+                    "to"
+                  ]
+                }
+              ],
+              "reshaping": {
+                "engine": "Named",
+                "scriptRef": "sales.summary|metric_card"
+              },
+              "outputShapeHash": "",
+              "outputCheck": "contract",
+              "cachePolicy": {
+                "ttlSeconds": 0,
+                "scope": "principal"
+              }
+            }
+          },
+          {
+            "type": "remapProvider",
+            "handle": "OPQ_003",
+            "spec": {
+              "handle": "OPQ_003",
+              "executionGraph": [
+                {
+                  "stepId": "top_products",
+                  "toolName": "sales.top_products",
+                  "toolVersion": "1.0.0",
+                  "toolSchemaHash": "hash-sales.top_products",
+                  "arguments": {
+                    "from": "$now-30d",
+                    "limit": 8,
+                    "to": "$now",
+                    "region": "EMEA"
+                  },
+                  "dependsOn": [],
+                  "idempotent": true,
+                  "overridable": [
+                    "from",
+                    "limit",
+                    "region",
+                    "to"
+                  ]
+                },
+                {
+                  "stepId": "stock_status",
+                  "toolName": "inventory.levels",
+                  "toolVersion": "1.0.0",
+                  "toolSchemaHash": "hash-inventory.levels",
+                  "arguments": {
+                    "skus": [
+                      "{{steps.top_products.output.rows[0].sku}}",
+                      "{{steps.top_products.output.rows[1].sku}}"
+                    ],
+                    "region": "EMEA"
+                  },
+                  "dependsOn": [
+                    "top_products"
+                  ],
+                  "idempotent": true,
+                  "overridable": [
+                    "region"
+                  ]
+                }
+              ],
+              "reshaping": {
+                "engine": "QuickJS",
+                "scriptRef": "sha256:aba7ff92c0f6c5997743f54e4847922da512710bf91ec79846733babbda04615"
+              },
+              "outputShapeHash": "",
+              "outputCheck": "contract",
+              "cachePolicy": {
+                "ttlSeconds": 0,
+                "scope": "principal"
+              }
+            }
+          },
+          {
+            "type": "remapProvider",
+            "handle": "OPQ_004",
+            "spec": {
+              "handle": "OPQ_004",
+              "executionGraph": [
+                {
+                  "stepId": "low_stock",
+                  "toolName": "inventory.levels",
+                  "toolVersion": "1.0.0",
+                  "toolSchemaHash": "hash-inventory.levels",
+                  "arguments": {
+                    "low_stock_only": true,
+                    "region": "EMEA"
+                  },
+                  "dependsOn": [],
+                  "idempotent": true,
+                  "overridable": [
+                    "low_stock_only",
+                    "region"
+                  ]
+                }
+              ],
+              "reshaping": {
+                "engine": "Named",
+                "scriptRef": "inventory.levels|data_table"
+              },
+              "outputShapeHash": "",
+              "outputCheck": "contract",
+              "cachePolicy": {
+                "ttlSeconds": 0,
+                "scope": "principal"
+              }
+            }
+          },
+          {
+            "type": "remapProvider",
+            "handle": "OPQ_006",
+            "spec": {
+              "handle": "OPQ_006",
+              "executionGraph": [
+                {
+                  "stepId": "top_products",
+                  "toolName": "sales.top_products",
+                  "toolVersion": "1.0.0",
+                  "toolSchemaHash": "hash-sales.top_products",
+                  "arguments": {
+                    "from": "$now-30d",
+                    "limit": 8,
+                    "to": "$now",
+                    "region": "EMEA"
+                  },
+                  "dependsOn": [],
+                  "idempotent": true,
+                  "overridable": [
+                    "from",
+                    "limit",
+                    "region",
+                    "to"
+                  ]
+                }
+              ],
+              "reshaping": {
+                "engine": "Named",
+                "scriptRef": "sales.top_products|data_table"
+              },
+              "outputShapeHash": "",
+              "outputCheck": "contract",
+              "cachePolicy": {
+                "ttlSeconds": 0,
+                "scope": "principal"
+              }
+            }
+          }
+        ]
+      }
+    ],
+    "findings": [],
+    "fields": {
+      "title": "Sales & Inventory Overview",
+      "timeRange": {
+        "preset": "30d"
+      },
+      "filters": {
+        "dashboard": [],
+        "byComponent": {
+          "revenue_trend": [],
+          "revenue_summary": [],
+          "stock_status": [],
+          "low_stock": [],
+          "by_region": [],
+          "top_products": []
+        }
+      }
+    },
+    "summary": "Filtered widgets to EMEA. (Offline fallback — Gemini was unavailable, so I built a standard sales & inventory overview. Refine it or retry when the model is back.)",
+    "data": {
+      "OPQ_001": {
+        "type": "timeseries",
+        "series": [
+          {
+            "label": "Revenue",
+            "unit": "USD",
+            "axis": "left",
+            "points": [
+              {
+                "timestamp": "2026-01-01",
+                "value": 12000
+              },
+              {
+                "timestamp": "2026-01-02",
+                "value": 9800
+              }
+            ]
+          },
+          {
+            "label": "Orders",
+            "unit": "orders",
+            "axis": "right",
+            "points": [
+              {
+                "timestamp": "2026-01-01",
+                "value": 120
+              },
+              {
+                "timestamp": "2026-01-02",
+                "value": 95
+              }
+            ]
+          }
+        ]
+      },
+      "OPQ_002": {
+        "type": "metric",
+        "value": 42000,
+        "unit": "USD",
+        "label": "Gross revenue",
+        "deltaPct": -14.9
+      },
+      "OPQ_003": {
+        "type": "status",
+        "level": "warning",
+        "headline": "1 top-seller position(s) at reorder point",
+        "detail": "SKU-ALPHA @ Reno"
+      },
+      "OPQ_004": {
+        "type": "table",
+        "columns": [
+          "SKU",
+          "Product",
+          "Warehouse",
+          "Region",
+          "Qty",
+          "Reorder at"
+        ],
+        "rows": [
+          [
+            "SKU-ALPHA",
+            "Alpha",
+            "Reno",
+            "NA",
+            4,
+            10
+          ],
+          [
+            "SKU-BRAVO",
+            "Bravo",
+            "Columbus",
+            "NA",
+            40,
+            10
+          ]
+        ]
+      },
+      "OPQ_005": {
+        "type": "bars",
+        "unit": "USD",
+        "bars": [
+          {
+            "label": "NA",
+            "value": 20000
+          },
+          {
+            "label": "EMEA",
+            "value": 11000
+          }
+        ]
+      },
+      "OPQ_006": {
+        "type": "table",
+        "columns": [
+          "SKU",
+          "Product",
+          "Category",
+          "Units",
+          "Revenue"
+        ],
+        "rows": [
+          [
+            "SKU-ALPHA",
+            "Alpha",
+            "Widgets",
+            320,
+            9000
+          ],
+          [
+            "SKU-BRAVO",
+            "Bravo",
+            "Gadgets",
+            210,
+            6000
+          ]
+        ]
+      }
+    },
+    "scripts": {
+      "sha256:aba7ff92c0f6c5997743f54e4847922da512710bf91ec79846733babbda04615": "(() => { const low = input.items.filter(i => i.qty <= i.reorder_point); return { type: \"status\", level: low.length > 1 ? \"critical\" : low.length === 1 ? \"warning\" : \"ok\", headline: low.length === 0 ? \"Top sellers well stocked\" : low.length + \" top-seller position(s) at reorder point\", detail: low.slice(0, 3).map(i => i.sku + \" @ \" + i.warehouse).join(\", \") || undefined }; })()"
+    }
+  }
+}
