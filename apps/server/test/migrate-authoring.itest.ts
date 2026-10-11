@@ -32,6 +32,7 @@ import {
   seedQuarantineWorld,
 } from "../app/store/migrations/legacy/legacySeed.test-support";
 import { inSnapshot } from "../app/store/migrations/snapshot";
+import { migrateStatus } from "../app/store/migrations/status";
 import { TEST_LOOM_URL, migrateLoomDb, resetAppTables } from "./db";
 
 // Slice 6.2 / A3 against Postgres: the authoring rehash (`migrate:authoring`). The world is built
@@ -877,4 +878,51 @@ describe("the authoring rehash — --accept-param-loss", () => {
     expect(JSON.stringify(aud.new.params)).toContain('"n"');
     expect(accepted.acceptParamLoss).toBe(true);
   }, 120_000);
+});
+
+describe("the authoring rehash — a new-world-only estate (nothing to convert)", () => {
+  const unrecorded = async (): Promise<number> => {
+    const r = await inSnapshot(pool, (c) => migrateStatus(c));
+    return r.blockers.filter((b) => b.class === "authoring-migration-unrecorded").length;
+  };
+
+  beforeAll(async () => {
+    await resetAppTables(pool);
+    await pool.query(
+      `INSERT INTO app.blueprint_lineages (id, title, owner_id, genesis_version, head_version, source_kind)
+       VALUES ('lin_only_new', 'New world', 'alice', $1, $1, 'prompt')`,
+      [`sha256:${"a".repeat(64)}`]
+    );
+  }, 60_000);
+
+  it("a DRY RUN writes nothing and leaves the migration unrecorded", async () => {
+    const before = await snapshot();
+    const dry = await migrateAuthoring(pool, {});
+    expect(dry.noop).toBe(true);
+    expect(dry.recorded).toBe(false);
+    expect(await snapshot()).toEqual(before);
+    expect(
+      await count("SELECT count(*) AS n FROM app.schema_migrations WHERE id = $1", [MIGRATION_ID])
+    ).toBe(0);
+    expect(await unrecorded()).toBe(1);
+  });
+
+  it("a LIVE run records the migration, so migrate:status stops reporting authoring-migration-unrecorded", async () => {
+    const live = await migrateAuthoring(pool, { dryRun: false });
+    expect(live.noop).toBe(true);
+    expect(live.recorded).toBe(true);
+    const row = await one<{
+      report: { noop: boolean; lineages: { legacy: number; newWorldSkipped: number } };
+    }>("SELECT report FROM app.schema_migrations WHERE id = $1", [MIGRATION_ID]);
+    expect(row.report.noop).toBe(true);
+    expect(row.report.lineages).toEqual({ legacy: 0, newWorldSkipped: 1 });
+    expect(await unrecorded()).toBe(0);
+  });
+
+  it("a re-run is idempotent: the first record stays", async () => {
+    const snap = await snapshot();
+    const again = await migrateAuthoring(pool, { dryRun: false });
+    expect(again.recorded).toBe(false);
+    expect(await snapshot()).toEqual(snap);
+  });
 });

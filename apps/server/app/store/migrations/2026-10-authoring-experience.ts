@@ -1434,6 +1434,24 @@ async function run(
         report.noop = true;
         report.finishedAt = new Date().toISOString();
         if (dry) await c.query("ROLLBACK");
+        else {
+          // A live run with nothing to convert (a new-world-only estate) still RECORDS the migration:
+          // otherwise `migrate:status` reports `authoring-migration-unrecorded` forever and the drop can
+          // never become ready. Idempotent: a re-run leaves the first record in place.
+          await assertLock();
+          const ins = await c.query(
+            "INSERT INTO app.schema_migrations (id, report) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING",
+            [
+              MIGRATION_ID,
+              JSON.stringify({
+                noop: true,
+                lineages: { legacy: 0, newWorldSkipped: report.lineages.newWorldSkipped },
+                startedAt: report.startedAt,
+              }),
+            ]
+          );
+          report.recorded = (ins.rowCount ?? 0) > 0; // false on a re-run: the first record stays
+        }
         return report;
       }
 
