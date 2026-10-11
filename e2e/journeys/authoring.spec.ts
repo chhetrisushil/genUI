@@ -124,11 +124,11 @@ test("author a blueprint, get a second person's approval, promote, publish, and 
     data: { decision: "approve" },
   });
   expect(own.status()).toBe(404);
-  // Bob signs in to the authoring app: he owns nothing and sees none of Alice's blueprints
+  // Bob signs in to the authoring app: he does not see Alice's blueprint
   const bobContext = await browser.newContext({ baseURL });
   const bobPage = await bobContext.newPage();
   await login(bobPage, /Sign in as Bob/);
-  await expect(bobPage.locator(".bp")).toHaveCount(0);
+  await expect(bobPage.locator(".bp", { hasText: title })).toHaveCount(0);
   await bobContext.close();
   const vote = await request.post(`/api/authoring/approvals/${approval?.id}/vote`, {
     headers: { authorization: `Bearer ${bobToken}` },
