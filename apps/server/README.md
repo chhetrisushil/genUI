@@ -40,11 +40,11 @@ repair     hydrate (owner/editor, head) → repair-experience → reviseForDrift
 - **Token usage** is recorded per dashboard from `PlanReport.usage` (`store.addTokenUsage`); the generation outcome (clean / retried / partial / failed) is genUI's policy over the planner's trace.
 - **`EXPERIENCE_COMPOSED` is emitted inside the execution.** Its `ref.__loomContent` equals the address `putExperience` / `putVersion` writes for the same sealed Experience, so the event needs no store call (asserted in each flow's test, and against the content store in `dashboards-experience.itest.ts`). `versionHash` is key-order independent but a content address is not (`encodeValue` is a plain `JSON.stringify`, and the flow's output comes back from the event log's JSONB with every record's keys reordered); loom-ui therefore stores canonical bytes (`putExperience`) and `seal` returns canonical key order (G19), so the ref `foldAndRecord` computes and the bytes `putVersion` stores agree whatever order the keys arrived in. A blob stored before G19 keeps its old ref (`getExperience` reads any key order, and `experience_versions` keeps first-writer `content_ref`); nothing compares a recorded ref against a recomputed one.
 - **The planner's calls run AS the calling flow.** The model calls, tool samples and sandbox proofs go through the `ctx.decide` scope (`scopeInvoker`, loom L30), which stamps the deciding execution's real `workflowId` and its full principal (actor and delegation token included), so `capabilities/authz.ts` applies that flow's row with no special case, a narrower conferred delegation binds a planner call too, and the read path (`workflowId: "transient"`) stays as narrow as it was. See `capabilities/grants.ts`.
-- **A head the converter refuses** (it stays on the legacy columns until it converts) keeps the pre-6.1 refine loop. The legacy generate/refine model-call paths, `repair-manifest` and `remap-component` stay registered; they leave the generate/refine/repair request paths and are deleted in 6.3.
+- **There is no legacy refine loop any more** (6.3 D1b). The `refine-dashboard` flow only revises a head that has an Experience; `repair-manifest` and `hydrate-blueprint` (with `hydrate/transient.ts`) are deleted. `remap-component` stays: the dashboard remap and the authoring hydrate both run it.
 
 ## Dashboard storage (6.1)
 
-A dashboard checkpoint is a sealed loom-ui **Experience**. Through 6.1 it is written in **both formats**. The legacy `public_layout` / `private_manifest` columns are still written beside the Experience, projected from it by `experienceToArtifacts`, because MCP Apps, the A2UI egress, codegen, Slack and the i18n content extractor still read them. Those readers are ported in 6.2 and 6.3.
+A dashboard checkpoint is a sealed loom-ui **Experience**, and since 6.3 D1b it is written in **that format only**. The legacy `public_layout` / `private_manifest` columns are no longer written (new rows leave them `NULL`; `migrate.ts` made them nullable) and nothing reads them: no lazy conversion, no legacy fallback, no dual-write. The columns themselves are dropped by the later drop migration (X1).
 
 ### Tables (`app/store/migrate.ts`, additive, run at boot)
 
@@ -52,7 +52,7 @@ A dashboard checkpoint is a sealed loom-ui **Experience**. Through 6.1 it is wri
 |---|---|
 | `app.content_blobs(address PK, bytes, size)` | Content-addressed bytes: sealed Experiences and QuickJS reshape scripts. |
 | `app.experience_versions(version_hash PK, dashboard_id, content_ref → content_blobs)` | Maps a version to its blob. `dashboard_id` is advisory (first writer wins); authorise through the checkpoint's dashboard, never this column. |
-| `app.checkpoints.version_hash` → `experience_versions` | The version this checkpoint is. **`NULL` marks a legacy row.** |
+| `app.checkpoints.version_hash` → `experience_versions` | The version this checkpoint is. **`NULL` marks an unconverted legacy row**, which the boot guard refuses to start on unless it is archived (below). |
 | `app.checkpoints.fields` | The dashboard fields beside the Experience: `title`, `timeRange`, the filter catalogue, and the view kinds. |
 | `app.checkpoints.editor_label` | The editor-only words behind a neutral `label` (a generate prompt or a refine instruction). See *Provider privacy*. |
 | `app.share_recipients(dashboard_id, user_id, token)` | Who opened the dashboard through which share link. This is the live-event audience. |
@@ -64,16 +64,17 @@ A dashboard checkpoint is a sealed loom-ui **Experience**. Through 6.1 it is wri
 
 Every process that reads or writes checkpoints calls `attachDurableContent()` once, after the migration. That includes `main.ts`, `scripts/boot-tools.ts` and the in-process test harnesses. Without it, a version written elsewhere is unreadable, and one written here cannot be recorded (`experience_versions` FK-references the blob).
 
-### Legacy rows (`version_hash IS NULL`)
-- **Reads** (GET, hydrate) of a legacy row take the pre-6.1 code path, unchanged. A read never converts.
-- **The first write** to a legacy head converts it first (`ensureExperience`). It uses the same `convertLegacyRow` and `persistConversion` that Part G's migration runs, and the conversion is idempotent. The write then advances from the converted version.
-- **Byte-identical to the migration's output, with one condition.** A lazily converted row matches what the migration produces only when parents are converted in order, each child parented on the hash its parent row already has. Part G must parent on existing hashes and never re-derive one.
-- **A row the converter refuses** stays legacy and keeps the pre-6.1 write path. The same happens to a row without a faithful reverse projection. The old web is never answered "not migrated".
-- **Copies** (restore, fork) convert a legacy source in memory and never rewrite the source row.
-- **After deploy**, Part G's migration converts the remaining rows. The web and TUI (Parts E/F) merge only once no `NULL` rows remain.
+### Unconverted rows and the boot guard (`version_hash IS NULL`)
+The server does **not** convert an old row on the fly (6.3 D1b): a checkpoint is either converted or it is not servable. So `app/main.ts` runs `assertSchemaGeneration` (`app/store/schemaGeneration.ts`) right after the schema migrations and before anything listens:
+- **Any unconverted checkpoint** (no `version_hash`, or a version with no `fields`) that is not archived makes the server **refuse to start**: exit 1, a loud message naming the first ten rows and the fix (`migrate:dashboards -- --dry-run`, then `--confirm-live`; `migrate:status` lists what still blocks; a row that cannot convert can be archived under a signed waiver). Nothing is changed in the database. This is deliberate (ruling U-S): booting and answering 410 for an unconverted dashboard would turn a migration nobody ran into a quiet outage of the end-user surface.
+- **An archived row** (a `checkpoint-archive` row for it in `app.legacy_archive`, which the drop migration writes for a waived checkpoint) does not block. Every viewer route (public page and its hydrate, shared view, A2UI, experiments, MCP App, codegen, hydrate) answers **410 `{ "archived": true }`**, never a 500, and nothing of the legacy columns; the studio shows the archived notice; restore/fork of it and every write on an archived head are 410 too. The owner's detail GET answers 200 without a wire so the history stays navigable.
+- **A pass** records `2026-10-schema-generation-6.3` in `app.schema_migrations` (the drop migration requires it: proof a 6.3 server has run against this database). A fresh database passes.
+- It fails **closed**: a guard that cannot read the table is a refusal too.
+
+The shared dev/test database is also the one the e2e server boots on, so an itest that creates an unconverted row on purpose (`migrate-dashboards.itest.ts`, the archived describe in `dashboards-experience.itest.ts`) removes it again before it ends.
 
 ### Migrating stored dashboards (`app/store/migrations/2026-09-23-dashboards-experience.ts`)
-A one-off, versioned, idempotent script converts every legacy checkpoint (`version_hash IS NULL`) into a sealed Experience. It runs the same `convertLegacyRow` and `persistConversion` as the dashboard path (`ensureExperience`), and applies the same reverse check, so a row converts here exactly when it would convert there. Node ids are preserved, templates rewritten, cross-handle dependencies inlined. `intent` is synthesized from the dashboard's generate prompt, else the row's own title (as the lazy path does). Each dashboard converts parents first, and each child is parented on the hash its parent row already has (never a re-derived one).
+A one-off, versioned, idempotent script converts every legacy checkpoint (`version_hash IS NULL`) into a sealed Experience. It runs `convertLegacyRow` and `persistConversion` (the dashboard path no longer has its own copy: the lazy conversion was deleted in 6.3 D1b) and still applies the reverse check; the readiness tooling (V1) lifts that check. Node ids are preserved, templates rewritten, cross-handle dependencies inlined. `intent` is synthesized from the dashboard's generate prompt, else the row's own title (as the lazy path did). Each dashboard converts parents first, and each child is parented on the hash its parent row already has (never a re-derived one).
 
 ```
 pnpm --filter @genui/server migrate:dashboards -- --dry-run      [--database-url URL] [--report out.json]
@@ -93,7 +94,7 @@ A dashboard whose **COMMIT fails** counts as `failed` (its converted rows show `
 
 `app.schema_migrations` means "this migration completed": the live run records itself **only when `failed === 0` and `rolledBack === 0`**. A run that leaves refused, not-dual-writable or failed rows is not recorded (its report is the `--report` file); the verify step below is the source of truth. A run without `--dry-run` or `--confirm-live` is refused (exit 2). User-registered widgets are loaded from the migration's own database before it starts, so a user-component checkpoint converts from the CLI as it does in the server.
 
-Lock impact while the app is serving: **one transaction per dashboard**, never per batch. A lock is held for one dashboard's rows (a handful of inserts), well under the server's 15s `statement_timeout`. The migration's per-dashboard transaction can, rarely, block on or deadlock with a concurrent lazy conversion of the same dashboard (both write the same content blob rows). The migration side is the one that fails: that dashboard rolls back (`failed`, exit 1) and a re-run converts it. The scans for `version_hash IS NULL` are sequential; that is acceptable at current table sizes, so no index (and no schema migration) is added for them. Dashboards are read a page of ids at a time (keyset on `dashboard_id`) and each dashboard's rows, known hashes and generate prompt are read when it is processed, so memory does not grow with the table.
+Lock impact while the app is serving: **one transaction per dashboard**, never per batch. A lock is held for one dashboard's rows (a handful of inserts), well under the server's 15s `statement_timeout`. Two migration runs cannot race (the advisory lock); a dashboard whose transaction fails rolls back (`failed`, exit 1) and a re-run converts it. The scans for `version_hash IS NULL` are sequential; that is acceptable at current table sizes, so no index (and no schema migration) is added for them. Dashboards are read a page of ids at a time (keyset on `dashboard_id`) and each dashboard's rows, known hashes and generate prompt are read when it is processed, so memory does not grow with the table.
 
 The report (`--report`; the live run also stores it, without the clean rows, in `app.schema_migrations.report`). Each row has a `status`:
 - `converted` / `would-convert` (dry run): re-pointed at (or would get) its `versionHash`.
@@ -115,7 +116,7 @@ SELECT count(*) FROM app.checkpoints WHERE version_hash IS NULL;
 
 It reads 0 once every row has converted. A non-zero count is exactly the refused, not-dual-writable and failed rows in the report.
 
-Order: the live run follows the deploy of the dual-writing server (so no writer can create a legacy row that bypasses conversion) and must finish before the changes that require `version_hash IS NULL` to be 0 merge. That count is their merge gate. The old `public_layout` and `private_manifest` columns are **not** dropped: a later migration removes them once the remaining readers are ported.
+Order: run this migration **before** the first 6.3 server boots against a database (the boot guard refuses to start while any row is unconverted). The old `public_layout` and `private_manifest` columns are **not** dropped here: the later drop migration removes them.
 
 ### Retention
 Deleting a dashboard runs as one transaction:

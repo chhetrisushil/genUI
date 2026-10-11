@@ -1,6 +1,6 @@
 // ── Generic topological wave scheduler ───────────────────────────────────────
 // The shared spine used by BOTH DAG layers:
-//   • the data DAG — hydrate-blueprint walks ManifestNodes (tool → reshape);
+//   • the data DAG — the planner's plan steps (tool → reshape) and the Experience providers;
 //   • the task DAG — run-workflow walks WorkflowSteps (capability/tool/agent/gate).
 // Nodes whose dependencies are all already placed (or fall outside the node set,
 // i.e. are treated as satisfied) form each successive wave, so every wave can be

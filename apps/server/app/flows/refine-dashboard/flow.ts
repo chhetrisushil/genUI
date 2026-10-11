@@ -1,4 +1,4 @@
-import type { CanonicalDataShape, PublicLayoutSchema, TokenUsage } from "@genui/shared";
+import type { CanonicalDataShape, TokenUsage } from "@genui/shared";
 import type { Experience } from "@loom-ui/core";
 import type { PlanReport } from "@loom-ui/planner";
 import { flow$ } from "@loom/core";
@@ -6,44 +6,22 @@ import { MCP_INVOKE_TOOL_ID } from "@loom/plugin-mcp";
 import { SANDBOX_TOOL_ID } from "@loom/plugin-sandbox";
 import type { FlowRunner, RegisteredFlow } from "@loom/workflow-runtime";
 import { z } from "zod";
-import { catalogueDocFor } from "../../compose/catalogue";
-import { durableExecutor } from "../../compose/executor";
-import type { PrivateExecutionManifest } from "../../compose/manifest";
-import type { ComposePlan, LlmParsed } from "../../compose/validate";
-import { sumUsage } from "../../compose/validate";
-import { validatePlan } from "../../compose/validatePlan";
 import { catalogFor } from "../../experience/catalog";
 import { type DashboardFields, blockingFindings } from "../../experience/convert";
-import { LLM_REFINE, type RefineInput as RefineLlmInput, llmStep$ } from "../../llm/effects";
+import { LLM_REFINE } from "../../llm/effects";
 import { foldAndRecord } from "../../planner/composed";
 import { capabilitiesFromTools } from "../../planner/context";
 import { planner } from "../../planner/instance";
 import type { ToolInfo } from "../../wiring";
-import { formatToolDocs } from "../../wiring";
 import { reaches$, reachesAll$ } from "../declare";
 
 // ── refine-dashboard ─────────────────────────────────────────────────────────
-// Current plan (reconstructed from the head checkpoint) + user instruction →
-// minimally-changed plan → validated artifacts. Same validation harness as
-// generate; the route persists a new checkpoint (kind "prompt") on success.
-
-export interface RefineFlowInput {
-  userId: string;
-  blueprintId: string;
-  title: string;
-  instruction: string;
-  currentPlanJson: string;
-  nowIso: string;
-  tools: ToolInfo[];
-  /** The owning application's brand guidance, grounding the change (optional). */
-  brandGuide?: string;
-}
+// The head's Experience + the user's instruction → one planner revision (a single `ctx.decide`)
+// folded onto the head as the next version; the caller persists a checkpoint (kind "prompt").
 
 /**
- * The Experience form of the input (a head that has an Experience): the head itself, the
- * dashboard fields beside it, and the QuickJS sources its providers run (the refine prompt shows
- * the current plan, scripts included). A head the converter refused has none of these and takes
- * the legacy form above.
+ * The flow's input: the head's Experience, the dashboard fields beside it, and the QuickJS sources
+ * its providers run (the refine prompt shows the current plan, scripts included).
  */
 export interface RefineExperienceInput {
   userId: string;
@@ -63,11 +41,8 @@ export interface RefineFlowOutput {
   ok: boolean;
   error?: string;
   summary?: string;
-  /** The legacy form's artifacts. */
-  layout?: PublicLayoutSchema;
-  manifest?: PrivateExecutionManifest;
   data?: Record<string, CanonicalDataShape>;
-  /** The Experience form's: the revised head, sealed, its fields and the scripts it introduced. */
+  /** The revised head, sealed, its fields and the scripts it introduced. */
   experience?: Experience;
   fields?: DashboardFields;
   scripts?: Record<string, string>;
@@ -133,95 +108,6 @@ const experienceRunner: FlowRunner<RefineExperienceInput, RefineFlowOutput> = as
   };
 };
 
-const legacyRunner: FlowRunner<RefineFlowInput, RefineFlowOutput> = async (ctx, input) => {
-  const base: RefineLlmInput = {
-    currentPlanJson: input.currentPlanJson,
-    instruction: input.instruction,
-    catalogue: catalogueDocFor(input.userId),
-    toolDocs: formatToolDocs(input.tools),
-    nowIso: input.nowIso,
-    ownerId: input.userId,
-    ...(input.brandGuide !== undefined && { brandGuide: input.brandGuide }),
-  };
-
-  let lastError = "";
-  const tokens = { input: 0, output: 0 }; // summed over every model call below
-  for (const attempt of [0, 1]) {
-    const llmInput: RefineLlmInput =
-      attempt === 0 ? base : { ...base, previousError: { error: lastError, raw: "" } };
-    let planRes = (await ctx.run(
-      llmStep$<RefineLlmInput>(`refine@a${attempt}`, LLM_REFINE),
-      llmInput
-    )) as LlmParsed<ComposePlan>;
-    sumUsage(tokens, planRes.usage);
-    if (!planRes.ok) {
-      planRes = (await ctx.run(llmStep$<RefineLlmInput>(`refine@a${attempt}#retry`, LLM_REFINE), {
-        ...llmInput,
-        previousError: { error: planRes.error, raw: planRes.raw },
-      })) as LlmParsed<ComposePlan>;
-      sumUsage(tokens, planRes.usage);
-    }
-    if (!planRes.ok) {
-      lastError = planRes.error;
-      continue;
-    }
-
-    // Components whose data wiring the LLM did NOT touch: validation failures
-    // there are pre-existing breakage (backend drift) — kept, not blocking;
-    // the hydrate-time repair loop heals them.
-    const currentPlans = new Map(
-      (JSON.parse(input.currentPlanJson) as ComposePlan).components.map((c) => [
-        c.id,
-        JSON.stringify(c.dataPlan),
-      ])
-    );
-    const preexisting = new Set(
-      planRes.value.components
-        .filter((c) => currentPlans.get(c.id) === JSON.stringify(c.dataPlan))
-        .map((c) => c.id)
-    );
-
-    const result = await validatePlan(
-      durableExecutor(ctx),
-      planRes.value,
-      input.tools,
-      input.blueprintId,
-      input.title,
-      input.userId,
-      input.nowIso,
-      `@a${attempt}`,
-      preexisting
-    );
-    if (result.failures.length === 0) {
-      return {
-        ok: true,
-        summary: planRes.value.summary,
-        layout: result.artifacts.layout,
-        manifest: result.artifacts.manifest,
-        data: result.data,
-        tokens,
-      };
-    }
-    lastError = `The previous plan failed validation:\n- ${result.failures.join("\n- ")}`;
-  }
-
-  return {
-    ok: false,
-    error: `I couldn't apply that change. Last problem: ${lastError.slice(0, 400)}`,
-    tokens,
-  };
-};
-
-// A head with an Experience refines through the planner; one the converter refused (it stays on
-// the legacy columns until it converts) keeps the pre-6.1 loop above. Deleted in 6.3.
-const runner: FlowRunner<RefineFlowInput | RefineExperienceInput, RefineFlowOutput> = (
-  ctx,
-  input
-) =>
-  "experience" in input && input.experience !== undefined
-    ? experienceRunner(ctx, input)
-    : legacyRunner(ctx, input as RefineFlowInput);
-
 export const RefineDashboardFlow: RegisteredFlow = {
   definition: flow$({
     id: "refine-dashboard",
@@ -234,10 +120,10 @@ export const RefineDashboardFlow: RegisteredFlow = {
     // pinned resumption: a generation/refinement is one short, gate-free request that the caller
     // retries, and keeping the old loop alive past 6.3 would defeat deleting it.
     version: "2.0.0",
-    inputSchema: z.object({}).passthrough() as unknown as z.ZodType<RefineFlowInput>,
+    inputSchema: z.object({}).passthrough() as unknown as z.ZodType<RefineExperienceInput>,
     outputSchema: z.object({}).passthrough() as unknown as z.ZodType<RefineFlowOutput>,
     steps: [reaches$(LLM_REFINE), reaches$(MCP_INVOKE_TOOL_ID), reaches$(SANDBOX_TOOL_ID)],
     effectClass: "model",
   }),
-  runner: runner as FlowRunner<unknown, unknown>,
+  runner: experienceRunner as FlowRunner<unknown, unknown>,
 };

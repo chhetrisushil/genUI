@@ -16,6 +16,20 @@ export class UserFacingError extends Error {
 }
 
 /**
+ * The checkpoint is ARCHIVED: a row from before the Experience model that was never converted and
+ * was waived by an operator (6.3 D1b - there is no lazy conversion any more, and the boot guard
+ * refuses to start on an unwaived one). It has no Blueprint, so no viewer can be served it: 410,
+ * body `{ error, archived: true }` - never a 500, and never bytes of the legacy columns.
+ */
+export class ArchivedCheckpoint extends UserFacingError {
+  readonly archived = true;
+  constructor() {
+    super("this dashboard version is archived", 410);
+    this.name = "ArchivedCheckpoint";
+  }
+}
+
+/**
  * Re-throw loom's suspension signal. Call this FIRST in any `catch` around
  * `ctx.run` / `fanout$` inside a durable flow.
  *

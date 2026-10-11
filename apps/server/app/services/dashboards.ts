@@ -8,7 +8,6 @@ import type {
   GenerateResponse,
   HydrateRequest,
   HydrationResponse,
-  PublicLayoutSchema,
   PublishResponse,
   RefineResponse,
   ShareAccess,
@@ -16,7 +15,7 @@ import type {
   WizardResponse,
   WizardStepView,
 } from "@genui/shared";
-import type { AccessLevel, Translate } from "@genui/shared";
+import type { AccessLevel, DisplayEditOp, Translate } from "@genui/shared";
 import {
   DISPLAY_CONFIG_KEYS,
   hydrationErrorText,
@@ -40,9 +39,7 @@ import { contentAddress } from "@loom/plugin-content";
 import { BoundedMap } from "../boundedMap";
 import { appendChatMessage } from "../chat/surface";
 import { shapeFor } from "../compose/catalogue";
-import type { PrivateExecutionManifest } from "../compose/manifest";
 import { resolveParams } from "../compose/manifest";
-import { planFromCheckpoint } from "../compose/publicLayout";
 import { deriveDefaultRange, resolveRange } from "../compose/timeRange";
 import { WizardPlanSchema, parseWith } from "../compose/validate";
 import { type WizardStep, collectWizardValues, wizardSpec } from "../compose/wizard";
@@ -62,7 +59,6 @@ import type { GenerateOutput } from "../flows/generate-dashboard/flow";
 import type { RefineFlowOutput } from "../flows/refine-dashboard/flow";
 import type { RemapOutput } from "../flows/remap-component/flow";
 import type { RepairExperienceOutput } from "../flows/repair-experience/flow";
-import type { RepairFlowOutput } from "../flows/repair-manifest/flow";
 import type { RunWorkflowInput, RunWorkflowOutput } from "../flows/run-workflow/flow";
 import { RunWorkflowFlow } from "../flows/run-workflow/flow";
 import { trackExecution, untrackExecution } from "../http/progress";
@@ -77,14 +73,12 @@ import {
   toHydrationResponse,
 } from "../hydrate/split";
 import { createToolFacts } from "../hydrate/toolFacts";
-import { transientHydrate } from "../hydrate/transient";
 import { WIZARD_SYSTEM } from "../llm/prompts";
-import { deterministicRefine, tryDeterministicRefine } from "../refine/deterministic";
+import { deterministicRefine } from "../refine/deterministic";
 import { getApplicationGuide } from "../store/applications";
 import * as store from "../store/dashboards";
 import { appDb, newId } from "../store/db";
 import { recordGenerationOutcome } from "../store/generationOutcomes";
-import { intentForDashboard } from "../store/legacyConversion";
 import { addNotification } from "../store/notifications";
 import { ensurePublishedLink, revokePublishedLink } from "../store/published-links";
 import { createShare } from "../store/shares";
@@ -93,21 +87,16 @@ import { activeModelLabel, listToolInfo, llm, llmFallbackCount } from "../wiring
 import { discardEmptyDashboard } from "./discardDashboard";
 import {
   type CheckpointExperience,
-  LegacyProjectionBlocked,
   applyOperations,
-  ensureExperience,
-  experienceForCopy,
   experienceOf,
   experienceWire,
-  layoutOpsToOperations,
   loadScriptSources,
   prunedFields,
-  reviseFromArtifacts,
+  requireExperience,
   writeCheckpoint,
 } from "./experience";
 import { forkOrGone } from "./forkGuard";
 import { hydrateTarget, repairsOnLoad } from "./hydrateTarget";
-import type { LayoutOp } from "./layoutOp";
 import {
   GENERATED_LABEL,
   PRD_CHAT,
@@ -145,103 +134,22 @@ function notifyCheckpoint(
   pushDashboardEvent({ dashboardId, editor, viewer });
 }
 
-// ── The Experience path (slice 6.1): every writer dual-writes ────────────────
-// A checkpoint IS a sealed Experience; its legacy `layout`/`manifest` columns are projected from
-// it so the old web/TUI keep reading them. A legacy head is converted on its first write (the
-// migration's own code, `ensureExperience`); a head the converter refuses keeps the pre-6.1
-// legacy write path unchanged — no writer ever answers "not migrated" for it (pre-flight P16).
+// ── The Experience path: a checkpoint IS a sealed Experience ─────────────────
+// Every writer writes ONLY the new format (6.3 D1b): no legacy `layout`/`manifest` projection, no
+// lazy conversion of an old row. A checkpoint without a `version_hash` is ARCHIVED - the boot guard
+// refuses to start on any unconverted row that is not waived - so a writer or a viewer reaching one
+// is answered 410 `ArchivedCheckpoint`, never served bytes of the legacy columns.
 
-const newMeta = (ownerId: string): Experience["meta"] => ({
-  author: ownerId,
-  createdAt: new Date().toISOString(),
-  sourceKind: "genui.dashboard",
-});
-
-/** The version's intent; for a head that stayed legacy, the one the migration would synthesize. */
-async function intentOf(
-  ce: CheckpointExperience | undefined,
-  head: store.CheckpointRecord
-): Promise<Experience["intent"]> {
-  return ce?.experience.intent ?? intentForDashboard(appDb, head.dashboardId, head.layout.title);
-}
-
-/** The head, its Experience (converting a legacy head on the spot) and the dashboard's owner. */
+/** The head, its Experience (410 `ArchivedCheckpoint` when the head is archived) and the dashboard's owner. */
 async function headExperience(dashboardId: string): Promise<{
   head: store.CheckpointRecord;
-  ce: CheckpointExperience | undefined;
+  ce: CheckpointExperience;
   ownerId: string;
 }> {
   const head = await store.getHead(dashboardId);
   const dash = await store.getDashboard(dashboardId);
   if (!head || !dash) throw new UserFacingError("dashboard not found", 404);
-  return { head, ce: await ensureExperience(head), ownerId: dash.ownerId };
-}
-
-/**
- * A writer's new legacy artifacts (generate / refine / remap / variant) as the next checkpoint:
- * the next version of `base` (lineage), dual-written. When the artifacts do not convert, or the
- * Experience cannot be projected back faithfully, the artifacts are saved legacy-only — exactly
- * the pre-6.1 write — so a writer that has artifacts is never refused.
- */
-async function saveArtifacts(input: {
-  dashboardId: string;
-  ownerId: string;
-  base: CheckpointExperience | undefined;
-  kind: CheckpointInfo["kind"];
-  label: string;
-  editorLabel?: string;
-  layout: PublicLayoutSchema;
-  manifest: PrivateExecutionManifest;
-  intent: Experience["intent"];
-  parentCheckpointId?: string;
-  expectedHeadId?: string | null;
-  advanceHead?: boolean;
-}): Promise<{ info: CheckpointInfo; layout: PublicLayoutSchema }> {
-  const where = {
-    ...(input.parentCheckpointId !== undefined && { parentCheckpointId: input.parentCheckpointId }),
-    ...(input.expectedHeadId !== undefined && { expectedHeadId: input.expectedHeadId }),
-    ...(input.advanceHead !== undefined && { advanceHead: input.advanceHead }),
-  };
-  const next = reviseFromArtifacts(input.base, {
-    dashboardId: input.dashboardId,
-    ownerId: input.ownerId,
-    layout: input.layout,
-    manifest: input.manifest,
-    intent: input.intent,
-    meta: input.base?.experience.meta ?? newMeta(input.ownerId),
-  });
-  if (next.ok) {
-    try {
-      const w = await writeCheckpoint({
-        dashboardId: input.dashboardId,
-        ownerId: input.ownerId,
-        kind: input.kind,
-        label: input.label,
-        ...(input.editorLabel !== undefined && { editorLabel: input.editorLabel }),
-        experience: next.experience,
-        fields: next.fields,
-        scripts: next.scripts,
-        ...where,
-      });
-      return { info: w.info, layout: w.layout };
-    } catch (err) {
-      if (!(err instanceof LegacyProjectionBlocked)) throw err;
-    }
-  } else {
-    console.warn(
-      `[experience] ${input.dashboardId}: ${input.kind} saved legacy-only: ${next.findings.map((f) => f.code).join(", ")}`
-    );
-  }
-  const info = await store.saveCheckpoint({
-    dashboardId: input.dashboardId,
-    kind: input.kind,
-    label: input.label,
-    ...(input.editorLabel !== undefined && { editorLabel: input.editorLabel }),
-    layout: input.layout,
-    manifest: input.manifest,
-    ...where,
-  });
-  return { info, layout: input.layout };
+  return { head, ce: await requireExperience(head), ownerId: dash.ownerId };
 }
 
 // ── Task-DAG seam (Phase 1–3) ────────────────────────────────────────────────
@@ -532,17 +440,6 @@ async function settleWorkflow(
   }
 }
 
-/** Stamp the default time-range window (derived from the manifest's time tokens)
- * onto a freshly composed layout, so the client can seed the picker. Other
- * checkpoint kinds preserve the existing layout.timeRange by spreading. */
-function withDefaultRange(
-  layout: PublicLayoutSchema,
-  manifest: PrivateExecutionManifest
-): PublicLayoutSchema {
-  const timeRange = deriveDefaultRange(manifest.nodes);
-  return timeRange ? { ...layout, timeRange } : layout;
-}
-
 export async function generateDashboard(
   userId: string,
   prompt: string,
@@ -630,7 +527,7 @@ export async function generateDashboard(
       await discardEmptyDashboard(dashboardId, store.deleteDashboard);
       throw err;
     }
-    const { info: ckpt, layout } = written;
+    const { info: ckpt } = written;
     notifyCheckpoint(userId, dashboardId, ckpt, prompt);
     const created = await store.getHead(dashboardId);
     const wire = created ? await experienceWire(created, userId, locale) : undefined;
@@ -979,27 +876,16 @@ export async function refineDashboard(
   const brandGuide = dash?.applicationId
     ? await getApplicationGuide(dash.applicationId)
     : undefined;
-  // The head's Experience (a legacy head is converted on the spot); undefined only for a head the
-  // converter refuses, which keeps the pre-6.1 legacy path below until it converts.
+  // The head's Experience (410 `ArchivedCheckpoint` when the head is archived: read-only).
   const ownerId = dash?.ownerId ?? userId;
-  const ce = await ensureExperience(head);
-  // The clicked widget is a NODE of the Experience (its label is the context shown in chat); only a
-  // head that stayed legacy looks it up in the stored layout (deleted in 6.3 with that path).
+  const ce = await requireExperience(head);
+  // The clicked widget is a NODE of the Experience; its label is the context shown in chat.
   const targetNode =
-    targetComponentId !== undefined && ce !== undefined
-      ? findNode(ce.experience.root, targetComponentId)
-      : undefined;
-  const targetComponent =
-    targetComponentId !== undefined && ce === undefined
-      ? head.layout.components.find((c) => c.id === targetComponentId)
-      : undefined;
-
+    targetComponentId !== undefined ? findNode(ce.experience.root, targetComponentId) : undefined;
   const contextTitle =
     targetNode !== undefined && targetNode.kind === "semantic"
       ? targetNode.label?.fallback
-      : targetComponent?.title === undefined
-        ? undefined
-        : messageOf(targetComponent.title);
+      : undefined;
   // Chat is server-authoritative + broadcast to every surface (the acting tab
   // included). Post the user's message NOW — before the (possibly slow) LLM work
   // — so it echoes on all surfaces immediately; the agent's reply follows once
@@ -1021,12 +907,8 @@ export async function refineDashboard(
     });
 
   // Fast path: mechanical tweaks (resize/move/remove/rename/priority) need NO LLM. Matched over
-  // the head's Experience nodes and emitted as operations; a head that stayed legacy matches the
-  // layout and emits layout ops, as before. A clicked widget resolves "this"/"it".
-  const mechanical =
-    ce !== undefined
-      ? deterministicRefine(ce.experience, instruction, targetComponentId)
-      : tryDeterministicRefine(head.layout, instruction, targetComponentId);
+  // the head's Experience nodes and emitted as operations. A clicked widget resolves "this"/"it".
+  const mechanical = deterministicRefine(ce.experience, instruction, targetComponentId);
   if (mechanical) {
     const applied = await applyLayoutOps(
       dashboardId,
@@ -1052,12 +934,7 @@ export async function refineDashboard(
   const executionId = `refine-${dashboardId}-${head.seq + 1}-${newId("x")}`;
   trackExecution(executionId, userId, requestId);
   try {
-    if (ce === undefined)
-      return await refineLegacyHead(
-        { dashboardId, userId, ownerId, head, brandGuide, targetComponent, instruction },
-        { tools, executionId, recordAgent }
-      );
-    // The Experience path: the revision is one decision on the head, folded to the next version.
+    // The revision is one decision on the head, folded to the next version.
     const spec = singleStepSpec(instruction, "refine-dashboard", {
       blueprintId: dashboardId,
       instruction,
@@ -1106,104 +983,7 @@ export async function refineDashboard(
   }
 }
 
-/**
- * The pre-6.1 refine, verbatim, for a head the converter refuses (it stays legacy until it
- * converts, pre-flight P16): the refine model call and validation run in the legacy flow loop,
- * and the new artifacts are saved legacy-only. Deleted in 6.3 with the legacy flow loop.
- */
-async function refineLegacyHead(
-  a: {
-    dashboardId: string;
-    userId: string;
-    ownerId: string;
-    head: store.CheckpointRecord;
-    brandGuide: string | undefined;
-    targetComponent: PublicLayoutSchema["components"][number] | undefined;
-    instruction: string;
-  },
-  run: {
-    tools: Awaited<ReturnType<typeof listToolInfo>>;
-    executionId: string;
-    recordAgent: (text: string) => Promise<ChatMessage>;
-  }
-): Promise<RefineResponse & { data: Record<string, CanonicalDataShape> }> {
-  const { dashboardId, userId, ownerId, head, brandGuide, targetComponent, instruction } = a;
-  // Scope the instruction to the clicked widget for the LLM.
-  const scopedInstruction = targetComponent
-    ? `The user selected the "${targetComponent.title ?? targetComponent.id}" widget (component id: ${targetComponent.id}) as the subject. Apply this to that widget: ${instruction}`
-    : instruction;
-  const spec = singleStepSpec(scopedInstruction, "refine-dashboard", {
-    blueprintId: dashboardId,
-    title: head.layout.title,
-    instruction: scopedInstruction,
-    currentPlanJson: JSON.stringify(planFromCheckpoint(head)),
-    nowIso: new Date().toISOString(),
-    tools: run.tools,
-    ...(brandGuide !== undefined && { brandGuide }),
-  });
-  const result = await runWorkflowSpec(spec, { userId }, run.executionId);
-  if (result.status !== "completed") throw new UserFacingError("refine did not complete");
-  const out = stepOutput<RefineFlowOutput>(result.output);
-  if (out === undefined || !out.ok || !out.layout || !out.manifest) {
-    throw new UserFacingError(out?.error ?? result.output.error ?? "refine failed");
-  }
-  // Re-derive the default window (a refine may have changed the widgets' spans).
-  const refined = withDefaultRange(out.layout, out.manifest);
-  const { info: ckpt, layout } = await saveArtifacts({
-    dashboardId,
-    ownerId,
-    base: undefined,
-    kind: "prompt",
-    // The instruction is the refiner's own words: editor-only (user ruling).
-    label: REFINED_LABEL,
-    editorLabel: instruction,
-    layout: refined,
-    manifest: out.manifest,
-    intent: await intentOf(undefined, head),
-    parentCheckpointId: head.id,
-    expectedHeadId: head.id,
-  });
-  notifyCheckpoint(userId, dashboardId, ckpt, instruction);
-  const tokens = out.tokens ?? { input: 0, output: 0 };
-  const totalTokens = await store.addTokenUsage(dashboardId, tokens);
-  await run.recordAgent(out.summary ?? "Updated.");
-  return {
-    checkpointId: ckpt.id,
-    agentSummary: out.summary ?? "Updated.",
-    data: out.data ?? {},
-    tokens,
-    totalTokens,
-  };
-}
-
 // ── Hydration + the drift-repair loop ────────────────────────────────────────
-
-/** Bound a control-panel filter payload before it reaches tool args: cap the key
- * count, keep only \w+ keys, and coerce values to a bounded string / string[].
- * resolveParams then applies each only to nodes that DECLARE that param, so this
- * never injects an unexpected argument into a tool. */
-function sanitizeParamOverrides(
-  params: HydrateRequest["params"]
-): Record<string, unknown> | undefined {
-  if (params === undefined || typeof params !== "object") return undefined;
-  const out: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(params).slice(0, 24)) {
-    if (!/^\w+$/.test(key) || key === "__user") continue;
-    if (typeof value === "string") out[key] = value.slice(0, 200);
-    // A captured filter can be a number or a boolean dimension; those go to the
-    // tool as themselves, since its input schema types them that way. Non-finite
-    // numbers are dropped — JSON carries no NaN, and a tool shouldn't see one.
-    else if (typeof value === "boolean") out[key] = value;
-    else if (typeof value === "number") {
-      if (Number.isFinite(value)) out[key] = value;
-    } else if (Array.isArray(value))
-      out[key] = value
-        .filter((v) => typeof v === "string")
-        .slice(0, 50)
-        .map((v) => v.slice(0, 200));
-  }
-  return Object.keys(out).length > 0 ? out : undefined;
-}
 
 /** In-flight head repairs, by `${dashboardId}\0${headCheckpointId}` (single flight). */
 const repairFlights = new Map<
@@ -1254,30 +1034,12 @@ async function repairHead(
       })
     ).info;
   } catch (err) {
-    // A concurrent writer moved the head (409), or the repaired artifact has no faithful legacy
-    // projection (422): serve what we have, persist nothing.
-    if (err instanceof UserFacingError && (err.status === 409 || err.status === 422))
-      return undefined;
+    // A concurrent writer moved the head (409): serve what we have, persist nothing.
+    if (err instanceof UserFacingError && err.status === 409) return undefined;
     throw err;
   }
   await announceRepair(checkpoint.dashboardId, dashboardOwner, ckpt);
   return { experience: applied.experience, handles: new Set(ops.map((o) => o.handle)) };
-}
-
-/**
- * Widget-scoped overrides, keyed by component id. Same sanitizing as the
- * dashboard-level map — these arrive from the same untrusted place — and capped
- * at the number of components a request can even ask for.
- */
-function sanitizeComponentParams(
-  requests: HydrateRequest["requests"]
-): Record<string, Record<string, unknown>> | undefined {
-  const out: Record<string, Record<string, unknown>> = {};
-  for (const request of requests) {
-    const own = sanitizeParamOverrides(request.params);
-    if (own !== undefined) out[request.componentId] = own;
-  }
-  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 export async function hydrate(
@@ -1296,9 +1058,8 @@ export async function hydrate(
   const { checkpoint, dashboardOwner, isHead } = await hydrateTarget(req, frozenCheckpointId);
   const repairs = repairsOnLoad(access, isHead);
 
-  // Reads never convert: a legacy row is served by the legacy path until a writer converts it.
-  const ce = await experienceOf(checkpoint);
-  if (ce === undefined) return legacyHydrate(req, viewerId, checkpoint, dashboardOwner, repairs);
+  // An archived checkpoint has no Experience to hydrate: 410, never a fallback to legacy columns.
+  const ce = await requireExperience(checkpoint);
 
   // Only the head, loaded by the owner or an editor, repairs; every other load (any review or
   // snapshot share, a public page, a historical preview) proceeds past drift and writes nothing.
@@ -1517,306 +1278,46 @@ async function announceRepair(
   });
 }
 
-/** Legacy (pre-6.1) hydrate errors as public finding codes (the Experience path's vocabulary). */
-const LEGACY_AWAITING_REPAIR = "awaiting-repair";
-const LEGACY_REPAIR_FAILED = "repair-failed";
-function legacyErrorCode(error: string | undefined): string {
-  if (error === LEGACY_AWAITING_REPAIR) return "output-contract-drift";
-  if (error === LEGACY_REPAIR_FAILED) return "reshape-failed";
-  return "load-failed"; // a tool failure or anything else: its text (and payload) stays here
-}
-
-/** The pre-6.1 hydrate, verbatim: a legacy row (`version_hash IS NULL`) is served from its manifest. */
-async function legacyHydrate(
-  req: HydrateRequest,
-  viewerId: string,
-  checkpoint: store.CheckpointRecord,
-  dashboardOwner: string | undefined,
-  /** `repairsOnLoad(access, isHead)`: persist a repair only for the owner/an editor on the head. */
-  persistRepair: boolean
-): Promise<HydrationResponse> {
-  const wanted = new Set(req.requests.map((r) => r.opaqueHandle));
-  const nodes = checkpoint.manifest.nodes.filter((n) => wanted.has(n.outputHandle));
-
-  // Transient (non-durable) read: no event-log writes. Drift-repair below stays
-  // a durable run — the determinism boundary is crossed only when we persist.
-  const now = new Date();
-  const range = resolveRange(req.timeRange, now); // picker override (undefined ⇒ baked tokens)
-  const paramOverrides = sanitizeParamOverrides(req.params); // control-panel filters
-  const componentParamOverrides = sanitizeComponentParams(req.requests); // per-widget filters
-  const out = await transientHydrate(
-    {
-      userId: viewerId,
-      nowIso: now.toISOString(),
-      nodes,
-      ...(paramOverrides !== undefined && { paramOverrides }),
-      ...(componentParamOverrides !== undefined && { componentParamOverrides }),
-    },
-    range
-  );
-
-  const results = new Map(out.results.map((r) => [r.handle, r]));
-  let manifest = checkpoint.manifest;
-  let repaired = false;
-  const repairedHandles = new Set<string>();
-
-  // INPUT-schema drift: accept the observed pin (args still valid).
-  for (const drift of out.inputDrift) {
-    manifest = {
-      nodes: manifest.nodes.map((n) =>
-        n.id === drift.nodeId ? { ...n, expectedSchemaHash: drift.observedHash } : n
-      ),
-    };
-    repaired = true;
-  }
-
-  // OUTPUT drift: awaken the repair agent per broken node — only for a load that may repair
-  // (`repairsOnLoad`: the owner or an editor on the head). A viewer's load never runs the model
-  // repair flow (spend it could trigger repeatedly, for a result it may not persist): it reports
-  // and proceeds — each drifted widget answers ERROR, waiting for a repair. Run the (LLM) repair
-  // flows concurrently — N broken nodes were previously N serial round-trips — then apply their
-  // results deterministically below.
-  if (!persistRepair) {
-    for (const drift of out.reshapeDrift) {
-      const node = manifest.nodes.find((n) => n.id === drift.nodeId);
-      if (node)
-        results.set(node.outputHandle, {
-          nodeId: drift.nodeId,
-          handle: node.outputHandle,
-          status: "ERROR",
-          error: LEGACY_AWAITING_REPAIR,
-        });
-    }
-  }
-  const repairs = await Promise.all(
-    (persistRepair ? out.reshapeDrift : []).map(async (drift) => {
-      const component = checkpoint.layout.components.find((c) => c.id === drift.nodeId);
-      // Each repair is its own single-step workflow execution (unique id), so the
-      // per-node repairs still run concurrently — the one-child-per-suspend limit
-      // is within a single run-workflow execution, not across them.
-      const spec = singleStepSpec(`repair ${drift.tool}`, "repair-manifest", {
-        tool: drift.tool,
-        componentType: component?.type ?? "data_table",
-        oldScript: drift.oldScript,
-        rawSample: drift.rawSample,
-        nowIso: new Date().toISOString(),
-        // Resolve the widget's contract against the OWNER's catalogue so a drifted
-        // user component repairs against its real shape, not "unknown".
-        ...(dashboardOwner !== undefined && { ownerId: dashboardOwner }),
-      });
-      const result = await runWorkflowSpec(spec, {}, `rep-${newId("x")}`);
-      const repair =
-        result.status === "completed"
-          ? (stepOutput<RepairFlowOutput>(result.output) ?? {
-              ok: false,
-              error: "repair did not complete",
-            })
-          : { ok: false, error: "repair did not complete" };
-      return { drift, repair };
-    })
-  );
-  for (const { drift, repair } of repairs) {
-    const node = manifest.nodes.find((n) => n.id === drift.nodeId);
-    if (repair.ok && repair.reshapeScript !== undefined && node) {
-      manifest = {
-        nodes: manifest.nodes.map((n) =>
-          n.id === drift.nodeId ? { ...n, reshape: { script: repair.reshapeScript as string } } : n
-        ),
-      };
-      repaired = true;
-      repairedHandles.add(node.outputHandle);
-      results.set(node.outputHandle, {
-        nodeId: drift.nodeId,
-        handle: node.outputHandle,
-        status: "SUCCESS",
-        data: repair.shaped as CanonicalDataShape,
-      });
-    } else if (node) {
-      results.set(node.outputHandle, {
-        nodeId: drift.nodeId,
-        handle: node.outputHandle,
-        status: "ERROR",
-        error: LEGACY_REPAIR_FAILED,
-      });
-    }
-  }
-
-  const buildHydrationResponse = (): HydrationResponse => ({
-    batchId: req.batchId,
-    results: req.requests.map((r) => {
-      const res = results.get(r.opaqueHandle);
-      if (!res) {
-        return {
-          componentId: r.componentId,
-          opaqueHandle: r.opaqueHandle,
-          status: "ERROR" as const,
-          errorCode: "unknown-handle",
-          error: hydrationErrorText("unknown-handle"),
-        };
-      }
-      if (res.status !== "SUCCESS") {
-        // The same public vocabulary as the Experience path: a code the clients render through
-        // their catalogue, and genUI's neutral text — never a tool's error or its payload.
-        const errorCode = legacyErrorCode(res.error);
-        return {
-          componentId: r.componentId,
-          opaqueHandle: r.opaqueHandle,
-          status: "ERROR" as const,
-          errorCode,
-          error: hydrationErrorText(errorCode),
-        };
-      }
-      return {
-        componentId: r.componentId,
-        opaqueHandle: r.opaqueHandle,
-        status: repairedHandles.has(r.opaqueHandle) ? ("REPAIRED" as const) : ("SUCCESS" as const),
-        ...(res.data !== undefined && { data: res.data }),
-      };
-    }),
-  });
-
-  // Persist repairs as a checkpoint on the OWNER's dashboard + notify — only when the owner or
-  // an editor loaded the head (Decision 12): a viewer's load, a public page and a historical
-  // preview never write.
-  if (repaired && persistRepair) {
-    let ckpt: CheckpointInfo;
-    try {
-      ckpt = await store.saveCheckpoint({
-        dashboardId: checkpoint.dashboardId,
-        kind: "repair",
-        label: REPAIR_LABEL,
-        layout: checkpoint.layout,
-        manifest,
-        parentCheckpointId: checkpoint.id,
-        expectedHeadId: checkpoint.id, // only heal the live head; skip if it moved
-      });
-    } catch (err) {
-      // A concurrent viewer already advanced the head (e.g. another repair, or a
-      // refine). The repaired data is still returned below; we just don't persist
-      // a duplicate checkpoint or double-notify.
-      if (err instanceof UserFacingError && err.status === 409) {
-        return buildHydrationResponse();
-      }
-      throw err;
-    }
-    await announceRepair(checkpoint.dashboardId, dashboardOwner, ckpt);
-  }
-
-  return buildHydrationResponse();
-}
-
-/** Hydrate every handle of a checkpoint as `userId` (snapshot shares). */
+/** Hydrate every handle of a checkpoint as `userId` (snapshot shares). 410 for an archived checkpoint. */
 export async function hydrateAll(
   checkpoint: store.CheckpointRecord,
   userId: string
 ): Promise<Record<string, CanonicalDataShape>> {
-  const ce = await experienceOf(checkpoint);
-  if (ce !== undefined) {
-    const handles = Object.keys(ce.experience.providers).sort();
-    const owner = (await store.getDashboard(checkpoint.dashboardId))?.ownerId ?? userId;
-    const served = await serveDashboard({
-      experience: ce.experience,
-      ownerId: owner,
-      viewerId: userId,
-      readOnly: true,
-      invoker: requireEffectRuntime(),
-      now: new Date(),
-      ...(await readToolFacts()),
-      body: {
-        requests: handles.map((h) => ({ componentId: h, opaqueHandle: h, priority: "P1" })),
-      },
-    });
-    const data: Record<string, CanonicalDataShape> = {};
-    handles.forEach((h, i) => {
-      const r = served.results[i];
-      if (r?.state === "ready") data[h] = r.value as CanonicalDataShape;
-    });
-    return data;
-  }
-  const out = await transientHydrate({
-    userId,
-    nowIso: new Date().toISOString(),
-    nodes: checkpoint.manifest.nodes,
+  const ce = await requireExperience(checkpoint);
+  const handles = Object.keys(ce.experience.providers).sort();
+  const owner = (await store.getDashboard(checkpoint.dashboardId))?.ownerId ?? userId;
+  const served = await serveDashboard({
+    experience: ce.experience,
+    ownerId: owner,
+    viewerId: userId,
+    readOnly: true,
+    invoker: requireEffectRuntime(),
+    now: new Date(),
+    ...(await readToolFacts()),
+    body: {
+      requests: handles.map((h) => ({ componentId: h, opaqueHandle: h, priority: "P1" })),
+    },
   });
   const data: Record<string, CanonicalDataShape> = {};
-  for (const r of out.results) {
-    if (r.status === "SUCCESS" && r.data !== undefined) data[r.handle] = r.data;
-  }
+  handles.forEach((h, i) => {
+    const r = served.results[i];
+    if (r?.state === "ready") data[h] = r.value as CanonicalDataShape;
+  });
   return data;
 }
 
 // ── Visual edits (LLM-free) ──────────────────────────────────────────────────
 
-/** Pure: apply layout ops to a layout + manifest (shared by visual edits and
- * the deterministic refine path). */
-export function applyOpsToArtifacts(
-  layout: PublicLayoutSchema,
-  manifest: PrivateExecutionManifest,
-  ops: LayoutOp[]
-): { layout: PublicLayoutSchema; manifest: PrivateExecutionManifest } {
-  let components = [...layout.components];
-  let nodes = [...manifest.nodes];
-  for (const op of ops) {
-    if (op.op === "remove") {
-      const victim = components.find((c) => c.id === op.componentId);
-      components = components.filter((c) => c.id !== op.componentId);
-      const stillNeeded = nodes.some(
-        (n) => n.componentId !== op.componentId && n.dependsOn.includes(op.componentId)
-      );
-      if (!stillNeeded && victim) nodes = nodes.filter((n) => n.componentId !== op.componentId);
-      continue;
-    }
-    components = components.map((c) => {
-      if (c.id !== op.componentId) return c;
-      if (op.op === "move") return { ...c, position: { ...c.position, x: op.x, y: op.y } };
-      if (op.op === "resize") return { ...c, position: { x: op.x, y: op.y, w: op.w, h: op.h } };
-      return {
-        ...c,
-        config: { ...c.config, ...op.config },
-        // Retitling replaces the WORDS, not the message's identity: a message
-        // that had a key keeps it, so an existing translation is marked stale
-        // rather than orphaned (PRD §35 — a source-message edit is a new
-        // translation work item for the SAME key).
-        ...(op.title !== undefined && {
-          title: c.title === undefined ? op.title : withMessage(c.title, op.title),
-        }),
-        ...(op.priority !== undefined && { priority: op.priority }),
-      };
-    });
-    if (op.op === "configure" && op.priority !== undefined) {
-      nodes = nodes.map((n) =>
-        n.componentId === op.componentId ? { ...n, priority: op.priority as typeof n.priority } : n
-      );
-    }
-  }
-  // A removed widget narrows the filter surface with it; re-index rather than
-  // leave the catalogue advertising a dimension nothing on the page accepts.
-  const filters = pruneFilterCatalogue(
-    layout.filters,
-    components.map((c) => c.id)
-  );
-  return {
-    layout: { ...layout, components, ...(filters === undefined ? {} : { filters }) },
-    manifest: { nodes },
-  };
-}
-
-/** An edit's ops: the old web's (and the deterministic refine's) `LayoutOp`s, or loom-ui operations. */
-export type EditOp = LayoutOp | Operation;
-const isLayoutOp = (o: EditOp): o is LayoutOp => "op" in o;
-
 /**
- * A visual edit as operations on the head's Experience: legacy `LayoutOp`s are mapped
- * (`layoutOpsToOperations`), loom-ui operations pass through, and each is admitted as a widget
- * may (`applyOperations`) — a refused op is the client's 400, and nothing is written. A head the
- * converter refuses keeps the legacy path for `LayoutOp`s; loom-ui operations — sent only by the
- * new web, which ships once no legacy row is left (Part E's gate) — answer 409 `not-migrated`
- * there, reachable only if that gate is broken.
+ * A visual edit as loom-ui operations on the head's Experience: each is admitted as a widget may
+ * (`applyOperations`) - a refused op is the client's 400, and nothing is written. The ops are
+ * `Operation`s ONLY (6.3 D1b): the legacy `{ op: "move" | "resize" | ... }` spelling is refused at
+ * the route (422) and has no fold here. A head that is archived is read-only (410).
  */
 export async function applyLayoutOps(
   dashboardId: string,
   userId: string,
-  ops: EditOp[],
+  ops: Operation[],
   label: string,
   kind: "visual" | "prompt" = "visual",
   /** The viewer's locale: the response's Blueprint is compiled for it. */
@@ -1825,35 +1326,18 @@ export async function applyLayoutOps(
   { checkpointId: string } & Partial<NonNullable<Awaited<ReturnType<typeof experienceWire>>>>
 > {
   const { head, ce, ownerId } = await headExperience(dashboardId);
-  if (ce === undefined) {
-    if (!ops.every(isLayoutOp)) throw new UserFacingError("not-migrated", 409);
-    return applyLayoutOpsLegacy(dashboardId, userId, head, ops, label, kind);
-  }
   // Only the DISPLAY keys of a loom-ui `setProps` patch (hide/show a table column or chart series)
   // are validated here, by the `/edit` rule (each a string[]): the admission rules for a widget's
   // own props do not cover what a display projection may carry. Every other key in the patch is
-  // NOT checked here and passes exactly as before — that is the admission rules' job.
+  // NOT checked here and passes exactly as before - that is the admission rules' job.
   for (const o of ops)
-    if (!isLayoutOp(o) && o.type === "setProps")
+    if (o.type === "setProps")
       assertDisplayConfig(
         Object.fromEntries(Object.entries(o.patch).filter(([k]) => DISPLAY_KEYS.has(k))),
         "display prop"
       );
   const displayEdit = kind === "visual" && ops.length > 0 && ops.every(isDisplayProps);
-  const mapped: Operation[] = [];
-  for (const o of ops) {
-    if (!isLayoutOp(o)) {
-      mapped.push(o);
-      continue;
-    }
-    // A component the head does not have is skipped, as the legacy fold skipped it; an op
-    // that is not a layout op at all is the client's 400.
-    const m = layoutOpsToOperations(ce.experience, [o]);
-    const bad = m.findings.find((f) => f.code !== "missing-node");
-    if (bad !== undefined) throw new UserFacingError(bad.message, 400);
-    mapped.push(...m.ops);
-  }
-  const applied = applyOperations(ce.experience, mapped);
+  const applied = applyOperations(ce.experience, ops);
   if (!applied.ok) throw new UserFacingError(applied.finding.message, 400);
   const stored = storedLabel(kind, label);
   const written = await writeCheckpoint({
@@ -1898,30 +1382,6 @@ function storedLabel(
   return kind === "prompt" ? { label: REFINED_LABEL, editorLabel: label } : { label };
 }
 
-/** The pre-6.1 edit, verbatim, for a head the converter refuses. */
-async function applyLayoutOpsLegacy(
-  dashboardId: string,
-  userId: string,
-  head: store.CheckpointRecord,
-  ops: LayoutOp[],
-  label: string,
-  kind: "visual" | "prompt"
-): Promise<{ checkpointId: string }> {
-  const next = applyOpsToArtifacts(head.layout, head.manifest, ops);
-  const stored = storedLabel(kind, label);
-  const ckpt = await store.saveCheckpoint({
-    dashboardId,
-    kind,
-    ...stored,
-    layout: next.layout,
-    manifest: next.manifest,
-    parentCheckpointId: head.id,
-    expectedHeadId: head.id,
-  });
-  notifyCheckpoint(userId, dashboardId, ckpt, stored.editorLabel);
-  return { checkpointId: ckpt.id };
-}
-
 // ── Deterministic sub-widget edit (no LLM) ───────────────────────────────────
 // A client-computed, config-ONLY display projection (hide/show a table column or
 // chart series). We never trust the client op beyond a pure display projection:
@@ -1942,9 +1402,8 @@ function assertDisplayConfig(config: Record<string, unknown>, what: string): voi
 }
 
 /** Whether `op` is a loom-ui `setProps` that touches ONLY display keys (hide/show a column or series). */
-function isDisplayProps(op: EditOp): op is Extract<Operation, { type: "setProps" }> {
+function isDisplayProps(op: Operation): op is Extract<Operation, { type: "setProps" }> {
   return (
-    !isLayoutOp(op) &&
     op.type === "setProps" &&
     Object.keys(op.patch).length > 0 &&
     Object.keys(op.patch).every((k) => DISPLAY_KEYS.has(k))
@@ -1955,22 +1414,24 @@ export async function applyDeterministicEdit(
   dashboardId: string,
   userId: string,
   instruction: string,
-  op: LayoutOp,
+  op: DisplayEditOp,
   summary: string
 ): Promise<{ checkpointId: string }> {
   const head = await store.getHead(dashboardId);
   if (!head) throw new UserFacingError("dashboard not found", 404);
-  if (op.op !== "configure") throw new UserFacingError("unsupported edit", 400);
-  if (op.title !== undefined || op.priority !== undefined)
+  // The wire body is untrusted: only a `configure` of display keys, no title and no priority.
+  const wire = op as unknown as Record<string, unknown> | null;
+  if (wire === null || typeof wire !== "object" || wire.op !== "configure")
     throw new UserFacingError("unsupported edit", 400);
-  // The component is a semantic node of the head's Experience; only a head that stayed legacy
-  // (the converter refuses it) is checked against the stored layout, until 6.3 deletes that path.
-  const ce = await ensureExperience(head);
-  const known =
-    ce !== undefined
-      ? findNode(ce.experience.root, op.componentId)?.kind === "semantic"
-      : head.layout.components.some((c) => c.id === op.componentId);
-  if (!known) throw new UserFacingError("unknown component", 400);
+  if (wire.title !== undefined || wire.priority !== undefined)
+    throw new UserFacingError("unsupported edit", 400);
+  if (typeof op.componentId !== "string") throw new UserFacingError("unknown component", 400);
+  if (op.config === null || typeof op.config !== "object" || Array.isArray(op.config))
+    throw new UserFacingError("config must be an object", 400);
+  // The component is a semantic node of the head's Experience (410 when the head is archived).
+  const ce = await requireExperience(head);
+  if (findNode(ce.experience.root, op.componentId)?.kind !== "semantic")
+    throw new UserFacingError("unknown component", 400);
   assertDisplayConfig(op.config, "config");
 
   await appendChatMessage(dashboardId, {
@@ -1978,7 +1439,12 @@ export async function applyDeterministicEdit(
     text: REFINED_LABEL,
     editorText: instruction,
   });
-  const applied = await applyLayoutOps(dashboardId, userId, [op], summary, "prompt");
+  // A display projection is one `setProps` on the widget (an empty config changes nothing).
+  const ops: Operation[] =
+    Object.keys(op.config).length > 0
+      ? [{ type: "setProps", nodeId: op.componentId, patch: op.config }]
+      : [];
+  const applied = await applyLayoutOps(dashboardId, userId, ops, summary, "prompt");
   await appendChatMessage(dashboardId, {
     author: "agent",
     text: UPDATED_REPLY,
@@ -1999,40 +1465,20 @@ export async function restoreCheckpoint(
     throw new UserFacingError("checkpoint not found", 404);
   }
   const { head, ce: headCe, ownerId } = await headExperience(dashboardId);
-  // A historical row is COPIED, never rewritten: a legacy source is converted in memory only.
-  const src = await experienceForCopy(source);
+  // A historical row is COPIED, never rewritten (410 when the source is archived: nothing to copy).
+  const src = await requireExperience(source);
   const label = `Restored v${source.seq}`;
-  const ckpt =
-    src !== undefined
-      ? (
-          await writeCheckpoint({
-            dashboardId,
-            ownerId,
-            kind: "restore",
-            label,
-            // The restored content, as the NEXT version of the head (a head that stayed legacy
-            // has no version to cite).
-            experience: {
-              ...src.experience,
-              versionHash: "",
-              parents: headCe !== undefined ? [headCe.versionHash] : [],
-            },
-            fields: src.fields,
-            ...(src.scripts !== undefined && { scripts: src.scripts }),
-            legacy: { layout: source.layout, manifest: source.manifest },
-            parentCheckpointId: source.id,
-            expectedHeadId: head.id,
-          })
-        ).info
-      : await store.saveCheckpoint({
-          dashboardId,
-          kind: "restore",
-          label,
-          layout: source.layout,
-          manifest: source.manifest,
-          parentCheckpointId: source.id,
-          expectedHeadId: head.id,
-        });
+  const { info: ckpt } = await writeCheckpoint({
+    dashboardId,
+    ownerId,
+    kind: "restore",
+    label,
+    // The restored content, as the NEXT version of the head.
+    experience: { ...src.experience, versionHash: "", parents: [headCe.versionHash] },
+    fields: src.fields,
+    parentCheckpointId: source.id,
+    expectedHeadId: head.id,
+  });
   notifyCheckpoint(userId, dashboardId, ckpt);
   return { checkpointId: ckpt.id };
 }
@@ -2044,10 +1490,9 @@ export async function forkDashboard(input: {
 }): Promise<string> {
   const src = input.sourceCheckpoint;
   const newDashboardId = newId("dash");
-  // Converted in memory when the source is legacy: forking never rewrites the SOURCE's rows. The
-  // fork is titled from the checkpoint's own title field, not from the stored layout.
-  const ce = await experienceForCopy(src);
-  const title = `${messageOf(ce !== undefined ? ce.fields.title : src.layout.title)}${input.titleSuffix ?? " (fork)"}`;
+  // The fork is titled from the checkpoint's own title field (410 when the source is archived).
+  const ce = await requireExperience(src);
+  const title = `${messageOf(ce.fields.title)}${input.titleSuffix ?? " (fork)"}`;
   await store.createDashboard({
     id: newDashboardId,
     ownerId: input.newOwner,
@@ -2055,35 +1500,23 @@ export async function forkDashboard(input: {
     forkedFrom: src.dashboardId,
   });
   const label = `Forked from ${src.dashboardId} v${src.seq}`;
-  const layout = { ...src.layout, blueprintId: newDashboardId, title };
   // A source deleted mid-fork is 404, never a 500; the half-made copy is rolled back (forkGuard).
   return forkOrGone(
     async () => {
-      if (ce !== undefined)
-        await writeCheckpoint({
-          dashboardId: newDashboardId,
-          ownerId: input.newOwner,
-          kind: "fork",
-          label,
-          // A fork is a fresh lineage of its own experience.
-          experience: {
-            ...ce.experience,
-            experienceId: newDashboardId,
-            versionHash: "",
-            parents: [],
-          },
-          fields: { ...ce.fields, title },
-          ...(ce.scripts !== undefined && { scripts: ce.scripts }),
-          legacy: { layout, manifest: src.manifest },
-        });
-      else
-        await store.saveCheckpoint({
-          dashboardId: newDashboardId,
-          kind: "fork",
-          label,
-          layout,
-          manifest: src.manifest,
-        });
+      await writeCheckpoint({
+        dashboardId: newDashboardId,
+        ownerId: input.newOwner,
+        kind: "fork",
+        label,
+        // A fork is a fresh lineage of its own experience.
+        experience: {
+          ...ce.experience,
+          experienceId: newDashboardId,
+          versionHash: "",
+          parents: [],
+        },
+        fields: { ...ce.fields, title },
+      });
       return newDashboardId;
     },
     () => store.deleteDashboard(newDashboardId),
@@ -2142,30 +1575,16 @@ export async function publishDashboard(
 ): Promise<PublishResponse> {
   const { head, ce, ownerId } = await headExperience(dashboardId);
   // A publish is itself a checkpoint, so history records when it went live.
-  const ckpt =
-    ce !== undefined
-      ? (
-          await writeCheckpoint({
-            dashboardId,
-            ownerId,
-            kind: "publish",
-            label: "Published",
-            experience: ce.experience,
-            fields: ce.fields,
-            legacy: { layout: head.layout, manifest: head.manifest },
-            parentCheckpointId: head.id,
-            expectedHeadId: head.id,
-          })
-        ).info
-      : await store.saveCheckpoint({
-          dashboardId,
-          kind: "publish",
-          label: "Published",
-          layout: head.layout,
-          manifest: head.manifest,
-          parentCheckpointId: head.id,
-          expectedHeadId: head.id,
-        });
+  const { info: ckpt } = await writeCheckpoint({
+    dashboardId,
+    ownerId,
+    kind: "publish",
+    label: "Published",
+    experience: ce.experience,
+    fields: ce.fields,
+    parentCheckpointId: head.id,
+    expectedHeadId: head.id,
+  });
   const { publishedAt } = await store.setPublished(dashboardId, ckpt.id);
   // Bridge to the public link: mint/refresh the token the external app links to.
   // publisherId = userId (publish is owner-only, canManage), the fixed identity all
@@ -2189,17 +1608,14 @@ export async function unpublishDashboard(dashboardId: string): Promise<PublishRe
 
 // ── No-code data-source remapping (Flow 2 §3.1) ──────────────────────────────
 // Read and edited as the Experience (slice 6.2, R1): a bound node's provider is the data source,
-// a remap is `remapProvider`, and the written version dual-writes through `writeCheckpoint`. Only
-// a head the converter refuses keeps the pre-6.1 `*Legacy` path (deleted in 6.3 with the bridge).
+// a remap is `remapProvider`, and the written version goes through `writeCheckpoint`.
 
 export async function authoringView(
   dashboardId: string
 ): Promise<import("@genui/shared").AuthoringView> {
   const head = await store.getHead(dashboardId);
   if (!head) throw new UserFacingError("dashboard not found", 404);
-  // A read converts nothing on disk: a row not yet converted is converted in memory.
-  const ce = (await experienceOf(head)) ?? (await experienceForCopy(head));
-  if (ce === undefined) return authoringViewLegacy(dashboardId, head);
+  const ce = await requireExperience(head);
   // Owner-aware contract resolution so a user component shows its real required
   // shape (not "unknown") in the data-binding authoring UI.
   const ownerId = (await store.getDashboard(dashboardId))?.ownerId;
@@ -2238,33 +1654,6 @@ async function toolCatalog(): Promise<import("@genui/shared").ToolCatalogEntry[]
   }));
 }
 
-/** The pre-6.1 developer view, for a head the converter refuses. Deleted in 6.3. */
-async function authoringViewLegacy(
-  dashboardId: string,
-  head: store.CheckpointRecord
-): Promise<import("@genui/shared").AuthoringView> {
-  const ownerId = (await store.getDashboard(dashboardId))?.ownerId;
-  const nodeByComponent = new Map(head.manifest.nodes.map((n) => [n.componentId, n]));
-  const components = head.layout.components.map((c) => {
-    const node = nodeByComponent.get(c.id);
-    return {
-      componentId: c.id,
-      title: messageOf(c.title ?? c.id),
-      type: c.type,
-      requiredShape: shapeFor(ownerId, c.type) ?? "unknown",
-      outputHandle: c.opaqueHandle ?? "",
-      priority: c.priority,
-      tool: node?.tool ?? "",
-      params: node?.params ?? {},
-      dependsOn: node?.dependsOn ?? [],
-      expectedSchemaHash: node?.expectedSchemaHash ?? "",
-      reshape: (node?.reshape.script ? "script" : "builtin") as "builtin" | "script",
-      reshapeScript: node?.reshape.script ?? "",
-    };
-  });
-  return { components, catalog: await toolCatalog() };
-}
-
 export async function remapComponent(
   dashboardId: string,
   userId: string,
@@ -2274,8 +1663,7 @@ export async function remapComponent(
 ): Promise<import("@genui/shared").RemapResponse> {
   const head = await store.getHead(dashboardId);
   if (!head) throw new UserFacingError("dashboard not found", 404);
-  const ce = await ensureExperience(head);
-  if (ce === undefined) return remapComponentLegacy(dashboardId, userId, componentId, tool, params);
+  const ce = await requireExperience(head);
   const bound = boundNodeById(ce.experience, componentId);
   if (!bound) throw new UserFacingError("component not found", 404);
   const sources = await loadScriptSources(ce.experience);
@@ -2357,79 +1745,6 @@ export async function remapComponent(
   };
 }
 
-/** The pre-6.1 remap, verbatim, for a head the converter refuses. Deleted in 6.3. */
-async function remapComponentLegacy(
-  dashboardId: string,
-  userId: string,
-  componentId: string,
-  tool: string,
-  params: Record<string, unknown>
-): Promise<import("@genui/shared").RemapResponse> {
-  const head = await store.getHead(dashboardId);
-  if (!head) throw new UserFacingError("dashboard not found", 404);
-  const component = head.layout.components.find((c) => c.id === componentId);
-  const node = head.manifest.nodes.find((n) => n.componentId === componentId);
-  if (!component || !node) throw new UserFacingError("component not found", 404);
-
-  const tools = await listToolInfo();
-  const toolInfo = tools.find((t) => t.name === tool);
-  if (!toolInfo) throw new UserFacingError(`unknown tool "${tool}"`, 400);
-
-  // The widget's type may be one of the dashboard OWNER's registered components, so
-  // resolve its contract against the owner's catalogue (not just built-ins).
-  const ownerId = (await store.getDashboard(dashboardId))?.ownerId;
-  const now = new Date();
-  const args = resolveParams({ ...node, tool, params, dependsOn: [] }, new Map(), userId, now);
-
-  const remapResult = await runWorkflowSpec(
-    singleStepSpec(`remap ${componentId} → ${tool}`, "remap-component", {
-      tool,
-      componentType: component.type,
-      expectedSchemaHash: toolInfo.schemaHash,
-      args,
-      ...(ownerId !== undefined && { ownerId }),
-    }),
-    { userId },
-    `remap-${newId("x")}`
-  );
-  const out =
-    remapResult.status === "completed" ? stepOutput<RemapOutput>(remapResult.output) : undefined;
-  if (out === undefined || !out.ok || out.data === undefined) {
-    throw new UserFacingError(out?.error ?? "remap failed");
-  }
-
-  // Rebuild just this node; the rest of the manifest and layout are unchanged.
-  // A built-in reshaper (no script) means the remap took zero LLM calls.
-  const reshape = out.reshapeScript ? { script: out.reshapeScript } : {};
-  const manifest = {
-    nodes: head.manifest.nodes.map((n) =>
-      n.componentId === componentId
-        ? { ...n, tool, params, dependsOn: [], expectedSchemaHash: toolInfo.schemaHash, reshape }
-        : n
-    ),
-  };
-  const ce = await ensureExperience(head);
-  const { info: ckpt, layout } = await saveArtifacts({
-    dashboardId,
-    ownerId: ownerId ?? userId,
-    base: ce,
-    kind: "remap",
-    // Neutral for everyone (user ruling): the tool is provider detail — the developer view has it.
-    label: REMAP_LABEL,
-    layout: head.layout,
-    manifest,
-    intent: await intentOf(ce, head),
-    parentCheckpointId: head.id,
-    expectedHeadId: head.id,
-  });
-  notifyCheckpoint(userId, dashboardId, ckpt);
-  return {
-    checkpointId: ckpt.id,
-    data: node.outputHandle ? { [node.outputHandle]: out.data } : {},
-    reshapeScript: out.reshapeScript ?? "(built-in reshaper — no code)",
-  };
-}
-
 // ── Widget-level A/B (Flow 2) ────────────────────────────────────────────────
 // Build the two variant checkpoints for a widget experiment: A = the current
 // head, B = a DETACHED checkpoint (off the mainline history) identical to A
@@ -2445,9 +1760,7 @@ export async function buildWidgetVariantCheckpoint(
 ): Promise<{ variantACheckpointId: string; variantBCheckpointId: string }> {
   const head = await store.getHead(dashboardId);
   if (!head) throw new UserFacingError("dashboard not found", 404);
-  const ce = await ensureExperience(head);
-  if (ce === undefined)
-    return buildWidgetVariantCheckpointLegacy(dashboardId, userId, componentId, variant);
+  const ce = await requireExperience(head);
   const bound = boundNodeById(ce.experience, componentId);
   if (!bound) throw new UserFacingError("component not found", 404);
   const ownerId = (await store.getDashboard(dashboardId))?.ownerId ?? userId;
@@ -2556,88 +1869,4 @@ export async function buildWidgetVariantCheckpoint(
     advanceHead: false, // detached — do not move the mainline head
   });
   return { variantACheckpointId: head.id, variantBCheckpointId: written.info.id };
-}
-
-/** The pre-6.1 variant builder, verbatim, for a head the converter refuses. Deleted in 6.3. */
-async function buildWidgetVariantCheckpointLegacy(
-  dashboardId: string,
-  userId: string,
-  componentId: string,
-  variant: import("@genui/shared").WidgetVariant
-): Promise<{ variantACheckpointId: string; variantBCheckpointId: string }> {
-  const head = await store.getHead(dashboardId);
-  if (!head) throw new UserFacingError("dashboard not found", 404);
-  const component = head.layout.components.find((c) => c.id === componentId);
-  const node = head.manifest.nodes.find((n) => n.componentId === componentId);
-  if (!component || !node) throw new UserFacingError("component not found", 404);
-
-  const targetType = variant.type ?? component.type;
-  const targetTool = variant.tool ?? node.tool;
-  const targetParams = variant.params ?? node.params;
-  const targetTitle = variant.title ?? component.title;
-  // A different tool or widget type changes the required shape → rebuild the
-  // node's data binding (built-in reshaper when available, else LLM).
-  const needsNewNode = targetTool !== node.tool || targetType !== component.type;
-
-  let newNode = node;
-  if (needsNewNode) {
-    const tools = await listToolInfo();
-    const toolInfo = tools.find((t) => t.name === targetTool);
-    if (!toolInfo) throw new UserFacingError(`unknown tool "${targetTool}"`, 400);
-    const args = resolveParams(
-      { ...node, tool: targetTool, params: targetParams, dependsOn: [] },
-      new Map(),
-      userId,
-      new Date()
-    );
-    const variantResult = await runWorkflowSpec(
-      singleStepSpec(`variant ${componentId} → ${targetTool}`, "remap-component", {
-        tool: targetTool,
-        componentType: targetType,
-        expectedSchemaHash: toolInfo.schemaHash,
-        args,
-      }),
-      { userId },
-      `variant-${newId("x")}`
-    );
-    const out =
-      variantResult.status === "completed"
-        ? stepOutput<RemapOutput>(variantResult.output)
-        : undefined;
-    if (out === undefined || !out.ok) {
-      throw new UserFacingError(out?.error ?? "couldn't build the variant widget");
-    }
-    newNode = {
-      ...node,
-      componentType: targetType,
-      tool: targetTool,
-      params: targetParams,
-      dependsOn: [],
-      expectedSchemaHash: toolInfo.schemaHash,
-      reshape: out.reshapeScript ? { script: out.reshapeScript } : {},
-    };
-  }
-
-  const bComponent = { ...component, type: targetType, title: targetTitle };
-  const bLayout = {
-    ...head.layout,
-    components: head.layout.components.map((c) => (c.id === componentId ? bComponent : c)),
-  };
-  const bManifest = {
-    nodes: head.manifest.nodes.map((n) => (n.componentId === componentId ? newNode : n)),
-  };
-  const ce = await ensureExperience(head);
-  const { info: ckptB } = await saveArtifacts({
-    dashboardId,
-    ownerId: (await store.getDashboard(dashboardId))?.ownerId ?? userId,
-    base: ce,
-    kind: "variant",
-    label: `A/B variant B for "${component.title ?? componentId}"`,
-    layout: bLayout,
-    manifest: bManifest,
-    intent: await intentOf(ce, head),
-    parentCheckpointId: head.id,
-    advanceHead: false, // detached — do not move the mainline head
-  });
-  return { variantACheckpointId: head.id, variantBCheckpointId: ckptB.id };
 }

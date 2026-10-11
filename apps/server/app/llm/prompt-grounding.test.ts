@@ -2,10 +2,12 @@ import { type LlmProvider, type LlmRequest, type LlmResponse, textOf } from "@lo
 import { afterEach, describe, expect, it } from "vitest";
 import { DOMAIN_TOOL_RAW, offlineTools } from "../../test/fixtures";
 import { buildHarness, fakeMcpInvoke, runFlow } from "../../test/loomHarness";
+import { artifactsToExperience } from "../experience/convert";
+import { legacyFixtures } from "../experience/fixtures.test-support";
 import { GenerateDashboardFlow } from "../flows/generate-dashboard/flow";
 import type { GenerateInput } from "../flows/generate-dashboard/flow";
 import { RefineDashboardFlow } from "../flows/refine-dashboard/flow";
-import type { RefineFlowInput } from "../flows/refine-dashboard/flow";
+import type { RefineExperienceInput } from "../flows/refine-dashboard/flow";
 import { setPlannerForTests } from "../planner/instance";
 import { plannerOver } from "../planner/testing.test-support";
 import { registerLlmEffects } from "./effects";
@@ -42,22 +44,37 @@ const GEN_INPUT: GenerateInput = {
   tools: offlineTools(),
 };
 
-const REFINE_INPUT: RefineFlowInput = {
-  userId: "alice",
-  blueprintId: "bp-test",
-  title: "Overview",
-  instruction: "add a revenue trend",
-  currentPlanJson: JSON.stringify({ summary: "current", components: [] }),
-  nowIso: "2026-01-15T00:00:00.000Z",
-  tools: offlineTools(),
-};
+/** The head the refine runs over: the offline plan's Experience (what a stored checkpoint is). */
+async function refineInput(): Promise<RefineExperienceInput> {
+  const fx = (await legacyFixtures()).find((f) => f.name === "offline-plan");
+  if (fx === undefined) throw new Error("offline-plan fixture missing");
+  const r = artifactsToExperience({
+    dashboardId: "bp-test",
+    ownerId: "alice",
+    layout: fx.layout,
+    manifest: fx.manifest,
+    intent: { objective: "sales & inventory overview", source: "user" },
+    meta: { author: "alice", createdAt: "2026-09-23T00:00:00Z", sourceKind: "t" },
+  });
+  if (r.experience === undefined) throw new Error("fixture did not convert");
+  return {
+    userId: "alice",
+    blueprintId: "bp-test",
+    instruction: "add a revenue trend",
+    experience: r.experience,
+    fields: r.fields,
+    scripts: Object.fromEntries(r.scripts),
+    nowIso: "2026-01-15T00:00:00.000Z",
+    tools: offlineTools(),
+  };
+}
 
 afterEach(() => setPlannerForTests(undefined));
 
 function recordingHarness(flow: typeof GenerateDashboardFlow) {
   const provider = new RecordingProvider();
-  // Generate runs over GenuiPlanner (its model calls are transient, inside the decision), so the
-  // recorder goes under the planner; refine's legacy path still runs the effects on the harness.
+  // Generate and refine run over GenuiPlanner (their model calls are transient, inside the
+  // decision), so the recorder goes under the planner.
   setPlannerForTests(plannerOver(provider));
   const h = buildHarness({
     flows: [flow],
@@ -81,7 +98,7 @@ describe("brand-guide prompt grounding", () => {
 
   it("threads an application's brand guide into the REFINE request", async () => {
     const { h, provider } = recordingHarness(RefineDashboardFlow);
-    await runFlow(h, RefineDashboardFlow, { ...REFINE_INPUT, brandGuide: GUIDE });
+    await runFlow(h, RefineDashboardFlow, { ...(await refineInput()), brandGuide: GUIDE });
 
     const content = userContent(provider.requests[0]);
     expect(content).toContain("BRAND STYLE GUIDE");

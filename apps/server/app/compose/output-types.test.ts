@@ -1,7 +1,6 @@
 import type { PublicLayoutSchema, UIComponent } from "@genui/shared";
 import { groupByView, viewsOf } from "@genui/shared";
 import { describe, expect, it } from "vitest";
-import type { CheckpointRecord } from "../store/dashboards";
 import {
   SHAPE_FOR_TYPE,
   defaultSizeFor,
@@ -282,7 +281,7 @@ describe("planFromCheckpoint round-trips views + viewId", () => {
           },
         ],
       },
-    } as unknown as CheckpointRecord;
+    } as unknown as Parameters<typeof planFromCheckpoint>[0];
     const plan = planFromCheckpoint(ckpt);
     expect(plan.views).toEqual([{ id: "sec", kind: "doc" }]);
     expect(plan.components[0].viewId).toBe("sec");

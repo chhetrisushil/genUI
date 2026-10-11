@@ -24,7 +24,7 @@ import { reaches$ } from "../declare";
 // QuickJS script per drifted handle from that handle's OWN sample, the sandbox proves it against
 // genUI's canonical gate and hydration's own value check, and the result is one `prompt`
 // operation whose `materialized` primitives are `remapProvider`s. Replaces the per-node
-// `repair-manifest` run (kept registered until 6.3, no longer on the request path).
+// `repair-manifest` run (deleted in 6.3 D1b).
 
 export interface RepairExperienceInput {
   /** The dashboard's owner: resolves widget contracts against the owner's catalogue. */

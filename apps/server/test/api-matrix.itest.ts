@@ -1,6 +1,6 @@
 import type { CommentInfo, GenerateResponse } from "@genui/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { getHead } from "../app/store/dashboards";
+import { headView } from "./headView";
 import { expectNoLegacyLayout } from "./noLayout";
 import { type ApiClient, apiClient, login, startTestServer } from "./server";
 
@@ -29,7 +29,7 @@ beforeAll(async () => {
   });
   dashId = gen.dashboardId;
   expectNoLegacyLayout(gen, "POST /api/generate");
-  componentId = ((await getHead(dashId))?.layout.components[0] as { id: string }).id;
+  componentId = (await headView(dashId)).widgets[0]?.id as string;
   const { checkpoints } = await alice.json<{ checkpoints: { id: string }[] }>(
     "GET",
     `/api/dashboards/${dashId}/checkpoints`

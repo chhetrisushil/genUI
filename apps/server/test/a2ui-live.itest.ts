@@ -1,6 +1,6 @@
 import type { GenerateResponse, UserComponentInput } from "@genui/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { getHead } from "../app/store/dashboards";
+import { headView } from "./headView";
 import { type ApiClient, apiClient, login, startTestServer } from "./server";
 
 // OPT-IN live-LLM verification. Skipped unless GENUI_LIVE_LLM=1 (and a real key is
@@ -54,7 +54,7 @@ describe.skipIf(!LIVE)("A2UI live-LLM — composer chooses an owner-registered c
     expect(gen.agentSummary, "Gemini unavailable — got the offline fallback").not.toMatch(
       /Offline fallback/i
     );
-    const types = ((await getHead(gen.dashboardId))?.layout.components ?? []).map((c) => c.type);
+    const types = (await headView(gen.dashboardId)).widgets.map((c) => c.type);
     expect(types, `composed component types: ${types.join(", ")}`).toContain("revenue_gauge");
   }, 120_000);
 });

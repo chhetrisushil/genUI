@@ -28,6 +28,7 @@ import type {
 import { STYLE_TOKEN_VARS } from "@genui/shared";
 import { getChat } from "../chat/surface";
 import type { DomainMcpServer } from "../domain/mcpServer";
+import { ArchivedCheckpoint } from "../errors";
 import { serverI18n } from "../i18n";
 import {
   localizationReport,
@@ -50,6 +51,7 @@ import {
 } from "../services/translate";
 import * as userComponents from "../services/userComponents";
 import { chatFor, checkpointLabel } from "../services/viewerText";
+import { parseWireOperations } from "../services/wireOperations";
 import {
   createApplication,
   getApplication,
@@ -202,7 +204,11 @@ export function createApiRouter(
           // and so no locale — is in scope. Translating at this one boundary is
           // what makes them localizable without threading a locale through all
           // ~90 throw sites. An untranslated key still renders as its English self.
-          json(res, err.status, { error: t(err.message) });
+          json(res, err.status, {
+            error: t(err.message),
+            // An archived checkpoint says so, so a client can draw its notice instead of an error.
+            ...(err instanceof ArchivedCheckpoint && { archived: true }),
+          });
         } else {
           // Never leak internal error text (DB/constraint/LLM detail) to clients.
           //
@@ -1182,12 +1188,11 @@ export function createApiRouter(
           const body = (await parseBody(req)) as Partial<PatchLayoutRequest> | null;
           const ops: unknown = body?.ops ?? [];
           // A wire body: `ops` and each op are checked before anything reads them, so a
-          // malformed request is the client's 400, never a TypeError's 500.
-          if (!Array.isArray(ops) || !ops.every((o) => o !== null && typeof o === "object")) {
+          // malformed request is the client's 400, never a TypeError's 500. The ops are loom-ui
+          // `Operation`s ONLY (6.3 D1b): a legacy `{ op: ... }` op is refused with a 422.
+          if (!Array.isArray(ops)) {
             throw new UserFacingError("invalid layout ops", 400);
           }
-          // Legacy `LayoutOp`s and loom-ui `Operation`s both fold into the head's Experience;
-          // an op the service cannot admit is its 400 (never a TypeError's 500).
           json(
             res,
             200,
@@ -1195,7 +1200,7 @@ export function createApiRouter(
               await svc.applyLayoutOps(
                 dashboardId,
                 userId,
-                ops as svc.EditOp[],
+                parseWireOperations(ops),
                 body?.label ?? "Layout edited",
                 "visual",
                 locale
@@ -1285,9 +1290,10 @@ export function createApiRouter(
             200,
             localizeGenerated(
               {
-                // `fields` is server-side state (not part of CheckpointDetail): it does not ride the list. The label is read at the caller's
-                // rights: the generate prompt (`editorLabel`) for the owner and editors only, and
-                // never a tool name (viewerText).
+                // `fields` is server-side state (not part of CheckpointDetail): it does not ride
+                // the list. The label is read at the caller's rights: the generate prompt
+                // (`editorLabel`) for the owner and editors only, and never a tool name
+                // (viewerText).
                 checkpoints: (await store.listCheckpoints(dashboardId))
                   .filter((c) => frozen === undefined || c.id === frozen)
                   .map(({ fields: _fields, editorLabel: _detail, ...detail }) => ({

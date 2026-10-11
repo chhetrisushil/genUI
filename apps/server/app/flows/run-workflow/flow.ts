@@ -29,7 +29,7 @@ import { reaches$, reachesAll$ } from "../declare";
 //
 // This is the OUTER orchestration. It never hydrates widgets — a capability step
 // (e.g. build-dashboard) produces the layout + PrivateExecutionManifest, and the
-// LLM-free reload path (hydrate-blueprint) is untouched.
+// LLM-free reload path (serveDashboard over the Experience) is untouched.
 
 export interface RunWorkflowInput {
   spec: WorkflowSpec;

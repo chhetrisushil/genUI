@@ -5,7 +5,7 @@ import { resolvePath } from "./manifest";
 // The planner emits a WorkflowSpec: an ordered graph of steps the deterministic
 // runtime executes. It is a SUPERSET of a capability plan and a SIBLING of the
 // PrivateExecutionManifest — NOT a replacement. The manifest stays the inner
-// "data DAG" that hydrate-blueprint walks LLM-free on every reload; a WorkflowSpec
+// "data DAG" the planner composes (a dashboard's providers serve it LLM-free on every reload); a WorkflowSpec
 // step (e.g. build-dashboard) is what PRODUCES a layout + manifest in the first
 // place. Today's whole product is a single-step spec whose one step builds a
 // dashboard.

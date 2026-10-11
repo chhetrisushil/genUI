@@ -4,10 +4,11 @@ import { LitElement, css, html } from "lit";
 import { customElement, property } from "lit/decorators.js";
 
 /**
- * A row from before the Experience model that the server has not converted: it has no Blueprint,
- * so there is nothing to draw. The SAME localized notice on every surface (studio head, history
- * preview, shared view, experiment, public embed) — a blank canvas or a "not found" would say
- * something false about a dashboard that exists.
+ * An ARCHIVED dashboard version (6.3 D1b): a row from before the Experience model that was never
+ * converted and was waived by an operator. The server no longer converts old rows on the fly, so it
+ * has no Blueprint and nothing to draw (and the studio head is read-only). The SAME localized notice
+ * on every surface (studio head, history preview, shared view, experiment, public embed) — a blank
+ * canvas or a "not found" would say something false about a dashboard that exists.
  */
 @customElement("legacy-notice")
 export class LegacyNotice extends LitElement {
@@ -35,8 +36,8 @@ export class LegacyNotice extends LitElement {
   render() {
     return html`<div role="status">${
       this.agent
-        ? t("This dashboard has not been upgraded yet — ask the agent for a change to convert it.")
-        : t("This dashboard is not available yet.")
+        ? t("This dashboard version is archived and read-only.")
+        : t("This dashboard is not available.")
     }</div>`;
   }
 }

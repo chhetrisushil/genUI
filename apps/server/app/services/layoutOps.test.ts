@@ -1,10 +1,10 @@
 import type { FilterSpec } from "@genui/shared";
 // apps/server/app/services/layoutOps.test.ts
-import { type Experience, type Finding, findNode } from "@loom-ui/core";
+import { type Experience, type Finding, type Operation, findNode } from "@loom-ui/core";
 import { describe, expect, it } from "vitest";
 import { artifactsToExperience, blockingFindings } from "../experience/convert";
 import { legacyFixtures } from "../experience/fixtures.test-support";
-import { applyOperations, layoutOpsToOperations, prunedFields } from "./experience";
+import { applyOperations, prunedFields } from "./experience";
 
 // `artifactsToExperience` never throws and is already sealed when `experience` is present; it's
 // undefined iff the ops didn't replay or conversion failed. This fixture is known-good.
@@ -28,30 +28,24 @@ async function offline(): Promise<Experience> {
   );
 }
 
-describe("legacy LayoutOps → loom-ui operations", () => {
-  it("move/resize/configure/remove map to setPlacement/setProps/setLabel/bindProvider/removeNode and orphaned providers are retired", async () => {
+describe("loom-ui operations on a dashboard head", () => {
+  it("placement/props/label/priority/remove apply, and orphaned providers are retired", async () => {
     const exp = await offline();
-    const { ops, findings } = layoutOpsToOperations(exp, [
-      { op: "move", componentId: "revenue_summary", x: 0, y: 8 },
-      { op: "resize", componentId: "revenue_trend", x: 0, y: 0, w: 12, h: 5 },
-      {
-        op: "configure",
-        componentId: "low_stock",
-        config: { hiddenColumns: ["Region"] },
-        title: "Low stock",
-        priority: "P0",
-      },
-      { op: "remove", componentId: "by_region" },
-    ]);
-    expect(findings).toEqual([]);
-    expect(ops).toEqual([
+    const lowStock = findNode(exp.root, "low_stock");
+    if (lowStock?.kind !== "semantic" || lowStock.binding === undefined) throw new Error("fixture");
+    const ops: Operation[] = [
       { type: "setPlacement", nodeId: "revenue_summary", row: 9, column: 1 },
       { type: "setPlacement", nodeId: "revenue_trend", span: 12, row: 1, rowSpan: 5, column: 1 },
       { type: "setProps", nodeId: "low_stock", patch: { hiddenColumns: ["Region"] } },
       { type: "setLabel", nodeId: "low_stock", label: { key: "Low stock", fallback: "Low stock" } },
-      { type: "bindProvider", nodeId: "low_stock", handle: expect.any(String), priority: "P0" },
+      {
+        type: "bindProvider",
+        nodeId: "low_stock",
+        handle: lowStock.binding.handle,
+        priority: "P0",
+      },
       { type: "removeNode", nodeId: "by_region" },
-    ]);
+    ];
     const applied = applyOperations(exp, ops);
     expect(applied.ok).toBe(true);
     if (!applied.ok) return;
@@ -63,13 +57,10 @@ describe("legacy LayoutOps → loom-ui operations", () => {
     });
   });
 
-  it("reports a component that is not in the Experience instead of mapping it", async () => {
+  it("an op on a node the head does not have is refused, not skipped", async () => {
     const exp = await offline();
-    const { ops, findings } = layoutOpsToOperations(exp, [
-      { op: "move", componentId: "nope", x: 0, y: 0 },
-    ]);
-    expect(ops).toEqual([]);
-    expect(findings.map((f) => f.code)).toEqual(["missing-node"]);
+    const r = applyOperations(exp, [{ type: "setPlacement", nodeId: "nope", row: 1, column: 1 }]);
+    expect(r.ok).toBe(false);
   });
 
   it("refuses what a widget may not do (prompt, provider ops, the root)", async () => {
@@ -82,18 +73,6 @@ describe("legacy LayoutOps → loom-ui operations", () => {
       ok: false,
       finding: { code: "root-immutable" },
     });
-  });
-});
-
-describe("a malformed wire op", () => {
-  it("is a finding, never a throw", async () => {
-    const exp = await offline();
-    const { ops, findings } = layoutOpsToOperations(exp, [
-      { op: "explode", componentId: "low_stock" } as never,
-      { op: "configure", componentId: "low_stock" } as never,
-    ]);
-    expect(ops).toEqual([]);
-    expect(findings.map((f) => f.code)).toEqual(["not-an-operation"]);
   });
 });
 

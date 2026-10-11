@@ -10,12 +10,14 @@ import type { Experience } from "@loom-ui/core";
 import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { appendChatMessage } from "../app/chat/surface";
+import { experienceOf } from "../app/services/experience";
 import { PgContentStore } from "../app/store/content";
 import { getHead, saveCheckpoint } from "../app/store/dashboards";
 import { experienceBlobs, getVersion } from "../app/store/experiences";
 import { addNotification } from "../app/store/notifications";
 import { audienceOf } from "../app/store/shareVisits";
 import { migrateLoomDb } from "./db";
+import { headView } from "./headView";
 import { type ApiClient, MCP_APPS_TOKEN, apiClient, login, startTestServer } from "./server";
 
 // Spec §3.3 + user ruling P8: providers — tool names, arguments, scripts, schema pins — never
@@ -113,13 +115,7 @@ beforeAll(async () => {
     requestId: "privacy-gen",
   });
   dashboardId = gen.dashboardId;
-  const genLayout = (await getHead(dashboardId))?.layout;
-  if (genLayout === undefined) throw new Error("no head");
-  requests = genLayout.components.flatMap((c) =>
-    c.opaqueHandle === undefined
-      ? []
-      : [{ componentId: c.id, opaqueHandle: c.opaqueHandle, priority: c.priority }]
-  );
+  requests = (await headView(dashboardId)).requests;
   expect(requests.length).toBeGreaterThan(2);
 
   // The providers this dashboard really has, from the one view allowed to name them.
@@ -430,15 +426,13 @@ describe("every viewer-reachable route, as a viewer (fix round 1)", () => {
       dashboardId,
       kind: "visual",
       label: "stale pin",
-      layout: head.layout,
-      manifest: head.manifest,
       experience: {
         ...exp,
         versionHash: "",
         parents: [exp.versionHash],
         providers: { ...exp.providers, [handle]: { ...spec, executionGraph: graph } },
       },
-      ...(head.fields !== undefined && { fields: head.fields }),
+      fields: head.fields as NonNullable<typeof head.fields>,
       parentCheckpointId: head.id,
       expectedHeadId: head.id,
     });
@@ -480,12 +474,15 @@ describe("every viewer-reachable route, as a viewer (fix round 1)", () => {
     const headNow = (await getHead(dashboardId)) as NonNullable<
       Awaited<ReturnType<typeof getHead>>
     >;
+    const headExp = (await experienceOf(headNow)) as NonNullable<
+      Awaited<ReturnType<typeof experienceOf>>
+    >;
     await saveCheckpoint({
       dashboardId,
       kind: "remap",
       label: 'Repointed "Revenue" to sales.revenue_timeseries',
-      layout: headNow.layout,
-      manifest: headNow.manifest,
+      experience: { ...headExp.experience, versionHash: "", parents: [headExp.versionHash] },
+      fields: headExp.fields,
       advanceHead: false,
     });
     await appendChatMessage(dashboardId, {
@@ -964,9 +961,7 @@ describe("every viewer-reachable route, as a viewer (fix round 1)", () => {
         dashboardId: id,
         batchId: "covered",
         shareToken: snapToken,
-        requests: ((await getHead(id))?.layout.components ?? [])
-          .filter((c) => c.opaqueHandle !== undefined)
-          .map((c) => ({ componentId: c.id, opaqueHandle: c.opaqueHandle, priority: c.priority })),
+        requests: (await headView(id)).requests,
       }),
     });
     expect(hydrate.status).toBe(404); // a snapshot's data is frozen in the share: never live

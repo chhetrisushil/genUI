@@ -10,6 +10,7 @@ vi.mock("../store/db", async (importOriginal) => ({
 
 import { createHash } from "node:crypto";
 import { registerUserWidget, unregisterUserWidget } from "../compose/catalogue";
+import { ArchivedCheckpoint } from "../errors";
 import { artifactsToExperience, blockingFindings } from "../experience/convert";
 import { legacyFixtures } from "../experience/fixtures.test-support";
 import { serverI18n } from "../i18n";
@@ -17,12 +18,16 @@ import type { CheckpointRecord } from "../store/dashboards";
 import { appDb } from "../store/db";
 import { getVersion } from "../store/experiences";
 import {
+  checkpointText,
+  checkpointTitle,
   collectLocalized,
-  experienceForCopy,
+  experienceOf,
   experienceWire,
   inventoryOf,
   labelResolver,
+  requireExperience,
   revisionOf,
+  servedWire,
   withUserRender,
 } from "./experience";
 
@@ -50,8 +55,6 @@ async function serveWire(exp: Experience, ownerId: string) {
         seq: 1,
         kind: "generate",
         label: "l",
-        layout: { blueprintId: exp.experienceId, title: "t", components: [] },
-        manifest: { nodes: [] },
         versionHash: exp.versionHash,
         fields: { title: "t" },
       },
@@ -212,17 +215,12 @@ describe("serving an Experience", () => {
       });
       return { fx, exp: mustConvert(r), fields: r.fields };
     }
-    const ckptOf = (
-      over: Partial<CheckpointRecord>,
-      layout: CheckpointRecord["layout"]
-    ): CheckpointRecord => ({
+    const ckptOf = (over: Partial<CheckpointRecord>): CheckpointRecord => ({
       id: "ck_1",
       dashboardId: "dash_w",
       seq: 1,
       kind: "generate" as CheckpointRecord["kind"],
       label: "l",
-      layout,
-      manifest: { nodes: [] },
       ...over,
     });
 
@@ -234,7 +232,7 @@ describe("serving an Experience", () => {
       });
       vi.mocked(getVersion).mockResolvedValue(exp);
       const wire = await experienceWire(
-        ckptOf({ versionHash: exp.versionHash, fields }, fx.layout),
+        ckptOf({ versionHash: exp.versionHash, fields }),
         "alice",
         "de"
       );
@@ -252,7 +250,7 @@ describe("serving an Experience", () => {
       const { fx, exp, fields } = await offlinePlan();
       vi.mocked(getVersion).mockResolvedValue(exp);
       const wire = (await experienceWire(
-        ckptOf({ versionHash: exp.versionHash, fields }, fx.layout),
+        ckptOf({ versionHash: exp.versionHash, fields }),
         "alice",
         "en"
       ))!;
@@ -294,16 +292,13 @@ describe("serving an Experience", () => {
         value: ["{{nodes.top_products.output.rows[0].sku}}"],
       };
       const wire = (await experienceWire(
-        ckptOf(
-          {
-            versionHash: exp.versionHash,
-            fields: {
-              ...fields,
-              filters: { dashboard: [], byComponent: { stock_status: [leaked] } },
-            },
+        ckptOf({
+          versionHash: exp.versionHash,
+          fields: {
+            ...fields,
+            filters: { dashboard: [], byComponent: { stock_status: [leaked] } },
           },
-          fx.layout
-        ),
+        }),
         "alice",
         "en"
       ))!;
@@ -330,7 +325,7 @@ describe("serving an Experience", () => {
       const exp = mustConvert(r);
       vi.mocked(getVersion).mockResolvedValue(exp);
 
-      const ckpt = ckptOf({ versionHash: exp.versionHash, fields: r.fields }, fx.layout);
+      const ckpt = ckptOf({ versionHash: exp.versionHash, fields: r.fields });
 
       const en = await experienceWire(ckpt, "alice", "en");
       expect(en?.blueprint.title).toBe(String(fx.layout.title));
@@ -350,21 +345,18 @@ describe("serving an Experience", () => {
       expect(JSON.stringify(en)).not.toContain(secretIntent.objective);
     });
 
-    it("a row without fields falls back to the layout's title", async () => {
-      const { fx, exp } = await offlinePlan();
+    it("a version without fields has no wire (no layout title to fall back to any more)", async () => {
+      const { exp } = await offlinePlan();
+      vi.mocked(getVersion).mockClear();
       vi.mocked(getVersion).mockResolvedValue(exp);
-      const wire = await experienceWire(
-        ckptOf({ versionHash: exp.versionHash }, fx.layout),
-        "alice",
-        "en"
-      );
-      expect(wire?.dashboard).toEqual({ title: String(fx.layout.title) });
+      expect(
+        await experienceWire(ckptOf({ versionHash: exp.versionHash }), "alice", "en")
+      ).toBeUndefined();
     });
 
-    it("a legacy row (no version hash) has no wire and never reads a version", async () => {
-      const { fx } = await offlinePlan();
+    it("an archived row (no version hash) has no wire and never reads a version", async () => {
       vi.mocked(getVersion).mockClear();
-      expect(await experienceWire(ckptOf({}, fx.layout), "alice", "en")).toBeUndefined();
+      expect(await experienceWire(ckptOf({}), "alice", "en")).toBeUndefined();
       expect(getVersion).not.toHaveBeenCalled();
     });
 
@@ -384,7 +376,7 @@ describe("serving an Experience", () => {
       vi.mocked(getVersion).mockResolvedValue(broken);
       const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
       const wire = await experienceWire(
-        ckptOf({ versionHash: exp.versionHash, fields }, fx.layout),
+        ckptOf({ versionHash: exp.versionHash, fields }),
         "alice",
         "en"
       );
@@ -421,7 +413,7 @@ describe("serving an Experience", () => {
       });
       vi.spyOn(console, "warn").mockImplementation(() => {});
       await expect(
-        experienceWire(ckptOf({ versionHash: exp.versionHash, fields }, fx.layout), "alice", "en")
+        experienceWire(ckptOf({ versionHash: exp.versionHash, fields }), "alice", "en")
       ).rejects.toMatchObject({ status: 500, message: "this dashboard cannot be displayed" });
     });
 
@@ -437,62 +429,37 @@ describe("serving an Experience", () => {
   });
 });
 
-// Review P2-B: reading an UNCONVERTED row converts it in memory; rows are immutable, so that work
-// (2-3 queries + the conversion + the log line) is done once per row, refusals included.
-describe("in-memory conversion of a legacy row is memoized by checkpoint id", () => {
-  afterEach(() => vi.restoreAllMocks());
-  const query = vi.mocked(appDb.query) as unknown as ReturnType<typeof vi.fn>;
-  const rowCalls = () =>
-    query.mock.calls.filter(([sql]) => String(sql).includes("FROM app.checkpoints c JOIN")).length;
-  const legacy = (id: string, layout: CheckpointRecord["layout"]): CheckpointRecord => ({
-    id,
-    dashboardId: "dash_m",
+// 6.3 D1b: there is no in-memory conversion. A checkpoint without a version is ARCHIVED: it has no
+// Experience, no wire, and every viewer read answers 410 `archived` - never a conversion, never a 500.
+describe("an archived checkpoint (no version_hash) is never converted or served", () => {
+  const archived: CheckpointRecord = {
+    id: "ck_arch",
+    dashboardId: "dash_a",
     seq: 1,
     kind: "generate" as CheckpointRecord["kind"],
     label: "l",
-    layout,
-    manifest: { nodes: [] },
+  };
+
+  it("has no Experience and no wire, and touches no store", async () => {
+    vi.mocked(getVersion).mockReset();
+    expect(await experienceOf(archived)).toBeUndefined();
+    expect(await experienceWire(archived, "alice", "en")).toBeUndefined();
+    expect(await checkpointTitle(archived, "fallback")).toBe("fallback");
+    expect(await checkpointText(archived)).toEqual([]);
+    expect(getVersion).not.toHaveBeenCalled();
+    expect(appDb.query).not.toHaveBeenCalled(); // the lazy-conversion queries are gone
   });
 
-  it("N reads of one row convert once; a refused row is remembered and warns once", async () => {
-    const fx = (await legacyFixtures()).find((f) => f.name === "offline-plan")!;
-    const row = (id: string, layout: unknown) => ({
-      id,
-      dashboard_id: "dash_m",
-      seq: 1,
-      kind: "generate",
-      label: "l",
-      public_layout: layout,
-      private_manifest: fx.manifest,
-      parent_checkpoint_id: null,
-      owner_id: fx.ownerId,
-      created_at: new Date(0),
+  it("a viewer read answers 410 with archived: true", async () => {
+    await expect(servedWire(archived, "alice", "en")).rejects.toBeInstanceOf(ArchivedCheckpoint);
+    await expect(servedWire(archived, "alice", "en")).rejects.toMatchObject({
+      status: 410,
+      archived: true,
     });
-    query.mockReset();
-    query.mockImplementation(async (sql: string, params: string[]) => ({
-      rows: String(sql).includes("FROM app.checkpoints c JOIN")
-        ? params[0] === "ck_memo_ok"
-          ? [row("ck_memo_ok", fx.layout)]
-          : params[0] === "ck_memo_refused"
-            ? [row("ck_memo_refused", { blueprintId: "x", title: "t", components: "not-a-list" })]
-            : []
-        : [],
-    }));
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await expect(requireExperience(archived)).rejects.toMatchObject({ status: 410 });
+  });
 
-    const first = await experienceForCopy(legacy("ck_memo_ok", fx.layout));
-    expect(first).toBeDefined();
-    for (let i = 0; i < 5; i++) await experienceForCopy(legacy("ck_memo_ok", fx.layout));
-    expect(rowCalls()).toBe(1);
-
-    for (let i = 0; i < 4; i++)
-      expect(await experienceForCopy(legacy("ck_memo_missing", fx.layout))).toBeUndefined();
-    expect(rowCalls()).toBe(2); // a missing row is remembered too
-
-    warn.mockClear();
-    for (let i = 0; i < 4; i++)
-      await experienceForCopy(legacy("ck_memo_refused", fx.layout)).catch(() => undefined);
-    expect(rowCalls()).toBe(3);
-    expect(warn.mock.calls.length).toBeLessThanOrEqual(1);
+  it("a version with no dashboard fields beside it is not servable either", async () => {
+    expect(await experienceOf({ ...archived, versionHash: "sha256:x" })).toBeUndefined();
   });
 });

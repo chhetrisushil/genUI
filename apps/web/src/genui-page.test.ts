@@ -176,7 +176,7 @@ describe("genui-page (the public embed surface)", () => {
     };
     await notice.updateComplete;
     // An anonymous reader cannot ask an agent: the studio's call to action must not appear.
-    expect(notice.shadowRoot?.textContent).toContain("not available yet");
+    expect(notice.shadowRoot?.textContent).toContain("is not available");
     expect(notice.shadowRoot?.textContent).not.toContain("ask the agent");
   });
 

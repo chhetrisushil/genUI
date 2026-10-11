@@ -4,10 +4,8 @@ import type {
   CheckpointInfo,
   CheckpointKind,
   DashboardSummary,
-  PublicLayoutSchema,
 } from "@genui/shared";
 import type { Experience } from "@loom-ui/core";
-import type { PrivateExecutionManifest } from "../compose/manifest";
 import { UserFacingError } from "../errors";
 import type { DashboardFields } from "../experience/convert";
 import { appDb, newId } from "./db";
@@ -19,10 +17,9 @@ export interface CheckpointRecord {
   seq: number;
   kind: CheckpointKind;
   label: string;
-  layout: PublicLayoutSchema;
-  manifest: PrivateExecutionManifest;
-  /** The sealed Experience this checkpoint is (`getVersion`). Absent = a legacy row the
-   * dashboards migration has not converted yet (`version_hash IS NULL`). */
+  /** The sealed Experience this checkpoint is (`getVersion`). Absent = an ARCHIVED row: one the
+   * dashboards migration never converted and an operator waived (`version_hash IS NULL`). The
+   * boot guard refuses to start on any other such row, and nothing here reads the legacy columns. */
   versionHash?: string;
   /** The dashboard fields beside the Experience (title, time range, filters, view kinds). */
   fields?: DashboardFields;
@@ -38,8 +35,6 @@ function toCheckpointRecord(r: Record<string, unknown>): CheckpointRecord {
     seq: r.seq as number,
     kind: r.kind as CheckpointKind,
     label: r.label as string,
-    layout: r.public_layout as PublicLayoutSchema,
-    manifest: r.private_manifest as PrivateExecutionManifest,
     ...(r.version_hash != null && { versionHash: r.version_hash as string }),
     ...(r.fields != null && { fields: r.fields as DashboardFields }),
     ...(r.editor_label != null && { editorLabel: r.editor_label as string }),
@@ -253,8 +248,6 @@ export async function saveCheckpoint(input: {
   dashboardId: string;
   kind: CheckpointKind;
   label: string;
-  layout: PublicLayoutSchema;
-  manifest: PrivateExecutionManifest;
   parentCheckpointId?: string;
   advanceHead?: boolean;
   /** The head the caller based this checkpoint on (null = expected fresh/no head).
@@ -263,18 +256,15 @@ export async function saveCheckpoint(input: {
   /** The checkpoint as a sealed Experience (sealed here if not already). Stored as a version
    * BEFORE the transaction — idempotent by content address, so a rolled-back checkpoint
    * leaves at most an unreferenced version row, never a checkpoint without its blob. */
-  experience?: Experience;
-  fields?: DashboardFields;
+  experience: Experience;
+  fields: DashboardFields;
   /** The editor-only detail behind `label` (see CheckpointRecord.editorLabel). */
   editorLabel?: string;
 }): Promise<CheckpointInfo> {
   const id = newId("ckpt");
-  let version: Awaited<ReturnType<typeof putVersion>> | undefined;
+  let version: Awaited<ReturnType<typeof putVersion>>;
   try {
-    version =
-      input.experience !== undefined
-        ? await putVersion(input.dashboardId, input.experience)
-        : undefined;
+    version = await putVersion(input.dashboardId, input.experience);
   } catch (err) {
     // A reference to a blob a racing deletion of THIS dashboard just removed: the dashboard is
     // gone — answered as such, never a 500. (Any other failure, or the dashboard still there,
@@ -313,19 +303,19 @@ export async function saveCheckpoint(input: {
       );
       const seq = Number(rows[0].seq);
       const { rows: created } = await client.query(
-        `INSERT INTO app.checkpoints (id, dashboard_id, seq, kind, label, public_layout, private_manifest, parent_checkpoint_id, version_hash, fields, editor_label)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING created_at`,
+        // The legacy `public_layout` / `private_manifest` columns are no longer written (6.3 D1b):
+        // they are nullable and a new row leaves them NULL.
+        `INSERT INTO app.checkpoints (id, dashboard_id, seq, kind, label, parent_checkpoint_id, version_hash, fields, editor_label)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING created_at`,
         [
           id,
           input.dashboardId,
           seq,
           input.kind,
           input.label,
-          JSON.stringify(input.layout),
-          JSON.stringify(input.manifest),
           input.parentCheckpointId ?? null,
-          version?.versionHash ?? null,
-          input.fields === undefined ? null : JSON.stringify(input.fields),
+          version.versionHash,
+          JSON.stringify(input.fields),
           input.editorLabel ?? null,
         ]
       );
@@ -357,7 +347,7 @@ export async function saveCheckpoint(input: {
       // The version row vanished between putting it and inserting the checkpoint: a retention
       // sweep or a deleted dashboard that shared this hash (fork/restore) collected it. This
       // writer still holds the Experience, so it re-puts it (row, refs, bytes) and retries once.
-      if (!isForeignKeyViolation(err) || input.experience === undefined) throw err;
+      if (!isForeignKeyViolation(err)) throw err;
       version = await putVersion(input.dashboardId, input.experience);
       try {
         return await commit();
@@ -375,7 +365,7 @@ export async function saveCheckpoint(input: {
     // The version was put BEFORE the transaction; a checkpoint that did not commit (the
     // dashboard deleted meanwhile, a concurrent writer, anything) must not leave it — and the
     // prompt its bytes carry — behind. Reference-aware: kept if a checkpoint does reference it.
-    if (version !== undefined) await collectIfOrphan(version.versionHash);
+    await collectIfOrphan(version.versionHash);
     throw err;
   }
 }
@@ -397,7 +387,7 @@ export async function getCheckpoint(id: string): Promise<CheckpointRecord | unde
   return r ? toCheckpointRecord(r) : undefined;
 }
 
-/** The dashboard's current head checkpoint (layout + manifest). */
+/** The dashboard's current head checkpoint. */
 export async function getHead(dashboardId: string): Promise<CheckpointRecord | undefined> {
   const { rows } = await appDb.query(
     `SELECT c.* FROM app.dashboards d JOIN app.checkpoints c ON c.id = d.current_checkpoint_id

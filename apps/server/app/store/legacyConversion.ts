@@ -14,15 +14,13 @@ import { PgContentStore, type Queryable } from "./content";
 import { recordRefs, refsOf } from "./experiences";
 
 // ── One legacy checkpoint → its sealed Experience ───────────────────────────
-// The ONE conversion a legacy row gets, whoever triggers it: the dashboard path converting a
-// head lazily on its first write (services/experience.ts `ensureExperience`, Part D) and the
-// batch migration (Part G). Same rules both ways — intent synthesized once per dashboard, the
-// parent checkpoint's hash as the version parent, verified with validateExperience + compile on
-// both surfaces. A row converted lazily is byte-identical to one the migration converts ONLY
-// when its parent checkpoint's version is the same in both — i.e. when parents are converted in
-// order and each child is parented on the hash its parent row ALREADY has (`version_hash`).
-// The migration must therefore read existing hashes and never re-derive a parent's version (a
-// re-derived parent under a different intent or conversion rule would re-hash every child).
+// The ONE conversion a legacy row gets: the batch migration's (Part G; `migrate:dashboards`).
+// Until 6.3 D1b the dashboard path also converted a head lazily on its first write; that path is
+// deleted, so this module now runs only from the migration (and moves under store/migrations/ in
+// E1). Intent is synthesized once per dashboard, the parent checkpoint's hash is the version
+// parent, and the result is verified with validateExperience + compile on both surfaces. The
+// migration must read existing parent hashes and never re-derive a parent's version (a re-derived
+// parent under a different intent or conversion rule would re-hash every child).
 
 export interface LegacyRow {
   id: string;

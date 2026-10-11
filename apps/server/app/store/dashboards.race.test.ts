@@ -25,9 +25,8 @@ const write = () =>
     dashboardId: "dash_1",
     kind: "prompt",
     label: "l",
-    layout: { blueprintId: "dash_1", title: "t", components: [] },
-    manifest: { nodes: [] },
     experience: {} as never,
+    fields: { title: "t" },
     expectedHeadId: "ck_0",
   });
 

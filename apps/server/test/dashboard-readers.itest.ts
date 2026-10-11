@@ -10,12 +10,14 @@ import type {
 } from "@genui/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { flattenWidgets } from "../app/experience/blueprintWidgets";
+import { boundNodeById, semanticNodes } from "../app/experience/providerView";
+import { experienceOf, loadScriptSources } from "../app/services/experience";
 import { getHead } from "../app/store/dashboards";
 import { type ApiClient, MCP_APPS_TOKEN, apiClient, login, startTestServer } from "./server";
 
 // Slice 6.2, R1 — the dashboard-path readers that used to read the legacy `layout`/`manifest`
 // columns now read the Experience / the compiled Blueprint. Each is checked here against what the
-// columns (still dual-written in 6.2) say, so a port that drifts is caught, and against the
+// head's Experience says, so a port that drifts is caught, and against the
 // public page, so the MCP App / A2UI / codegen show exactly what a viewer is served.
 
 let baseUrl: string;
@@ -47,30 +49,38 @@ afterAll(async () => {
 const view = () => alice.json<AuthoringView>("GET", `/api/dashboards/${dashboardId}/authoring`);
 
 describe("the developer view, read off the Experience", () => {
-  it("lists every component with the provider the legacy manifest has for it", async () => {
+  it("lists every component with the provider the Experience has for it", async () => {
     const { components, catalog } = await view();
     const head = await getHead(dashboardId);
     if (head === undefined) throw new Error("no head");
-    expect(components.length).toBe(head.layout.components.length);
+    const ce = await experienceOf(head);
+    if (ce === undefined) throw new Error("head has no Experience");
+    const nodes = semanticNodes(ce.experience);
+    const sources = await loadScriptSources(ce.experience);
+    expect(components.length).toBe(nodes.length);
     expect(catalog.length).toBeGreaterThan(0);
     let bound = 0;
     for (const c of components) {
-      const comp = head.layout.components.find((x) => x.id === c.componentId);
-      expect(comp, c.componentId).toBeDefined();
-      expect(c.type).toBe(comp?.type);
-      expect(c.outputHandle).toBe(comp?.opaqueHandle ?? "");
-      const node = head.manifest.nodes.find((n) => n.componentId === c.componentId);
-      if (node === undefined) {
+      const node = nodes.find((x) => x.id === c.componentId);
+      expect(node, c.componentId).toBeDefined();
+      expect(c.type).toBe(node?.type);
+      expect(c.outputHandle).toBe(node?.binding?.handle ?? "");
+      // The provider's own step is the LAST of its execution graph; read straight off the spec.
+      const spec =
+        node?.binding === undefined ? undefined : ce.experience.providers[node.binding.handle];
+      const step = spec?.executionGraph[spec.executionGraph.length - 1];
+      if (step === undefined) {
         expect(c.tool).toBe("");
         continue;
       }
       bound++;
-      expect(c.tool).toBe(node.tool);
-      expect(c.params).toEqual(node.params);
-      expect(c.dependsOn).toEqual(node.dependsOn);
-      expect(c.expectedSchemaHash).toBe(node.expectedSchemaHash);
-      expect(c.reshape).toBe(node.reshape.script ? "script" : "builtin");
-      expect(c.reshapeScript).toBe(node.reshape.script ?? "");
+      expect(c.tool).toBe(step.toolName);
+      expect(c.dependsOn).toEqual(step.dependsOn);
+      expect(c.expectedSchemaHash).toBe(step.toolSchemaHash);
+      const script =
+        spec?.reshaping.engine === "QuickJS" ? sources.get(spec.reshaping.scriptRef) : undefined;
+      expect(c.reshape).toBe(script ? "script" : "builtin");
+      expect(c.reshapeScript).toBe(script ?? "");
     }
     expect(bound).toBeGreaterThan(3);
     // The one LLM-authored reshaper (stock health) is a script, read back from the content store.
@@ -79,7 +89,7 @@ describe("the developer view, read off the Experience", () => {
 });
 
 describe("remap, as a provider swap on the Experience", () => {
-  it("repoints one widget, keeps every other, and the dual-written manifest agrees", async () => {
+  it("repoints one widget, keeps every other, and the head's Experience agrees", async () => {
     const before = await view();
     const target = before.components.find((c) => c.tool === "sales.summary");
     if (target === undefined) throw new Error("no sales.summary widget");
@@ -106,9 +116,10 @@ describe("remap, as a provider swap on the Experience", () => {
     expect(head?.kind).toBe("remap");
     expect(head?.versionHash).toBeDefined();
     expect(head?.versionHash).not.toBe(headBefore?.versionHash);
-    // The dual-written manifest carries the same remap.
-    const node = head?.manifest.nodes.find((n) => n.componentId === target.componentId);
-    expect(node?.params).toMatchObject(params);
+    // The head's own Experience carries the same remap (its provider step's arguments).
+    const ce = head === undefined ? undefined : await experienceOf(head);
+    const bound = ce === undefined ? undefined : boundNodeById(ce.experience, target.componentId);
+    expect(bound?.step.arguments).toMatchObject(params);
   });
 
   it("is refused for a component with no data source (404) and an unknown tool (400)", async () => {

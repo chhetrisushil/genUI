@@ -179,6 +179,34 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
+  // The dashboard boot guard (6.3 D1b, U-S): this server reads only the Experience format, so it
+  // refuses to start on a checkpoint that was never converted (and not waived) - loudly, with the
+  // fix - rather than boot into a half-readable dashboard store. Fails CLOSED: a guard that cannot
+  // run is a refusal too.
+  try {
+    const { assertSchemaGeneration, SchemaGenerationRefused } = await import(
+      "./store/schemaGeneration"
+    );
+    try {
+      const gen = await assertSchemaGeneration(appDb);
+      if (gen.archived > 0)
+        console.warn(
+          `[genui] ${gen.archived} archived (waived) dashboard checkpoint(s): they answer 410 and are read-only`
+        );
+    } catch (err) {
+      if (err instanceof SchemaGenerationRefused) {
+        console.error(err.message);
+        process.exit(1);
+      }
+      throw err;
+    }
+  } catch (err) {
+    console.error(
+      `[genui] REFUSING TO START: could not verify that every dashboard checkpoint is converted (${String(err)}).`
+    );
+    process.exit(1);
+  }
+
   // Compose the RBAC resolver so external published-page viewers (ext:… ids)
   // scope to their token's regions, while genUI users resolve from app.users.
   const mcp = await startDomainMcpServer(
