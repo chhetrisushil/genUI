@@ -3,8 +3,8 @@ import type {
   AgentSurfaceState,
   ChatMessage,
   CheckpointDetail,
+  DisplayEditOp,
   ExperienceWire,
-  LayoutOp,
   NotificationInfo,
   ServerEvent,
 } from "@genui/shared";
@@ -17,7 +17,7 @@ import { createSignal } from "./signals.js";
 // history, notifications, and the chat feed.
 //
 // There is NO legacy layout here (6.3 C1). The studio draws only `wire` (the compiled Blueprint +
-// inventory + dashboard fields); a response's `layout` compat field is never read. A write is
+// inventory + dashboard fields); the server no longer sends a `layout` compat field (6.3 D1a). A write is
 // NOT optimistic: the server folds loom-ui Operations through `interpretAction` + `apply` and
 // answers with the recompiled wire, which the canvas lands with `handle.update` (focus and typed
 // input survive, loom-ui slice 6a). Applying an Operation locally would need the authoring
@@ -152,7 +152,7 @@ export class DashboardStore {
   async applyDisplayEdit(
     dashboardId: string,
     instruction: string,
-    op: LayoutOp,
+    op: DisplayEditOp,
     summary: string
   ): Promise<void> {
     const write = () => this.client.deterministicEdit(dashboardId, instruction, op, summary);

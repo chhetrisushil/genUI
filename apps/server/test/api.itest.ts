@@ -1,6 +1,7 @@
-import type { DashboardSummary, GenerateResponse, PublicLayoutSchema } from "@genui/shared";
+import type { DashboardSummary, GenerateResponse } from "@genui/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { getHead, saveCheckpoint } from "../app/store/dashboards";
+import { expectNoLegacyLayout } from "./noLayout";
 import { type ApiClient, apiClient, login, startTestServer } from "./server";
 
 // HTTP/API integration: the REAL server booted against the test DB in offline
@@ -47,13 +48,13 @@ describe("generate + dashboards + RBAC", () => {
   let dashboardId: string;
 
   it("generates a deterministic 6-widget dashboard (offline)", async () => {
-    const out = await alice.json<GenerateResponse & { layout: PublicLayoutSchema }>(
-      "POST",
-      "/api/generate",
-      { prompt: "sales & inventory overview", requestId: "req-api-test" }
-    );
+    const out = await alice.json<GenerateResponse>("POST", "/api/generate", {
+      prompt: "sales & inventory overview",
+      requestId: "req-api-test",
+    });
     expect(out.dashboardId).toBeTruthy();
-    expect(out.layout.components).toHaveLength(6);
+    expectNoLegacyLayout(out, "POST /api/generate");
+    expect((await getHead(out.dashboardId))?.layout.components).toHaveLength(6);
     expect(out.agentSummary).toMatch(/Offline fallback/i);
     dashboardId = out.dashboardId;
   });
@@ -113,6 +114,7 @@ describe("generate + dashboards + RBAC", () => {
     );
     expect(checkpoints.some((c) => c.id === detached.id)).toBe(true);
     for (const c of checkpoints) expect(c).not.toHaveProperty("fields");
+    expectNoLegacyLayout({ checkpoints }, "GET checkpoints");
   });
 
   it("refuses a loom-ui Operation a widget may not apply (400) on the layout PATCH and writes nothing", async () => {
@@ -277,12 +279,11 @@ describe("interactive control-panel filters (hydrate param overrides)", () => {
   };
 
   it("a param override re-scopes the widgets that declare it, in place", async () => {
-    const gen = await alice.json<GenerateResponse & { layout: PublicLayoutSchema }>(
-      "POST",
-      "/api/generate",
-      { prompt: "sales overview", requestId: `req-controls-${Date.now()}` }
-    );
-    const requests = gen.layout.components
+    const gen = await alice.json<GenerateResponse>("POST", "/api/generate", {
+      prompt: "sales overview",
+      requestId: `req-controls-${Date.now()}`,
+    });
+    const requests = ((await getHead(gen.dashboardId))?.layout.components ?? [])
       .filter((c) => c.opaqueHandle)
       .map((c) => ({
         componentId: c.id,
@@ -319,12 +320,11 @@ describe("interactive control-panel filters (hydrate param overrides)", () => {
   });
 
   it("ignores an override for a param no widget declares (no error, unchanged)", async () => {
-    const gen = await alice.json<GenerateResponse & { layout: PublicLayoutSchema }>(
-      "POST",
-      "/api/generate",
-      { prompt: "sales overview", requestId: `req-controls-noop-${Date.now()}` }
-    );
-    const requests = gen.layout.components
+    const gen = await alice.json<GenerateResponse>("POST", "/api/generate", {
+      prompt: "sales overview",
+      requestId: `req-controls-noop-${Date.now()}`,
+    });
+    const requests = ((await getHead(gen.dashboardId))?.layout.components ?? [])
       .filter((c) => c.opaqueHandle)
       .map((c) => ({
         componentId: c.id,

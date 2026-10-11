@@ -3,18 +3,13 @@ import type {
   CanonicalDataShape,
   ChatMessage,
   HydrationResponse,
-  PublicLayoutSchema,
   TranslatableText,
 } from "@genui/shared";
 import {
   applyDataText,
-  applyLayoutText,
   collectDataText,
-  collectLayoutText,
-  flattenLayoutMessages,
   hydrationErrorFor,
   mergeTranslatable,
-  withoutDependentFilters,
 } from "@genui/shared";
 import { serverI18n } from "../i18n";
 import { recordLocalizationDemand, recordLocalizationEvent } from "../observability/localization";
@@ -150,34 +145,6 @@ export function resolveTranslations(
 
 // ── The projections callers use ──────────────────────────────────────────────
 
-/**
- * A layout with its generated text rendered in `locale`.
- *
- * Always flattens, in every locale INCLUDING English: a stored layout may hold
- * { key, defaultMessage } messages, and the wire carries only text. English is
- * still cheap — flattening is a shallow rebuild with no catalogue lookup — but
- * it is deliberately not a no-op, because "English skips this" is precisely how
- * a raw key would reach a reader.
- */
-export function localizeLayout<T extends PublicLayoutSchema>(layout: T, locale: string): T {
-  if (isSourceLocale(locale)) return outbound(layout);
-  const map = resolveTranslations(collectLayoutText(layout), locale);
-  const translated = Object.keys(map).length === 0 ? layout : (applyLayoutText(layout, map) as T);
-  return outbound(translated);
-}
-
-/**
- * A layout as it leaves the server: structured messages flattened, and any stored filter whose
- * value is a node template dropped (a catalogue captured before `filterableParams` recognised a
- * template inside a list — its text names a node and a field path, spec §3.3). The SAME object
- * when there is nothing to change.
- */
-function outbound<T extends PublicLayoutSchema>(layout: T): T {
-  const flat = flattenLayoutMessages(layout);
-  const filters = withoutDependentFilters(flat.filters);
-  return filters === flat.filters ? flat : { ...flat, filters };
-}
-
 /** A hydration payload with its measure names rendered in `locale`. */
 export function localizeData<T extends Record<string, CanonicalDataShape | undefined>>(
   data: T,
@@ -258,96 +225,41 @@ export function localizeChat<T extends ChatMessage>(messages: readonly T[], loca
 }
 
 /**
- * Localize any response body that carries generated content.
+ * Localize any response body that carries generated content: its hydration `data` (measure names)
+ * and its `agentSummary`.
  *
- * Localizing the READ paths was not enough, and the reason is worth stating: a
- * generate, a refine, a remap and a layout patch all RETURN the artifact they just
- * produced, and the client renders from that response rather than re-reading it. So
- * a dashboard could be created in German and come back English until something
- * happened to refetch it.
+ * Localizing the READ paths was not enough, and the reason is worth stating: a generate, a refine
+ * and a remap all RETURN the data they just produced, and the client renders from that response
+ * rather than re-reading it. So a dashboard could be created in German and come back English until
+ * something happened to refetch it. (The dashboard's own text rides the compiled Blueprint, which
+ * is localized at compile time; no response carries a legacy `layout` any more, 6.3 D1a.)
  *
- * One function over the whole body rather than a call per field, because the fields
- * are what get forgotten. Everything it finds is resolved in a SINGLE pass, so a
- * response carrying a layout, its data and a summary costs one lookup, not three.
+ * One function over the whole body rather than a call per field, because the fields are what get
+ * forgotten. Everything it finds is resolved in a SINGLE pass.
  */
 export function localizeGenerated<T>(body: T, locale: string): T {
   if (body === null || typeof body !== "object") return body;
   const source = body as Record<string, unknown>;
 
-  const layout = isLayout(source.layout) ? source.layout : undefined;
   const data = isShapeMap(source.data) ? source.data : undefined;
   const summary = typeof source.agentSummary === "string" ? source.agentSummary : undefined;
-  // The checkpoint list carries a layout per entry — the history drawer renders
-  // their titles, so they need the same treatment as the live one.
-  const checkpoints = Array.isArray(source.checkpoints) ? source.checkpoints : undefined;
-  if (
-    layout === undefined &&
-    data === undefined &&
-    summary === undefined &&
-    checkpoints === undefined
-  ) {
-    return body;
-  }
+  if (data === undefined && summary === undefined) return body;
+  if (isSourceLocale(locale)) return body;
 
-  // Deliberately NOT short-circuited on the source locale or an empty map. Any
-  // layout on its way out must still be FLATTENED — a stored layout may hold
-  // { key, defaultMessage } messages, and a client that received one would render
-  // the object. Translation is the part that is conditional; flattening is not.
-  const items: TranslatableText[] = isSourceLocale(locale)
-    ? []
-    : [
-        ...(layout ? collectLayoutText(layout) : []),
-        ...(data ? collectDataText(data) : []),
-        ...(summary !== undefined && summary !== ""
-          ? [{ text: summary, origin: "authored" as const }]
-          : []),
-        ...(checkpoints ?? []).flatMap((c) => (hasLayout(c) ? collectLayoutText(c.layout) : [])),
-      ];
+  const items: TranslatableText[] = [
+    ...(data ? collectDataText(data) : []),
+    ...(summary !== undefined && summary !== ""
+      ? [{ text: summary, origin: "authored" as const }]
+      : []),
+  ];
   const map = resolveTranslations(mergeTranslatable(items), locale);
-  const translate = Object.keys(map).length > 0;
-
-  const nextLayout =
-    layout === undefined ? undefined : outbound(translate ? applyLayoutText(layout, map) : layout);
-  const nextCheckpoints = checkpoints?.map((c) =>
-    hasLayout(c)
-      ? {
-          ...c,
-          layout: outbound(translate ? applyLayoutText(c.layout, map) : c.layout),
-        }
-      : c
-  );
-
-  // Nothing to translate and nothing to flatten: hand back the very same body, so
-  // an English read stays allocation-free on the hot path.
-  const layoutUnchanged = nextLayout === layout;
-  const checkpointsUnchanged =
-    checkpoints === undefined ||
-    (nextCheckpoints?.every((c, i) => c === (checkpoints as unknown[])[i]) ?? false);
-  if (!translate && layoutUnchanged && checkpointsUnchanged) return body;
+  if (Object.keys(map).length === 0) return body;
 
   return {
     ...source,
-    ...(nextLayout !== undefined && { layout: nextLayout }),
-    ...(data && translate && { data: applyDataText(data, map) }),
-    ...(summary !== undefined &&
-      translate && { agentSummary: translationOf(map, summary) ?? summary }),
-    ...(nextCheckpoints !== undefined && { checkpoints: nextCheckpoints }),
+    ...(data && { data: applyDataText(data, map) }),
+    ...(summary !== undefined && { agentSummary: translationOf(map, summary) ?? summary }),
   } as T;
-}
-
-function hasLayout(value: unknown): value is { layout: PublicLayoutSchema } {
-  return (
-    value !== null && typeof value === "object" && isLayout((value as { layout?: unknown }).layout)
-  );
-}
-
-/** Structural checks — these run over wire bodies, not over typed values. */
-function isLayout(value: unknown): value is PublicLayoutSchema {
-  return (
-    value !== null &&
-    typeof value === "object" &&
-    Array.isArray((value as { components?: unknown }).components)
-  );
 }
 
 function isShapeMap(value: unknown): value is Record<string, CanonicalDataShape> {

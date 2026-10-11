@@ -71,7 +71,7 @@ reads them out of the stored dashboards and merges them into the same `en.json`.
 Rendering them is then the same lookup as chrome, applied server-side:
 
 ```ts
-const layout = localizeLayout(head.layout, locale);
+// a dashboard's own text is localized when its Blueprint is compiled for the locale
 const results = localizeHydration(await svc.hydrate(body, userId), locale);
 ```
 

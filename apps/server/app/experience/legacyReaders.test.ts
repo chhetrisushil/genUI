@@ -14,7 +14,6 @@ import { describe, expect, it } from "vitest";
 type Why =
   | "bridge" // the dual-write projection itself (Experience <-> layout/manifest), deleted in 6.3
   | "legacy-fallback" // the pre-6.1 path for a head the converter refuses (refineLegacyHead, legacyHydrate, ...)
-  | "compat-field" // the `layout` response field the studio clients still read (6.3 moves them to the wire)
   | "columns" // the checkpoint store / migration that own the columns
   | "composer" // the generate/refine composer still works in artifacts and the bridge converts
   | "authoring"; // the AUTHORING model's own `version.layout` (the A3 rehash, the old lineage store), not a checkpoint
@@ -35,18 +34,13 @@ const ALLOWED: Record<string, { hits: number; why: Why; note: string }> = {
     why: "bridge",
     note: "artifactsToExperience / experienceToArtifacts",
   },
-  "app/http/routes.ts": {
-    hits: 1,
-    why: "compat-field",
-    note: "GET /api/dashboards/:id `layout` (studio-page, DashboardStore, TUI read it)",
-  },
   "app/planner/genuiPlanner.ts": {
     hits: 10,
     why: "composer",
     note: "the planner composes artifacts, then materialises an Experience",
   },
   "app/services/dashboards.ts": {
-    hits: 52,
+    hits: 47,
     why: "legacy-fallback",
     note: "refineLegacyHead, applyLayoutOpsLegacy, legacyHydrate, *Legacy remap/variant/view, bridge copies (restore/fork/publish pass the source's columns)",
   },
@@ -55,21 +49,11 @@ const ALLOWED: Record<string, { hits: number; why: Why; note: string }> = {
     why: "bridge",
     note: "writeCheckpoint's projection, experienceOf's title fallback, convertInMemory",
   },
-  "app/services/legacyWire.ts": {
-    hits: 2,
-    why: "compat-field",
-    note: "compatLayout: the one place the detail response reads the layout",
-  },
-  "app/services/translate.ts": {
-    hits: 5,
-    why: "compat-field",
-    note: "localizeLayout / localizeGenerated, kept only for the studio `layout` compat field",
-  },
   "app/store/blueprints.ts": { hits: 1, why: "authoring", note: "authoring lineage store" },
   "app/store/dashboards.ts": {
-    hits: 6,
+    hits: 4,
     why: "columns",
-    note: "the checkpoint store: toCheckpointRecord / saveCheckpoint / listCheckpoints",
+    note: "the checkpoint store: toCheckpointRecord / saveCheckpoint (listCheckpoints no longer selects the layout)",
   },
   "app/store/legacyConversion.ts": {
     hits: 6,

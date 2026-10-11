@@ -1,4 +1,6 @@
+import type { Blueprint } from "@loom/blueprint-runtime";
 import { expect, test } from "@playwright/test";
+import { flattenWidgets, handleOf } from "../../apps/server/app/experience/blueprintWidgets";
 
 // Localization of GENERATED dashboard content — the half with no catalogue.
 //
@@ -44,7 +46,18 @@ const layoutOf = async (
       ...(locale !== undefined && { "accept-language": locale }),
     },
   });
-  return ((await res.json()) as { layout: Layout }).layout;
+  // The API carries no `layout` any more (6.3 D1a): the page's words are the compiled Blueprint's.
+  const body = (await res.json()) as { blueprint?: Blueprint; layout?: unknown };
+  expect(body.layout, "GET /api/dashboards/:id carries no layout").toBeUndefined();
+  const blueprint = body.blueprint as Blueprint;
+  return {
+    title: blueprint.title,
+    components: flattenWidgets(blueprint).map(({ widget }) => ({
+      id: widget.id,
+      ...(widget.title !== undefined && { title: widget.title }),
+      ...(handleOf(widget) !== undefined && { opaqueHandle: handleOf(widget) as string }),
+    })),
+  };
 };
 
 test("a generated dashboard's own words are translated on read", async ({ request }) => {

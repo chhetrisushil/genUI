@@ -1,7 +1,8 @@
 import { messageOf } from "@genui/i18n";
-import type { LayoutOp, PublicLayoutSchema } from "@genui/shared";
+import type { PublicLayoutSchema } from "@genui/shared";
 import { type Experience, type Operation, walk } from "@loom-ui/core";
 import { toLocalizedText } from "../experience/text";
+import type { LayoutOp } from "../services/layoutOp";
 
 // ── Deterministic (no-LLM) refine ────────────────────────────────────────────
 // Many refine instructions are mechanical — resize, move, remove, rename,

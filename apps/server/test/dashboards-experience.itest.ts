@@ -26,6 +26,7 @@ import {
   sweepOrphanVersions,
 } from "../app/store/experiences";
 import { migrateLoomDb } from "./db";
+import { expectNoLegacyLayout } from "./noLayout";
 import { type ApiClient, apiClient, login, startTestServer } from "./server";
 
 // Slice 6.1, Part D5, end to end against Postgres (offline effects): every writer dual-writes a
@@ -118,13 +119,13 @@ describe("an Experience dashboard: every writer dual-writes", () => {
     if (target === undefined) throw new Error("no data widget");
     const res = await alice.json<{
       checkpointId: string;
-      layout: PublicLayoutSchema;
       blueprint?: unknown;
     }>("PATCH", `/api/dashboards/${dashboardId}/layout`, {
       ops: [{ type: "setPlacement", nodeId: target.id, row: 41, column: 1 }],
       label: "moved",
     });
     expect(res.blueprint).toBeDefined();
+    expectNoLegacyLayout(res, "PATCH /layout");
     expect(JSON.stringify(res.blueprint)).not.toContain(PROMPT);
     const after = await headOf(dashboardId);
     expect(after.id).toBe(res.checkpointId);
@@ -132,9 +133,6 @@ describe("an Experience dashboard: every writer dual-writes", () => {
     expect((await getVersion(after.versionHash as string)).parents).toEqual([before.versionHash]);
     const moved = after.layout.components.find((c) => c.id === target.id);
     expect(moved?.position).toMatchObject({ x: 0, y: 40 });
-    expect(res.layout.components.find((c) => c.id === target.id)?.position).toMatchObject({
-      y: 40,
-    });
   });
 
   it("a legacy LayoutOp is an operation too: parents = the old head", async () => {
@@ -221,7 +219,7 @@ describe("an Experience dashboard: every writer dual-writes", () => {
     expect(detail.inventory?.versionHash).toBe(head.versionHash);
     expect(detail.dashboard?.title).toEqual(expect.any(String));
     expect(detail.dashboard?.title).not.toContain(PROMPT);
-    expect(detail.layout?.components.length).toBeGreaterThan(0); // the old web still reads it
+    expectNoLegacyLayout(detail, "GET detail (owner)");
 
     const { checkpoints } = await alice.json<{ checkpoints: CheckpointDetail[] }>(
       "GET",
@@ -235,7 +233,7 @@ describe("an Experience dashboard: every writer dual-writes", () => {
       `/api/dashboards/${dashboardId}?checkpointId=${first.id}`
     );
     expect(preview.inventory?.versionHash).toBe(first.versionHash);
-    expect(preview.layout).toEqual(detail.layout); // `layout` stays the head's
+    expectNoLegacyLayout(preview, "GET detail ?checkpointId");
 
     const other = await alice.json<GenerateResponse>("POST", "/api/generate", {
       prompt: "another dashboard entirely",
@@ -629,8 +627,7 @@ describe("who may repair the head", () => {
   });
 });
 
-// Review P2-A: the compat `layout` is the HEAD's legacy layout (with the owner's user render defs)
-// — edit rights only. A SNAPSHOT recipient holds a frozen checkpoint and is served only that one:
+// Review P2-A: no response carries a `layout` (6.3 D1a; it was edit-rights-only before). A SNAPSHOT recipient holds a frozen checkpoint and is served only that one:
 // not the live head, not another checkpoint of the dashboard.
 describe("what a viewer's dashboard detail carries", () => {
   let dashboardId: string;
@@ -693,7 +690,7 @@ describe("what a viewer's dashboard detail carries", () => {
     expect(body.access).toBe("review");
     expect(body.inventory?.versionHash).toBe(frozenHash); // not the head's
     expect(body.inventory?.versionHash).not.toBe(head.versionHash);
-    expect(body.layout).toBeUndefined();
+    expectNoLegacyLayout(body, "snapshot detail");
     // Naming its own checkpoint is fine; any other checkpoint (the head's included) is refused.
     expect((await detailAs(bobToken, snapToken, `?checkpointId=${frozenId}`)).status).toBe(200);
     for (const id of [head.id, "ckpt_nope"]) {
@@ -705,25 +702,27 @@ describe("what a viewer's dashboard detail carries", () => {
     }
   });
 
-  it("a review (live) recipient gets the head's wire, history previews, and no `layout`; an editor keeps `layout`", async () => {
+  it("a review (live) recipient gets the head's wire, history previews, and no `layout`; an editor gets none either", async () => {
     const head = await headOf(dashboardId);
     const review = await shareTok({ mode: "live", access: "review" });
     const body = (await (await detailAs(bobToken, review)).json()) as DashboardDetail;
     expect(body.access).toBe("review");
     expect(body.inventory?.versionHash).toBe(head.versionHash);
-    expect(body.layout).toBeUndefined();
+    expectNoLegacyLayout(body, "review detail");
     const preview = await detailAs(bobToken, review, `?checkpointId=${frozenId}`);
     expect(preview.status).toBe(200);
     const pbody = (await preview.json()) as DashboardDetail;
     expect(pbody.inventory?.versionHash).toBe(frozenHash);
-    expect(pbody.layout).toBeUndefined();
+    expectNoLegacyLayout(pbody, "review preview");
 
     const edit = await shareTok({ mode: "live", access: "edit" });
     const editor = (await (await detailAs(bobToken, edit)).json()) as DashboardDetail;
     expect(editor.access).toBe("edit");
-    expect(editor.layout?.components.length).toBeGreaterThan(0);
+    // Edit rights no longer buy a `layout`: the wire (a Blueprint) is what an editor draws from.
+    expectNoLegacyLayout(editor, "editor detail");
+    expect(editor.blueprint?._tag).toBe("Blueprint");
     const owner = await alice.json<DashboardDetail>("GET", `/api/dashboards/${dashboardId}`);
-    expect(owner.layout?.components.length).toBeGreaterThan(0);
+    expectNoLegacyLayout(owner, "owner detail");
   });
 });
 
@@ -854,7 +853,7 @@ describe("a snapshot recipient never reaches the live head, whichever route or t
         expect(text).not.toContain(HEAD_ONLY);
         const { checkpoints } = JSON.parse(text) as { checkpoints: CheckpointDetail[] };
         expect(checkpoints.map((c) => c.id)).toEqual([frozenId]);
-        expect(checkpoints.every((c) => c.layout === undefined)).toBe(true);
+        expectNoLegacyLayout(JSON.parse(text), "frozen checkpoint list");
       });
 
       it("GET /agent-surface, GET /chat and GET /experiments are 404", async () => {
@@ -1025,13 +1024,13 @@ describe("a snapshot recipient never reaches the live head, whichever route or t
     }
   }, 90_000);
 
-  it("the owner and an editor keep the head, the history and `layout`", async () => {
+  it("the owner and an editor keep the head and the history, with no `layout`", async () => {
     const history = await alice.json<{ checkpoints: CheckpointDetail[] }>(
       "GET",
       dashPath("/checkpoints")
     );
     expect(history.checkpoints.map((c) => c.id)).toContain(headId);
-    expect(history.checkpoints.every((c) => c.layout !== undefined)).toBe(true);
+    expectNoLegacyLayout(history, "owner history");
     const edit = (
       await alice.json<{ token: string }>("POST", dashPath("/share"), {
         mode: "live",
@@ -1041,7 +1040,7 @@ describe("a snapshot recipient never reaches the live head, whichever route or t
     const asEditor = await call("header", "GET", dashPath("/checkpoints"), {}, edit);
     const eh = (await asEditor.json()) as { checkpoints: CheckpointDetail[] };
     expect(eh.checkpoints.map((c) => c.id)).toContain(headId);
-    expect(eh.checkpoints.every((c) => c.layout !== undefined)).toBe(true);
+    expectNoLegacyLayout(eh, "editor history");
     // A live REVIEW recipient is not frozen: the full history, but no `layout`.
     const review = (
       await alice.json<{ token: string }>("POST", dashPath("/share"), {
@@ -1052,7 +1051,7 @@ describe("a snapshot recipient never reaches the live head, whichever route or t
     const asReviewer = await call("query", "GET", dashPath("/checkpoints"), {}, review);
     const rh = (await asReviewer.json()) as { checkpoints: CheckpointDetail[] };
     expect(rh.checkpoints.map((c) => c.id)).toContain(headId);
-    expect(rh.checkpoints.every((c) => c.layout === undefined)).toBe(true);
+    expectNoLegacyLayout(rh, "reviewer history");
   });
 });
 
@@ -1514,9 +1513,9 @@ describe("legacy rows (pre-flight P16): converted on their first write, never re
     const id = await legacyDashboard("legacy prompt", src.layout, src.manifest);
     const head = await headOf(id);
     expect(head.versionHash).toBeUndefined();
-    // GET answers a legacy row exactly as before: the layout, and no wire.
+    // GET answers a legacy row with no wire and (since 6.3 D1a) no layout either.
     const detail = await alice.json<DashboardDetail>("GET", `/api/dashboards/${id}`);
-    expect(detail.layout?.components.length).toBe(head.layout.components.length);
+    expectNoLegacyLayout(detail, "legacy row detail");
     for (const k of ["blueprint", "inventory", "dashboard"]) expect(detail).not.toHaveProperty(k);
     const res = await hydrate(id, head.layout);
     for (const r of res.results) expect(r.status, r.componentId).toBe("SUCCESS");

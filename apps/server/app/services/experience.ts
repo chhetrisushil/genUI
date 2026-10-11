@@ -3,7 +3,6 @@ import { messageOf } from "@genui/i18n";
 import {
   type CanonicalDataShape,
   type ExperienceWire,
-  type LayoutOp,
   type PublicLayoutSchema,
   type TranslatableText,
   pruneFilterCatalogue,
@@ -67,6 +66,7 @@ import {
   persistConversion,
 } from "../store/legacyConversion";
 import { scripts } from "../wiring";
+import type { LayoutOp } from "./layoutOp";
 import { resolveTranslations, translationOf } from "./translate";
 
 // ── Serving an Experience (spec §3.3, §3.6) ──────────────────────────────────
@@ -134,8 +134,8 @@ export async function checkpointText(ckpt: CheckpointRecord): Promise<Translatab
 }
 
 /**
- * One `resolveTranslations` batch per compile: the same key → text lookup `localizeLayout`
- * uses. A label whose key IS its text was a bare string, so it is looked up by text alone.
+ * One `resolveTranslations` batch per compile: the same key → text lookup the server's
+ * `resolveTranslations` uses. A label whose key IS its text was a bare string, so it is looked up by text alone.
  * `extra` joins the batch — the dashboard title, which is a field beside the tree.
  */
 export function labelResolver(

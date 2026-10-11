@@ -8,7 +8,6 @@ import type {
   GenerateResponse,
   HydrateRequest,
   HydrationResponse,
-  LayoutOp,
   PublicLayoutSchema,
   PublishResponse,
   RefineResponse,
@@ -108,6 +107,7 @@ import {
 } from "./experience";
 import { forkOrGone } from "./forkGuard";
 import { hydrateTarget, repairsOnLoad } from "./hydrateTarget";
+import type { LayoutOp } from "./layoutOp";
 import {
   GENERATED_LABEL,
   PRD_CHAT,
@@ -652,7 +652,6 @@ export async function generateDashboard(
     });
     return {
       dashboardId,
-      layout,
       agentSummary: out.summary ?? "Dashboard generated.",
       data: out.data ?? {},
       tokens,
@@ -694,11 +693,9 @@ const REPORT_FORM_PROMPT =
 
 /** Create a dashboard whose content is an interactive report-builder form —
  * LLM-generated (a form-view plan), so it isn't limited to one fixed preset. */
-export async function createReportFormDashboard(
-  userId: string
-): Promise<{ dashboardId: string; layout: PublicLayoutSchema }> {
+export async function createReportFormDashboard(userId: string): Promise<{ dashboardId: string }> {
   const res = await generateDashboard(userId, REPORT_FORM_PROMPT, newId("req"));
-  return { dashboardId: res.dashboardId, layout: res.layout };
+  return { dashboardId: res.dashboardId };
 }
 
 // ── Multi-step report wizard ─────────────────────────────────────────────────
@@ -921,7 +918,6 @@ async function advanceWizard(
   return {
     status: "done",
     dashboardId: gen.dashboardId,
-    layout: gen.layout,
     agentSummary: gen.agentSummary,
   };
 }
@@ -1043,7 +1039,6 @@ export async function refineDashboard(
     // No LLM ran — this refine costs 0 tokens; report the unchanged running total.
     const tokens = { input: 0, output: 0 };
     return {
-      layout: applied.layout,
       checkpointId: applied.checkpointId,
       agentSummary: mechanical.summary,
       data: {},
@@ -1100,7 +1095,6 @@ export async function refineDashboard(
     const totalTokens = await store.addTokenUsage(dashboardId, tokens);
     await recordAgent(out.summary ?? "Updated.");
     return {
-      layout: written.layout,
       checkpointId: written.info.id,
       agentSummary: out.summary ?? "Updated.",
       data: out.data ?? {},
@@ -1174,7 +1168,6 @@ async function refineLegacyHead(
   const totalTokens = await store.addTokenUsage(dashboardId, tokens);
   await run.recordAgent(out.summary ?? "Updated.");
   return {
-    layout,
     checkpointId: ckpt.id,
     agentSummary: out.summary ?? "Updated.",
     data: out.data ?? {},
@@ -1829,9 +1822,7 @@ export async function applyLayoutOps(
   /** The viewer's locale: the response's Blueprint is compiled for it. */
   locale = "en"
 ): Promise<
-  { layout: PublicLayoutSchema; checkpointId: string } & Partial<
-    NonNullable<Awaited<ReturnType<typeof experienceWire>>>
-  >
+  { checkpointId: string } & Partial<NonNullable<Awaited<ReturnType<typeof experienceWire>>>>
 > {
   const { head, ce, ownerId } = await headExperience(dashboardId);
   if (ce === undefined) {
@@ -1892,7 +1883,7 @@ export async function applyLayoutOps(
   }
   const next = await store.getCheckpoint(written.info.id);
   const wire = next ? await experienceWire(next, ownerId, locale) : undefined;
-  return { layout: written.layout, checkpointId: written.info.id, ...wire };
+  return { checkpointId: written.info.id, ...wire };
 }
 
 /**
@@ -1915,7 +1906,7 @@ async function applyLayoutOpsLegacy(
   ops: LayoutOp[],
   label: string,
   kind: "visual" | "prompt"
-): Promise<{ layout: PublicLayoutSchema; checkpointId: string }> {
+): Promise<{ checkpointId: string }> {
   const next = applyOpsToArtifacts(head.layout, head.manifest, ops);
   const stored = storedLabel(kind, label);
   const ckpt = await store.saveCheckpoint({
@@ -1928,7 +1919,7 @@ async function applyLayoutOpsLegacy(
     expectedHeadId: head.id,
   });
   notifyCheckpoint(userId, dashboardId, ckpt, stored.editorLabel);
-  return { layout: next.layout, checkpointId: ckpt.id };
+  return { checkpointId: ckpt.id };
 }
 
 // ── Deterministic sub-widget edit (no LLM) ───────────────────────────────────
@@ -1966,7 +1957,7 @@ export async function applyDeterministicEdit(
   instruction: string,
   op: LayoutOp,
   summary: string
-): Promise<{ layout: PublicLayoutSchema; checkpointId: string }> {
+): Promise<{ checkpointId: string }> {
   const head = await store.getHead(dashboardId);
   if (!head) throw new UserFacingError("dashboard not found", 404);
   if (op.op !== "configure") throw new UserFacingError("unsupported edit", 400);
@@ -2002,7 +1993,7 @@ export async function restoreCheckpoint(
   dashboardId: string,
   checkpointId: string,
   userId: string
-): Promise<{ layout: PublicLayoutSchema; checkpointId: string }> {
+): Promise<{ checkpointId: string }> {
   const source = await store.getCheckpoint(checkpointId);
   if (!source || source.dashboardId !== dashboardId) {
     throw new UserFacingError("checkpoint not found", 404);
@@ -2043,7 +2034,7 @@ export async function restoreCheckpoint(
           expectedHeadId: head.id,
         });
   notifyCheckpoint(userId, dashboardId, ckpt);
-  return { layout: source.layout, checkpointId: ckpt.id };
+  return { checkpointId: ckpt.id };
 }
 
 export async function forkDashboard(input: {
@@ -2361,7 +2352,6 @@ export async function remapComponent(
   notifyCheckpoint(userId, dashboardId, written.info);
   return {
     checkpointId: written.info.id,
-    layout: written.layout,
     data: bound.handle ? { [bound.handle]: out.data } : {},
     reshapeScript: out.reshapeScript ?? "(built-in reshaper — no code)",
   };
@@ -2435,7 +2425,6 @@ async function remapComponentLegacy(
   notifyCheckpoint(userId, dashboardId, ckpt);
   return {
     checkpointId: ckpt.id,
-    layout,
     data: node.outputHandle ? { [node.outputHandle]: out.data } : {},
     reshapeScript: out.reshapeScript ?? "(built-in reshaper — no code)",
   };

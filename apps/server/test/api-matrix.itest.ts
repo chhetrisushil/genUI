@@ -1,5 +1,7 @@
-import type { CommentInfo, GenerateResponse, PublicLayoutSchema } from "@genui/shared";
+import type { CommentInfo, GenerateResponse } from "@genui/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { getHead } from "../app/store/dashboards";
+import { expectNoLegacyLayout } from "./noLayout";
 import { type ApiClient, apiClient, login, startTestServer } from "./server";
 
 // Broader API surface against the booted server (offline, seeded): refine,
@@ -21,13 +23,13 @@ beforeAll(async () => {
   alice = apiClient(baseUrl, await login(baseUrl, "alice"));
   bob = apiClient(baseUrl, await login(baseUrl, "bob"));
 
-  const gen = await alice.json<GenerateResponse & { layout: PublicLayoutSchema }>(
-    "POST",
-    "/api/generate",
-    { prompt: "sales overview", requestId: "matrix-gen" }
-  );
+  const gen = await alice.json<GenerateResponse>("POST", "/api/generate", {
+    prompt: "sales overview",
+    requestId: "matrix-gen",
+  });
   dashId = gen.dashboardId;
-  componentId = gen.layout.components[0].id;
+  expectNoLegacyLayout(gen, "POST /api/generate");
+  componentId = ((await getHead(dashId))?.layout.components[0] as { id: string }).id;
   const { checkpoints } = await alice.json<{ checkpoints: { id: string }[] }>(
     "GET",
     `/api/dashboards/${dashId}/checkpoints`
@@ -40,13 +42,14 @@ afterAll(async () => {
 });
 
 describe("refine", () => {
-  it("refines the dashboard for the owner (offline → layout returned)", async () => {
-    const out = await alice.json<{ layout?: PublicLayoutSchema }>(
+  it("refines the dashboard for the owner (offline → a checkpoint, and no layout)", async () => {
+    const out = await alice.json<{ checkpointId?: string }>(
       "POST",
       `/api/dashboards/${dashId}/refine`,
       { prompt: "focus on EMEA region", requestId: "matrix-refine" }
     );
-    expect(out.layout?.components.length).toBeGreaterThan(0);
+    expectNoLegacyLayout(out, "POST refine");
+    expect(out.checkpointId).toBeTruthy();
   });
 
   it("denies refine to a non-collaborator (403)", async () => {
@@ -60,11 +63,12 @@ describe("refine", () => {
 
 describe("checkpoints", () => {
   it("restores a checkpoint (owner)", async () => {
-    const out = await alice.json<{ layout: PublicLayoutSchema; checkpointId: string }>(
+    const out = await alice.json<{ checkpointId: string }>(
       "POST",
       `/api/dashboards/${dashId}/checkpoints/${checkpointId}/restore`
     );
-    expect(out.layout.components.length).toBeGreaterThan(0);
+    expectNoLegacyLayout(out, "POST restore");
+    expect(out.checkpointId).toBeTruthy();
   });
 
   it("forks a checkpoint into a new dashboard the forker owns", async () => {
