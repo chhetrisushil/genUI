@@ -77,7 +77,14 @@ describe("pendingApprovalsFor", () => {
   });
 
   it("refuses crafted cursors that Date.parse would accept", async () => {
-    for (const at of ["1", "Oct 1", "2026-10-11", "x"]) {
+    for (const at of [
+      "1",
+      "Oct 1",
+      "2026-10-11",
+      "x",
+      "2026-13-45 99:99:99Z",
+      "2026-02-31T00:00:00Z",
+    ]) {
       const after = Buffer.from(JSON.stringify({ at, id: "appr_1" })).toString("base64url");
       await expect(pendingApprovalsFor("bob", { after })).rejects.toMatchObject({ status: 400 });
     }
