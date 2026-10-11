@@ -6,7 +6,10 @@ import {
   WIZARD_ROLE,
   blockingFindings,
   experienceToArtifacts,
+  overridableOf,
   rewriteTemplates,
+  templateTargets,
+  unprojectableRefs,
   viewContainerId,
 } from "../experience/convert";
 import type { Conversion, LegacyRow } from "./legacyConversion";
@@ -23,6 +26,8 @@ import type { Conversion, LegacyRow } from "./legacyConversion";
 // Every other blocking reverse finding keeps the row legacy (refused, named). Never by guess.
 
 /** The reverse error codes that describe the legacy columns' limits, each with why forward is still faithful. */
+const PRIORITIES: ReadonlySet<string> = new Set(["P0", "P1", "P2"]);
+
 export const LIFTABLE_REVERSE_CODES: ReadonlySet<string> = new Set([
   // Two components of different types bind one handle: legacy's ONE manifest node reshapes for
   // the first type only - and forward keeps exactly that node (the first), so the Experience is
@@ -84,6 +89,7 @@ export function proveContentIdentity(
   }
 
   const done = new Set<string>();
+  const checked = new Set<string>();
   for (const c of comps) {
     const handle = c.opaqueHandle;
     if (handle === undefined || done.has(handle)) continue;
@@ -101,10 +107,51 @@ export function proveContentIdentity(
     }
     if (own.stepId !== m.id || own.toolName !== m.tool)
       out.push(`handle ${handle}: step ${m.id}/${m.tool} became ${own.stepId}/${own.toolName}`);
-    if (own.toolSchemaHash !== m.expectedSchemaHash)
-      out.push(`handle ${handle}: schema pin differs`);
-    if (canonicalJson(own.arguments) !== canonicalJson(rewriteTemplates(m.params)))
-      out.push(`handle ${handle}: arguments differ`);
+    // EVERY step the provider runs - its own and each inlined dependency - against the legacy
+    // node of the same id. A dependency is run by legacy exactly as its node says; the Experience
+    // must say the same (a changed tool, pin, argument or edge is a changed meaning).
+    for (const step of p.executionGraph) {
+      if (checked.has(step.stepId)) continue;
+      checked.add(step.stepId);
+      const isOwn = step === own;
+      const sm = isOwn ? m : nodes.find((x) => x.id === step.stepId);
+      const at = isOwn ? `handle ${handle}` : `handle ${handle} dependency ${step.stepId}`;
+      if (sm === undefined) {
+        out.push(`${at}: no manifest node`);
+        continue;
+      }
+      if (!isOwn && step.toolName !== sm.tool)
+        out.push(`${at}: tool ${sm.tool} became ${step.toolName}`);
+      if (step.toolSchemaHash !== sm.expectedSchemaHash) out.push(`${at}: schema pin differs`);
+      if (canonicalJson(step.arguments) !== canonicalJson(rewriteTemplates(sm.params)))
+        out.push(`${at}: arguments differ`);
+      const bad: string[] = [];
+      unprojectableRefs(step.arguments, "", bad);
+      for (const arg of bad)
+        out.push(
+          `${at}: argument "${arg}" is a step reference with no output path (legacy passed it verbatim; the Experience resolves it)`
+        );
+      // Forward writes dependsOn as the sorted union of the node's list and its templates' targets,
+      // minus a node the dashboard does not have.
+      const wanted = new Set(sm.dependsOn ?? []);
+      templateTargets(sm.params, wanted);
+      const expectDeps = [...wanted].filter((d) => nodes.some((x) => x.id === d)).sort();
+      if (canonicalJson([...step.dependsOn].sort()) !== canonicalJson(expectDeps))
+        out.push(
+          `${at}: dependsOn differs (legacy ${JSON.stringify(expectDeps)}, experience ${JSON.stringify(step.dependsOn)})`
+        );
+      if (canonicalJson(step.overridable ?? []) !== canonicalJson(overridableOf(sm)))
+        out.push(`${at}: overridable differs`);
+    }
+    // The priority legacy scheduled the component by: the COMPONENT's (HydrationController reads the
+    // layout's; a manifest node's own `priority` is never read, and real rows disagree with it).
+    const prio = (v: unknown): string => (PRIORITIES.has(v as string) ? (v as string) : "P1");
+    for (const c of comps) {
+      if (c.opaqueHandle !== handle) continue;
+      const n = findNode(exp.root, c.id);
+      if (n?.kind === "semantic" && n.binding?.priority !== prio(c.priority))
+        out.push(`component ${c.id}: priority ${c.priority} became ${n.binding?.priority}`);
+    }
     const script = m.reshape?.script;
     if (script !== undefined && script !== "") {
       const ref = contentAddress(new TextEncoder().encode(script));

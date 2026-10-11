@@ -1,6 +1,7 @@
 import type { PublicLayoutSchema } from "@genui/shared";
 import { describe, expect, it } from "vitest";
 import type { PrivateExecutionManifest } from "../compose/manifest";
+import { experienceToArtifacts } from "../experience/convert";
 import { legacyFixtures } from "../experience/fixtures.test-support";
 import { type LegacyRow, convertLegacyRow, intentFor } from "./legacyConversion";
 import { LIFTABLE_REVERSE_CODES, judgeConversion, proveContentIdentity } from "./legacyIdentity";
@@ -159,5 +160,107 @@ describe("proveContentIdentity — each fact is checked", () => {
         delete (e.providers as Record<string, unknown>)[handle];
       })
     ).toMatch(/no provider/);
+  });
+});
+
+// ── Dependency steps are proven too (V1 review P1) ───────────────────────────
+// A lifted `unprojectable-reshaper` used to skip the reverse projection's dependency checks, and the
+// proof looked only at a provider's own (last) step: a changed component-less dependency passed.
+async function withDependency(q: string, retype: boolean) {
+  const fx = await base();
+  const layout = structuredClone(fx.layout);
+  const manifest = structuredClone(fx.manifest);
+  const comp = layout.components.find((x) => x.id === "revenue_summary");
+  const node = manifest.nodes.find((n) => n.outputHandle === comp?.opaqueHandle);
+  if (comp === undefined || node === undefined) throw new Error("fixture changed");
+  manifest.nodes.push({
+    ...structuredClone(node),
+    id: "dep0",
+    componentId: "",
+    componentType: "",
+    outputHandle: "dep:dep0",
+    params: { q },
+    dependsOn: [],
+    reshape: {},
+    priority: "P2",
+    filterable: [],
+  });
+  node.dependsOn = [...node.dependsOn, "dep0"];
+  if (retype) comp.type = "data_table";
+  return rowOf(layout, manifest);
+}
+
+describe("judgeConversion - a dependency step cannot hide a meaning shift", () => {
+  const verdict = (row: LegacyRow) => judgeConversion(row, convert(row));
+  it("the reviewer's probe is refused before the lift (unretyped) and after it (retyped)", async () => {
+    for (const retype of [false, true]) {
+      const v = verdict(await withDependency("{{steps.zzz.output}}", retype));
+      expect(v.kind, `retype=${retype}`).toBe("refuse");
+    }
+  });
+  it("the retyped probe is refused by the IDENTITY proof naming the dependency", async () => {
+    const row = await withDependency("{{steps.zzz.output}}", true);
+    const v = verdict(row);
+    expect(v.kind).toBe("refuse");
+    if (v.kind === "refuse") expect(v.findings.map((f) => f.message).join()).toMatch(/dep0/);
+  });
+  it("the reverse projection itself no longer returns early under a lifted unprojectable-reshaper: the dependency is still checked", async () => {
+    const row = await withDependency("{{steps.zzz.output}}", true);
+    const c = convert(row);
+    const back = experienceToArtifacts(c.experience, c.fields, (ref) => c.scripts.get(ref));
+    const codes = back.findings.map((f) => f.code);
+    expect(codes).toContain("unprojectable-reshaper");
+    expect(codes).toContain("dependency-not-projected");
+  });
+  it("a faithful dependency lifts and converts", async () => {
+    const v = verdict(await withDependency("plain", true));
+    expect(v.kind).toBe("convert");
+    if (v.kind === "convert")
+      expect(v.lifted.map((f) => f.code)).toContain("unprojectable-reshaper");
+  });
+  it("each dependency fact is proven: tool, pin, arguments, dependsOn, overridable", async () => {
+    const row = await withDependency("plain", true);
+    const c = convert(row);
+    expect(proveContentIdentity(row, c.experience, c.scripts)).toEqual([]);
+    const handle = row.public_layout.components.find((x) => x.id === "revenue_summary")
+      ?.opaqueHandle as string;
+    const mutate = (f: (s: Record<string, unknown>) => void) => {
+      const e = structuredClone(c.experience);
+      const g = e.providers[handle]?.executionGraph ?? [];
+      const dep = g.find((x) => x.stepId === "dep0");
+      if (dep === undefined) throw new Error("no dep0 in graph");
+      f(dep as never);
+      return proveContentIdentity(row, e, c.scripts).join("; ");
+    };
+    expect(
+      mutate((d) => {
+        d.toolName = "x.y";
+      })
+    ).toMatch(/dep0: tool/);
+    expect(
+      mutate((d) => {
+        d.toolSchemaHash = "sha256:x";
+      })
+    ).toMatch(/dep0: schema pin/);
+    expect(
+      mutate((d) => {
+        d.arguments = { q: "other" };
+      })
+    ).toMatch(/dep0: arguments differ/);
+    expect(
+      mutate((d) => {
+        d.dependsOn = ["nope"];
+      })
+    ).toMatch(/dep0: dependsOn differs/);
+    expect(
+      mutate((d) => {
+        d.overridable = ["q", "extra"];
+      })
+    ).toMatch(/dep0: overridable differs/);
+    expect(
+      mutate((d) => {
+        d.arguments = { q: "{{steps.zzz.output}}" };
+      })
+    ).toMatch(/no output path/);
   });
 });

@@ -457,7 +457,10 @@ describe(MIGRATION_ID, () => {
         expect(hash).toBe(row.versionHash);
         expect(await unreferencedVersions()).toBe(0);
         expect(
-          await (await import("../app/store/migrations/dashboardsVerify")).verifyDashboards(pool)
+          await (await import("../app/store/migrations/snapshot")).inSnapshot(
+            pool,
+            (await import("../app/store/migrations/dashboardsVerify")).verifyDashboards
+          )
         ).toMatchObject({
           recorded: true,
           unconverted: [],

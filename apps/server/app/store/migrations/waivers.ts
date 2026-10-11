@@ -1,14 +1,34 @@
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 import { canonicalJson } from "@loom/core";
 import type { Pool } from "pg";
 import { z } from "zod";
+
+/** A pool or a transaction's client (the status run hands the snapshot client). */
+type Db = Pick<Pool, "query">;
 
 // ── Waivers (6.3 U-W): minimal, signed, content-bound, per subject ───────────
 // A waiver is an operator's explicit decision to let the legacy drop proceed WITHOUT converting one
 // named subject. There is NO blanket flag (`--waive-all` / `--accept-loss` do not exist) and no
 // pattern: one entry, one subject, one content digest. V1 only VALIDATES and lists (migrate:status);
 // X1 APPLIES (archive, then delete).
+//
+// SIGNED BY A REAL APPROVER (V1 review ruling). A waiver is only as good as the person who signed
+// it, so an entry carries a detached SSH signature:
+//   ssh-keygen -Y sign   -n genui-waiver -f <approver key> waiver.json     (signs the CANONICAL json)
+//   ssh-keygen -Y verify -n genui-waiver -f <allowed_signers> -I <signedBy> -s waiver.json.sig < waiver.json
+// `allowed_signers` is committed to the repo (`ops/waiver-allowed-signers`; it ships with NO keys, an
+// operator adds approver keys by PR). The signer (`signedBy`, which IS the allowed_signers identity)
+// must not be the OPERATOR running the drop: nobody approves their own irreversible loss.
+//
+// WAIVER FILE FORMAT (one file, signature embedded): a JSON array of
+//   { "waiver": { kind, id, reason, signedBy, signedAt, contentSha256 },
+//     "signature": "-----BEGIN SSH SIGNATURE-----\n...\n-----END SSH SIGNATURE-----\n" }
+// The signed message is `canonicalJson(waiver)` (loom's canonical JSON: sorted keys, no whitespace),
+// so the signer and the verifier agree byte for byte whatever the file's own formatting.
 //
 // Rules, each enforced by `evaluateWaivers`:
 //   - a waiver naming something that is NOT a current blocker is an ERROR (no stale waivers);
@@ -37,11 +57,24 @@ export const WaiverSchema = z
   })
   .strict();
 export type Waiver = z.infer<typeof WaiverSchema>;
-export const WaiverFileSchema = z.array(WaiverSchema);
+export const SignedWaiverSchema = z
+  .object({
+    waiver: WaiverSchema,
+    signature: z.string().min(1, "a waiver must carry its approver's signature"),
+  })
+  .strict();
+export type SignedWaiver = z.infer<typeof SignedWaiverSchema>;
+export const WaiverFileSchema = z.array(SignedWaiverSchema);
+
+/** The `-n` namespace of every waiver signature. */
+export const WAIVER_NAMESPACE = "genui-waiver";
+/** What the signer signs and the verifier checks: the waiver in canonical JSON. */
+export const canonicalWaiver = (w: Waiver): string => canonicalJson(JSON.parse(JSON.stringify(w)));
 
 export const waiverKey = (kind: string, id: string): string => `${kind}\u0000${id}`;
 
 export interface LoadedWaivers {
+  entries: SignedWaiver[];
   waivers: Waiver[];
   /** sha256 of the file's bytes (X1 stores it in `schema_migrations.report`). */
   fileSha256: string;
@@ -68,13 +101,17 @@ export function parseWaivers(text: string): LoadedWaivers {
     );
   const seen = new Set<string>();
   const dup: string[] = [];
-  for (const w of r.data) {
+  for (const { waiver: w } of r.data) {
     const k = waiverKey(w.kind, w.id);
     if (seen.has(k)) dup.push(`duplicate waiver ${w.kind}:${w.id}`);
     seen.add(k);
   }
   if (dup.length > 0) throw new WaiverFileError(dup);
-  return { waivers: r.data, fileSha256: createHash("sha256").update(text).digest("hex") };
+  return {
+    entries: r.data,
+    waivers: r.data.map((e) => e.waiver),
+    fileSha256: createHash("sha256").update(text).digest("hex"),
+  };
 }
 export function loadWaiverFile(path: string): LoadedWaivers {
   let text: string;
@@ -93,85 +130,202 @@ export const sha256Hex = (value: unknown): string =>
     .update(canonicalJson(JSON.parse(JSON.stringify(value ?? null))))
     .digest("hex");
 
-/**
- * The digest a waiver binds to: the canonical JSON of the subject's rows as they are NOW (the
- * columns that matter; never timestamps). `undefined` when the subject does not exist.
- */
-export async function waiverContentDigest(
-  pool: Pool,
+// ── What a waiver is bound to ────────────────────────────────────────────────
+// EVERY row, with EVERY column, of EVERY table X1 archives or deletes for the subject (plan 3.4) -
+// minus the one volatile timestamp (`updated_at`, which a write to a row bumps without changing what
+// it says). A vote cast or a public link minted after sign-off therefore changes the digest and
+// voids the waiver: the approver signed a lineage with THESE votes and THIS link, not "that lineage".
+// The same object is what X1 archives, so what was signed is what was kept.
+
+const VOLATILE_COLUMNS = new Set(["updated_at"]);
+const stable = (rows: Record<string, unknown>[]): Record<string, unknown>[] =>
+  rows.map((r) => Object.fromEntries(Object.entries(r).filter(([k]) => !VOLATILE_COLUMNS.has(k))));
+
+/** The rows (table -> stable rows, primary-key order) a waiver covers; `undefined` if the subject is gone. */
+export type WaiverRows = Record<string, Record<string, unknown>[]>;
+export interface WaiverSubject {
+  kind: WaiverKind;
+  id: string;
+  rows: WaiverRows;
+}
+
+export async function waiverSubject(
+  db: Db,
   kind: WaiverKind,
   id: string
-): Promise<string | undefined> {
-  const q = async (sql: string, p: unknown[]) => (await pool.query(sql, p)).rows;
+): Promise<WaiverSubject | undefined> {
+  const q = async (sql: string, p: unknown[]) =>
+    stable((await db.query(sql, p)).rows as Record<string, unknown>[]);
   switch (kind) {
     case "checkpoint-archive": {
-      const rows = await q(
-        "SELECT id, dashboard_id, seq, kind, label, editor_label, public_layout, private_manifest, parent_checkpoint_id, version_hash FROM app.checkpoints WHERE id = $1",
-        [id]
-      );
-      return rows[0] === undefined ? undefined : sha256Hex(rows[0]);
+      const checkpoints = await q("SELECT * FROM app.checkpoints WHERE id = $1", [id]);
+      return checkpoints.length === 0 ? undefined : { kind, id, rows: { checkpoints } };
     }
     case "authoring-lineage-remove":
     case "authoring-replay-acknowledged": {
-      const lineage = await q(
-        "SELECT id, title, owner_id, genesis_version, head_version, forked_from FROM app.blueprint_lineages WHERE id = $1",
-        [id]
-      );
-      if (lineage[0] === undefined) return undefined;
-      const ops = await q(
-        "SELECT id, seq, base_version, result_version, op FROM app.blueprint_operations WHERE blueprint_id = $1 ORDER BY seq",
+      const lineage = await q("SELECT * FROM app.blueprint_lineages WHERE id = $1", [id]);
+      if (lineage.length === 0) return undefined;
+      const operations = await q(
+        "SELECT * FROM app.blueprint_operations WHERE blueprint_id = $1 ORDER BY id",
         [id]
       );
       if (kind === "authoring-replay-acknowledged")
-        return sha256Hex({
-          lineage: lineage[0],
-          ops,
-          map: await q(
-            "SELECT old_hash, new_hash FROM app.authoring_hash_map WHERE lineage_id = $1 ORDER BY old_hash",
+        return {
+          kind,
+          id,
+          rows: {
+            blueprint_lineages: lineage,
+            blueprint_operations: operations,
+            authoring_hash_map: await q(
+              "SELECT * FROM app.authoring_hash_map WHERE lineage_id = $1 ORDER BY old_hash",
+              [id]
+            ),
+          },
+        };
+      return {
+        kind,
+        id,
+        rows: {
+          blueprint_lineages: lineage,
+          blueprint_operations: operations,
+          blueprint_versions: await q(
+            "SELECT * FROM app.blueprint_versions WHERE blueprint_id = $1 ORDER BY version_hash",
             [id]
           ),
-        });
-      return sha256Hex({
-        lineage: lineage[0],
-        ops,
-        versions: await q(
-          "SELECT * FROM app.blueprint_versions WHERE blueprint_id = $1 ORDER BY version_hash",
-          [id]
-        ).then((rs) => rs.map(({ created_at: _c, ...r }) => r)),
-        approvals: await q(
-          "SELECT id, version_hash, report_hash, status FROM app.approvals WHERE blueprint_id = $1 ORDER BY id",
-          [id]
-        ),
-        promotions: await q(
-          "SELECT id, version_hash, approval_id, action FROM app.blueprint_promotions WHERE blueprint_id = $1 ORDER BY id",
-          [id]
-        ),
-        reports: await q(
-          "SELECT report_hash, version_hash, verdict FROM app.presubmit_reports WHERE blueprint_id = $1 ORDER BY report_hash",
-          [id]
-        ),
-      });
+          presubmit_reports: await q(
+            "SELECT * FROM app.presubmit_reports WHERE blueprint_id = $1 ORDER BY report_hash",
+            [id]
+          ),
+          approvals: await q("SELECT * FROM app.approvals WHERE blueprint_id = $1 ORDER BY id", [
+            id,
+          ]),
+          approval_votes: await q(
+            "SELECT * FROM app.approval_votes WHERE approval_id IN (SELECT id FROM app.approvals WHERE blueprint_id = $1) ORDER BY id",
+            [id]
+          ),
+          blueprint_promotions: await q(
+            "SELECT * FROM app.blueprint_promotions WHERE blueprint_id = $1 ORDER BY id",
+            [id]
+          ),
+          authoring_public_links: await q(
+            "SELECT * FROM app.authoring_public_links WHERE blueprint_id = $1 ORDER BY token",
+            [id]
+          ),
+        },
+      };
     }
     case "authoring-authority-dropped": {
-      const map = await q(
-        "SELECT old_hash, new_hash, lineage_id FROM app.authoring_hash_map WHERE old_hash = $1",
-        [id]
-      );
+      const map = await q("SELECT * FROM app.authoring_hash_map WHERE old_hash = $1", [id]);
       const m = map[0] as { new_hash: string } | undefined;
       if (m === undefined) return undefined;
-      return sha256Hex({
-        map: map[0],
-        approvals: await q(
-          "SELECT id, report_hash, status FROM app.approvals WHERE version_hash = $1 ORDER BY id",
-          [m.new_hash]
-        ),
-        promotions: await q(
-          "SELECT id, approval_id, action, migration_status FROM app.blueprint_promotions WHERE version_hash = $1 ORDER BY id",
-          [m.new_hash]
-        ),
-      });
+      return {
+        kind,
+        id,
+        rows: {
+          authoring_hash_map: map,
+          approvals: await q("SELECT * FROM app.approvals WHERE version_hash = $1 ORDER BY id", [
+            m.new_hash,
+          ]),
+          approval_votes: await q(
+            "SELECT * FROM app.approval_votes WHERE approval_id IN (SELECT id FROM app.approvals WHERE version_hash = $1) ORDER BY id",
+            [m.new_hash]
+          ),
+          blueprint_promotions: await q(
+            "SELECT * FROM app.blueprint_promotions WHERE version_hash = $1 ORDER BY id",
+            [m.new_hash]
+          ),
+        },
+      };
     }
   }
+}
+
+/** The canonical JSON the signer reads (and whose sha256 is `contentSha256`). */
+export const canonicalSubject = (s: WaiverSubject): string =>
+  canonicalJson(JSON.parse(JSON.stringify(s)));
+
+/** The digest a waiver binds to; `undefined` when the subject does not exist. */
+export async function waiverContentDigest(
+  db: Db,
+  kind: WaiverKind,
+  id: string
+): Promise<string | undefined> {
+  const s = await waiverSubject(db, kind, id);
+  return s === undefined ? undefined : sha256Hex(s);
+}
+
+// ── Signatures ───────────────────────────────────────────────────────────────
+
+export interface SigningOptions {
+  /** The committed `allowed_signers` file (default `ops/waiver-allowed-signers`). */
+  allowedSigners: string;
+  /** Who is running the drop. A waiver this identity signed is refused. */
+  operator: string;
+}
+
+/** True when `ssh-keygen` can verify (it exists on macOS and CI ubuntu). */
+export function sshKeygenAvailable(): boolean {
+  const r = spawnSync("ssh-keygen", ["-?"], { encoding: "utf8" });
+  return r.error === undefined;
+}
+
+/** Why this entry's signature is not acceptable, or `undefined` when it is. */
+export function signatureProblem(entry: SignedWaiver, opts: SigningOptions): string | undefined {
+  const w = entry.waiver;
+  const name = `${w.kind}:${w.id}`;
+  if (w.signedBy === opts.operator)
+    return `unapproved waiver ${name}: signed by ${w.signedBy}, who is also the operator running the drop (a different approver must sign)`;
+  if (!fs.existsSync(opts.allowedSigners))
+    return `unapproved waiver ${name}: allowed_signers file ${opts.allowedSigners} not found`;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "genui-waiver-"));
+  try {
+    const sig = path.join(dir, "waiver.sig");
+    fs.writeFileSync(
+      sig,
+      entry.signature.endsWith("\n") ? entry.signature : `${entry.signature}\n`
+    );
+    const r = spawnSync(
+      "ssh-keygen",
+      [
+        "-Y",
+        "verify",
+        "-n",
+        WAIVER_NAMESPACE,
+        "-f",
+        opts.allowedSigners,
+        "-I",
+        w.signedBy,
+        "-s",
+        sig,
+      ],
+      { input: canonicalWaiver(w), encoding: "utf8" }
+    );
+    if (r.error !== undefined)
+      return `unapproved waiver ${name}: ssh-keygen could not run (${r.error.message})`;
+    if (r.status !== 0)
+      return `unapproved waiver ${name}: signature rejected for ${w.signedBy} (${(r.stderr || r.stdout).trim().split("\n")[0] ?? "ssh-keygen failed"})`;
+    return undefined;
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/** The waivers whose signature verifies, and a reason for each that does not. */
+export function checkSignatures(
+  loaded: LoadedWaivers,
+  signing: SigningOptions | undefined
+): { valid: Waiver[]; errors: string[] } {
+  const valid: Waiver[] = [];
+  const errors: string[] = [];
+  for (const e of loaded.entries) {
+    const problem =
+      signing === undefined
+        ? `unapproved waiver ${e.waiver.kind}:${e.waiver.id}: no --operator / allowed_signers given, so no signature can be verified`
+        : signatureProblem(e, signing);
+    if (problem === undefined) valid.push(e.waiver);
+    else errors.push(problem);
+  }
+  return { valid, errors };
 }
 
 export interface WaiverEvaluation {

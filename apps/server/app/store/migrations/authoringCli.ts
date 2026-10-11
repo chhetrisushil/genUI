@@ -8,6 +8,7 @@ import {
   verifyAuthoring,
 } from "./2026-10-authoring-experience";
 import { redactTarget } from "./cli";
+import { inSnapshot } from "./snapshot";
 
 // The authoring rehash CLI (A3). Logic lives under app/ so `pnpm typecheck` covers it.
 //   (no mode)                       DRY RUN: writes nothing, prints the report (the default)
@@ -124,7 +125,7 @@ export async function runAuthoringMigrationCli(
   const pool = new Pool({ connectionString: url, max: 4 });
   try {
     if (mode === "--verify") {
-      const v = await verifyAuthoring(pool);
+      const v = await inSnapshot(pool, verifyAuthoring);
       write(v);
       log(
         `${MIGRATION_ID} VERIFY: recorded ${v.recorded}, legacy versions ${v.legacyVersions}, unmapped ${v.unmapped.length}, legacy pointers ${v.legacyPointers}, lineages replayed ${v.lineagesChecked}, replay mismatches ${v.replayMismatches.length}, unproven versions holding an approval or promotion ${v.unprovenWithAuthority.length}`

@@ -1587,100 +1587,101 @@ export interface VerifyReport {
  * A lineage that does not replay (a shared-old-hash loser, a broken op chain) shows up in
  * `replayMismatches` and so keeps `convertedAll` false: it BLOCKS the 6.3 drop until an operator
  * resolves it (its content was converted and kept, but no authority was carried for it).
+ *
+ * Takes a CLIENT, never a pool: it opens no connection of its own, so the caller decides the
+ * snapshot (`migrate:status` runs it in a REPEATABLE READ READ ONLY transaction; X1 in its drop
+ * transaction). CPU cost: it replays EVERY migrated lineage's whole op chain (`apply` + a version
+ * hash per op), so it scales with total ops, not rows - see the README.
  */
-export async function verifyAuthoring(pool: Pool): Promise<VerifyReport> {
-  const c = await pool.connect();
-  try {
-    const recorded =
-      ((await c.query("SELECT 1 FROM app.schema_migrations WHERE id = $1", [MIGRATION_ID]))
-        .rowCount ?? 0) > 0;
-    const olds = (await c.query("SELECT version_hash FROM app.blueprint_versions")).rows.map(
-      (r) => r.version_hash as string
+export async function verifyAuthoring(c: PoolClient): Promise<VerifyReport> {
+  const recorded =
+    ((await c.query("SELECT 1 FROM app.schema_migrations WHERE id = $1", [MIGRATION_ID]))
+      .rowCount ?? 0) > 0;
+  const olds = (await c.query("SELECT version_hash FROM app.blueprint_versions")).rows.map(
+    (r) => r.version_hash as string
+  );
+  const mapped = new Set(
+    (await c.query("SELECT old_hash FROM app.authoring_hash_map")).rows.map(
+      (r) => r.old_hash as string
+    )
+  );
+  const unmapped = olds.filter((h) => !mapped.has(h));
+  let legacyPointers = 0;
+  const cols = (
+    await c.query(
+      "SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = 'app'"
+    )
+  ).rows as { table_name: string; column_name: string }[];
+  for (const col of cols) {
+    if (col.table_name === "blueprint_versions" || !POINTER_COLUMN.test(col.column_name)) continue;
+    legacyPointers += Number(
+      (
+        await c.query(
+          `SELECT count(*) AS n FROM app.${quote(col.table_name)} WHERE ${quote(col.column_name)} ~ $1`,
+          [LEGACY_SQL]
+        )
+      ).rows[0].n
     );
-    const mapped = new Set(
-      (await c.query("SELECT old_hash FROM app.authoring_hash_map")).rows.map(
-        (r) => r.old_hash as string
-      )
-    );
-    const unmapped = olds.filter((h) => !mapped.has(h));
-    let legacyPointers = 0;
-    const cols = (
-      await c.query(
-        "SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = 'app'"
-      )
-    ).rows as { table_name: string; column_name: string }[];
-    for (const col of cols) {
-      if (col.table_name === "blueprint_versions" || !POINTER_COLUMN.test(col.column_name))
-        continue;
-      legacyPointers += Number(
-        (
-          await c.query(
-            `SELECT count(*) AS n FROM app.${quote(col.table_name)} WHERE ${quote(col.column_name)} ~ $1`,
-            [LEGACY_SQL]
-          )
-        ).rows[0].n
-      );
-    }
-    // Every lineage this migration touched: an owner of a converted version, or one that STARTS at a
-    // converted version (a shared-old-hash loser owns nothing, yet must be replayed: it is the one
-    // that does not replay).
-    const lineageIds = (
-      await c.query(
-        `SELECT lineage_id AS id FROM app.authoring_hash_map WHERE migration_id = $1
+  }
+  // Every lineage this migration touched: an owner of a converted version, or one that STARTS at a
+  // converted version (a shared-old-hash loser owns nothing, yet must be replayed: it is the one
+  // that does not replay).
+  const lineageIds = (
+    await c.query(
+      `SELECT lineage_id AS id FROM app.authoring_hash_map WHERE migration_id = $1
          UNION
          SELECT l.id FROM app.blueprint_lineages l
           WHERE l.genesis_version IN (SELECT new_hash FROM app.authoring_hash_map)
           ORDER BY id`,
-        [MIGRATION_ID]
-      )
-    ).rows.map((r) => r.id as string);
-    const replayMismatches: { lineage: string; seq: number }[] = [];
-    let lineagesChecked = 0;
-    for (const id of lineageIds) {
-      const l = (await c.query("SELECT * FROM app.blueprint_lineages WHERE id = $1", [id])).rows[0];
-      if (l === undefined || isLegacyHash(l.genesis_version)) continue;
-      lineagesChecked += 1;
-      let cur = await loadSealed(c, l.genesis_version);
-      const ops = (
-        await c.query(
-          "SELECT * FROM app.blueprint_operations WHERE blueprint_id = $1 ORDER BY seq",
-          [id]
-        )
-      ).rows;
-      let prev = l.genesis_version as string;
-      for (const rec of ops) {
-        if (cur === undefined) {
-          replayMismatches.push({ lineage: id, seq: rec.seq });
-          break;
-        }
-        // the recorded chain must be unbroken: each op's base is the previous result
-        if (rec.base_version !== prev) replayMismatches.push({ lineage: id, seq: rec.seq });
-        prev = rec.result_version;
-        const next = await loadSealed(c, rec.result_version);
-        const r = apply(cur, rec.op as Operation, { legacyBind: true });
-        let h: string | undefined;
-        try {
-          h = r.ok
-            ? mintVersionHash({
-                ...r.value,
-                experienceId: id,
-                meta: cur.meta,
-                ...(rec.result_version === rec.base_version && { parents: cur.parents }),
-              })
-            : undefined;
-        } catch {
-          h = undefined;
-        }
-        if (next === undefined || h !== next.versionHash)
-          replayMismatches.push({ lineage: id, seq: rec.seq });
-        cur = next;
+      [MIGRATION_ID]
+    )
+  ).rows.map((r) => r.id as string);
+  const replayMismatches: { lineage: string; seq: number }[] = [];
+  let lineagesChecked = 0;
+  for (const id of lineageIds) {
+    const l = (await c.query("SELECT * FROM app.blueprint_lineages WHERE id = $1", [id])).rows[0];
+    if (l === undefined || isLegacyHash(l.genesis_version)) continue;
+    lineagesChecked += 1;
+    let cur = await loadSealed(c, l.genesis_version);
+    const ops = (
+      await c.query("SELECT * FROM app.blueprint_operations WHERE blueprint_id = $1 ORDER BY seq", [
+        id,
+      ])
+    ).rows;
+    let prev = l.genesis_version as string;
+    for (const rec of ops) {
+      if (cur === undefined) {
+        replayMismatches.push({ lineage: id, seq: rec.seq });
+        break;
       }
+      // the recorded chain must be unbroken: each op's base is the previous result
+      if (rec.base_version !== prev) replayMismatches.push({ lineage: id, seq: rec.seq });
+      prev = rec.result_version;
+      const next = await loadSealed(c, rec.result_version);
+      const r = apply(cur, rec.op as Operation, { legacyBind: true });
+      let h: string | undefined;
+      try {
+        h = r.ok
+          ? mintVersionHash({
+              ...r.value,
+              experienceId: id,
+              meta: cur.meta,
+              ...(rec.result_version === rec.base_version && { parents: cur.parents }),
+            })
+          : undefined;
+      } catch {
+        h = undefined;
+      }
+      if (next === undefined || h !== next.versionHash)
+        replayMismatches.push({ lineage: id, seq: rec.seq });
+      cur = next;
     }
-    // An UNPROVEN version must hold no authority: neither an approved approval NOR a promotion that
-    // still counts (an `uncarried` one is history only).
-    const unprovenWithAuthority = (
-      await c.query(
-        `SELECT m.old_hash FROM app.authoring_hash_map m
+  }
+  // An UNPROVEN version must hold no authority: neither an approved approval NOR a promotion that
+  // still counts (an `uncarried` one is history only).
+  const unprovenWithAuthority = (
+    await c.query(
+      `SELECT m.old_hash FROM app.authoring_hash_map m
            JOIN app.approvals a ON a.version_hash = m.new_hash AND a.status = 'approved'
           WHERE m.proven IS NOT TRUE
          UNION
@@ -1688,24 +1689,21 @@ export async function verifyAuthoring(pool: Pool): Promise<VerifyReport> {
            JOIN app.blueprint_promotions p ON p.version_hash = m.new_hash AND p.migration_status IS NULL
           WHERE m.proven IS NOT TRUE
           ORDER BY old_hash`
-      )
-    ).rows.map((r) => r.old_hash as string);
-    return {
-      convertedAll:
-        recorded &&
-        unmapped.length === 0 &&
-        legacyPointers === 0 &&
-        replayMismatches.length === 0 &&
-        unprovenWithAuthority.length === 0,
-      recorded,
-      legacyVersions: olds.length,
-      unmapped,
-      legacyPointers,
-      lineagesChecked,
-      replayMismatches,
-      unprovenWithAuthority,
-    };
-  } finally {
-    c.release();
-  }
+    )
+  ).rows.map((r) => r.old_hash as string);
+  return {
+    convertedAll:
+      recorded &&
+      unmapped.length === 0 &&
+      legacyPointers === 0 &&
+      replayMismatches.length === 0 &&
+      unprovenWithAuthority.length === 0,
+    recorded,
+    legacyVersions: olds.length,
+    unmapped,
+    legacyPointers,
+    lineagesChecked,
+    replayMismatches,
+    unprovenWithAuthority,
+  };
 }

@@ -149,7 +149,7 @@ function hasBareTemplate(value: unknown): boolean {
   return false;
 }
 
-function templateTargets(value: unknown, out: Set<string>): void {
+export function templateTargets(value: unknown, out: Set<string>): void {
   if (typeof value === "string") {
     const m = NODE_TEMPLATE.exec(value);
     if (m) out.add(m[1]);
@@ -170,7 +170,7 @@ const isTemplated = (v: unknown): boolean => {
  * argument fed by another node breaks the graph; legacy excludes such nodes when it captures
  * `filterable`, so the filter is applied consistently here) and never `__user`.
  */
-function overridableOf(node: ManifestNode): string[] {
+export function overridableOf(node: ManifestNode): string[] {
   const names = new Set<string>();
   const templated = new Set<string>();
   for (const [k, v] of Object.entries(node.params)) {
@@ -1036,7 +1036,7 @@ const STEP_TEMPLATE = /^\{\{steps\.([^.}]+)\.output\.(.+)\}\}$/;
 const LOOKS_LIKE_STEP_TEMPLATE = /^\{\{steps\./;
 
 /** The argument paths (dotted, `[i]` for arrays) whose value is a step reference legacy cannot resolve. */
-function unprojectableRefs(value: unknown, at: string, out: string[]): void {
+export function unprojectableRefs(value: unknown, at: string, out: string[]): void {
   if (typeof value === "string") {
     if (LOOKS_LIKE_STEP_TEMPLATE.test(value) && !STEP_TEMPLATE.test(value)) out.push(at);
   } else if (Array.isArray(value))
@@ -1141,6 +1141,7 @@ function projectCore(
       return;
     }
     let reshape: ManifestNode["reshape"] | undefined;
+    let reshaperOnly = false;
     const { engine, scriptRef } = spec.reshaping;
     if (engine === "QuickJS") {
       const script = scriptSource(scriptRef);
@@ -1150,7 +1151,8 @@ function projectCore(
         );
       else reshape = { script };
     } else if (engine === "Named" && scriptRef === `${own.toolName}|${n.type}`) reshape = {};
-    else
+    else {
+      reshaperOnly = true;
       findings.push(
         err(
           "unprojectable-reshaper",
@@ -1158,6 +1160,7 @@ function projectCore(
           n.id
         )
       );
+    }
     const bad: string[] = [];
     unprojectableRefs(own.arguments, "", bad);
     for (const arg of bad)
@@ -1168,7 +1171,16 @@ function projectCore(
           n.id
         )
       );
-    if (reshape === undefined || bad.length > 0) return;
+    if (bad.length > 0) return;
+    if (reshape === undefined) {
+      // The node itself cannot be written (a reshaper the columns cannot say), but its inlined
+      // dependencies must still reach the dependency checks below: an early return here would let
+      // a changed dependency step pass unseen under a lifted `unprojectable-reshaper`.
+      if (reshaperOnly)
+        for (const step of spec.executionGraph.slice(0, -1))
+          inlined.push({ step, handle: binding.handle });
+      return;
+    }
     if (ownStep.has(own.stepId)) {
       findings.push(
         err(
