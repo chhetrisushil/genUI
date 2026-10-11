@@ -1,4 +1,4 @@
-import type { UIComponent, View } from "@genui/shared";
+import type { View } from "@genui/shared";
 import { type Experience, type Finding, findNode, isContainer } from "@loom-ui/core";
 import { canonicalJson } from "@loom/core";
 import { contentAddress } from "@loom/plugin-content";
@@ -11,7 +11,8 @@ import {
   templateTargets,
   unprojectableRefs,
   viewContainerId,
-} from "../experience/convert";
+} from "../../../experience/convert";
+import type { LegacyUIComponent } from "./layout";
 import type { Conversion, LegacyRow } from "./legacyConversion";
 
 // ── Which legacy rows may convert without a faithful reverse projection ──────
@@ -52,7 +53,7 @@ export function proveContentIdentity(
 ): string[] {
   const out: string[] = [];
   const layout = row.public_layout;
-  const comps: UIComponent[] = Array.isArray(layout.components) ? layout.components : [];
+  const comps: LegacyUIComponent[] = Array.isArray(layout.components) ? layout.components : [];
   const views: View[] = Array.isArray(layout.views) ? layout.views : [];
   const nodes = Array.isArray(row.private_manifest?.nodes) ? row.private_manifest.nodes : [];
 

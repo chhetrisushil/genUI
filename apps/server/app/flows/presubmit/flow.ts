@@ -1,6 +1,6 @@
 import type { CheckResult, RegistrySnapshot, Verdict } from "@genui/shared";
 import { verdictOf } from "@genui/shared";
-import { runExperienceChecks } from "@genui/shared/experience-governance";
+import { runExperienceChecks } from "@genui/shared/governance";
 import type { Experience } from "@loom-ui/core";
 import { flow$ } from "@loom/core";
 import type { FlowRunner, RegisteredFlow } from "@loom/workflow-runtime";

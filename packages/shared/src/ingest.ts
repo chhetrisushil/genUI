@@ -2,22 +2,26 @@
  * Ingestion (GenUI Authoring Platform §4). Four input families — Figma, PRD,
  * prompt, screenshot — converge on ONE intermediate representation: a layout
  * tree whose widget nodes carry semantic labels but NO data bindings. The IR is
- * then mapped deterministically onto an authoring `Blueprint` (an unbound
- * version): data wiring is a later, separate concern (bind/remap ops).
+ * then mapped deterministically onto an authoring tree (`authoring/ingest.ts`, an unbound
+ * Experience): data wiring is a later, separate concern (bind/remap ops).
  *
- * Everything here is pure and isomorphic. The Figma adapter and the IR→blueprint
- * mapping are fully deterministic (no model); the PRD/prompt path uses the text
+ * Everything here is pure and isomorphic. The Figma adapter is fully deterministic (no model); the PRD/prompt path uses the text
  * model server-side but falls back to `heuristicTextToIR` here when offline, and
  * the same heuristic seeds the low-fidelity screenshot sketch.
  */
 import { z } from "zod";
-import {
-  type Blueprint,
-  type LayoutNode,
-  type SourceKind,
-  type VocabularyFloor,
-  orderKeyBetween,
-} from "./blueprint.js";
+
+/** Where an authoring version came from (the `meta.sourceKind` of a created version). */
+export const SourceKind = z.enum([
+  "figma",
+  "stitch",
+  "screenshot",
+  "prd",
+  "prompt",
+  "merge",
+  "repair",
+]);
+export type SourceKind = z.infer<typeof SourceKind>;
 
 // ── The closed component vocabulary the IR may target ────────────────────────
 export const INGEST_COMPONENTS = [
@@ -246,88 +250,5 @@ export function heuristicTextToIR(text: string, fallbackTitle: string): IngestIR
       direction: "grid",
       children: sections.filter((s) => s.children.length > 0),
     },
-  };
-}
-
-// ── IR → authoring Blueprint (deterministic, UNBOUND) ────────────────────────
-
-function isIRContainer(n: IRNode): n is IRContainer {
-  return n.kind === "container";
-}
-
-/**
- * Map an IR onto an authoring Blueprint layout: containers become container
- * nodes, slots become UNBOUND widget nodes carrying the semantic label as their
- * title. Node ids are minted deterministically by pre-order index so the same IR
- * always yields the same tree (stable hashing + tests). No providers — data
- * wiring is a later step.
- */
-export function irToBlueprint(
-  ir: IngestIR,
-  opts: { blueprintId: string; author: string; sourceKind: SourceKind; createdAt: string }
-): Omit<Blueprint, "versionHash"> {
-  let counter = 0;
-  const usedComponents = new Set<string>();
-  const nextId = () => {
-    const id = counter === 0 ? "root" : `n${counter}`;
-    counter++;
-    return id;
-  };
-
-  const build = (node: IRNode, index: number): LayoutNode => {
-    if (isIRContainer(node)) {
-      const id = nextId();
-      const children = node.children.map((c, i) => build(c, i));
-      return {
-        id,
-        order: keyFor(index),
-        kind: "container",
-        direction: node.direction,
-        span: node.span ?? 12,
-        children,
-      };
-    }
-    const id = nextId();
-    const component = (
-      node.component && INGEST_COMPONENTS.includes(node.component as IngestComponent)
-        ? node.component
-        : inferComponent(node.label)
-    ) as string;
-    usedComponents.add(component);
-    return {
-      id,
-      order: keyFor(index),
-      kind: "widget",
-      span: node.span ?? 6,
-      component: { name: component, version: "1.0.0" },
-      props: { title: node.label, ...(node.role && { role: node.role }) },
-    };
-  };
-
-  // Assign sibling order keys by index so siblings sort in IR order.
-  const keys: string[] = [];
-  function keyFor(index: number): string {
-    while (keys.length <= index) {
-      keys.push(orderKeyBetween(keys.length > 0 ? keys[keys.length - 1] : null, null));
-    }
-    return keys[index];
-  }
-
-  const rootContainer: IRContainer = isIRContainer(ir.root)
-    ? ir.root
-    : { kind: "container", direction: "grid", children: [ir.root] };
-  const layout = build(rootContainer, 0);
-
-  const components: VocabularyFloor["components"] = [...usedComponents].map((name) => ({
-    name,
-    version: "1.0.0",
-  }));
-  return {
-    blueprintId: opts.blueprintId,
-    parents: [],
-    layout,
-    providers: {},
-    vocabularyFloor: { minSdkVersion: "1.0.0", components },
-    meta: { author: opts.author, createdAt: opts.createdAt, sourceKind: opts.sourceKind },
   };
 }

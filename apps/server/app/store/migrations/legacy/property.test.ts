@@ -1,18 +1,18 @@
-// apps/server/app/authoring/property.test.ts
-import {
-  type Blueprint,
-  type LayoutNode,
-  type Operation,
-  applyOperation,
-  walk,
-} from "@genui/shared";
 import { type Experience, replay } from "@loom-ui/core";
 import { mintVersionHash } from "@loom-ui/core/log";
 import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
+import { synthesizeIntent } from "../../../authoring/intent";
+// apps/server/app/store/migrations/legacy/property.test.ts
+import { applyLegacyOperation } from "./apply";
 import { builtinSpec, container, draft, scriptSpec, stamp, widget } from "./fixtures.test-support";
 import { blockingFindings, blueprintToExperience, opToOperations } from "./forward";
-import { synthesizeIntent } from "./intent";
+import {
+  type LegacyBlueprint,
+  type LegacyLayoutNode,
+  type LegacyOperation,
+  walkLegacy,
+} from "./model";
 import { proveIdentity } from "./roundtrip";
 
 // Random trees and random recorded histories, driven by a stream of integers (so fast-check can
@@ -53,13 +53,13 @@ class Pick {
   }
 }
 
-function nodes(bp: Blueprint): LayoutNode[] {
-  const out: LayoutNode[] = [];
-  walk(bp.layout, (n) => out.push(n));
+function nodes(bp: LegacyBlueprint): LegacyLayoutNode[] {
+  const out: LegacyLayoutNode[] = [];
+  walkLegacy(bp.layout, (n) => out.push(n));
   return out;
 }
 
-function genOp(p: Pick, bp: Blueprint, uid: { n: number }, nested = false): Operation {
+function genOp(p: Pick, bp: LegacyBlueprint, uid: { n: number }, nested = false): LegacyOperation {
   const all = nodes(bp);
   const widgets = all.filter((n) => n.kind === "widget");
   const containers = all.filter((n) => n.kind === "container");
@@ -70,7 +70,7 @@ function genOp(p: Pick, bp: Blueprint, uid: { n: number }, nested = false): Oper
     case 1: {
       const id = `n${uid.n++}`;
       const isC = p.next(4) === 0;
-      const node: LayoutNode = isC
+      const node: LegacyLayoutNode = isC
         ? container(id, p.of(KEYS), [], {
             direction: p.of(["row", "column", "grid"] as const),
             span: 1 + p.next(12),
@@ -83,15 +83,15 @@ function genOp(p: Pick, bp: Blueprint, uid: { n: number }, nested = false): Oper
               ? { binding: { opaqueHandle: handle(), priority: p.of(["P0", "P1", "P2"] as const) } }
               : {}),
           });
-      return { type: "insertNode", parentId: (p.of(containers) as LayoutNode).id, node };
+      return { type: "insertNode", parentId: (p.of(containers) as LegacyLayoutNode).id, node };
     }
     case 2:
-      return { type: "removeNode", nodeId: (p.of(all) as LayoutNode).id };
+      return { type: "removeNode", nodeId: (p.of(all) as LegacyLayoutNode).id };
     case 3:
       return {
         type: "moveNode",
-        nodeId: (p.of(all) as LayoutNode).id,
-        newParentId: (p.of(containers) as LayoutNode).id,
+        nodeId: (p.of(all) as LegacyLayoutNode).id,
+        newParentId: (p.of(containers) as LegacyLayoutNode).id,
         newOrder: p.of(KEYS),
       };
     case 4: {
@@ -101,7 +101,7 @@ function genOp(p: Pick, bp: Blueprint, uid: { n: number }, nested = false): Oper
       if (p.next(4) === 0) patch.role = p.of(["what", "why"]);
       return {
         type: "setProps",
-        nodeId: ((widgets.length > 0 ? p.of(widgets) : p.of(all)) as LayoutNode).id,
+        nodeId: ((widgets.length > 0 ? p.of(widgets) : p.of(all)) as LegacyLayoutNode).id,
         patch,
       };
     }
@@ -117,16 +117,16 @@ function genOp(p: Pick, bp: Blueprint, uid: { n: number }, nested = false): Oper
     case 6:
       return {
         type: "bindProvider",
-        nodeId: ((widgets.length > 0 ? p.of(widgets) : p.of(all)) as LayoutNode).id,
+        nodeId: ((widgets.length > 0 ? p.of(widgets) : p.of(all)) as LegacyLayoutNode).id,
         opaqueHandle: handle(),
         ...(p.next(2) === 0 ? { priority: p.of(["P0", "P1", "P2"] as const) } : {}),
       };
     default: {
-      const sub: Operation[] = [];
+      const sub: LegacyOperation[] = [];
       let cur = bp;
       for (let i = 0; i < 1 + p.next(3); i++) {
         const o = genOp(p, cur, uid, true);
-        const r = applyOperation(cur, o);
+        const r = applyLegacyOperation(cur, o);
         if (r.ok) {
           sub.push(o);
           cur = r.value;
@@ -137,15 +137,15 @@ function genOp(p: Pick, bp: Blueprint, uid: { n: number }, nested = false): Oper
   }
 }
 
-function history(xs: readonly number[]): { versions: Blueprint[]; ops: Operation[] } {
+function history(xs: readonly number[]): { versions: LegacyBlueprint[]; ops: LegacyOperation[] } {
   const p = new Pick(xs);
   const uid = { n: 0 };
   let cur = draft(container("root", "U", [widget("seed", "G", { props: { title: "Seed" } })]));
   const versions = [cur];
-  const ops: Operation[] = [];
+  const ops: LegacyOperation[] = [];
   while (!p.spent && ops.length < 25) {
     const op = genOp(p, cur, uid);
-    const r = applyOperation(cur, op);
+    const r = applyLegacyOperation(cur, op);
     if (!r.ok) continue;
     const next = stamp({ ...r.value, parents: r.value === cur ? cur.parents : [cur.versionHash] });
     ops.push(op);
@@ -203,7 +203,7 @@ describe("properties over random histories", () => {
       fc.property(stream, (xs) => {
         const { versions, ops } = history(xs);
         const hashes = new Map<string, string>();
-        const f = (v: Blueprint): Experience | undefined => {
+        const f = (v: LegacyBlueprint): Experience | undefined => {
           const r = blueprintToExperience(v, {
             intent: INTENT,
             parents: v.parents.map((x) => hashes.get(x) ?? x),
@@ -211,9 +211,9 @@ describe("properties over random histories", () => {
           if (r.experience) hashes.set(v.versionHash, r.experience.versionHash);
           return r.experience;
         };
-        let prev = f(versions[0] as Blueprint);
+        let prev = f(versions[0] as LegacyBlueprint);
         for (let i = 0; i < ops.length; i++) {
-          const next = f(versions[i + 1] as Blueprint);
+          const next = f(versions[i + 1] as LegacyBlueprint);
           const conv = opToOperations(ops[i], versions[i]);
           if (prev === undefined || next === undefined) {
             prev = next;

@@ -1,5 +1,4 @@
 import * as fs from "node:fs";
-import type { PublicLayoutSchema } from "@genui/shared";
 import type { Pool } from "pg";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { unregisterUserWidget, widgetEntryFor } from "../app/compose/catalogue";
@@ -8,13 +7,6 @@ import type { PlanManifest } from "../app/planner/plan";
 import { PgContentStore } from "../app/store/content";
 import { createDashboard, getCheckpoint, getHead } from "../app/store/dashboards";
 import { experienceBlobs, getVersion } from "../app/store/experiences";
-import {
-  LEGACY_ROW_COLUMNS,
-  type LegacyRow,
-  convertLegacyRow,
-  intentForDashboard,
-  persistConversion,
-} from "../app/store/legacyConversion";
 import {
   MIGRATION_ID,
   MIGRATION_LOCK_KEY,
@@ -25,6 +17,14 @@ import {
 } from "../app/store/migrations/2026-09-23-dashboards-experience";
 import { MigrationLockLostError } from "../app/store/migrations/2026-09-23-dashboards-experience";
 import { redactTarget, runMigrationCli } from "../app/store/migrations/cli";
+import type { LegacyPublicLayoutSchema } from "../app/store/migrations/legacy/layout";
+import {
+  LEGACY_ROW_COLUMNS,
+  type LegacyRow,
+  convertLegacyRow,
+  intentForDashboard,
+  persistConversion,
+} from "../app/store/migrations/legacy/legacyConversion";
 import { scripts } from "../app/wiring";
 import { migrateLoomDb, resetAppTables } from "./db";
 
@@ -42,8 +42,9 @@ const faults = vi.hoisted(() => ({
   /** Runs once, right before persistConversion for the row it names (a concurrent writer). */
   before: undefined as { id: string; run: () => Promise<void> } | undefined,
 }));
-vi.mock("../app/store/legacyConversion", async (importOriginal) => {
-  const real = await importOriginal<typeof import("../app/store/legacyConversion")>();
+vi.mock("../app/store/migrations/legacy/legacyConversion", async (importOriginal) => {
+  const real =
+    await importOriginal<typeof import("../app/store/migrations/legacy/legacyConversion")>();
   return {
     ...real,
     convertLegacyRow: (...args: Parameters<typeof real.convertLegacyRow>) => {
@@ -90,7 +91,7 @@ async function legacyCheckpoint(
   seq: number,
   kind: string,
   label: string,
-  layout: PublicLayoutSchema,
+  layout: LegacyPublicLayoutSchema,
   manifest: PlanManifest,
   parent: string | null,
   editorLabel: string | null = null
@@ -156,7 +157,7 @@ async function convertAhead(checkpointId: string): Promise<string | undefined> {
 
 /** A legacy dashboard: a generate then a visual edit that moves the first widget. */
 async function legacyDashboard(
-  fx: { ownerId: string; layout: PublicLayoutSchema; manifest: PlanManifest },
+  fx: { ownerId: string; layout: LegacyPublicLayoutSchema; manifest: PlanManifest },
   genLabel: string,
   editorLabel: string | null = null
 ) {
@@ -188,14 +189,14 @@ type Spec = {
   label: string;
   /** Index (into the specs) of the parent checkpoint, or null. */
   parent: number | null;
-  layout?: PublicLayoutSchema;
+  layout?: LegacyPublicLayoutSchema;
   manifest?: PlanManifest;
   editorLabel?: string | null;
 };
 
 /** A legacy dashboard with an arbitrary checkpoint DAG (seq = index). Defaults to the fixture's own layout. */
 async function legacyChain(
-  fx: { ownerId: string; layout: PublicLayoutSchema; manifest: PlanManifest },
+  fx: { ownerId: string; layout: LegacyPublicLayoutSchema; manifest: PlanManifest },
   specs: Spec[]
 ): Promise<{ id: string; cps: string[] }> {
   const title =
@@ -218,7 +219,7 @@ async function legacyChain(
   return { id, cps };
 }
 
-const moved = (l: PublicLayoutSchema): PublicLayoutSchema => ({
+const moved = (l: LegacyPublicLayoutSchema): LegacyPublicLayoutSchema => ({
   ...l,
   components: l.components.map((c, i) =>
     i === 0 ? { ...c, position: { ...c.position, y: c.position.y + 10 } } : c
@@ -384,9 +385,9 @@ describe(MIGRATION_ID, () => {
     faults.before = {
       id: h,
       run: async () => {
-        const real = await vi.importActual<typeof import("../app/store/legacyConversion")>(
-          "../app/store/legacyConversion"
-        );
+        const real = await vi.importActual<
+          typeof import("../app/store/migrations/legacy/legacyConversion")
+        >("../app/store/migrations/legacy/legacyConversion");
         const { rows } = await pool.query(
           `SELECT ${real.LEGACY_ROW_COLUMNS} FROM app.checkpoints c JOIN app.dashboards d ON d.id = c.dashboard_id WHERE c.id = $1`,
           [h]
@@ -768,7 +769,7 @@ describe(MIGRATION_ID, () => {
   it("no generate row (a fork): each row's intent is its OWN title, and every hash equals converting the row ahead of the run", async () => {
     await resetAppTables(pool);
     const fx = await fixture("offline-plan");
-    const titled = (t: string): PublicLayoutSchema => ({ ...fx.layout, title: t });
+    const titled = (t: string): LegacyPublicLayoutSchema => ({ ...fx.layout, title: t });
     const d = await legacyChain(fx, [
       { kind: "fork", label: "forked", parent: null, layout: titled("Alpha") },
       { kind: "visual", label: "renamed", parent: 0, layout: moved(titled("Beta")) },

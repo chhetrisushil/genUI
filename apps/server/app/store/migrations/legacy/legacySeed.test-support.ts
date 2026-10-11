@@ -1,5 +1,6 @@
-import { type Blueprint, type Operation as OldOperation, applyOperation } from "@genui/shared";
 import type { Pool } from "pg";
+import { rehashReport } from "../authoringCarry";
+import { applyLegacyOperation } from "./apply";
 import {
   type Scenario,
   container,
@@ -8,12 +9,12 @@ import {
   scenarios,
   stamp,
   widget,
-} from "../../authoring/fixtures.test-support";
-import { rehashReport } from "./authoringCarry";
+} from "./fixtures.test-support";
+import type { LegacyBlueprint, LegacyOperation } from "./model";
 
 // ── A LEGACY authoring database, written the way the OLD services wrote it ───
 // Versions are produced by genUI's OLD reducer (`applyOperation`) and addressed with the real
-// `v_<40 hex>` content address (the algorithm of store/blueprints.ts `hashBlueprint`); the
+// `v_<40 hex>` content address (the algorithm of `hashLegacyBlueprint`, `./model`); the
 // governance rows carry the real `r_` report hash. Rows go in by plain SQL so the seed does not
 // depend on any pool but the one it is handed. A fork's versions keep the PARENT's blueprint id:
 // that is the defect U5 corrects, and the migration must correct it.
@@ -26,7 +27,7 @@ const stampTime = (): string =>
 export function scenarioHistory(
   name: string,
   id: string
-): { genesis: Blueprint; ops: OldOperation[]; scenario: Scenario } {
+): { genesis: LegacyBlueprint; ops: LegacyOperation[]; scenario: Scenario } {
   const s = scenarios.find((x) => x.name === name);
   if (s === undefined) throw new Error(`no scenario ${name}`);
   return { genesis: stamp({ ...s.genesis, blueprintId: id }), ops: s.ops, scenario: s };
@@ -36,7 +37,10 @@ export class LegacyWorld {
   constructor(readonly pool: Pool) {}
 
   /** Insert a version under its real old content address. `override` lets a test store something ELSE under it (tampering). */
-  async version(bp: Blueprint, override?: Partial<Blueprint>): Promise<Blueprint> {
+  async version(
+    bp: LegacyBlueprint,
+    override?: Partial<LegacyBlueprint>
+  ): Promise<LegacyBlueprint> {
     const stamped = stamp(bp);
     const stored = { ...stamped, ...override };
     await this.pool.query(
@@ -88,7 +92,7 @@ export class LegacyWorld {
     seq: number,
     base: string,
     result: string,
-    op: OldOperation,
+    op: LegacyOperation,
     author: string
   ): Promise<string> {
     const id = `op_${lineage}_${seq}`;
@@ -109,14 +113,14 @@ export class LegacyWorld {
     id: string;
     title: string;
     owner: string;
-    genesis: Blueprint;
-    ops: OldOperation[];
+    genesis: LegacyBlueprint;
+    ops: LegacyOperation[];
     author?: string;
     forkedFrom?: string;
     sourceKind?: string;
     /** Do not insert the genesis row (a fork's barrier already exists). */
     genesisExists?: boolean;
-  }): Promise<Blueprint[]> {
+  }): Promise<LegacyBlueprint[]> {
     const author = input.author ?? input.owner;
     const g = input.genesisExists ? input.genesis : await this.version(input.genesis);
     await this.lineage({
@@ -127,10 +131,10 @@ export class LegacyWorld {
       ...(input.forkedFrom !== undefined && { forkedFrom: input.forkedFrom }),
       ...(input.sourceKind !== undefined && { sourceKind: input.sourceKind }),
     });
-    const versions: Blueprint[] = [g];
+    const versions: LegacyBlueprint[] = [g];
     let cur = g;
     for (const [i, op] of input.ops.entries()) {
-      const r = applyOperation(cur, op);
+      const r = applyLegacyOperation(cur, op);
       if (!r.ok) throw new Error(`seed ${input.id}: ${op.type}: ${r.error}`);
       const unchanged = r.value.versionHash === cur.versionHash;
       const next = unchanged
@@ -240,7 +244,7 @@ export const OLD_FLOOR_B = {
 
 export interface MainWorld {
   /** lineage id -> its stored versions (old hashes), genesis first. */
-  versions: Record<string, Blueprint[]>;
+  versions: Record<string, LegacyBlueprint[]>;
   approvals: Record<string, { id: string; version: string; report: string }>;
   /** A new-world (sha256) lineage the migration must leave alone. */
   newWorld: { lineage: string; genesis: string };
@@ -285,18 +289,24 @@ export async function seedMainWorld(w: LegacyWorld): Promise<MainWorld> {
       ops: [...ops, { type: "prompt", text: "tidy", materialized: [] }],
     });
     versions.bp_l1 = v;
-    await approve("ap_l1_rej", "bp_l1", (v[2] as Blueprint).versionHash, "rejected", [
+    await approve("ap_l1_rej", "bp_l1", (v[2] as LegacyBlueprint).versionHash, "rejected", [
       { approver: "bob", decision: "reject" },
     ]);
-    await approve("ap_l1_pend", "bp_l1", (v[3] as Blueprint).versionHash, "pending");
-    const rep = await approve("ap_l1_ok", "bp_l1", (v[4] as Blueprint).versionHash, "approved", [
-      { approver: "bob", decision: "approve" },
-      { approver: "alice", decision: "approve" },
-    ]);
+    await approve("ap_l1_pend", "bp_l1", (v[3] as LegacyBlueprint).versionHash, "pending");
+    const rep = await approve(
+      "ap_l1_ok",
+      "bp_l1",
+      (v[4] as LegacyBlueprint).versionHash,
+      "approved",
+      [
+        { approver: "bob", decision: "approve" },
+        { approver: "alice", decision: "approve" },
+      ]
+    );
     await w.promotion({
       id: "promo_l1",
       lineage: "bp_l1",
-      version: (v[4] as Blueprint).versionHash,
+      version: (v[4] as LegacyBlueprint).versionHash,
       reportHash: rep,
       approvalId: "ap_l1_ok",
     });
@@ -305,8 +315,8 @@ export async function seedMainWorld(w: LegacyWorld): Promise<MainWorld> {
 
   // L2: a fork of L1 at v2. The old applyOp kept the PARENT's blueprint id on the child's versions.
   {
-    const parent = versions.bp_l1 as Blueprint[];
-    const barrier = parent[2] as Blueprint;
+    const parent = versions.bp_l1 as LegacyBlueprint[];
+    const barrier = parent[2] as LegacyBlueprint;
     const v = await w.history({
       id: "bp_l2",
       title: "Revenue overview (fork)",
@@ -324,13 +334,13 @@ export async function seedMainWorld(w: LegacyWorld): Promise<MainWorld> {
       ],
     });
     versions.bp_l2 = v;
-    await approve("ap_l2_ok", "bp_l2", (v[2] as Blueprint).versionHash, "approved");
+    await approve("ap_l2_ok", "bp_l2", (v[2] as LegacyBlueprint).versionHash, "approved");
   }
 
   // L3: a merge of L1's head and L2's head: its own lineage, two parents, the floors merged.
   {
-    const ours = (versions.bp_l1 as Blueprint[])[4] as Blueprint;
-    const theirs = (versions.bp_l2 as Blueprint[])[2] as Blueprint;
+    const ours = (versions.bp_l1 as LegacyBlueprint[])[4] as LegacyBlueprint;
+    const theirs = (versions.bp_l2 as LegacyBlueprint[])[2] as LegacyBlueprint;
     const merged = await w.version({
       blueprintId: "bp_l3",
       versionHash: "",
@@ -357,11 +367,16 @@ export async function seedMainWorld(w: LegacyWorld): Promise<MainWorld> {
     const { genesis, ops } = scenarioHistory("tied-order-keys-reorders", "bp_l4");
     const v = await w.history({ id: "bp_l4", title: "Tied keys", owner: "bob", genesis, ops });
     versions.bp_l4 = v;
-    const rep = await approve("ap_l4_ok", "bp_l4", (v[0] as Blueprint).versionHash, "approved");
+    const rep = await approve(
+      "ap_l4_ok",
+      "bp_l4",
+      (v[0] as LegacyBlueprint).versionHash,
+      "approved"
+    );
     await w.promotion({
       id: "promo_l4",
       lineage: "bp_l4",
-      version: (v[0] as Blueprint).versionHash,
+      version: (v[0] as LegacyBlueprint).versionHash,
       reportHash: rep,
       approvalId: "ap_l4_ok",
     });
@@ -372,7 +387,7 @@ export async function seedMainWorld(w: LegacyWorld): Promise<MainWorld> {
     const { genesis, ops } = scenarioHistory("message-with-params", "bp_l5");
     const v = await w.history({ id: "bp_l5", title: "Params", owner: "alice", genesis, ops });
     versions.bp_l5 = v;
-    await approve("ap_l5_ok", "bp_l5", (v[0] as Blueprint).versionHash, "approved");
+    await approve("ap_l5_ok", "bp_l5", (v[0] as LegacyBlueprint).versionHash, "approved");
   }
 
   // L6: a TAMPERED row: stored under the address of one layout, holding another.
@@ -414,7 +429,7 @@ export async function seedMainWorld(w: LegacyWorld): Promise<MainWorld> {
         },
       ],
     });
-    const v1 = v[1] as Blueprint;
+    const v1 = v[1] as LegacyBlueprint;
     const v1b = await w.version({ ...v1, vocabularyFloor: OLD_FLOOR_B });
     versions.bp_l7 = [...v, v1b];
     disagree = [v1.versionHash, v1b.versionHash];
@@ -442,7 +457,7 @@ export async function seedMainWorld(w: LegacyWorld): Promise<MainWorld> {
         },
       ],
     });
-    const w1 = v[1] as Blueprint;
+    const w1 = v[1] as LegacyBlueprint;
     const keyed = (w1.layout.kind === "container" ? w1.layout.children : []).map((c) =>
       c.kind === "widget" && c.id === "m2"
         ? {
@@ -466,7 +481,12 @@ export async function seedMainWorld(w: LegacyWorld): Promise<MainWorld> {
     const { genesis, ops } = scenarioHistory("inline-quickjs-script", "bp_l9");
     const v = await w.history({ id: "bp_l9", title: "Scripted", owner: "alice", genesis, ops });
     versions.bp_l9 = v;
-    await approve("ap_l9_ok", "bp_l9", (v[v.length - 1] as Blueprint).versionHash, "approved");
+    await approve(
+      "ap_l9_ok",
+      "bp_l9",
+      (v[v.length - 1] as LegacyBlueprint).versionHash,
+      "approved"
+    );
   }
 
   // L10: a non-base-62 order key (re-keyed, order preserved), approved.
@@ -474,7 +494,12 @@ export async function seedMainWorld(w: LegacyWorld): Promise<MainWorld> {
     const { genesis, ops } = scenarioHistory("non-base-62-order-key-remapped", "bp_l10");
     const v = await w.history({ id: "bp_l10", title: "Rekeyed", owner: "alice", genesis, ops });
     versions.bp_l10 = v;
-    await approve("ap_l10_ok", "bp_l10", (v[v.length - 1] as Blueprint).versionHash, "approved");
+    await approve(
+      "ap_l10_ok",
+      "bp_l10",
+      (v[v.length - 1] as LegacyBlueprint).versionHash,
+      "approved"
+    );
   }
 
   // L11: already in the NEW world (what the itests leave in the dev DB): must be left exactly as it is.
@@ -511,13 +536,13 @@ export async function seedMainWorld(w: LegacyWorld): Promise<MainWorld> {
 /** A world with one lineage that cannot be converted (and one forked from it) beside a healthy one. */
 export async function seedQuarantineWorld(
   w: LegacyWorld
-): Promise<{ healthy: Blueprint[]; badGenesis: string; forkGenesis: string }> {
+): Promise<{ healthy: LegacyBlueprint[]; badGenesis: string; forkGenesis: string }> {
   const { genesis, ops } = scenarioHistory("bound-builtin-reshaper", "bp_ok");
   const healthy = await w.history({ id: "bp_ok", title: "Healthy", owner: "alice", genesis, ops });
   await w.approval({
     id: "ap_ok",
     lineage: "bp_ok",
-    version: (healthy[healthy.length - 1] as Blueprint).versionHash,
+    version: (healthy[healthy.length - 1] as LegacyBlueprint).versionHash,
     status: "approved",
   });
 
@@ -544,7 +569,7 @@ export async function seedQuarantineWorld(
 
 export interface AuthorityWorld {
   /** lineage -> versions (old hashes), genesis first. */
-  v: Record<string, Blueprint[]>;
+  v: Record<string, LegacyBlueprint[]>;
   /** The old hash the dangling approval / promotion name (no such version exists). */
   ghost: string;
   /** The two colliding old hashes where one is unproven (every member approved). */
@@ -566,13 +591,13 @@ export interface AuthorityWorld {
  */
 export async function seedAuthorityWorld(w: LegacyWorld): Promise<AuthorityWorld> {
   const v: AuthorityWorld["v"] = {};
-  const mk = (id: string): Blueprint =>
+  const mk = (id: string): LegacyBlueprint =>
     stamp(
       draft(container("root", "U", [widget("m1", "G", { props: { title: "Revenue" } })]), {
         blueprintId: id,
       })
     );
-  const ins = (nid: string, order: string, title: string): OldOperation => ({
+  const ins = (nid: string, order: string, title: string): LegacyOperation => ({
     type: "insertNode",
     parentId: "root",
     node: widget(nid, order, { props: { title } }),
@@ -588,7 +613,7 @@ export async function seedAuthorityWorld(w: LegacyWorld): Promise<AuthorityWorld
       ops: [ins("m2", "H", "Orders"), ins("m3", "I", "Refunds"), ins("m4", "J", "Churn")],
     });
     v.bp_ev = e;
-    const h = (i: number) => (e[i] as Blueprint).versionHash;
+    const h = (i: number) => (e[i] as LegacyBlueprint).versionHash;
     // report MISSING
     await w.approval({
       id: "ap_ev_missing",
@@ -658,8 +683,9 @@ export async function seedAuthorityWorld(w: LegacyWorld): Promise<AuthorityWorld
     });
     v.bp_s1 = s1;
     v.bp_s2 = s2;
-    const head = (s1[1] as Blueprint).versionHash;
-    if ((s2[1] as Blueprint).versionHash !== head) throw new Error("seed: shared hash not shared");
+    const head = (s1[1] as LegacyBlueprint).versionHash;
+    if ((s2[1] as LegacyBlueprint).versionHash !== head)
+      throw new Error("seed: shared hash not shared");
     const r1 = await w.approval({
       id: "ap_s1",
       lineage: "bp_s1",
@@ -700,10 +726,10 @@ export async function seedAuthorityWorld(w: LegacyWorld): Promise<AuthorityWorld
     });
     v.bp_chain = c;
     await w.pool.query("UPDATE app.blueprint_operations SET base_version = $1 WHERE id = $2", [
-      (c[0] as Blueprint).versionHash,
+      (c[0] as LegacyBlueprint).versionHash,
       "op_bp_chain_1",
     ]);
-    const head = (c[2] as Blueprint).versionHash;
+    const head = (c[2] as LegacyBlueprint).versionHash;
     const r = await w.approval({
       id: "ap_chain",
       lineage: "bp_chain",
@@ -730,7 +756,7 @@ export async function seedAuthorityWorld(w: LegacyWorld): Promise<AuthorityWorld
       ops: [ins("m2", "H", "Orders")],
     });
     v.bp_cu = c;
-    const good = c[1] as Blueprint;
+    const good = c[1] as LegacyBlueprint;
     // addressed as if it had another floor, but STORED with the same content as `good`
     const twin = await w.version(
       { ...good, vocabularyFloor: OLD_FLOOR_B },
@@ -765,7 +791,7 @@ export async function seedAuthorityWorld(w: LegacyWorld): Promise<AuthorityWorld
       [1, "rb1"],
       [2, "rb2"],
     ] as const) {
-      const ver = (r[i] as Blueprint).versionHash;
+      const ver = (r[i] as LegacyBlueprint).versionHash;
       const rep = await w.approval({
         id: `ap_${id}`,
         lineage: "bp_rb",

@@ -1,16 +1,16 @@
-// apps/server/app/authoring/fixtures.test-support.ts
+// apps/server/app/store/migrations/legacy/fixtures.test-support.ts
+// FROZEN (6.3 E1): the golden corpus of legacy authoring rows, moved out of `authoring/` with the proof machinery. Never extend.
 import { createHash } from "node:crypto";
+import { type IngestIR, heuristicTextToIR } from "@genui/shared";
+import { applyLegacyOperation } from "./apply";
+import { irToLegacyBlueprint } from "./ingest";
 import {
-  type Blueprint,
-  type IngestIR,
-  type LayoutNode,
-  type Operation,
-  applyOperation,
-  blueprintArtifact,
-  heuristicTextToIR,
-  irToBlueprint,
-  stableStringify,
-} from "@genui/shared";
+  type LegacyBlueprint,
+  type LegacyLayoutNode,
+  type LegacyOperation,
+  legacyBlueprintArtifact,
+  legacyStableStringify,
+} from "./model";
 
 // ── The golden corpus: every STORED-ROW shape of the authoring tables ────────
 // A scenario is a genesis plus the recorded ops applied to it by the OLD reducer (so every
@@ -18,25 +18,25 @@ import {
 // address). A scenario lists the blocking finding codes its conversion MUST report; one with
 // none must round-trip clean on every version and replay to the same hash on every op.
 
-/** The old content address: sha256 of the canonical artifact, `v_` + 40 hex (store/blueprints.ts). */
-export function hashOf(bp: Blueprint): string {
+/** The old content address: sha256 of the canonical artifact, `v_` + 40 hex (`hashLegacyBlueprint` in `./model`; this is a deliberate COPY, pinned to it by `legacyHash.test.ts`). */
+export function hashOf(bp: LegacyBlueprint): string {
   return `v_${createHash("sha256")
-    .update(stableStringify(blueprintArtifact(bp)))
+    .update(legacyStableStringify(legacyBlueprintArtifact(bp)))
     .digest("hex")
     .slice(0, 40)}`;
 }
-export const stamp = (bp: Blueprint): Blueprint => ({ ...bp, versionHash: hashOf(bp) });
+export const stamp = (bp: LegacyBlueprint): LegacyBlueprint => ({ ...bp, versionHash: hashOf(bp) });
 
 export interface Scenario {
   name: string;
   ownerId?: string;
-  genesis: Blueprint;
+  genesis: LegacyBlueprint;
   /** Recorded ops, applied in order by the OLD reducer. */
-  ops: Operation[];
+  ops: LegacyOperation[];
   /** Blocking codes the forward pass must report on at least one version. Absent ⇒ clean everywhere. */
   blocking?: string[];
   /** Extra versions that are not an op's result (a fork barrier, a merge): stored rows with their own parents. */
-  extra?: Blueprint[];
+  extra?: LegacyBlueprint[];
   /** Run the order-key remap over the scenario's keys before converting. */
   remapOrderKeys?: boolean;
   /** Skip the op-by-op replay check (the scenario is about a snapshot shape). */
@@ -53,8 +53,8 @@ export const FLOOR = { minSdkVersion: "1.0.0", components: [] };
 export const widget = (
   id: string,
   order: string,
-  extra: Partial<Extract<LayoutNode, { kind: "widget" }>> = {}
-): LayoutNode => ({
+  extra: Partial<Extract<LegacyLayoutNode, { kind: "widget" }>> = {}
+): LegacyLayoutNode => ({
   id,
   order,
   kind: "widget",
@@ -66,9 +66,9 @@ export const widget = (
 export const container = (
   id: string,
   order: string,
-  children: LayoutNode[],
-  extra: Partial<Extract<LayoutNode, { kind: "container" }>> = {}
-): LayoutNode => ({
+  children: LegacyLayoutNode[],
+  extra: Partial<Extract<LegacyLayoutNode, { kind: "container" }>> = {}
+): LegacyLayoutNode => ({
   id,
   order,
   kind: "container",
@@ -78,7 +78,10 @@ export const container = (
   ...extra,
 });
 
-export const draft = (layout: LayoutNode, extra: Partial<Blueprint> = {}): Blueprint =>
+export const draft = (
+  layout: LegacyLayoutNode,
+  extra: Partial<LegacyBlueprint> = {}
+): LegacyBlueprint =>
   stamp({
     blueprintId: "bp1",
     versionHash: "",
@@ -93,8 +96,8 @@ export const draft = (layout: LayoutNode, extra: Partial<Blueprint> = {}): Bluep
 const step = (
   stepId: string,
   toolName: string,
-  extra: Partial<Blueprint["providers"][string]["executionGraph"][number]> = {}
-): Blueprint["providers"][string]["executionGraph"][number] => ({
+  extra: Partial<LegacyBlueprint["providers"][string]["executionGraph"][number]> = {}
+): LegacyBlueprint["providers"][string]["executionGraph"][number] => ({
   stepId,
   toolName,
   toolVersion: "1.0.0",
@@ -105,7 +108,10 @@ const step = (
   ...extra,
 });
 
-export const builtinSpec = (handle: string, tool: string): Blueprint["providers"][string] => ({
+export const builtinSpec = (
+  handle: string,
+  tool: string
+): LegacyBlueprint["providers"][string] => ({
   opaqueHandle: handle,
   executionGraph: [step("s0", tool, { arguments: { from: "$now-90d", to: "$now" } })],
   reshaping: { engine: "JSONPath", scriptRef: "" },
@@ -116,7 +122,7 @@ export const scriptSpec = (
   handle: string,
   tool: string,
   source: string
-): Blueprint["providers"][string] => ({
+): LegacyBlueprint["providers"][string] => ({
   ...builtinSpec(handle, tool),
   reshaping: { engine: "QuickJS", scriptRef: source },
 });
@@ -150,9 +156,9 @@ const IR: IngestIR = {
   },
 };
 
-const ingested = (): Blueprint =>
+const ingested = (): LegacyBlueprint =>
   stamp({
-    ...irToBlueprint(IR, {
+    ...irToLegacyBlueprint(IR, {
       blueprintId: "bp_ingest",
       author: "alice",
       sourceKind: "prompt",
@@ -161,7 +167,7 @@ const ingested = (): Blueprint =>
     versionHash: "",
   });
 
-const base = (): Blueprint =>
+const base = (): LegacyBlueprint =>
   draft(
     container("root", "U", [
       widget("m1", "G", { props: { title: "Revenue" } }),
@@ -173,9 +179,9 @@ const base = (): Blueprint =>
   );
 
 /** A PRD pasted as text: the heuristic IR path (sections, bullets, inferred components). */
-const prdIngested = (): Blueprint =>
+const prdIngested = (): LegacyBlueprint =>
   stamp({
-    ...irToBlueprint(
+    ...irToLegacyBlueprint(
       heuristicTextToIR(
         "# Sales cockpit\n## Revenue\n- Revenue over time\n- Orders by region\n## Inventory\n- Low stock items\n- Top products table",
         "Sales cockpit"
@@ -567,12 +573,12 @@ export const scenarios: Scenario[] = [
 ];
 
 /** The versions a scenario stores, genesis first, each stamped with its old content address. */
-export function historyOf(s: Scenario): { versions: Blueprint[]; ops: Operation[] } {
-  const versions: Blueprint[] = [s.genesis];
-  const ops: Operation[] = [];
+export function historyOf(s: Scenario): { versions: LegacyBlueprint[]; ops: LegacyOperation[] } {
+  const versions: LegacyBlueprint[] = [s.genesis];
+  const ops: LegacyOperation[] = [];
   let cur = s.genesis;
   for (const op of s.ops) {
-    const r = applyOperation(cur, op);
+    const r = applyLegacyOperation(cur, op);
     if (!r.ok) throw new Error(`fixture "${s.name}": ${op.type}: ${r.error}`);
     // `prompt` with no primitives folds to the base itself: no new version.
     const next = stamp({

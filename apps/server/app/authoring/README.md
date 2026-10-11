@@ -1,20 +1,31 @@
-# `app/authoring/` — the authoring Blueprint ↔ Experience bridge (6.2 / A1)
+# `app/authoring/` — the authoring surface over loom-ui's `Experience`
 
-**Pure, beside the old code, no runtime caller.** The authoring tree `Blueprint`
-(`@genui/shared` `blueprint.ts`) and loom-ui's `Experience` describe the same thing; this
-directory converts between them so the store (A2), the rehash migration (A3) and the flip (A4b)
-share ONE mapping. Nothing here touches a store, a service or a route, and nothing is deleted.
+**6.3 E1 note.** The A1 bridge from the OLD authoring `Blueprint` to `Experience` (`forward.ts`,
+`reverse.ts`, `roundtrip.ts`, `nodes.ts`, the converting half of `provider.ts` and `orderKeys.ts`,
+and the golden corpus `fixtures.test-support.ts`) no longer lives here. It is FROZEN under
+`app/store/migrations/legacy/` as `Legacy*` (never extended; deleted after X1 + a grace period) and
+importable only from `store/migrations/**` (G-F, `experience/noLegacyWorld.test.ts`). The Mapping and
+Proof sections below describe that frozen code; read them as the migration's contract. What stays
+here is the runtime: `catalog.ts`, `intent.ts`, `ingest.ts`, `refine.ts`, `ops.ts`, `preview.ts`,
+`text.ts`, the author-salt half of `orderKeys.ts` and `builtinKey` in `provider.ts`.
+
+The old tree `Blueprint` (retired from `@genui/shared`, now `LegacyBlueprint` in
+`store/migrations/legacy/model.ts`) and loom-ui's `Experience` describe the same thing; the legacy
+converter maps between them so the rehash migration (A3) shares ONE mapping.
 
 | File | What it does |
 |---|---|
 | `catalog.ts` | `authoringCatalogFor(owner)`: the dashboard catalogue with every `binding` **optional** (a draft is legitimately unbound). |
-| `forward.ts` | `blueprintToExperience(bp, ctx)` and `opToOperations(op, state)`. Never throw: findings. |
-| `reverse.ts` | `experienceToBlueprint` — the **proof and tests only**, never a runtime reader. |
-| `roundtrip.ts` | `canonBlueprint`, `proveIdentity(bp, ctx, readScript?)`: F, then R, then the comparison. |
-| `nodes.ts`, `provider.ts`, `text.ts` | tree / props, provider, message mapping. |
-| `orderKeys.ts` | the per-family order-key remap (plan 4.5). |
+| `text.ts` | message mapping. |
+| `orderKeys.ts` | the author salt and `saltClientOrder`. |
 | `intent.ts` | `synthesizeIntent(title)`, `familyRootTitle(...)`. |
-| `fixtures.test-support.ts` | the golden corpus (every stored-row shape) built with the OLD reducer. |
+| `legacy/forward.ts` | (frozen) `blueprintToExperience(bp, ctx)` and `opToOperations(op, state)`. Never throw: findings. |
+| `legacy/reverse.ts` | (frozen) `experienceToBlueprint` — the **proof and tests only**, never a runtime reader. |
+| `legacy/roundtrip.ts` | (frozen) `canonBlueprint`, `proveIdentity(bp, ctx, readScript?)`: F, then R, then the comparison. |
+| `legacy/nodes.ts`, `legacy/provider.ts`, `legacy/orderKeys.ts` | (frozen) tree / props, provider, per-family order-key remap (plan 4.5). |
+| `legacy/fixtures.test-support.ts` | (frozen) the golden corpus (every stored-row shape) built with the OLD reducer. |
+
+(`legacy/` is `app/store/migrations/legacy/`.)
 
 ## Mapping
 
@@ -285,7 +296,7 @@ browser carries NO compile: the server compiles, the client draws.
   asker. An approver votes from outside the page (`POST /approvals/:id/vote`), so the panel has a refresh.
 - **Browser-safe imports only.** `@loom-ui/core` is `import type` only (its main entry reaches `node:crypto`);
   the runtime pieces come from `@loom-ui/hydration/client` and `@loom-ui/renderer-lit`, and `@genui/shared`'s
-  ROOT barrel (never `@genui/shared/experience-governance`). `pnpm --filter @genui/authoring build` fails on a
+  ROOT barrel (never `@genui/shared/governance`). `pnpm --filter @genui/authoring build` fails on a
   Node builtin in the bundle (`vite.config.ts` `onwarn` + `scripts/assert-build.mjs`, which also greps for
   provider content, as `bundle-privacy` does for the web bundle).
 - **Tests.** `apps/authoring` has a real `vitest` + happy-dom suite; `e2e/journeys/authoring.spec.ts` drives the

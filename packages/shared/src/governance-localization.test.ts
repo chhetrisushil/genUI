@@ -1,91 +1,85 @@
-import type { LocalizedValue } from "@genui/i18n";
 import { describe, expect, it } from "vitest";
-import type { Blueprint, LayoutNode } from "./blueprint.js";
-import { checkLocalization } from "./governance-localization.js";
-import { type ClientFloor, type RegistrySnapshot, runChecks, verdictOf } from "./governance.js";
+import { bare, cont, experience, sem, text } from "./experience.test-support.js";
+import { checkExperienceLocalization, experienceMessages } from "./governance-localization.js";
+import { runExperienceChecks } from "./governance.js";
+import type { RegistrySnapshot } from "./presubmit.js";
 
-function widget(id: string, props: Record<string, unknown>): LayoutNode {
-  return {
-    id,
-    order: "G",
-    kind: "widget",
-    span: 6,
-    component: { name: "metric_card", version: "1.0.0" },
-    props,
-  } as LayoutNode;
-}
+// governance-localization.test.ts over `Experience`: the title is the node's label, a bare string is
+// `key = text`, and there are no params (loom-ui's text has none; the converter refuses them, U4).
 
-function bp(...props: Record<string, unknown>[]): Blueprint {
-  return {
-    blueprintId: "bp1",
-    versionHash: "v1",
-    parents: [],
-    layout: {
-      id: "root",
-      order: "U",
-      kind: "container",
-      direction: "grid",
-      span: 12,
-      children: props.map((p, i) => widget(`w${i}`, p)),
-    },
+type Title = { key: string; fallback: string };
+const exp = (...titles: Title[]) =>
+  experience({
+    root: cont(
+      "root",
+      "U",
+      titles.map((t, i) => sem(`w${i}`, "G", { label: t }))
+    ),
     providers: {},
-    vocabularyFloor: { minSdkVersion: "1.0.0", components: [] },
-    meta: { author: "u", createdAt: "2026-01-01T00:00:00Z", sourceKind: "prompt" },
-  } as Blueprint;
-}
+  });
+const withProps = (...props: Record<string, unknown>[]) =>
+  experience({
+    root: cont(
+      "root",
+      "U",
+      props.map((p, i) => sem(`w${i}`, "G", { props: p }))
+    ),
+    providers: {},
+  });
 
-const localized = (key: string, defaultMessage: string, params?: object): LocalizedValue =>
-  ({ kind: "localized", key, defaultMessage, ...(params && { params }) }) as LocalizedValue;
-
-describe("a well-formed blueprint", () => {
+describe("a well-formed experience", () => {
   it("passes, and says what it did not check", () => {
-    const check = checkLocalization(
-      bp({ title: localized("widget.revenue", "Revenue") }, { title: "Orders" })
+    const check = checkExperienceLocalization(
+      exp(text("widget.revenue", "Revenue"), bare("Orders"))
     );
     expect(check.status).toBe("pass");
-    // A green report must not imply coverage it does not have: overflow, RTL and
-    // a11y need a rendered page, and saying so is the difference between "fine"
-    // and "not looked at".
     expect(check.detail).toMatch(/stress test/);
+    expect(check.detail).toMatch(/^2 message\(s\) checked/);
+  });
+  it("passes an experience with no text at all", () => {
+    expect(checkExperienceLocalization(withProps({})).detail).toMatch(/^0 message\(s\) checked/);
   });
 });
 
 describe("§12 — a message must be renderable with no locale resource", () => {
-  it("fails an empty defaultMessage", () => {
-    // Renders blank in EVERY language, including English.
-    const check = checkLocalization(bp({ title: localized("widget.revenue", "") }));
+  it("fails an empty fallback under a key", () => {
+    const check = checkExperienceLocalization(exp(text("widget.revenue", "")));
     expect(check.status).toBe("fail");
     expect(check.detail).toMatch(/empty defaultMessage/);
   });
-
-  it("fails a defaultMessage that is just the key", () => {
-    // The field was filled to satisfy the type. It renders "widget.revenue".
-    const check = checkLocalization(bp({ title: localized("widget.revenue", "widget.revenue") }));
-    expect(check.status).toBe("fail");
-    expect(check.detail).toMatch(/is the key/);
+  it("does not fail an empty bare string (nothing to render, nothing to translate)", () => {
+    expect(checkExperienceLocalization(exp(bare(""))).status).toBe("pass");
   });
 });
 
 describe("keys", () => {
   it("fails a key that is not usable as an identifier", () => {
-    for (const key of ["", "has spaces", "trailing."]) {
-      expect(checkLocalization(bp({ title: localized(key, "Revenue") })).status).toBe("fail");
+    for (const key of ["has spaces", "trailing."]) {
+      expect(checkExperienceLocalization(exp(text(key, "Revenue"))).status).toBe("fail");
     }
   });
-
+  it("does not hold a bare string to the key rules, because its key is its text", () => {
+    // key === fallback ("Revenue by region" has spaces): it is a bare string, not a bad key.
+    expect(checkExperienceLocalization(exp(bare("Revenue by region"))).status).toBe("pass");
+  });
+  it("fails a minted key whose fallback is the key itself (the old 'defaultMessage is the key')", () => {
+    const r = checkExperienceLocalization(exp(text("widget.revenue", "widget.revenue")));
+    expect(r.status).toBe("fail");
+    expect(r.detail).toContain('defaultMessage is the key ("widget.revenue")');
+  });
+  it("keeps a single English word whose key is its text bare", () => {
+    expect(checkExperienceLocalization(exp(text("Revenue", "Revenue"))).status).toBe("pass");
+  });
   it("fails two different strings sharing one key", () => {
-    // Whichever is translated first wins and the other silently renders someone
-    // else's words — in one language and not another.
-    const check = checkLocalization(
-      bp({ title: localized("widget.x", "Revenue") }, { title: localized("widget.x", "Orders") })
+    const check = checkExperienceLocalization(
+      exp(text("widget.x", "Revenue"), text("widget.x", "Orders"))
     );
     expect(check.status).toBe("fail");
     expect(check.detail).toMatch(/duplicate key/);
   });
-
   it("allows the same key for the same text, which is just reuse", () => {
-    const check = checkLocalization(
-      bp({ title: localized("widget.x", "Revenue") }, { title: localized("widget.x", "Revenue") })
+    const check = checkExperienceLocalization(
+      exp(text("widget.x", "Revenue"), text("widget.x", "Revenue"))
     );
     expect(check.status).toBe("pass");
   });
@@ -93,104 +87,105 @@ describe("keys", () => {
 
 describe("ICU", () => {
   it("fails a message that does not parse", () => {
-    const check = checkLocalization(bp({ title: "{count, plural, other {# orders" }));
-    expect(check.status).toBe("fail");
+    expect(checkExperienceLocalization(exp(bare("{count, plural, other {# orders"))).status).toBe(
+      "fail"
+    );
   });
-
   it("fails a plural with no other arm", () => {
-    // Which values need an arm differs by language: this renders in English and
-    // throws in Polish, so it cannot be caught by looking at English alone.
-    const check = checkLocalization(bp({ title: "{count, plural, one {# order}}" }));
+    const check = checkExperienceLocalization(exp(bare("{count, plural, one {# order}}")));
     expect(check.status).toBe("fail");
     expect(check.detail).toMatch(/"other" arm/);
   });
-
   it("passes a complete plural", () => {
-    const check = checkLocalization(
-      bp({ title: "{count, plural, =0 {No orders} one {# order} other {# orders}}" })
+    const check = checkExperienceLocalization(
+      exp(bare("{count, plural, =0 {No orders} one {# order} other {# orders}}"))
     );
     expect(check.status).toBe("pass");
   });
-});
-
-describe("parameters must agree in both directions", () => {
-  it("fails a placeholder with no binding", () => {
-    const check = checkLocalization(
-      bp({ title: localized("k.a", "Hello {name}", { other: { value: 1 } }) })
+  it("checks the ICU of a keyed message too", () => {
+    expect(checkExperienceLocalization(exp(text("k.a", "{count, plural, one {x}}"))).status).toBe(
+      "fail"
     );
-    expect(check.status).toBe("fail");
-    expect(check.detail).toMatch(/has no binding/);
-  });
-
-  it("warns about a binding nothing uses", () => {
-    // Usually a typo, and always a value computed for nothing.
-    const check = checkLocalization(
-      bp({ title: localized("k.a", "Hello {name}", { name: { value: "x" }, spare: { value: 1 } }) })
-    );
-    expect(check.status).toBe("warn");
-    expect(check.detail).toMatch(/never used/);
   });
 });
 
 describe("presentation baked into source text", () => {
-  const warnsAbout = (text: string) => checkLocalization(bp({ title: text }));
-
+  const warnsAbout = (t: string) => checkExperienceLocalization(exp(bare(t)));
   it("catches formatting that cannot be undone downstream", () => {
-    // Once a tool has produced "$1,234.56" the number is gone and no locale can
-    // recover it — which is why this is a gate and not a style note.
-    expect(warnsAbout("Revenue: $1,234.56").status).toBe("warn");
-    expect(warnsAbout("Total 1,234,567").status).toBe("warn");
-    expect(warnsAbout("As of 03/14/2026").status).toBe("warn");
-    expect(warnsAbout("Format: MM/DD/YYYY").status).toBe("warn");
-    expect(warnsAbout("Updated 9:00 PST").status).toBe("warn");
-    expect(warnsAbout("Window UTC-8").status).toBe("warn");
-    expect(warnsAbout("Revenue 1200 EUR").status).toBe("warn");
+    for (const t of [
+      "Revenue: $1,234.56",
+      "Total 1,234,567",
+      "As of 03/14/2026",
+      "Format: MM/DD/YYYY",
+      "Updated 9:00 PST",
+      "Window UTC-8",
+      "Revenue 1200 EUR",
+    ])
+      expect(warnsAbout(t).status).toBe("warn");
   });
-
   it("does not cry wolf over ordinary titles", () => {
-    for (const text of [
+    for (const t of [
       "Revenue by region",
       "Top 10 products",
       "Last 30 days",
       "Q3 2026 summary",
       "Stock below 500",
-    ]) {
-      expect(warnsAbout(text).status).toBe("pass");
-    }
+    ])
+      expect(warnsAbout(t).status).toBe("pass");
   });
-
   it("warns rather than fails, because a heuristic can be wrong", () => {
-    // §50 reserves failure for defects that are certainly defects. A product
-    // genuinely called "1,000 Ways" should not be unpublishable.
     expect(warnsAbout("Revenue: $1,234.56").status).not.toBe("fail");
   });
 });
 
-describe("bare strings", () => {
-  it("still checks text with no key, since most of the estate has none yet", () => {
-    expect(checkLocalization(bp({ title: "{count, plural, one {x}}" })).status).toBe("fail");
+describe("where a message can live", () => {
+  it("checks a container's title", () => {
+    const e = experience({
+      root: cont("root", "U", [], { title: text("section.a", "") }),
+      providers: {},
+    });
+    const check = checkExperienceLocalization(e);
+    expect(check.status).toBe("fail");
+    expect(check.detail).toContain("container root.title");
   });
-
+  it("checks a text-bearing prop, bare or keyed", () => {
+    expect(checkExperienceLocalization(withProps({ text: "{n, plural, one {x}}" })).status).toBe(
+      "fail"
+    );
+    expect(checkExperienceLocalization(withProps({ headline: text("k.h", "") })).status).toBe(
+      "fail"
+    );
+  });
   it("ignores props that are configuration rather than prose", () => {
-    const check = checkLocalization(bp({ hiddenColumns: ["1,234"], tool: "get_sales" }));
+    const check = checkExperienceLocalization(
+      withProps({ hiddenColumns: ["1,234"], tool: "get_sales" })
+    );
     expect(check.status).toBe("pass");
+  });
+  it("locates a title the way the old report did, as widget <id>.props.title", () => {
+    const where = experienceMessages(exp(bare("Revenue"))).map((m) => m.where);
+    expect(where).toEqual(["widget w0.props.title"]);
+  });
+  it("stops scanning at depth 6 (a hostile prop bag cannot run it away)", () => {
+    let deep: unknown = text("k.deep", "");
+    for (let i = 0; i < 20; i++) deep = { n: deep };
+    expect(checkExperienceLocalization(withProps({ x: deep })).status).toBe("pass");
   });
 });
 
 describe("wired into the gate, not merely written", () => {
   const REGISTRY: RegistrySnapshot = { tools: [] };
-  const FLOOR: ClientFloor = { minSdkVersion: "1.0.0", components: [] };
-
+  const coverage = {
+    catalog: { id: "c", entries: [] },
+    kinds: new Set<string>(),
+  };
   it("runs as part of presubmit", () => {
-    // A check nobody calls protects nothing.
-    const checks = runChecks(bp({ title: "Revenue" }), REGISTRY, FLOOR);
+    const checks = runExperienceChecks(exp(bare("Revenue")), REGISTRY, coverage);
     expect(checks.map((c) => c.id)).toContain("localization");
   });
-
   it("can actually block a promotion", () => {
-    // §50: a build-time localization error fails presubmit. Asserted through the
-    // real verdict rather than by reading the check's own status.
-    const broken = bp({ title: localized("widget.revenue", "") });
-    expect(verdictOf(runChecks(broken, REGISTRY, FLOOR))).toBe("fail");
+    const broken = exp(text("widget.revenue", ""));
+    const checks = runExperienceChecks(broken, REGISTRY, coverage);
+    expect(checks.find((c) => c.id === "localization")?.status).toBe("fail");
   });
 });

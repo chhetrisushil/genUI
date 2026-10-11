@@ -1,15 +1,15 @@
-// apps/server/app/authoring/roundtrip.test.ts
-import { type Blueprint, stableStringify } from "@genui/shared";
 import { describe, expect, it } from "vitest";
+import { synthesizeIntent } from "../../../authoring/intent";
 import { builtinSpec, container, draft, scriptSpec, widget } from "./fixtures.test-support";
-import { synthesizeIntent } from "./intent";
+// apps/server/app/store/migrations/legacy/roundtrip.test.ts
+import { type LegacyBlueprint, legacyStableStringify } from "./model";
 import { diffPlanes, proveIdentity } from "./roundtrip";
 
 // The comparator must FIRE: every plane the proof claims to compare has a negative case here.
 const intent = synthesizeIntent("Fixture blueprint");
 const ctx = { intent };
 
-const bound = (extra: Partial<Blueprint> = {}): Blueprint =>
+const bound = (extra: Partial<LegacyBlueprint> = {}): LegacyBlueprint =>
   draft(
     container("root", "U", [
       widget("a", "G", {
@@ -22,10 +22,10 @@ const bound = (extra: Partial<Blueprint> = {}): Blueprint =>
 
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
 
-function backOf(bp: Blueprint): Blueprint {
+function backOf(bp: LegacyBlueprint): LegacyBlueprint {
   const p = proveIdentity(bp, ctx);
   expect(p.ok).toBe(true);
-  return clone(p.back as Blueprint);
+  return clone(p.back as LegacyBlueprint);
 }
 
 describe("proveIdentity fires on a real difference", () => {
@@ -58,7 +58,7 @@ describe("proveIdentity fires on a real difference", () => {
     expect(p.ok).toBe(false);
   });
 
-  const mutations: [string, (b: Blueprint) => void, string][] = [
+  const mutations: [string, (b: LegacyBlueprint) => void, string][] = [
     [
       "provider arguments",
       (b) => ((b.providers.OPQ_a?.executionGraph[0] as { arguments: object }).arguments = { x: 1 }),
@@ -173,7 +173,7 @@ describe("tied sibling order keys (render order is (order, id))", () => {
     const kids = (swapped.layout as { children: { order: string }[] }).children;
     (kids[0] as { order: string }).order = "N";
     expect(diffPlanes(bp, swapped)).toEqual(["layout"]);
-    expect(stableStringify(bp)).not.toBe(stableStringify(swapped));
+    expect(legacyStableStringify(bp)).not.toBe(legacyStableStringify(swapped));
   });
 
   it("tied keys that are NOT siblings are unaffected", () => {

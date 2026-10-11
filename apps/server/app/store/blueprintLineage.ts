@@ -5,7 +5,7 @@ import { appDb, newId } from "./db";
 // ── Authoring lineages and operation logs (slice 6.2 / A2) ───────────────────
 // The SAME tables the old authoring store uses (`app.blueprint_lineages`, `blueprint_operations`):
 // they hold version HASHES only, so the rehash migration (A3) rewrites the pointers in place and
-// these accessors serve both worlds. The one difference from `store/blueprints.ts` is the
+// these accessors serve both worlds. The one difference from the retired `blueprints.ts` (6.3 E1) is the
 // payload: `op` is a loom-ui `Operation`, and every accessor takes the `db` to run on so a
 // version, its operation and the head move can share ONE transaction.
 

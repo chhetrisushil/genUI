@@ -1,120 +1,96 @@
-/**
- * The presubmit check engine (GenUI Authoring Platform §7). A blueprint version
- * cannot reach production until it passes a machine-checkable gate whose evidence
- * is content-addressed and bound to the artifact (tenet #3). These checks are
- * **pure and isomorphic** — the loom presubmit flow runs them as a deterministic,
- * replayable fan-out, and the authoring client re-uses the same code to preview a
- * report before submitting. IO (listing the live tool registry) happens in the
- * caller and is passed in as a snapshot, keeping the checks a pure function of
- * (blueprint, registry snapshot, client floor).
- */
-import { type Blueprint, type LayoutNode, type MCPToolNode, walk } from "./blueprint.js";
-import { checkLocalization } from "./governance-localization.js";
-import { stableStringify } from "./json.js";
+import {
+  type Experience,
+  type MCPToolNode,
+  type SemanticCatalog,
+  type SemanticNode,
+  providerGraphFindings,
+  resolveSurface,
+  walk,
+} from "@loom-ui/core";
+import { checkExperienceLocalization } from "./governance-localization.js";
+import type { CheckResult, RegistrySnapshot } from "./presubmit.js";
 
-export type CheckStatus = "pass" | "warn" | "fail";
+// ── The presubmit check engine over an Experience (6.2 / A4a) ────────────────
+//
+// `governance.ts` retyped for loom-ui's `Experience`, built BESIDE the old and called by nothing
+// yet (A4b flips the callers). Pure and isomorphic like the original: the registry snapshot and the
+// deployed renderer coverage are passed in by the caller, so each check is a function of its inputs.
+//
+// A check keeps its id, its title and its pass/warn/fail wording wherever its LOGIC is unchanged
+// (binding completeness, pin freshness, rbac, cost/latency, sensitive exposure, localization).
+// Where the model changed what is decidable, the check changed with it, on purpose:
+//   - schema-dag-integrity: the provider-graph rules now come from loom-ui's `providerGraphFindings`
+//     (handle mismatch, duplicate step, unknown dependency, cycle) plus the dangling-binding rule;
+//   - vocabulary-floor is REPLACED by renderer-coverage (U7): the old floor's SDK-version compare
+//     had no home in loom-ui's `VocabularyFloor{types}` and compared a constant.
+//
+// Report hashing is unchanged: `canonicalReport` / `canonicalReportString` / `verdictOf` are
+// the ones in governance.ts, reused by `runExperienceChecks`' callers.
 
-export interface CheckResult {
-  id: string;
-  title: string;
-  status: CheckStatus;
-  detail: string;
-}
-
-export type Verdict = "pass" | "fail";
-
-export interface PresubmitReport {
-  versionHash: string;
-  checks: CheckResult[];
-  verdict: Verdict;
-  warnings: number;
-  createdAt?: string;
-}
-
-/** A point-in-time view of the tool registry, passed in by the caller (server). */
-export interface RegistrySnapshot {
-  /** Every tool the AUTHOR (elevated) principal can see, with its pinned schema hash. */
-  tools: { name: string; schemaHash: string }[];
-  /** Tool names a synthetic LEAST-PRIVILEGE principal can see — the subset a
-   * production end-user could actually invoke. Absent ⇒ same as `tools`. */
-  leastPrivilegeToolNames?: string[];
-}
-
-/** What the currently deployed client can render — the vocabulary floor to check against. */
-export interface ClientFloor {
-  minSdkVersion: string;
-  components: { name: string; version: string }[];
-}
-
-// ── individual checks (each pure, each returns one CheckResult) ──────────────
-
-function widgets(bp: Blueprint): Extract<LayoutNode, { kind: "widget" }>[] {
-  const out: Extract<LayoutNode, { kind: "widget" }>[] = [];
-  walk(bp.layout, (n) => {
-    if (n.kind === "widget") out.push(n);
+const semantic = (exp: Experience): SemanticNode[] => {
+  const out: SemanticNode[] = [];
+  walk(exp.root, (n) => {
+    if (n.kind === "semantic") out.push(n);
   });
   return out;
+};
+
+/** Every step of every provider, MCP kind only: a registry snapshot lists MCP tools, nothing else. */
+function mcpSteps(exp: Experience): MCPToolNode[] {
+  return Object.values(exp.providers)
+    .flatMap((p) => p.executionGraph)
+    .filter((s) => s.kind === undefined);
 }
 
-/** DFS cycle detection over a provider's execution graph (by stepId/dependsOn). */
-function hasCycle(nodes: MCPToolNode[]): boolean {
-  const byId = new Map(nodes.map((n) => [n.stepId, n]));
-  const state = new Map<string, 0 | 1 | 2>(); // 0=unseen 1=on-stack 2=done
-  const visit = (id: string): boolean => {
-    const s = state.get(id);
-    if (s === 1) return true;
-    if (s === 2) return false;
-    state.set(id, 1);
-    for (const dep of byId.get(id)?.dependsOn ?? []) {
-      if (byId.has(dep) && visit(dep)) return true;
-    }
-    state.set(id, 2);
-    return false;
-  };
-  return nodes.some((n) => visit(n.stepId));
-}
+const allSteps = (exp: Experience): MCPToolNode[] =>
+  Object.values(exp.providers).flatMap((p) => p.executionGraph);
 
-export function checkSchemaDag(bp: Blueprint): CheckResult {
+/** What the pin and rbac checks did not look at, said on a pass so a pass does not read as full coverage. */
+const uncheckedNote = (exp: Experience): string => {
+  const n = allSteps(exp).length - mcpSteps(exp).length;
+  return n === 0 ? "" : ` ${n} non-MCP step(s) not checked (pin/rbac cover MCP tools only).`;
+};
+
+// ── schema & DAG ─────────────────────────────────────────────────────────────
+
+export function checkExperienceSchemaDag(exp: Experience): CheckResult {
   const id = "schema-dag-integrity";
   const title = "Schema & DAG integrity";
   const problems: string[] = [];
-  for (const [handle, provider] of Object.entries(bp.providers)) {
-    if (provider.opaqueHandle !== handle) problems.push(`provider "${handle}" handle mismatch`);
-    const ids = new Set(provider.executionGraph.map((n) => n.stepId));
-    for (const node of provider.executionGraph) {
-      for (const dep of node.dependsOn) {
-        if (!ids.has(dep))
-          problems.push(`${handle}: step "${node.stepId}" depends on unknown "${dep}"`);
-      }
-    }
-    if (hasCycle(provider.executionGraph)) problems.push(`${handle}: execution graph has a cycle`);
+  const warnings: string[] = [];
+  for (const f of providerGraphFindings(exp.providers)) {
+    // `provider-template-unknown-step` is a rule the old gate never had: hydration already refuses
+    // such a plan at load, but a stored draft may carry one, so it warns here rather than turning
+    // a previously passing version into a failing one. Every other finding the old gate also
+    // refused (a mismatch, a cycle, an unknown dependency: hydration tolerates the last, the
+    // gate never did).
+    (f.code === "provider-template-unknown-step" ? warnings : problems).push(f.message);
   }
-  // Every bound widget must resolve to a provider (no dangling handle).
-  for (const w of widgets(bp)) {
-    if (w.binding && !bp.providers[w.binding.opaqueHandle]) {
-      problems.push(`widget "${w.id}" bound to unknown handle "${w.binding.opaqueHandle}"`);
-    }
+  // Every bound node must resolve to a provider (no dangling handle).
+  for (const w of semantic(exp)) {
+    if (w.binding && !exp.providers[w.binding.handle])
+      problems.push(`widget "${w.id}" bound to unknown handle "${w.binding.handle}"`);
   }
-  return problems.length === 0
-    ? {
-        id,
-        title,
-        status: "pass",
-        detail: "Blueprint schema, provider DAGs, and handle references are consistent.",
-      }
-    : { id, title, status: "fail", detail: problems.join("; ") };
+  if (problems.length > 0) return { id, title, status: "fail", detail: problems.join("; ") };
+  if (warnings.length > 0) return { id, title, status: "warn", detail: warnings.join("; ") };
+  return {
+    id,
+    title,
+    status: "pass",
+    detail: "Blueprint schema, provider DAGs, and handle references are consistent.",
+  };
 }
 
-export function checkBindingCompleteness(bp: Blueprint): CheckResult {
+// ── binding completeness ─────────────────────────────────────────────────────
+
+export function checkExperienceBindingCompleteness(exp: Experience): CheckResult {
   const id = "binding-completeness";
   const title = "Binding completeness";
-  const unbound = widgets(bp)
-    .filter((w) => !w.binding)
-    .map((w) => w.id);
-  const referenced = new Set(
-    widgets(bp).flatMap((w) => (w.binding ? [w.binding.opaqueHandle] : []))
-  );
-  const orphanProviders = Object.keys(bp.providers).filter((h) => !referenced.has(h));
+  const nodes = semantic(exp);
+  // A node bound to a non-hydration projection IS bound; it just has no handle.
+  const unbound = nodes.filter((w) => !w.binding && !w.projection).map((w) => w.id);
+  const referenced = new Set(nodes.flatMap((w) => (w.binding ? [w.binding.handle] : [])));
+  const orphanProviders = Object.keys(exp.providers).filter((h) => !referenced.has(h));
   const notes: string[] = [];
   if (unbound.length > 0)
     notes.push(`${unbound.length} widget(s) have no data binding: ${unbound.join(", ")}`);
@@ -130,13 +106,25 @@ export function checkBindingCompleteness(bp: Blueprint): CheckResult {
     : { id, title, status: "warn", detail: notes.join("; ") };
 }
 
-export function checkPinFreshness(bp: Blueprint, registry: RegistrySnapshot): CheckResult {
+// ── tool pins and RBAC (against the registry snapshot) ───────────────────────
+
+const short = (hash: string): string => (hash.length <= 10 ? hash : `${hash.slice(0, 8)}…`);
+
+export function checkExperiencePinFreshness(
+  exp: Experience,
+  registry: RegistrySnapshot
+): CheckResult {
   const id = "pin-freshness";
   const title = "Tool pin freshness";
   const byName = new Map(registry.tools.map((t) => [t.name, t.schemaHash]));
-  const nodes = Object.values(bp.providers).flatMap((p) => p.executionGraph);
+  const nodes = mcpSteps(exp);
   if (nodes.length === 0)
-    return { id, title, status: "pass", detail: "No pinned tools in this blueprint." };
+    return {
+      id,
+      title,
+      status: "pass",
+      detail: `No pinned tools in this blueprint.${uncheckedNote(exp)}`,
+    };
   const problems: string[] = [];
   for (const n of nodes) {
     const live = byName.get(n.toolName);
@@ -148,20 +136,30 @@ export function checkPinFreshness(bp: Blueprint, registry: RegistrySnapshot): Ch
       );
   }
   return problems.length === 0
-    ? { id, title, status: "pass", detail: `${nodes.length} tool pin(s) match the registry.` }
+    ? {
+        id,
+        title,
+        status: "pass",
+        detail: `${nodes.length} tool pin(s) match the registry.${uncheckedNote(exp)}`,
+      }
     : { id, title, status: "fail", detail: problems.join("; ") };
 }
 
-export function checkRbacFeasibility(bp: Blueprint, registry: RegistrySnapshot): CheckResult {
+export function checkExperienceRbacFeasibility(
+  exp: Experience,
+  registry: RegistrySnapshot
+): CheckResult {
   const id = "rbac-feasibility";
   const title = "RBAC feasibility (least-privilege)";
   const visible = new Set(registry.leastPrivilegeToolNames ?? registry.tools.map((t) => t.name));
-  const nodes = Object.values(bp.providers).flatMap((p) => p.executionGraph);
+  const nodes = mcpSteps(exp);
   if (nodes.length === 0)
-    return { id, title, status: "pass", detail: "No tool calls to authorize." };
-  // A tool the author can see but a least-privilege production principal cannot is
-  // exactly the bug class this check exists for: the author's own preview hydrates,
-  // production users get an empty widget.
+    return {
+      id,
+      title,
+      status: "pass",
+      detail: `No tool calls to authorize.${uncheckedNote(exp)}`,
+    };
   const inaccessible = [...new Set(nodes.map((n) => n.toolName))].filter(
     (name) => !visible.has(name)
   );
@@ -170,7 +168,7 @@ export function checkRbacFeasibility(bp: Blueprint, registry: RegistrySnapshot):
         id,
         title,
         status: "pass",
-        detail: "All referenced tools are invocable by a least-privilege principal.",
+        detail: `All referenced tools are invocable by a least-privilege principal.${uncheckedNote(exp)}`,
       }
     : {
         id,
@@ -180,44 +178,45 @@ export function checkRbacFeasibility(bp: Blueprint, registry: RegistrySnapshot):
       };
 }
 
-function cmpVersion(a: string, b: string): number {
-  const pa = a.split(".").map(Number);
-  const pb = b.split(".").map(Number);
-  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
-    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
-    if (d !== 0) return d < 0 ? -1 : 1;
-  }
-  return 0;
+// ── renderer coverage (replaces the vocabulary floor, U7) ────────────────────
+
+/**
+ * What the deployed client can draw: the semantic catalogue its nodes are resolved against, the
+ * surface they are drawn on, and the widget kinds the deployed renderer registry holds.
+ * `kinds` is structural (`{ has }`) so a `Set`, or a thin wrapper over loom's `RendererRegistry`,
+ * both fit.
+ */
+export interface RendererCoverage {
+  catalog: SemanticCatalog;
+  /** The surface checked; the authoring/public page is `web`. */
+  surface?: string;
+  kinds: { has(kind: string): boolean };
 }
 
-export function checkVocabularyFloor(bp: Blueprint, floor: ClientFloor): CheckResult {
-  const id = "vocabulary-floor";
-  const title = "Vocabulary floor vs client";
-  const known = new Map(floor.components.map((c) => [c.name, c.version]));
+export function checkRendererCoverage(exp: Experience, coverage: RendererCoverage): CheckResult {
+  const id = "renderer-coverage";
+  const title = "Renderer coverage";
+  const surface = coverage.surface ?? "web";
   const problems: string[] = [];
-  if (cmpVersion(bp.vocabularyFloor.minSdkVersion, floor.minSdkVersion) > 0) {
-    problems.push(
-      `requires SDK ≥ ${bp.vocabularyFloor.minSdkVersion} but the deployed client is ${floor.minSdkVersion}`
-    );
-  }
-  // Derive REQUIRED components from the layout itself (authoritative), not just the
-  // declared floor — a widget the client can't render must fail even if undeclared.
-  for (const w of widgets(bp)) {
-    const clientVersion = known.get(w.component.name);
-    if (clientVersion === undefined)
-      problems.push(`component "${w.component.name}" is not in the deployed client`);
-    else if (cmpVersion(w.component.version, clientVersion) > 0)
-      problems.push(
-        `component "${w.component.name}" needs v${w.component.version} > client v${clientVersion}`
-      );
+  const seen = new Set<string>();
+  for (const n of semantic(exp)) {
+    const key = `${n.type}@${n.typeVersion}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const res = resolveSurface(coverage.catalog, n.type, n.typeVersion, surface, n.id);
+    if (!res.ok) problems.push(`component "${key}" is not renderable: ${res.finding.message}`);
+    else if (!coverage.kinds.has(res.kind))
+      problems.push(`component "${key}" needs the "${res.kind}" renderer, which is not deployed`);
   }
   return problems.length === 0
-    ? { id, title, status: "pass", detail: "All components render on the deployed client floor." }
+    ? { id, title, status: "pass", detail: "All components render on the deployed client." }
     : { id, title, status: "fail", detail: problems.join("; ") };
 }
 
+// ── cost & latency ───────────────────────────────────────────────────────────
+
 /** Longest dependency chain (depth) within one provider's execution graph. */
-function graphDepth(nodes: MCPToolNode[]): number {
+function graphDepth(nodes: readonly MCPToolNode[]): number {
   const byId = new Map(nodes.map((n) => [n.stepId, n]));
   const memo = new Map<string, number>();
   const depth = (id: string, seen: Set<string>): number => {
@@ -233,16 +232,14 @@ function graphDepth(nodes: MCPToolNode[]): number {
   return nodes.reduce((m, n) => Math.max(m, depth(n.stepId, new Set())), 0);
 }
 
-export function checkCostLatency(bp: Blueprint): CheckResult {
+export function checkExperienceCostLatency(exp: Experience): CheckResult {
   const id = "cost-latency-budget";
   const title = "Cost & latency budget";
-  const allNodes = Object.values(bp.providers).flatMap((p) => p.executionGraph);
-  const totalCalls = allNodes.length;
+  const totalCalls = allSteps(exp).length;
   const maxDepth = Math.max(
     0,
-    ...Object.values(bp.providers).map((p) => graphDepth(p.executionGraph))
+    ...Object.values(exp.providers).map((p) => graphDepth(p.executionGraph))
   );
-  // Budgets derived from the fan-out shape (placeholder SLOs, TS-10 pending).
   const detail = `${totalCalls} tool call(s), critical-path depth ${maxDepth}`;
   if (totalCalls > 80 || maxDepth > 8)
     return { id, title, status: "fail", detail: `over budget — ${detail}` };
@@ -251,10 +248,12 @@ export function checkCostLatency(bp: Blueprint): CheckResult {
   return { id, title, status: "pass", detail: `within budget — ${detail}` };
 }
 
+// ── sensitive-field exposure (a WARN only, U8) ───────────────────────────────
+
 const SENSITIVE =
   /ssn|social.?security|passwd|password|secret|api.?key|access.?token|credit.?card|card.?number|\bcvv\b|routing.?number/i;
 
-export function checkSensitiveExposure(bp: Blueprint): CheckResult {
+export function checkExperienceSensitiveExposure(exp: Experience): CheckResult {
   const id = "sensitive-field-exposure";
   const title = "Sensitive-field exposure";
   const hits: string[] = [];
@@ -264,9 +263,14 @@ export function checkSensitiveExposure(bp: Blueprint): CheckResult {
       if (typeof v === "string" && SENSITIVE.test(v)) hits.push(`${where}.${k}`);
     }
   };
-  for (const w of widgets(bp)) scan(`widget ${w.id}.props`, w.props);
-  for (const p of Object.values(bp.providers))
-    for (const n of p.executionGraph) scan(`${p.opaqueHandle}.${n.stepId}.args`, n.arguments);
+  for (const w of semantic(exp)) {
+    scan(`widget ${w.id}.props`, w.props);
+    // The title lives in `label` now; the old scan read it as `props.title`.
+    if (w.label !== undefined && SENSITIVE.test(w.label.fallback))
+      hits.push(`widget ${w.id}.props.title`);
+  }
+  for (const p of Object.values(exp.providers))
+    for (const n of p.executionGraph) scan(`${p.handle}.${n.stepId}.args`, n.arguments);
   return hits.length === 0
     ? {
         id,
@@ -285,42 +289,19 @@ export function checkSensitiveExposure(bp: Blueprint): CheckResult {
 // ── orchestration ────────────────────────────────────────────────────────────
 
 /** Run the full presubmit check set. Order is stable so the report hash is stable. */
-export function runChecks(
-  bp: Blueprint,
+export function runExperienceChecks(
+  exp: Experience,
   registry: RegistrySnapshot,
-  floor: ClientFloor
+  coverage: RendererCoverage
 ): CheckResult[] {
   return [
-    checkSchemaDag(bp),
-    checkBindingCompleteness(bp),
-    checkPinFreshness(bp, registry),
-    checkRbacFeasibility(bp, registry),
-    checkVocabularyFloor(bp, floor),
-    checkCostLatency(bp),
-    checkSensitiveExposure(bp),
-    checkLocalization(bp),
+    checkExperienceSchemaDag(exp),
+    checkExperienceBindingCompleteness(exp),
+    checkExperiencePinFreshness(exp, registry),
+    checkExperienceRbacFeasibility(exp, registry),
+    checkRendererCoverage(exp, coverage),
+    checkExperienceCostLatency(exp),
+    checkExperienceSensitiveExposure(exp),
+    checkExperienceLocalization(exp),
   ];
-}
-
-export function verdictOf(checks: CheckResult[]): Verdict {
-  return checks.some((c) => c.status === "fail") ? "fail" : "pass";
-}
-
-/** The canonical, hashable projection of a report — the content bound to an approval.
- * Excludes `createdAt` so the evidence identity is the checks + verdict + version. */
-export function canonicalReport(report: PresubmitReport): unknown {
-  return {
-    versionHash: report.versionHash,
-    verdict: report.verdict,
-    checks: report.checks.map((c) => ({ id: c.id, status: c.status, detail: c.detail })),
-  };
-}
-
-/** Stable canonical string for hashing (server assigns the actual content address). */
-export function canonicalReportString(report: PresubmitReport): string {
-  return stableStringify(canonicalReport(report));
-}
-
-function short(hash: string): string {
-  return hash.length <= 10 ? hash : `${hash.slice(0, 8)}…`;
 }

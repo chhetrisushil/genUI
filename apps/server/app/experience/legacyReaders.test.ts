@@ -19,21 +19,20 @@ type Why =
   | "authoring"; // the AUTHORING model's own `version.layout` (the A3 rehash, the old lineage store), not a checkpoint
 
 const ALLOWED: Record<string, { hits: number; why: Why; note: string }> = {
-  "app/store/blueprints.ts": { hits: 1, why: "authoring", note: "authoring lineage store" },
   "app/store/migrate.ts": {
     hits: 2,
     why: "columns",
     note: "the guarded ALTER that makes public_layout / private_manifest nullable (D1b); the drop migration (X1) removes them",
   },
-  "app/store/legacyConversion.ts": {
+  "app/store/migrations/legacy/legacyConversion.ts": {
     hits: 8,
     why: "columns",
     note: "the one legacy-row conversion, now the batch migration's only (D1b removed the lazy dashboard path)",
   },
-  "app/store/legacyIdentity.ts": {
+  "app/store/migrations/legacy/legacyIdentity.ts": {
     hits: 7,
     why: "columns",
-    note: "6.3 V1: the content-identity proof reads the legacy row (+ the reverse projection it replaces as the gate); deleted with the legacy model in 6.3 (X1/E1)",
+    note: "6.3 V1: the content-identity proof reads the legacy row (+ the reverse projection it replaces as the gate); vendored under legacy/ in 6.3 E1, deleted with the legacy model after X1",
   },
   "app/store/migrations/2026-09-23-dashboards-experience.ts": {
     hits: 5,
@@ -172,17 +171,25 @@ describe("legacy projection readers", () => {
   // above already account for, or be one of the reviewed reads below that are NOT a checkpoint
   // column (exact counts). A new reader behind an unlisted receiver name fails here.
   const NOT_A_CHECKPOINT: Record<string, { hits: number; note: string }> = {
-    "app/authoring/forward.ts": {
+    "app/store/migrations/legacy/forward.ts": {
       hits: 2,
       note: "bp.layout / state.layout: the Blueprint's own layout node (authoring forward)",
     },
-    "app/authoring/provider.ts": {
+    "app/store/migrations/legacy/provider.ts": {
       hits: 1,
       note: "bp.layout: the Blueprint's own layout node (authoring providers)",
     },
-    "app/authoring/roundtrip.ts": {
+    "app/store/migrations/legacy/roundtrip.ts": {
       hits: 1,
       note: "bp.layout: the Blueprint's own layout node (round-trip canonicalisation)",
+    },
+    "app/store/migrations/legacy/apply.ts": {
+      hits: 14,
+      note: "base.layout / op.node: the frozen legacy reducer over the Blueprint's own layout node (vendored from shared in E1)",
+    },
+    "app/store/migrations/legacy/model.ts": {
+      hits: 1,
+      note: "bp.layout: the frozen legacy Blueprint's artifact projection (vendored from shared in E1)",
     },
     "app/store/migrations/authoringPlan.ts": {
       hits: 2,

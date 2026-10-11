@@ -4,7 +4,7 @@ import type { Blueprint } from "@loom/blueprint-runtime";
 import type { A2UIView } from "./a2ui.js";
 import type { CanonicalDataShape } from "./data.js";
 import type { FilterCatalogue, FilterValue } from "./filters.js";
-import type { ComponentType, HydrationPriority, TimeRange, View } from "./layout.js";
+import type { ComponentType, HydrationPriority, TimeRange, View } from "./view-types.js";
 
 /** Request/response contracts for every HTTP endpoint. */
 

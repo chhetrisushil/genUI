@@ -8,17 +8,9 @@ import {
   scopeFor,
 } from "@genui/i18n";
 import type { ExperienceNode } from "@loom-ui/core";
-import type { LayoutNode } from "./blueprint.js";
 import type { CanonicalDataShape } from "./data.js";
-import { collectExperienceText } from "./experience-translatable.js";
-import type { PublicLayoutSchema } from "./layout.js";
-import {
-  type TranslatableText,
-  collectBlueprintText,
-  collectDataText,
-  collectLayoutText,
-  mergeTranslatable,
-} from "./translatable.js";
+import { collectExperienceText } from "./translatable.js";
+import { type TranslatableText, collectDataText, mergeTranslatable } from "./translatable.js";
 
 // ── Turning an artifact into a translation contract ──────────────────────────
 //
@@ -91,35 +83,7 @@ function entriesFrom(items: TranslatableText[], registry: KeyRegistry): Localiza
   });
 }
 
-/** The translation contract for one rendered dashboard. */
-export function specFromLayout(
-  namespace: string,
-  layout: PublicLayoutSchema,
-  options: SpecOptions = {}
-): LocalizationSpec {
-  const registry = options.registry ?? new KeyRegistry(options.knownKeys);
-  return localizationSpec(
-    namespace,
-    entriesFrom(collectLayoutText(layout), registry),
-    options.version
-  );
-}
-
-/** The translation contract for an authoring blueprint's node tree. */
-export function specFromBlueprint(
-  namespace: string,
-  root: LayoutNode,
-  options: SpecOptions = {}
-): LocalizationSpec {
-  const registry = options.registry ?? new KeyRegistry(options.knownKeys);
-  return localizationSpec(
-    namespace,
-    entriesFrom(collectBlueprintText(root), registry),
-    options.version
-  );
-}
-
-/** The translation contract for an Experience's node tree (6.2 / A4a). */
+/** The translation contract for an Experience's node tree . */
 export function specFromExperience(
   namespace: string,
   root: ExperienceNode,
@@ -142,11 +106,9 @@ export function specFromExperience(
 export function specFromMany(
   namespace: string,
   artifacts: {
-    layout?: PublicLayoutSchema;
-    blueprint?: LayoutNode;
     /** Pre-collected strings (an Experience's labels, read by the caller — no layout needed). */
     items?: TranslatableText[];
-    /** An Experience's root, the successor of `blueprint` (6.2 / A4a). */
+    /** An Experience's root. */
     experience?: ExperienceNode;
     /**
      * Hydrated data, when the caller has it.
@@ -162,9 +124,7 @@ export function specFromMany(
 ): LocalizationSpec {
   const registry = options.registry ?? new KeyRegistry(options.knownKeys);
   const lists = artifacts.flatMap((a) => [
-    ...(a.layout !== undefined ? [collectLayoutText(a.layout)] : []),
     ...(a.items !== undefined ? [a.items] : []),
-    ...(a.blueprint !== undefined ? [collectBlueprintText(a.blueprint)] : []),
     ...(a.experience !== undefined ? [collectExperienceText(a.experience)] : []),
     ...(a.data !== undefined ? [collectDataText(a.data)] : []),
   ]);
