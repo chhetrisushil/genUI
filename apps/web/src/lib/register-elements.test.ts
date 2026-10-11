@@ -11,7 +11,10 @@ const INNER = ["lu-time-range-picker", "lu-a2ui-view", "lu-sandbox"];
 
 describe("register-elements", () => {
   it("defines the element of every kind in TAG_FOR_KIND, plus the inner elements", () => {
-    const tags = [...Object.values(TAG_FOR_KIND).filter((t): t is string => t !== undefined), ...INNER];
+    const tags = [
+      ...Object.values(TAG_FOR_KIND).filter((t): t is string => t !== undefined),
+      ...INNER,
+    ];
     expect(tags.length).toBeGreaterThan(INNER.length);
     expect(tags.filter((t) => customElements.get(t) === undefined)).toEqual([]);
   });

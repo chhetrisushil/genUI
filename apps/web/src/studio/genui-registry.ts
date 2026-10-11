@@ -1,12 +1,11 @@
 import { type DomRegistry, type DomWidgetRenderer, litRegistry } from "@loom-ui/renderer-lit/dom";
 import { RendererRegistry } from "@loom/blueprint-runtime";
 import type { FrameContext } from "./frame-context.js";
-import type { WidgetFrame } from "./widget-frame.js";
 import { TAG_FOR_KIND } from "./kind-tags.js";
+import type { WidgetFrame } from "./widget-frame.js";
 import "./widget-frame.js";
 
 export { type FrameContext, emptyFrameContext, widgetFilterMap } from "./frame-context.js";
-
 
 /** Every kind mounts INSIDE genUI's frame; the frame delegates the body to the lu-* element (or draws a form/controls body itself). */
 function framed(kind: string, context: FrameContext): DomWidgetRenderer {
