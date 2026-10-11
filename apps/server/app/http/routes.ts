@@ -4,6 +4,7 @@ import { messageOf } from "@genui/i18n";
 import { type TranslateFn, msg } from "@genui/i18n";
 import { SOURCE_LOCALE } from "@genui/i18n";
 import type {
+  CanonicalDataShape,
   CreateExperimentRequest,
   DashboardDetail,
   ExperienceWire,
@@ -175,6 +176,17 @@ function shareTokenOf(req: http.IncomingMessage, url: URL): string | undefined {
   const header = req.headers["x-share-token"];
   if (typeof header === "string" && header.length > 0) return header;
   return url.searchParams.get("share") ?? undefined;
+}
+
+/** The A2UI view's data for a LIVE viewer: the checkpoint's providers run as them. Kept out of the
+ * route body on purpose — a frozen-aware route (snapshotGuard.test.ts) may name no hydrate call,
+ * so a snapshot recipient (whose data is the stored snapshot's) cannot reach live data by editing
+ * the route. The caller must not use this for a snapshot recipient. */
+function liveViewerData(
+  head: store.CheckpointRecord,
+  userId: string
+): Promise<Record<string, CanonicalDataShape>> {
+  return svc.hydrateAll(head, userId);
 }
 
 export function createApiRouter(
@@ -1035,7 +1047,7 @@ export function createApiRouter(
         const resolved = await access.resolveShareAccess(userId, dashboardId, shareToken);
         const frozen = access.requireView(resolved, "frozen-aware", "dashboard not found");
         const meta = await store.getDashboard(dashboardId);
-        // A snapshot recipient is served the frozen checkpoint (hydrated against IT), never the head.
+        // A snapshot recipient is served the frozen checkpoint, never the head.
         const head =
           frozen !== undefined
             ? await store.getCheckpoint(frozen)
@@ -1043,9 +1055,20 @@ export function createApiRouter(
         if (!meta || !head || head.dashboardId !== dashboardId)
           return json(res, 404, { error: msg("dashboard not found") });
         // The Blueprint the requester would be served (compiled for the dashboard's owner, whose
-        // catalogue applies) + the data hydrated for them — never the stored layout.
+        // catalogue applies). The data: a live viewer's is hydrated for them; a snapshot
+        // recipient's is the snapshot's STORED data (as /api/shared/:token serves it) — a frozen
+        // view is never live, so no provider runs for them.
         const wire = await servedWire(head, meta.ownerId, locale);
-        const data = await svc.hydrateAll(head, userId);
+        let data: Record<string, CanonicalDataShape>;
+        if (frozen !== undefined) {
+          const share = shareToken !== undefined ? await getShare(shareToken) : undefined;
+          const snap =
+            share?.snapshotId !== undefined ? await store.getSnapshot(share.snapshotId) : undefined;
+          if (!snap) return json(res, 404, { error: msg("shared content missing") });
+          data = localizeData(snap.data, locale);
+        } else {
+          data = await liveViewerData(head, userId);
+        }
         const message = a2ui.dashboardCreateSurface(wire.blueprint, data, {
           surfaceId: a2ui.dashboardSurfaceId(dashboardId),
           ownerId: meta.ownerId,

@@ -838,11 +838,11 @@ describe("every viewer-reachable route, as a viewer (fix round 1)", () => {
       });
     expect((await visit(edit)).status).toBe(200);
     expect((await visit(review1)).status).toBe(200); // revisiting the older review link
-    expect((await audienceOf(fresh, ["bob"])).get("bob")).toBe("edit");
+    expect((await audienceOf(fresh, ["bob"])).get("bob")?.level).toBe("edit");
 
     expect((await alice("DELETE", `/api/dashboards/${fresh}/shares/${edit}`)).status).toBe(200);
     expect(await recipients(edit)).toBe(0); // the revoked link's recipients go with it
-    expect((await audienceOf(fresh, ["bob"])).get("bob")).toBe("review");
+    expect((await audienceOf(fresh, ["bob"])).get("bob")?.level).toBe("review");
 
     expect((await alice("DELETE", `/api/dashboards/${fresh}/shares/${review1}`)).status).toBe(200);
     expect((await audienceOf(fresh, ["bob"])).has("bob")).toBe(false);
@@ -899,7 +899,7 @@ describe("every viewer-reachable route, as a viewer (fix round 1)", () => {
       headers,
     });
     expect(fork.status).toBe(403);
-    expect((await audienceOf(id, ["bob"])).get("bob")).toBe("review");
+    expect((await audienceOf(id, ["bob"])).get("bob")?.level).toBe("review");
 
     // The scope no longer covered (as if Bob's regions were narrowed): the seat is gone at the
     // next fan-out, although the recipient row is still there.
