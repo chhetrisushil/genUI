@@ -1,4 +1,3 @@
-import { hasSecondPersonApproval } from "../../services/approvalPolicy";
 import { randomBytes } from "node:crypto";
 import { Blueprint, type Operation as OldOperation, stableStringify } from "@genui/shared";
 import {
@@ -20,6 +19,7 @@ import {
 import { synthesizeIntent } from "../../authoring/intent";
 import { proveIdentity } from "../../authoring/roundtrip";
 import { blockingFindings as validationBlocking } from "../../experience/convert";
+import { hasSecondPersonApproval } from "../../services/approvalPolicy";
 import { loadUserComponentsIntoRegistry } from "../../services/userComponents";
 import {
   AUTHORING_MIGRATION_ID,
@@ -955,7 +955,9 @@ async function phase2(p: Phase2Input): Promise<Phase2Result> {
           a.id,
         ])
       ).rows as { approver: string; decision: string }[];
-      if (!hasSecondPersonApproval({ approvers: a.approvers ?? [], createdBy: a.created_by }, votes)) {
+      if (
+        !hasSecondPersonApproval({ approvers: a.approvers ?? [], createdBy: a.created_by }, votes)
+      ) {
         approvals.needsReapproval += 1;
         approvals.needsReapprovalIds.push(a.id);
       }
