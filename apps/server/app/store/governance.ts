@@ -156,6 +156,55 @@ export async function listApprovals(blueprintId: string): Promise<ApprovalRecord
   return rows.map(toApproval);
 }
 
+/** One candidate row of the approver inbox (before the vote predicate is applied). */
+export interface InboxCandidate {
+  approval: ApprovalRecord;
+  lineageTitle: string;
+  creatorName: string;
+  /** The row's creation instant at full (microsecond) precision: the keyset cursor's time. */
+  cursorAt: string;
+  votes: { approver: string; decision: "approve" | "reject" }[];
+}
+
+/**
+ * A keyset page of PENDING approvals that MAY concern `userId`, newest first: the caller is a
+ * listed approver (or the list is empty, which only the opt-out lets anyone vote on), has not voted
+ * yet, and the version the approval binds still exists. This is a COARSE, index-friendly prefilter
+ * — the service applies the exact `mayVote` predicate on top, so the policy lives in one place.
+ * Superseded / settled approvals never match (`status = 'pending'`).
+ */
+export async function pendingApprovalCandidates(
+  userId: string,
+  after: { at: string; id: string } | undefined,
+  limit: number
+): Promise<InboxCandidate[]> {
+  const { rows } = await appDb.query(
+    `SELECT a.*, a.created_at::text AS cursor_at, l.title AS lineage_title,
+            COALESCE(u.name, a.created_by) AS creator_name,
+            COALESCE((SELECT json_agg(json_build_object('approver', v.approver, 'decision', v.decision)
+                                      ORDER BY v.created_at)
+                      FROM app.approval_votes v WHERE v.approval_id = a.id), '[]'::json) AS vote_list
+       FROM app.approvals a
+       JOIN app.blueprint_lineages l ON l.id = a.blueprint_id
+       JOIN app.authoring_versions av ON av.version_hash = a.version_hash
+       LEFT JOIN app.users u ON u.id = a.created_by
+      WHERE a.status = 'pending'
+        AND (a.approvers @> to_jsonb($1::text) OR jsonb_array_length(a.approvers) = 0)
+        AND NOT EXISTS (SELECT 1 FROM app.approval_votes v WHERE v.approval_id = a.id AND v.approver = $1)
+        AND ($2::timestamptz IS NULL OR (a.created_at, a.id) < ($2::timestamptz, $3::text))
+      ORDER BY a.created_at DESC, a.id DESC
+      LIMIT $4`,
+    [userId, after?.at ?? null, after?.id ?? null, limit]
+  );
+  return rows.map((r) => ({
+    approval: toApproval(r),
+    lineageTitle: r.lineage_title as string,
+    creatorName: r.creator_name as string,
+    cursorAt: r.cursor_at as string,
+    votes: r.vote_list as InboxCandidate["votes"],
+  }));
+}
+
 /**
  * Settle a PENDING approval. Conditional on `status = 'pending'`: a settle racing the A3 rehash
  * (which supersedes and rewrites the row) must not write `approved` onto it. Returns whether the

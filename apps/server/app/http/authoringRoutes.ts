@@ -5,6 +5,7 @@ import { Operation as OperationSchema } from "@loom-ui/core";
 import { authorOpRefusal } from "../authoring/ops";
 import { saltClientOrder } from "../authoring/orderKeys";
 import { UserFacingError } from "../errors";
+import { selfApprovalAllowed } from "../services/approvalPolicy";
 import { authoringAccess as access } from "../services/authoringAccess";
 import * as authoring from "../services/authoringBlueprints";
 import { refineBlueprint } from "../services/authoringRefine";
@@ -201,6 +202,46 @@ export async function routeAuthoring(h: AuthoringHttp): Promise<boolean> {
       const version = await getAuthoringVersion(hash);
       if (!version) return json(res, 404, { error: msg("version not found") });
       json(res, 200, version);
+    });
+  }
+  // The approver inbox + policy. Both are the CALLER's own view: `pendingFor` only accepts `me`.
+  if (path === "/api/authoring/policy" && method === "GET") {
+    return route(async () => {
+      json(res, 200, { selfApprovalAllowed: selfApprovalAllowed() });
+    });
+  }
+  if (path === "/api/authoring/approvals" && method === "GET") {
+    return route(async () => {
+      if (url.searchParams.get("pendingFor") !== "me")
+        return json(res, 400, { error: msg("pendingFor must be 'me'") });
+      const rawLimit = url.searchParams.get("limit");
+      const limit = rawLimit === null ? undefined : Number(rawLimit);
+      if (limit !== undefined && !(Number.isInteger(limit) && limit >= 1))
+        return json(res, 400, { error: msg("limit must be a positive integer") });
+      const after = url.searchParams.get("after");
+      json(
+        res,
+        200,
+        await governance.pendingApprovalsFor(userId, {
+          ...(limit !== undefined && { limit }),
+          ...(after !== null && after !== "" && { after }),
+        })
+      );
+    });
+  }
+  // The version an approval binds, drawn for an approver who cannot read the lineage.
+  const approvalPreviewMatch = /^\/api\/authoring\/approvals\/([^/]+)\/preview$/.exec(path);
+  if (approvalPreviewMatch && method === "GET") {
+    return route(async () => {
+      json(
+        res,
+        200,
+        await governance.previewForApprover({
+          approvalId: decode(approvalPreviewMatch[1] as string),
+          approver: userId,
+          locale,
+        })
+      );
     });
   }
   // Approval vote is gated by APPROVER MEMBERSHIP (enforced in the service),

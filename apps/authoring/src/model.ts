@@ -184,18 +184,18 @@ interface VotableApproval {
 }
 
 /**
- * Whether the vote buttons are shown to `user`: a pending approval they have not voted on, they are
- * a LISTED approver, and they are not the one who asked for it (the two-person rule). The server
- * refuses anyone else with the same 404; this only keeps the UI from offering what cannot work.
+ * Whether the vote buttons are shown to `user`: a pending approval they have not voted on, and the
+ * server's `mayVote` rule (services/approvalPolicy.ts) says yes. By default that is a LISTED
+ * approver who is not the one who asked for it (the two-person rule); under the
+ * GENUI_ALLOW_SELF_APPROVAL opt-out (`selfApprovalAllowed`, read from `GET /api/authoring/policy`)
+ * an empty list means any signed-in user and the creator may vote. The server refuses anyone else
+ * with the same 404; this only keeps the UI from offering what cannot work.
  */
-export function canVote(a: VotableApproval, user: string): boolean {
-  return (
-    a.status === "pending" &&
-    user !== "" &&
-    user !== a.createdBy &&
-    a.approvers.includes(user) &&
-    !a.votes.some((v) => v.approver === user)
-  );
+export function canVote(a: VotableApproval, user: string, selfApprovalAllowed = false): boolean {
+  if (a.status !== "pending" || user === "" || a.votes.some((v) => v.approver === user))
+    return false;
+  if (selfApprovalAllowed) return a.approvers.length === 0 || a.approvers.includes(user);
+  return a.approvers.includes(user) && user !== a.createdBy;
 }
 
 /** The people who may be named as approvers: everyone but the one asking. */

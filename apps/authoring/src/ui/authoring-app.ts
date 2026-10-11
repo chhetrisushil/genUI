@@ -22,6 +22,7 @@ import "./version-graph.js";
 import "./op-panel.js";
 import "./history-panel.js";
 import "./governance-panel.js";
+import "./approval-inbox.js";
 import "./ingest-dialog.js";
 import "./preview-canvas.js";
 import "./refine-panel.js";
@@ -88,6 +89,10 @@ export class AuthoringApp extends LitElement {
   @state() private hydrated?: HydrateResult;
   @state() private hydrating = false;
   @state() private refineBusy = false;
+  /** The server's GENUI_ALLOW_SELF_APPROVAL opt-out, read once at sign-in. */
+  @state() private selfApprovalAllowed = false;
+  /** The shell shows the editor, or the approver inbox ("Awaiting your approval"). */
+  @state() private mode: "editor" | "inbox" = "editor";
   constructor() {
     super();
     localized(this);
@@ -131,6 +136,7 @@ export class AuthoringApp extends LitElement {
   private async loginAs(userId: string) {
     try {
       this.session = await client.login(userId);
+      this.selfApprovalAllowed = await client.selfApprovalAllowed().catch(() => false);
       sessionStorage.setItem("authoring.user", userId);
       await this.refreshList();
     } catch (e) {
@@ -389,6 +395,8 @@ export class AuthoringApp extends LitElement {
   private logout() {
     sessionStorage.removeItem("authoring.user");
     this.session = null;
+    this.mode = "editor";
+    this.selfApprovalAllowed = false;
     this.blueprints = [];
     this.currentId = null;
     this.graph = null;
@@ -491,6 +499,7 @@ export class AuthoringApp extends LitElement {
             .currentUser=${this.session?.id ?? ""}
             .users=${this.users}
             .headForeign=${this.graph.headForeign}
+            .selfApprovalAllowed=${this.selfApprovalAllowed}
             @governance-changed=${() => this.refreshList()}
           ></governance-panel>
         </div>
@@ -545,10 +554,29 @@ export class AuthoringApp extends LitElement {
         <span class="brand">⑂ ${t("GenUI Authoring")}</span>
         <span class="muted">${t("version control for blueprints")}</span>
         <span class="spacer"></span>
+        <div class="viewtoggle">
+          <span class="seg ${this.mode === "editor" ? "on" : ""}" @click=${() => (this.mode = "editor")}>${t("Editor")}</span>
+          <span class="seg ${this.mode === "inbox" ? "on" : ""}" @click=${() => (this.mode = "inbox")}>${t("Awaiting your approval")}</span>
+        </div>
         <span class="muted">${this.session.name ?? this.session.id}</span>
         <genui-locale-picker></genui-locale-picker>
         <button @click=${() => this.logout()}>${t("sign out")}</button>
       </header>
+      ${this.mode === "inbox" ? html`<approval-inbox @inbox-voted=${() => this.refreshList()}></approval-inbox>` : this.renderEditor()}
+      ${
+        this.showIngest
+          ? html`<ingest-dialog
+            @created=${(e: CustomEvent<{ id: string; fellBack: boolean }>) => this.onCreated(e.detail.id, e.detail.fellBack)}
+            @close=${() => (this.showIngest = false)}
+          ></ingest-dialog>`
+          : ""
+      }
+      ${this.renderToast()}
+    `;
+  }
+
+  private renderEditor() {
+    return html`
       <main>
         <div class="col">
           <div class="bar">
@@ -569,15 +597,6 @@ export class AuthoringApp extends LitElement {
         ${this.renderCenter()}
         ${this.renderRight()}
       </main>
-      ${
-        this.showIngest
-          ? html`<ingest-dialog
-            @created=${(e: CustomEvent<{ id: string; fellBack: boolean }>) => this.onCreated(e.detail.id, e.detail.fellBack)}
-            @close=${() => (this.showIngest = false)}
-          ></ingest-dialog>`
-          : ""
-      }
-      ${this.renderToast()}
     `;
   }
 
