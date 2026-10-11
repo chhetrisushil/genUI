@@ -227,7 +227,7 @@ describe("fork (U5: versions are stamped with the OWNING lineage)", () => {
       op: insert("root", widget("w1", "V")),
       author: "alice",
     });
-    const fork = await svc.forkBlueprint({ blueprintId: parentId, ownerId: "bob" });
+    const fork = await svc.forkBlueprint({ blueprintId: parentId, ownerId: "alice" });
     const childId = fork.lineage.id;
     expect(fork.lineage.forkedFrom).toBe(fork.lineage.genesisVersion);
     expect(fork.head.experienceId).toBe(parentId); // the barrier is the PARENT's version
@@ -235,7 +235,7 @@ describe("fork (U5: versions are stamped with the OWNING lineage)", () => {
     const edit = await svc.applyOp({
       blueprintId: childId,
       op: insert("root", widget("w2", "W")),
-      author: "bob",
+      author: "alice",
     });
     expect(edit.head?.experienceId).toBe(childId);
     expect(edit.head?.parents).toEqual([fork.head.versionHash]);
@@ -677,7 +677,7 @@ describe("merge", () => {
     const { svc, store, id } = await seeded();
     await svc.applyOp({ blueprintId: id, op: insert("root", widget("n", "V")), author: "x" });
     const fa = await svc.forkBlueprint({ blueprintId: id, ownerId: "alice" });
-    const fb = await svc.forkBlueprint({ blueprintId: id, ownerId: "bob" });
+    const fb = await svc.forkBlueprint({ blueprintId: id, ownerId: "alice" });
     const oa = await svc.applyOp({
       blueprintId: fa.lineage.id,
       op: { type: "setLabel", nodeId: "n", label: { key: "k1", fallback: "Ours" } },
@@ -847,5 +847,97 @@ describe("read model", () => {
     expect(g.operations.length).toBe(1);
     expect((await svc.listBlueprints("alice")).map((l) => l.id)).toEqual([id]);
     expect(await svc.listBlueprints("nobody")).toEqual([]);
+  });
+});
+
+describe("pre-flip cross-owner history (owner-bounded reads)", () => {
+  /** bob's lineage with a node `secret`, forked by alice TWICE (the old unchecked fork). */
+  async function crossOwner() {
+    const t = testService();
+    const bob = await t.svc.createBlueprint({ ownerId: "bob", title: "Bob board" });
+    const put = await t.svc.applyOp({
+      blueprintId: bob.lineage.id,
+      op: insert("root", widget("secret", "V")),
+      author: "bob",
+    });
+    const f1 = await t.svc.forkBlueprint({ blueprintId: bob.lineage.id, ownerId: "alice" });
+    const f2 = await t.svc.forkBlueprint({ blueprintId: bob.lineage.id, ownerId: "alice" });
+    return { ...t, bob, f1, f2, bobHead: put.versionHash as string };
+  }
+
+  it("a FOREIGN common ancestor is never the merge base: the neutral base is used", async () => {
+    const { svc, f1, f2 } = await crossOwner();
+    // theirs removes bob's node; ours keeps it. Against bob's version as base that reads as
+    // "theirs deleted it" and the merge DROPS it; against the neutral base `secret` is simply an
+    // addition on ours' side and stays.
+    const removed = await svc.applyOp({
+      blueprintId: f1.lineage.id,
+      op: { type: "removeNode", nodeId: "secret" },
+      author: "alice",
+    });
+    const kept = await svc.applyOp({
+      blueprintId: f2.lineage.id,
+      op: insert("root", widget("mine", "W")),
+      author: "alice",
+    });
+    const m = await svc.mergeBlueprints({
+      ourVersion: kept.versionHash as string,
+      theirVersion: removed.versionHash as string,
+      ownerId: "alice",
+      author: "alice",
+    });
+    expect(m.ok).toBe(true);
+    expect(nodeIds(m.partial as Experience)).toContain("secret");
+  });
+
+  it("an OWNED common ancestor is still the base (the same shape inside one owner)", async () => {
+    const t = testService();
+    const a = await t.svc.createBlueprint({ ownerId: "alice", title: "A" });
+    await t.svc.applyOp({
+      blueprintId: a.lineage.id,
+      op: insert("root", widget("secret", "V")),
+      author: "alice",
+    });
+    const f1 = await t.svc.forkBlueprint({ blueprintId: a.lineage.id, ownerId: "alice" });
+    const f2 = await t.svc.forkBlueprint({ blueprintId: a.lineage.id, ownerId: "alice" });
+    const removed = await t.svc.applyOp({
+      blueprintId: f1.lineage.id,
+      op: { type: "removeNode", nodeId: "secret" },
+      author: "alice",
+    });
+    const kept = await t.svc.applyOp({
+      blueprintId: f2.lineage.id,
+      op: insert("root", widget("mine", "W")),
+      author: "alice",
+    });
+    const m = await t.svc.mergeBlueprints({
+      ourVersion: kept.versionHash as string,
+      theirVersion: removed.versionHash as string,
+      ownerId: "alice",
+      author: "alice",
+    });
+    expect(m.ok).toBe(true);
+    expect(nodeIds(m.partial as Experience)).not.toContain("secret");
+  });
+
+  it("graphOf on a lineage whose head is filed under another owner is REDACTED (no head, no foreign entries)", async () => {
+    const { svc, f1, bobHead } = await crossOwner();
+    const g = await svc.graphOf(f1.lineage.id);
+    expect(g.headForeign).toBe(true);
+    expect(g.head).toBeUndefined();
+    expect(g.versions).toEqual([]);
+    expect(g.operations).toEqual([]);
+    // the lineage ROW is the caller's own record (the list returns it too); no graph entry names it
+    expect(JSON.stringify([g.versions, g.operations])).not.toContain(bobHead);
+  });
+
+  it("graphOf keeps the genesis entry when the fork's parent is the same owner's", async () => {
+    const t = testService();
+    const a = await t.svc.createBlueprint({ ownerId: "alice", title: "A" });
+    const f = await t.svc.forkBlueprint({ blueprintId: a.lineage.id, ownerId: "alice" });
+    const g = await t.svc.graphOf(f.lineage.id);
+    expect(g.headForeign).toBeUndefined();
+    expect(g.head).toBeDefined();
+    expect(g.versions.map((v) => v.versionHash)).toContain(a.head.versionHash);
   });
 });

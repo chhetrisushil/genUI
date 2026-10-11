@@ -68,7 +68,9 @@ const stringsOf = (v: unknown): string[] | undefined =>
  * The head, as a view a client can show: the graph plus whether the head is another principal's
  * (`headForeign`; then the view is redacted by `graphOf`: no head content, no foreign graph entries).
  */
-async function viewOf(id: string): Promise<Omit<authoring.GraphView, "headForeign"> & { headForeign: boolean }> {
+async function viewOf(
+  id: string
+): Promise<Omit<authoring.GraphView, "headForeign"> & { headForeign: boolean }> {
   const { headForeign, ...graph } = await authoring.graphOf(id);
   // Redacted (another owner's head) OR filed under another of the caller's own lineages.
   return {

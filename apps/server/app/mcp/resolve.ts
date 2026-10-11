@@ -190,5 +190,7 @@ export async function listPublishedDashboards(ownerId: string): Promise<Dashboar
     listings.push({ token: link.token, title: lineage.title, source: "authoring" });
   }
 
-  return ready ? { dashboards: listings } : { dashboards: listings, degraded: "authoring-unavailable" };
+  return ready
+    ? { dashboards: listings }
+    : { dashboards: listings, degraded: "authoring-unavailable" };
 }
