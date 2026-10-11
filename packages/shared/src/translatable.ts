@@ -64,7 +64,7 @@ export type TranslationMap = Record<string, string>;
  * is what stops the two drifting: a field that is collected is necessarily a field
  * that gets rewritten, and a field nobody rewrites is never sent for translation.
  */
-type Visit = (text: string, origin: TextOrigin, at?: Site) => string;
+export type Visit = (text: string, origin: TextOrigin, at?: Site) => string;
 
 /**
  * What is being visited, for consumers that need more than the text.
@@ -103,11 +103,39 @@ function visitMessage(
   );
 }
 
-/** Rewrite `value` when it is a non-blank string; otherwise leave it alone. */
+/**
+ * A loom-ui `LocalizedText` (`{ key, fallback }`), the Experience's message. Declared here, not
+ * imported, so this module stays free of a runtime dependency on loom-ui.
+ */
+export interface ExperienceText {
+  key: string;
+  fallback: string;
+}
+
+export function isExperienceText(value: unknown): value is ExperienceText {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+  const v = value as { key?: unknown; fallback?: unknown };
+  return typeof v.key === "string" && v.key !== "" && typeof v.fallback === "string";
+}
+
+/**
+ * Rewrite `value` when it is a non-blank string, or a `{ key, fallback }` text whose fallback is
+ * non-blank (the key survives translation, as `visitMessage` keeps a localized value's); otherwise
+ * leave it alone. A text whose key IS its fallback is the Experience's spelling of a bare string
+ * (spec 4.4: a bare string becomes `key = text`), so it is visited as keyless.
+ */
 function visitOptional(value: unknown, origin: TextOrigin, visit: Visit, where?: string): unknown {
-  return typeof value === "string" && value.trim() !== ""
-    ? visit(value, origin, where === undefined ? undefined : { where })
-    : value;
+  if (typeof value === "string" && value.trim() !== "")
+    return visit(value, origin, where === undefined ? undefined : { where });
+  if (isExperienceText(value) && value.fallback.trim() !== "") {
+    const keyed = value.key !== value.fallback;
+    const next = visit(value.fallback, origin, {
+      ...(keyed && { key: value.key }),
+      ...(where !== undefined && { where }),
+    });
+    return next === value.fallback ? value : { ...value, fallback: next };
+  }
+  return value;
 }
 
 // ── Layout traversal ─────────────────────────────────────────────────────────
@@ -128,7 +156,7 @@ function walkFormFields(fields: unknown, visit: Visit, where = "Form"): unknown 
   });
 }
 
-function walkConfig(
+export function walkConfig(
   config: Record<string, unknown> | undefined,
   visit: Visit,
   where = "Dashboard"
@@ -137,7 +165,7 @@ function walkConfig(
   const next: Record<string, unknown> = { ...config };
 
   // A note/text_block's inline prose — the composer's own writing.
-  if (typeof next.text === "string")
+  if (typeof next.text === "string" || isExperienceText(next.text))
     next.text = visitOptional(next.text, "authored", visit, `${where} > text`);
 
   if (next.form !== null && typeof next.form === "object") {
@@ -403,7 +431,7 @@ function visitUnit(unit: string | undefined, visit: Visit): { unit?: string } {
 // ── Collect / apply, both built on the traversals above ──────────────────────
 
 /** A visitor that records what it sees and changes nothing. */
-function collector(): { visit: Visit; result: () => TranslatableText[] } {
+export function collector(): { visit: Visit; result: () => TranslatableText[] } {
   // First-encounter order, so a batch sent for translation reads top-to-bottom the
   // way the page does — which is also the order a reviewer would expect.
   const seen = new Map<string, { origin: TextOrigin; key?: string; where?: string }>();
@@ -445,7 +473,7 @@ function collector(): { visit: Visit; result: () => TranslatableText[] } {
  * under the key wins where one exists, and everything else keeps resolving
  * through the English-keyed entries that are already shipped.
  */
-function applier(map: TranslationMap): Visit {
+export function applier(map: TranslationMap): Visit {
   return (text, _origin, at) => {
     const hit = (at?.key !== undefined ? map[at.key] : undefined) ?? map[text];
     return typeof hit === "string" && hit !== "" ? hit : text;
