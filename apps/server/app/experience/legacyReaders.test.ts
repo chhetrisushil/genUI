@@ -44,6 +44,26 @@ const ALLOWED: Record<string, { hits: number; why: Why; note: string }> = {
     why: "columns",
     note: "6.3 V1: `--verify` re-runs the conversion on the live legacy rows",
   },
+  "app/store/migrations/2026-10-drop-legacy.ts": {
+    hits: 8,
+    why: "columns",
+    note: "6.3 X1: the drop itself (DROP COLUMN public_layout / private_manifest, the lock list and the archive of the waived checkpoint rows)",
+  },
+  "app/store/migrations/dropExport.ts": {
+    hits: 6,
+    why: "columns",
+    note: "6.3 X1: the forensic export reads the legacy columns it is about to drop",
+  },
+  "app/store/migrations/dropState.ts": {
+    hits: 2,
+    why: "columns",
+    note: "6.3 X1: the boot guard's probe for whether the legacy columns still exist",
+  },
+  "app/store/migrations/legacy/ddl.ts": {
+    hits: 2,
+    why: "columns",
+    note: "6.3 X1: the legacy DDL the migrations' own tests recreate (the fresh baseline no longer has the columns)",
+  },
   "app/store/migrations/2026-10-authoring-experience.ts": {
     hits: 1,
     why: "authoring",
@@ -171,6 +191,10 @@ describe("legacy projection readers", () => {
   // above already account for, or be one of the reviewed reads below that are NOT a checkpoint
   // column (exact counts). A new reader behind an unlisted receiver name fails here.
   const NOT_A_CHECKPOINT: Record<string, { hits: number; note: string }> = {
+    "app/store/migrations/dropCli.ts": {
+      hits: 1,
+      note: "attestation.manifest / the export manifest: the EXPORT's MANIFEST.json, not a checkpoint manifest",
+    },
     "app/store/migrations/legacy/forward.ts": {
       hits: 2,
       note: "bp.layout / state.layout: the Blueprint's own layout node (authoring forward)",

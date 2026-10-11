@@ -539,7 +539,7 @@ export async function dropLegacy(pool: Pool, opts: DropOptions): Promise<DropRep
     const recordedMigrations: string[] = [];
     for (const id of [DASHBOARDS_ID, AUTHORING_ID]) {
       const r = await c.query(
-        `INSERT INTO app.schema_migrations (id, report) VALUES ($1, $2::jsonb) ON CONFLICT (id) DO NOTHING`,
+        "INSERT INTO app.schema_migrations (id, report) VALUES ($1, $2::jsonb) ON CONFLICT (id) DO NOTHING",
         [
           id,
           JSON.stringify({

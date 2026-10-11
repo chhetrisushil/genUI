@@ -539,6 +539,8 @@ const FENCE_INSIDE = "apps/server/app/store/migrations/";
 /** The migration itests, by pattern; plus reasoned exceptions by name. */
 const FENCE_MIGRATE_ITESTS = /^apps\/server\/test\/migrate-[\w-]+\.itest\.ts$/;
 const FENCE_EXCEPTIONS: Record<string, string> = {
+  "apps/server/test/db.ts":
+    "migrateLoomDb({ legacy: true }): the migrations' own itests ask for the pre-6.3 objects (legacy/ddl.ts) a fresh database no longer has",
   "apps/server/test/authoring.itest.ts":
     "seeds a LEGACY authoring world (legacySeed.test-support) to prove the unmigrated-database 503 boot guard on the real routes",
 };
@@ -709,6 +711,7 @@ describe("G-H (code): `v_` hashes are minted only by legacy/model.ts", () => {
     expect(shapes).toEqual({
       "apps/server/app/store/migrations/2026-10-authoring-experience.ts": 1, // the SQL census
       "apps/server/app/store/migrations/authoringPlan.ts": 1, // LEGACY_HASH: which lineages are still legacy
+      "apps/server/app/store/migrations/dropState.ts": 1, // the boot guard's "dropped by hand" probe (X1)
     });
   });
 

@@ -7,6 +7,7 @@ import { Pool as PgPool, type Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { legacyFixtures } from "../app/experience/fixtures.test-support";
 import type { PlanManifest } from "../app/planner/plan";
+import { authoringReady } from "../app/store/authoringVersions";
 import { PgContentStore } from "../app/store/content";
 import { createDashboard } from "../app/store/dashboards";
 import { experienceBlobs } from "../app/store/experiences";
@@ -20,10 +21,10 @@ import {
   verifyAuthoring,
 } from "../app/store/migrations/2026-10-authoring-experience";
 import {
+  MIGRATION_ID as DROP_ID,
   DROP_STEPS,
   type DropReport,
   type DropStep,
-  MIGRATION_ID as DROP_ID,
   MIGRATION_LOCK_KEY,
   NEW_HASH_CHECKS,
   archiveRowProblem,
@@ -57,7 +58,6 @@ import {
   waiverSubject,
 } from "../app/store/migrations/waivers";
 import { assertSchemaGeneration, readDropState } from "../app/store/schemaGeneration";
-import { authoringReady } from "../app/store/authoringVersions";
 import { scripts } from "../app/wiring";
 import { bootstrapLoomDb, resetAppTables } from "./db";
 import { apiClient, login, startTestServer } from "./server";
@@ -220,13 +220,13 @@ async function cli(args: string[]): Promise<{ code: number; out: string }> {
   const code = await runDropCli(args, { DATABASE_URL_LOOM: scratch.url }, (l) => lines.push(l));
   return { code, out: lines.join("\n") };
 }
-const waiveArgs = (file: string): string[] => [
+const waiveArgs = (file: string, operator = OPERATOR): string[] => [
   "--waive-file",
   file,
   "--allowed-signers",
   signing.allowedSigners,
   "--operator",
-  OPERATOR,
+  operator,
 ];
 let exportSeq = 0;
 /** `--export` into a fresh directory; the manifest path. */
@@ -868,6 +868,10 @@ describe.skipIf(!haveSsh)(
       await seedAuthorityWorld(new LegacyWorld(pool));
       await migrateAuthoring(pool, { dryRun: false });
       await migrateDashboards(pool, { dryRun: false });
+      // bp_cu is the world's deliberately-unprovable collision: its approval, report and promotion
+      // keep v_ pointers (not waivable; an operator resolves them). Resolve them here.
+      for (const t of ["blueprint_promotions", "approvals", "presubmit_reports"])
+        await pool.query(`DELETE FROM app.${t} WHERE blueprint_id = 'bp_cu'`);
       await pool.query(
         "INSERT INTO app.schema_migrations (id, report) VALUES ($1, '{}') ON CONFLICT DO NOTHING",
         [SCHEMA_GENERATION_ID]
@@ -876,7 +880,12 @@ describe.skipIf(!haveSsh)(
       const waivable = s.blockers.filter((b) => b.waiver !== undefined).filter(uniqueSubjects());
       expect(waivable.map((b) => b.waiver?.kind)).toContain("authoring-replay-acknowledged");
       const file = waiverFile(waivable.map((b) => sign(b)));
-      expect((await statusWith(file)).readyToDrop).toBe(true);
+      const ready = await statusWith(file);
+      expect(
+        ready.blockers.filter((b) => !b.waived).map((b) => `${b.class} ${b.subject}`),
+        ready.waiverErrors.join(";")
+      ).toEqual([]);
+      expect(ready.readyToDrop).toBe(true);
       const lineages = await count("SELECT count(*) AS n FROM app.blueprint_lineages");
       const approvals = await count("SELECT count(*) AS n FROM app.approvals");
       const { manifest } = await takeExport(waiveArgs(file));
@@ -900,8 +909,8 @@ describe.skipIf(!haveSsh)(
       const good = [...lineage, ...rest].map((b) => sign(b));
       const { manifest } = await takeExport();
       const before = await fingerprint();
-      const attempt = async (entries: unknown[], re: RegExp, label: string) => {
-        const r = await cli(liveArgs(manifest, waiveArgs(waiverFile(entries))));
+      const attempt = async (entries: unknown[], re: RegExp, label: string, op = OPERATOR) => {
+        const r = await cli(liveArgs(manifest, waiveArgs(waiverFile(entries), op)));
         expect(r.code, `${label}\n${r.out}`).toBe(2);
         expect(r.out, label).toMatch(re);
         expect(await fingerprint(), label).toEqual(before);
@@ -921,7 +930,8 @@ describe.skipIf(!haveSsh)(
       await attempt(
         [sign(lineage[0] as Blocker, {}, "op-1"), ...good.slice(1)],
         /also the operator/,
-        "operator"
+        "operator",
+        "op-1"
       );
       // 4. a wrong content digest (the subject is not what was signed)
       await attempt(

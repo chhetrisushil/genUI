@@ -114,10 +114,16 @@ async function heldAdvisoryLocks(c: PoolClient, keys: Record<string, number>): P
 }
 
 /** The recorded drop report when the legacy world is already gone (the record AND the schema agree), else undefined. */
+export interface RecordedDrop {
+  readiness?: {
+    dashboards?: { convertedAll?: boolean };
+    authoring?: { convertedAll?: boolean };
+  };
+}
 export async function recordedDrop(
   c: Pick<PoolClient, "query">
-): Promise<Record<string, any> | undefined> {
-  const { rows } = await c.query<{ report: Record<string, any> | null; bv: string | null }>(
+): Promise<RecordedDrop | undefined> {
+  const { rows } = await c.query<{ report: RecordedDrop | null; bv: string | null }>(
     "SELECT m.report, to_regclass('app.blueprint_versions')::text AS bv FROM app.schema_migrations m WHERE m.id = $1",
     [DROP_MIGRATION_ID]
   );
