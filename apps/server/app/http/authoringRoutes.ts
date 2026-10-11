@@ -3,6 +3,7 @@ import { msg } from "@genui/i18n";
 import { SourceKind } from "@genui/shared";
 import { Operation as OperationSchema } from "@loom-ui/core";
 import { authorOpRefusal } from "../authoring/ops";
+import { saltClientOrder } from "../authoring/orderKeys";
 import { UserFacingError } from "../errors";
 import { authoringAccess as access } from "../services/authoringAccess";
 import * as authoring from "../services/authoringBlueprints";
@@ -310,9 +311,15 @@ export async function routeAuthoring(h: AuthoringHttp): Promise<boolean> {
             error: `provider script ${ref} is not in the content store`,
           });
       }
+      // The client's order key is only a POSITION hint (it mints unsalted keys, so two owners
+      // appending from the same siblings would tie): the server re-mints it author-salted.
+      const op =
+        parsed.data.type === "insertNode" || parsed.data.type === "moveNode"
+          ? saltClientOrder(parsed.data, (await authoring.loadHead(id)).head, userId)
+          : parsed.data;
       const result = await authoring.applyOp({
         blueprintId: id,
-        op: parsed.data,
+        op,
         author: userId,
         ...(isString(body.expectedHead) && { expectedHead: body.expectedHead }),
       });
