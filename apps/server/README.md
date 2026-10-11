@@ -44,7 +44,7 @@ repair     hydrate (owner/editor, head) → repair-experience → reviseForDrift
 
 ## Dashboard storage (6.1)
 
-A dashboard checkpoint is a sealed loom-ui **Experience**, and since 6.3 D1b it is written in **that format only**. The legacy `public_layout` / `private_manifest` columns are no longer written (new rows leave them `NULL`; `migrate.ts` made them nullable) and nothing reads them: no lazy conversion, no legacy fallback, no dual-write. The columns themselves are dropped by the later drop migration (X1).
+A dashboard checkpoint is a sealed loom-ui **Experience**, and since 6.3 D1b it is written in **that format only**. The legacy `public_layout` / `private_manifest` columns no longer exist (dropped in 6.3 X1) and nothing reads them: no lazy conversion, no legacy fallback, no dual-write.
 
 ### Tables (`app/store/migrate.ts`, additive, run at boot)
 
@@ -52,7 +52,7 @@ A dashboard checkpoint is a sealed loom-ui **Experience**, and since 6.3 D1b it 
 |---|---|
 | `app.content_blobs(address PK, bytes, size)` | Content-addressed bytes: sealed Experiences and QuickJS reshape scripts. |
 | `app.experience_versions(version_hash PK, dashboard_id, content_ref → content_blobs)` | Maps a version to its blob. `dashboard_id` is advisory (first writer wins); authorise through the checkpoint's dashboard, never this column. |
-| `app.checkpoints.version_hash` → `experience_versions` | The version this checkpoint is. **`NULL` marks an unconverted legacy row**, which the boot guard refuses to start on unless it is archived (below). |
+| `app.checkpoints.version_hash` → `experience_versions` | The version this checkpoint is. `NULL` marks an archived checkpoint (the viewer routes answer 410). |
 | `app.checkpoints.fields` | The dashboard fields beside the Experience: `title`, `timeRange`, the filter catalogue, and the view kinds. |
 | `app.checkpoints.editor_label` | The editor-only words behind a neutral `label` (a generate prompt or a refine instruction). See *Provider privacy*. |
 | `app.share_recipients(dashboard_id, user_id, token)` | Who opened the dashboard through which share link. This is the live-event audience. |
@@ -64,59 +64,13 @@ A dashboard checkpoint is a sealed loom-ui **Experience**, and since 6.3 D1b it 
 
 Every process that reads or writes checkpoints calls `attachDurableContent()` once, after the migration. That includes `main.ts`, `scripts/boot-tools.ts` and the in-process test harnesses. Without it, a version written elsewhere is unreadable, and one written here cannot be recorded (`experience_versions` FK-references the blob).
 
-### Unconverted rows and the boot guard (`version_hash IS NULL`)
-The server does **not** convert an old row on the fly (6.3 D1b): a checkpoint is either converted or it is not servable. So `app/main.ts` runs `assertSchemaGeneration` (`app/store/schemaGeneration.ts`) right after the schema migrations and before anything listens:
-- **Any unconverted checkpoint** (no `version_hash`, or a version with no `fields`) that is not archived makes the server **refuse to start**: exit 1, a loud message naming the first ten rows and the fix (`migrate:dashboards -- --dry-run`, then `--confirm-live`; `migrate:status` lists what still blocks; a row that cannot convert is covered by a signed waiver, below). The guard runs right after the additive schema migrations and before the retention sweep, so a refused start changes no dashboard row or version and deletes no blob. This is deliberate (ruling U-S): booting and answering 410 for an unconverted dashboard would turn a migration nobody ran into a quiet outage of the end-user surface.
-- **An archived row** does not block. A version-less checkpoint counts as archived in exactly two ways: (a) a REAL drop-migration archive row, i.e. a `checkpoint-archive` row in `app.legacy_archive` with a non-null `waiver` and a `payload_sha256` that matches its `payload`; or (b) a VALID SIGNED `checkpoint-archive` WAIVER supplied at boot: `GENUI_WAIVE_FILE=<waivers.json> GENUI_OPERATOR=<you>` (and `GENUI_ALLOWED_SIGNERS=<file>`, default `ops/waiver-allowed-signers`), verified by the same code `migrate:status` uses (an approver's `ssh-keygen -Y verify` signature, signer is not the operator, `contentSha256` equal to the live row's digest). Without (b) the cycle never closes: the drop migration requires this guard's marker, and the archive row only exists after the drop. A void, stale, unsigned, operator-signed or wrong-kind waiver does not count; a row `migrate:dashboards` would convert, and a version with no fields, are never waivable. A row covered this way serves 410 until the drop migration archives it. Every viewer route (public page and its hydrate, shared view, A2UI, experiments, MCP App, codegen, hydrate) answers **410 `{ "archived": true }`**, never a 500, and nothing of the legacy columns; the studio shows the archived notice; restore/fork of it and every write on an archived head are 410 too. The owner's detail GET answers 200 without a wire so the history stays navigable.
-- **A pass** records `2026-10-schema-generation-6.3` in `app.schema_migrations` (the drop migration requires it: proof a 6.3 server has run against this database). A fresh database passes.
-- It fails **closed**: a guard that cannot read the table is a refusal too.
-
-The shared dev/test database is also the one the e2e server boots on, so an itest that creates an unconverted row on purpose (`migrate-dashboards.itest.ts`, the archived describe in `dashboards-experience.itest.ts`) removes it again before it ends.
-
-### Migrating stored dashboards (`app/store/migrations/2026-09-23-dashboards-experience.ts`)
-A one-off, versioned, idempotent script converts every legacy checkpoint (`version_hash IS NULL`) into a sealed Experience. It runs `convertLegacyRow` and `persistConversion` (the dashboard path no longer has its own copy: the lazy conversion was deleted in 6.3 D1b) and still applies the reverse check; the readiness tooling (V1) lifts that check. Node ids are preserved, templates rewritten, cross-handle dependencies inlined. `intent` is synthesized from the dashboard's generate prompt, else the row's own title (as the lazy path did). Each dashboard converts parents first, and each child is parented on the hash its parent row already has (never a re-derived one).
-
-```
-pnpm --filter @genui/server migrate:dashboards -- --dry-run      [--database-url URL] [--report out.json]
-pnpm --filter @genui/server migrate:dashboards -- --confirm-live [--database-url URL] [--report out.json]
-```
-
-Before a live run:
-- **Take a backup or snapshot** of the database. The run is idempotent and per-dashboard transactional, but a snapshot is the only rollback for a conversion you decide you did not want.
-- Run `--dry-run` on a **restored copy** of production first. The dry run does everything the live run does except write: its report is what the live run will produce.
-- Only **one run at a time** (dry or live): a run takes a Postgres session advisory lock (`pg_try_advisory_lock(7302309231)`, on a dedicated connection held for the whole run) and a second one exits 2 with a message instead of racing it. The lock connection is probed before every dashboard: if it dies (the lock is then released silently), the run aborts with a partial report and exit 1 rather than continuing unlocked.
-
-`--database-url` defaults to `DATABASE_URL_LOOM`. The CLI accepts only `--dry-run`, `--confirm-live`, `--database-url URL` and `--report FILE`. Anything else (a typo such as `--databse-url`, a stray positional, the `--database-url=URL` form, a value-flag given twice, `--dry-run` with `--confirm-live`) is refused with exit 2, so a mistyped target can never fall back to the environment. A missing, empty, or `--`-prefixed value for `--database-url` and `--report` is refused the same way. It prints the redacted target (`host:port/db`, and whether it came from the flag or the environment) before it starts; a URL that is not `postgres://`/`postgresql://` with a host prints `(not echoed)`. `--report` is checked writable before the run and rewritten atomically (temp file, then rename) as the run progresses, and once more if the run crashes (`partial`/`aborted`/`error` fields), so a crash leaves a partial report.
-
-Exit codes: `0` clean; `1` any row `failed` or `rolled-back` (dry run included), or the run crashed or lost its lock connection; `2` refused before running (bad arguments, unwritable report, another run holds the lock).
-
-A dashboard whose **COMMIT fails** counts as `failed` (its converted rows show `rolled-back`). If the connection died *during* the COMMIT the server may have committed, so the report says the dashboard **"may have been rolled back"**: the outcome is ambiguous. A re-run is idempotent (it reads only rows that are still legacy) and settles it.
-
-`app.schema_migrations` means "this migration completed": the live run records itself **only when `failed === 0` and `rolledBack === 0`**. A run that leaves refused, not-dual-writable or failed rows is not recorded (its report is the `--report` file); the verify step below is the source of truth. A run without `--dry-run` or `--confirm-live` is refused (exit 2). User-registered widgets are loaded from the migration's own database before it starts, so a user-component checkpoint converts from the CLI as it does in the server.
-
-Lock impact while the app is serving: **one transaction per dashboard**, never per batch. A lock is held for one dashboard's rows (a handful of inserts), well under the server's 15s `statement_timeout`. Two migration runs cannot race (the advisory lock); a dashboard whose transaction fails rolls back (`failed`, exit 1) and a re-run converts it. The scans for `version_hash IS NULL` are sequential; that is acceptable at current table sizes, so no index (and no schema migration) is added for them. Dashboards are read a page of ids at a time (keyset on `dashboard_id`) and each dashboard's rows, known hashes and generate prompt are read when it is processed, so memory does not grow with the table.
-
-The report (`--report`; the live run also stores it, without the clean rows, in `app.schema_migrations.report`). Each row has a `status`:
-- `converted` / `would-convert` (dry run): re-pointed at (or would get) its `versionHash`.
-- `skipped`: the dashboard path converted the row while the run was in flight (`versionHash` is the hash the row actually has, and its children are parented on it; the run's own conversion is rolled back, no orphan version is left), or the row/dashboard was deleted mid-run (`skipReason`).
-- `refused`: the converter refuses the row (e.g. `schema-unpinned`: a pin is never invented). It stays legacy.
-- `not-dual-writable`: the row converts forward but its Experience cannot project back onto the legacy columns (any blocking reverse finding: `dependency-not-projected`, `shared-handle-type-mismatch`, `unprojectable-reshaper`, ...). Every later dual-written edit would 422, so, exactly like the dashboard path, the row is **not converted** and stays legacy. Reported with the reverse finding codes.
-- `failed`: a **thrown** (transient) error (`convert-threw`, deadlock, timeout, FK race). The whole dashboard rolls back (its earlier rows show `rolled-back`, its later rows `not-attempted`), so a re-run converts it in order.
-- `unresolved-template` (a finding, not a status): a template reads a step that does not exist. The row still converts (hydration reports it per load); this surfaces a latent bug.
-
-Counters: `scanned` (rows read), `converted`, `wouldConvert`, `skipped`, `failed` (refused + not-dual-writable + thrown; **the CLI exits 1 while it is non-zero**, dry run included), `notDualWritable` (a subset of `failed`), `rolledBack`, `parentUnconverted`.
-
-**A refused or not-dual-writable row does not block its dashboard**: its later rows still convert, without that parent, and are flagged `parentUnconverted: true` (they get a version with no parent). **A re-run does not re-parent them**: their versions are already written, and only the still-legacy row is read again. A thrown failure is different: nothing of that dashboard was written, so the re-run produces the correct chain.
-
-Verify after the live run:
-
-```sql
-SELECT count(*) FROM app.checkpoints WHERE version_hash IS NULL;
-```
-
-It reads 0 once every row has converted. A non-zero count is exactly the refused, not-dual-writable and failed rows in the report.
-
-Order: run this migration **before** the first 6.3 server boots against a database (the boot guard refuses to start while any row is unconverted). The old `public_layout` and `private_manifest` columns are **not** dropped here: the later drop migration removes them.
+### The pre-6.3 boot guard
+The legacy artifact model is gone from the code (6.3 F5; history in the root README). `app/main.ts` runs
+`assertNoLegacyObjects` (`app/store/legacyGuard.ts`) FIRST, before any schema migration, sweep or listener: a database
+that still holds `app.blueprint_versions` or the `public_layout` / `private_manifest` checkpoint columns is refused
+(exit 1, nothing changed: "this server cannot open a pre-6.3 database; restore it with a 6.3-era release and run the drop
+first"). It fails closed. `app.checkpoints.version_hash IS NULL` now only means an archived checkpoint, which the viewer
+routes answer with 410.
 
 ### Retention
 Deleting a dashboard runs as one transaction:

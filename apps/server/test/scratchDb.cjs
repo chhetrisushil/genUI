@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Scratch databases for the tests that run an IRREVERSIBLE migration (6.3 X1). Plain CommonJS on
+// Scratch databases for the tests that must not touch the shared one (the pre-6.3 boot guard, 6.3 F5). Plain CommonJS on
 // purpose: a test needs the database to exist AND DATABASE_URL_LOOM to point at it BEFORE any app
 // module loads (the app opens its pools at import time), i.e. synchronously, inside `vi.hoisted`.
 // That is only possible by running this as a child process (`execFileSync`).

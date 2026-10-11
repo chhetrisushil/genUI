@@ -6,16 +6,9 @@ import { genesis } from "@loom-ui/core";
 import { seal } from "@loom-ui/core/log";
 import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { AUTHORING_MIGRATION_ID, putAuthoringVersion } from "../app/store/authoringVersions";
+import { putAuthoringVersion } from "../app/store/authoringVersions";
 import { PgContentStore } from "../app/store/content";
 import { experienceBlobs } from "../app/store/experiences";
-import { migrateAuthoring } from "../app/store/migrations/2026-10-authoring-experience";
-import {
-  LegacyWorld,
-  seedAuthorityWorld,
-  seedMainWorld,
-  seedQuarantineWorld,
-} from "../app/store/migrations/legacy/legacySeed.test-support";
 import { migrateLoomDb, resetAppTables } from "./db";
 import { assertNoLegacyHashes } from "./legacyHashCensus";
 import { type ApiClient, apiClient, login, startTestServer } from "./server";
@@ -92,7 +85,7 @@ async function boot(): Promise<void> {
 }
 
 beforeAll(async () => {
-  pool = await migrateLoomDb({ legacy: true });
+  pool = await migrateLoomDb();
   experienceBlobs.attach(new PgContentStore(pool));
   await resetAppTables(pool);
   localesDir = fs.mkdtempSync(path.join(os.tmpdir(), "genui-authoring-i18n-"));
@@ -1151,199 +1144,6 @@ describe("the parked execution of a superseded approval is cancelled at boot", (
 });
 
 // ═════════════════════════════════════════════════════════════════════════════════════════════
-describe("the boot guard: 503 before the migration is recorded, and while anything is quarantined", () => {
-  const NOT_MIGRATED = "authoring data not migrated";
-
-  /** Every authoring route a client can reach, as (method, path, body). */
-  const surface = (token: string): Array<[string, string, unknown?]> => [
-    ["GET", "/api/authoring/blueprints"],
-    ["POST", "/api/authoring/blueprints", { title: "x" }],
-    ["GET", "/api/authoring/tools?component=metric_card"],
-    ["POST", "/api/authoring/ingest", { kind: "prompt", text: "a\nb" }],
-    ["POST", "/api/authoring/merge", { ourVersion: "x", theirVersion: "y" }],
-    ["GET", "/api/authoring/versions/sha256:x"],
-    ["POST", "/api/authoring/approvals/appr_x/vote", { decision: "approve" }],
-    ["GET", "/api/authoring/blueprints/bp_l1"],
-    ["POST", "/api/authoring/blueprints/bp_l1/op", { op: { type: "removeNode", nodeId: "m1" } }],
-    ["POST", "/api/authoring/blueprints/bp_l1/refine", { instruction: "add a table" }],
-    ["POST", "/api/authoring/blueprints/bp_l1/fork", {}],
-    ["POST", "/api/authoring/blueprints/bp_l1/scrub", {}],
-    ["POST", "/api/authoring/blueprints/bp_l1/rebase", { ontoVersion: "x" }],
-    ["GET", "/api/authoring/blueprints/bp_l1/governance"],
-    ["POST", "/api/authoring/blueprints/bp_l1/presubmit", {}],
-    ["POST", "/api/authoring/blueprints/bp_l1/approvals", {}],
-    ["GET", "/api/authoring/blueprints/bp_l1/release-locales"],
-    ["POST", "/api/authoring/blueprints/bp_l1/promote", {}],
-    ["POST", "/api/authoring/blueprints/bp_l1/rollback", { versionHash: "x" }],
-    ["POST", "/api/authoring/blueprints/bp_l1/publish", {}],
-    [
-      "POST",
-      "/api/authoring/blueprints/bp_l1/bind-tool",
-      { nodeId: "m1", toolName: "sales.summary" },
-    ],
-    ["POST", "/api/authoring/blueprints/bp_l1/hydrate", {}],
-    ["GET", `/api/authoring/public/${token}`],
-  ];
-
-  const expectClosed = async (token: string): Promise<void> => {
-    for (const [method, p, body] of surface(token)) {
-      // the public page is above the auth gate: no credentials needed to be refused
-      const res = p.startsWith("/api/authoring/public/")
-        ? await fetch(`${baseUrl}${p}`)
-        : await alice(method, p, body);
-      expect(res.status, `${method} ${p}`).toBe(503);
-      expect(await res.text(), `${method} ${p}`).toContain(NOT_MIGRATED);
-    }
-    // The OTHER doors to an authoring page reach it without the router: the MCP surface and the
-    // Slack bot. Each inherits the guard from `publicPayload` / the listing, or this fails.
-    const { resolveDashboardPayload, listPublishedDashboards } = await import("../app/mcp/resolve");
-    const refused = { status: 503, message: expect.stringContaining(NOT_MIGRATED) };
-    await expect(resolveDashboardPayload(token)).rejects.toMatchObject(refused); // MCP resolve
-    await expect(resolveDashboardPayload(token, "en")).rejects.toMatchObject(refused); // Slack's call
-    // MCP list: a healthy STUDIO dashboard is still listed; only the authoring entries are omitted
-    // and the result says so (never a silent short list).
-    await sql(
-      "INSERT INTO app.dashboards (id, owner_id, title, published_checkpoint_id) VALUES ('d_studio', 'alice', 'Studio board', 'ck_x') ON CONFLICT DO NOTHING"
-    );
-    await sql(
-      "INSERT INTO app.published_links (token, dashboard_id, publisher_id) VALUES ('tok_studio', 'd_studio', 'alice') ON CONFLICT DO NOTHING"
-    );
-    const listed = await listPublishedDashboards("alice");
-    expect(listed.degraded).toBe("authoring-unavailable");
-    expect(listed.dashboards.map((d) => [d.token, d.source])).toEqual([["tok_studio", "studio"]]);
-    const { createBot } = await import("../app/slack/bot");
-    const sent: string[] = [];
-    const blocks: string[] = [];
-    const slack = {
-      async botUserId() {
-        return "UBOT";
-      },
-      async post(m: { channel: string; text: string; blocks?: unknown }) {
-        sent.push(m.text);
-        blocks.push(JSON.stringify(m.blocks ?? []));
-        return { channel: m.channel, ts: `${sent.length}.0001` };
-      },
-      async update(m: { text: string }) {
-        sent.push(m.text);
-      },
-      async openSocket() {
-        throw new Error("not used");
-      },
-      async uploadImage() {
-        return { id: "F1" };
-      },
-    };
-    const bot = createBot({ client: slack as never, principal: "alice" });
-    for (const text of ["<@UBOT> list", "<@UBOT> open revenue"])
-      await bot.handle(
-        { type: "app_mention", text, user: "U_HUMAN", channel: "C1", ts: `${Date.now()}.0001` },
-        "UBOT"
-      );
-    expect(sent.length).toBeGreaterThanOrEqual(2);
-    // `list` still shows the studio board plus the degraded note; `open` of a missing one warns.
-    const listBlocks = blocks.join("\n");
-    expect(listBlocks).toContain("Studio board");
-    expect(listBlocks).toContain("authoring data is not migrated");
-    expect(sent.join("\n")).toContain("authoring data is not migrated");
-  };
-
-  let main: Awaited<ReturnType<typeof seedMainWorld>>;
-
-  it("legacy data present and no migration recorded: EVERY authoring route (and the public page) is 503", async () => {
-    await resetAppTables(pool);
-    main = await seedMainWorld(new LegacyWorld(pool));
-    await sql("DELETE FROM app.schema_migrations WHERE id = $1", [AUTHORING_MIGRATION_ID]);
-    await expectClosed("tok_l1");
-    // the rest of the product is untouched
-    expect((await alice("GET", "/api/applications")).status).toBe(200);
-  });
-
-  it("a quarantined lineage keeps the guard CLOSED (nothing recorded), public pages included — fail loud, no partial service", async () => {
-    await resetAppTables(pool);
-    const legacy = new LegacyWorld(pool);
-    const q = await seedQuarantineWorld(legacy);
-    // A healthy lineage with a v_ production pointer and a public link: only LEGACY publish.ts
-    // ever resolved it, and while anything is quarantined the answer is 503, not a half page.
-    const headHash = (q.healthy[q.healthy.length - 1] as { versionHash: string }).versionHash;
-    await legacy.publicLink("tok_q", "bp_ok");
-    await legacy.promotion({
-      id: "promo_q",
-      lineage: "bp_ok",
-      version: headHash,
-      reportHash: await legacy.report("bp_ok", headHash),
-      approvalId: "ap_ok",
-    });
-    const report = await migrateAuthoring(pool, { dryRun: false });
-    expect(report.lineages.quarantined).toBeGreaterThan(0);
-    expect(report.recorded).toBe(false);
-    expect(
-      await count("SELECT count(*) AS n FROM app.schema_migrations WHERE id = $1", [
-        AUTHORING_MIGRATION_ID,
-      ])
-    ).toBe(0);
-    await expectClosed("tok_q");
-  }, 120_000);
-
-  it("a clean migration opens it: routes serve, a carried promotion serves its public page, a superseded approval's pointer serves nothing", async () => {
-    await resetAppTables(pool);
-    const legacy = new LegacyWorld(pool);
-    main = await seedMainWorld(legacy);
-    const authority = await seedAuthorityWorld(legacy);
-    expect(authority.ghost).toBeDefined();
-    await expectClosed("tok_l1");
-    const report = await migrateAuthoring(pool, { dryRun: false });
-    expect(report.recorded).toBe(true);
-    expect(report.lineages.quarantined).toBe(0);
-
-    // the guard opened
-    expect((await alice("GET", "/api/authoring/blueprints")).status).toBe(200);
-    const { listPublishedDashboards } = await import("../app/mcp/resolve");
-    expect((await listPublishedDashboards("alice")).degraded).toBeUndefined(); // ready: no marker
-    const l1 = await alice.json<View>("GET", "/api/authoring/blueprints/bp_l1");
-    expect(l1.head.versionHash).toMatch(/^sha256:/);
-    // a migrated, CARRIED promotion + its public link serve the compiled page
-    const page = await fetch(`${baseUrl}/api/authoring/public/tok_l1`);
-    expect(page.status).toBe(200);
-    const body = (await page.json()) as { blueprint: unknown; versionHash: string };
-    expect(body.blueprint).toBeDefined();
-    expect(body.versionHash).toMatch(/^sha256:/);
-    // the migrated hash is scrubbable with the NEW code, forks included
-    expect(
-      (
-        await alice.json<{ matchesStored: boolean }>(
-          "POST",
-          "/api/authoring/blueprints/bp_l2/scrub",
-          {}
-        )
-      ).matchesStored
-    ).toBe(true);
-    // approvals the rehash did NOT carry are `superseded` (history) and grant nothing
-    const superseded = await sql<{ id: string }>(
-      "SELECT id FROM app.approvals WHERE status = 'superseded'"
-    );
-    expect(superseded.length).toBeGreaterThan(0);
-    const g = await alice.json<{
-      approvals: { id: string; status: string }[];
-      production?: unknown;
-    }>("GET", "/api/authoring/blueprints/bp_ev/governance");
-    expect(g.approvals.some((a) => a.status === "superseded")).toBe(true);
-    // a promotion that cites an uncarried approval is not production
-    expect(
-      (
-        await sql<{ migration_status: string | null }>(
-          "SELECT migration_status FROM app.blueprint_promotions WHERE id = 'promo_ev_gate'"
-        )
-      )[0]?.migration_status
-    ).toBe("uncarried");
-    // the migrated version still re-verifies at promote, against its recorded floor
-    const floors = await sql(
-      "SELECT legacy_floor FROM app.authoring_hash_map WHERE legacy_floor IS NOT NULL LIMIT 1"
-    );
-    expect(floors).toHaveLength(1);
-  }, 180_000);
-});
-
-// ═════════════════════════════════════════════════════════════════════════════════════════════
 describe("author inputs that forge history or reach another tenant's bytes", () => {
   it("a client-sent `prompt` op is refused (refine alone mints one) and appends nothing", async () => {
     await resetAppTables(pool);
@@ -1414,78 +1214,6 @@ describe("author inputs that forge history or reach another tenant's bytes", () 
     const reuse = await remap(alice, a.id, own.handle, withRef(ownSpec, scriptRef));
     expect(reuse.status).toBe(200);
   });
-});
-
-// ═════════════════════════════════════════════════════════════════════════════════════════════
-describe("a pre-flip cross-owner fork does not make a victim's history readable", () => {
-  it("mallory's old unchecked fork of alice's version: after the flip she reads none of alice's ancestors (versions, merge, fork, rebase, hydrate)", async () => {
-    await resetAppTables(pool);
-    const legacy = new LegacyWorld(pool);
-    const world = await seedMainWorld(legacy);
-    // The OLD fork checked nothing: mallory forks alice's bp_l1 at its third version.
-    const parent = world.versions.bp_l1 as Awaited<ReturnType<LegacyWorld["version"]>>[];
-    const barrier = parent[2] as (typeof parent)[number];
-    await legacy.history({
-      id: "bp_mal",
-      title: "Mallory's borrowed board",
-      owner: "mallory",
-      genesis: barrier,
-      genesisExists: true,
-      forkedFrom: barrier.versionHash,
-      ops: [{ type: "setProps", nodeId: "m1", patch: { title: "Mine now" } }],
-    });
-    const report = await migrateAuthoring(pool, { dryRun: false });
-    expect(report.recorded).toBe(true);
-    // the census names the edge (and ONLY cross-owner ones: alice's own fork bp_l2 is not listed)
-    expect(report.crossOwnerEdges.map((e) => [e.lineage, e.edge, e.versionOwner])).toEqual(
-      expect.arrayContaining([["bp_mal", "genesis", "alice"]])
-    );
-    expect(report.crossOwnerEdges.every((e) => e.lineageOwner !== e.versionOwner)).toBe(true);
-    expect(report.crossOwnerEdges.some((e) => e.lineage === "bp_l2")).toBe(false);
-
-    await pool.query(
-      "INSERT INTO app.users (id, name, allowed_regions) VALUES ('mallory', 'Mallory', ARRAY['NA']) ON CONFLICT DO NOTHING"
-    );
-    const mallory = apiClient(baseUrl, await login(baseUrl, "mallory"));
-    const aliceView = await alice.json<View>("GET", "/api/authoring/blueprints/bp_l1");
-    const aliceHashes = aliceView.versions.map((v) => v.versionHash);
-    expect(aliceHashes.length).toBeGreaterThan(2);
-    const mal = await mallory.json<View>("GET", "/api/authoring/blueprints/bp_mal");
-    const malHead = mal.head.versionHash;
-    // sanity: she reads her own head, and alice reads all of hers
-    expect(
-      (await mallory("GET", `/api/authoring/versions/${encodeURIComponent(malHead)}`)).status
-    ).toBe(200);
-    for (const h of aliceHashes)
-      expect((await alice("GET", `/api/authoring/versions/${encodeURIComponent(h)}`)).status).toBe(
-        200
-      );
-
-    const victims = [...aliceHashes];
-    for (const h of victims) {
-      const enc = encodeURIComponent(h);
-      expect((await mallory("GET", `/api/authoring/versions/${enc}`)).status, `GET ${h}`).toBe(404);
-      expect(
-        (await mallory("POST", "/api/authoring/merge", { ourVersion: malHead, theirVersion: h }))
-          .status,
-        `merge ${h}`
-      ).toBe(404);
-      expect(
-        (await mallory("POST", "/api/authoring/blueprints/bp_mal/fork", { atVersion: h })).status,
-        `fork ${h}`
-      ).toBe(404);
-      expect(
-        (await mallory("POST", "/api/authoring/blueprints/bp_mal/rebase", { ontoVersion: h }))
-          .status,
-        `rebase ${h}`
-      ).toBe(404);
-      expect(
-        (await mallory("POST", "/api/authoring/blueprints/bp_mal/hydrate", { versionHash: h }))
-          .status,
-        `hydrate ${h}`
-      ).toBe(404);
-    }
-  }, 180_000);
 });
 
 // ═════════════════════════════════════════════════════════════════════════════════════════════

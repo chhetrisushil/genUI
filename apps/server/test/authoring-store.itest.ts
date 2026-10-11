@@ -8,6 +8,7 @@ import { quickJsSpec, widget } from "../app/services/authoringFixtures.test-supp
 import { PgAuthoringStore } from "../app/services/authoringStore";
 import {
   AUTHORING_MIGRATION_ID,
+  DROP_MIGRATION_ID,
   assertAuthoringReady,
   authoringAncestry,
   authoringReady,
@@ -34,7 +35,7 @@ const svc = () =>
   });
 
 beforeAll(async () => {
-  pool = await migrateLoomDb({ legacy: true });
+  pool = await migrateLoomDb();
   experienceBlobs.attach(new PgContentStore(pool));
 }, 60_000);
 afterAll(async () => {
@@ -521,15 +522,15 @@ describe("the boot guard (U6: migrate-before-serve)", () => {
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
-      await client.query("DELETE FROM app.schema_migrations WHERE id = $1", [
-        AUTHORING_MIGRATION_ID,
+      // (also the drop's own record, which a migrated database carries: it too opens the gate)
+      await client.query("DELETE FROM app.schema_migrations WHERE id = ANY($1)", [
+        [AUTHORING_MIGRATION_ID, DROP_MIGRATION_ID],
       ]);
-      await client.query("DELETE FROM app.blueprint_versions");
-      expect(await authoringReady(client)).toBe(true); // nothing to migrate
-      await client.query(
-        `INSERT INTO app.blueprint_versions (version_hash, blueprint_id, parents, layout, providers, vocabulary_floor, meta)
-         VALUES ('v_legacy', 'bp_legacy', '[]', '{}', '{}', '{}', '{}')`
-      );
+      expect(await authoringReady(client)).toBe(true); // no legacy table: nothing to migrate
+      // The table is gone from every database (6.3 X1; the boot guard refuses one that has it), so the
+      // gate's "legacy rows and no record" branch is exercised on a table made INSIDE this rolled-back txn.
+      await client.query("CREATE TABLE app.blueprint_versions (version_hash text PRIMARY KEY)");
+      await client.query("INSERT INTO app.blueprint_versions (version_hash) VALUES ('v_legacy')");
       expect(await authoringReady(client)).toBe(false);
       await expect(assertAuthoringReady(client)).rejects.toMatchObject({
         status: 503,

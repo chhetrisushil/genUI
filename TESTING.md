@@ -46,7 +46,7 @@ Pure functions and in-memory integrations with fakes. Run by each package's
 
 **Fitness guards (6.3)** run here too: `app/experience/noLegacyWorld.test.ts` (G-A/B/C/D/F/H-code: the
 legacy model, deleted packages, `gx-*` elements, e2e selectors, import fences, `v_` minters),
-`app/experience/legacyReaders.test.ts` (G-G) and `app/store/schemaGeneration.test.ts` (G-J). They are
+`app/experience/legacyReaders.test.ts` (G-G) and `app/store/legacyGuard.test.ts` (G-J; its Postgres half is `test/legacy-guard.itest.ts`). They are
 ordinary vitest files, each with a negative case; the list with owners is in README.md "Fitness guards".
 Biome `nursery/noRestrictedImports` bans the deleted package names at lint time.
 

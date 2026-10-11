@@ -127,6 +127,22 @@ async function main(): Promise<void> {
   // is "newest event predates this instant", so it must precede the config import.
   const bootAt = Date.now();
   try {
+    // The pre-6.3 boot guard (6.3 F5): the legacy artifact model is gone from the code, so a
+    // database that still holds its objects (an old backup restored, or an estate that never ran
+    // the drop) is refused - loudly, BEFORE any schema migration, sweep or listener, so a refused
+    // start mutates nothing. Any other failure (an unreachable database) falls to the catch below,
+    // which refuses too: the guard fails CLOSED.
+    {
+      const { assertNoLegacyObjects, LegacyDatabaseRefused } = await import("./store/legacyGuard");
+      try {
+        await assertNoLegacyObjects(appDb);
+      } catch (err) {
+        if (!(err instanceof LegacyDatabaseRefused)) throw err;
+        console.error(err.message);
+        process.exit(1);
+      }
+    }
+
     const migrationPool = new Pool({ connectionString: LOOM_DB_URL, max: 1 });
     await migratePostgresStores(migrationPool);
     const { migrateAppTables } = await import("./store/migrate");
@@ -137,40 +153,6 @@ async function main(): Promise<void> {
     // provider's scriptRef here) and sealed Experiences (checkpoint versions).
     const { attachDurableContent } = await import("./store/durableContent");
     attachDurableContent(appDb);
-    // The dashboard boot guard (6.3 D1b, U-S): this server reads only the Experience format, so it
-    // refuses to start on a checkpoint that was never converted (and is neither archived nor covered
-    // by a valid signed waiver, GENUI_WAIVE_FILE) - loudly, with the fix - rather than boot into a
-    // half-readable dashboard store. It runs HERE, after the additive schema migrations it reads and
-    // BEFORE the retention backfill/sweep, which delete blobs: a refused start must not mutate
-    // anything. Fails CLOSED: a guard that cannot run is a refusal too.
-    try {
-      const { assertSchemaGeneration, SchemaGenerationRefused } = await import(
-        "./store/schemaGeneration"
-      );
-      try {
-        const gen = await assertSchemaGeneration(appDb);
-        if (gen.dropState === "pre-drop")
-          console.log(
-            "[genui] legacy tables present, drop pending (pnpm --filter @genui/server migrate:drop-legacy)"
-          );
-        if (gen.archived + gen.waived > 0)
-          console.warn(
-            `[genui] ${gen.archived + gen.waived} archived/waived dashboard checkpoint(s) (${gen.waived} by a signed waiver supplied now): they answer 410 and are read-only`
-          );
-      } catch (err) {
-        if (err instanceof SchemaGenerationRefused) {
-          console.error(err.message);
-          process.exit(1);
-        }
-        throw err;
-      }
-    } catch (err) {
-      console.error(
-        `[genui] REFUSING TO START: could not verify that every dashboard checkpoint is converted (${String(err)}).`
-      );
-      process.exit(1);
-    }
-
     // Retention: record the references of versions written before app.experience_refs existed.
     const { backfillExperienceRefs, sweepOrphanVersions } = await import("./store/experiences");
     const backfilled = await backfillExperienceRefs();
@@ -291,7 +273,7 @@ async function main(): Promise<void> {
       );
   } else {
     console.error(
-      "[genui] authoring data is NOT migrated — /api/authoring/* and authoring public pages answer 503.\n        Run `pnpm --filter @genui/server migrate:authoring -- --dry-run`, then with --confirm-live.\n        A quarantined lineage keeps this closed on purpose (see apps/server/app/authoring/README.md)."
+      "[genui] authoring data is NOT migrated — /api/authoring/* and authoring public pages answer 503.\n        This database predates 6.3 (the pre-6.3 boot guard refuses such a database, so this branch is a backstop)."
     );
   }
 

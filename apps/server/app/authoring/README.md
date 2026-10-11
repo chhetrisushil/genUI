@@ -1,17 +1,12 @@
 # `app/authoring/` — the authoring surface over loom-ui's `Experience`
 
-**6.3 E1 note.** The A1 bridge from the OLD authoring `Blueprint` to `Experience` (`forward.ts`,
-`reverse.ts`, `roundtrip.ts`, `nodes.ts`, the converting half of `provider.ts` and `orderKeys.ts`,
-and the golden corpus `fixtures.test-support.ts`) no longer lives here. It is FROZEN under
-`app/store/migrations/legacy/` as `Legacy*` (never extended; deleted after X1 + a grace period) and
-importable only from `store/migrations/**` (G-F, `experience/noLegacyWorld.test.ts`). The Mapping and
-Proof sections below describe that frozen code; read them as the migration's contract. What stays
-here is the runtime: `catalog.ts`, `intent.ts`, `ingest.ts`, `refine.ts`, `ops.ts`, `preview.ts`,
-`text.ts`, the author-salt half of `orderKeys.ts` and `builtinKey` in `provider.ts`.
-
-The old tree `Blueprint` (retired from `@genui/shared`, now `LegacyBlueprint` in
-`store/migrations/legacy/model.ts`) and loom-ui's `Experience` describe the same thing; the legacy
-converter maps between them so the rehash migration (A3) shares ONE mapping.
+**6.3 F5 note.** The A1 bridge from the OLD authoring `Blueprint` to `Experience` (the converter, the identity
+proof, the golden corpus), the A3 rehash migration and the X1 drop were deleted once the legacy drop had run on the
+only database that held legacy data (see the root README, "The legacy drop (history)"). Everything below that
+describes them (Mapping, Findings, Round-trip differences, the rehash migration, the carry rule) is HISTORY: read it
+as the contract the deleted code kept, and `git log -- apps/server/app/store/migrations` for the code. What lives here
+is the runtime: `catalog.ts`, `intent.ts`, `ingest.ts`, `refine.ts`, `ops.ts`, `preview.ts`, `text.ts`, the
+author-salt half of `orderKeys.ts` and `builtinKey` in `provider.ts`.
 
 | File | What it does |
 |---|---|
@@ -19,7 +14,7 @@ converter maps between them so the rehash migration (A3) shares ONE mapping.
 | `text.ts` | message mapping. |
 | `orderKeys.ts` | the author salt and `saltClientOrder`. |
 | `intent.ts` | `synthesizeIntent(title)`, `familyRootTitle(...)`. |
-| `legacy/forward.ts` | (frozen) `blueprintToExperience(bp, ctx)` and `opToOperations(op, state)`. Never throw: findings. |
+| `legacy/forward.ts` (deleted) | (frozen) `blueprintToExperience(bp, ctx)` and `opToOperations(op, state)`. Never throw: findings. |
 | `legacy/reverse.ts` | (frozen) `experienceToBlueprint` — the **proof and tests only**, never a runtime reader. |
 | `legacy/roundtrip.ts` | (frozen) `canonBlueprint`, `proveIdentity(bp, ctx, readScript?)`: F, then R, then the comparison. |
 | `legacy/nodes.ts`, `legacy/provider.ts`, `legacy/orderKeys.ts` | (frozen) tree / props, provider, per-family order-key remap (plan 4.5). |
@@ -125,94 +120,28 @@ Rules worth knowing:
 - **Not enforced here — the routes enforce it (A4b, below):** ownership and the ancestry of every caller-supplied hash. The service takes owner and author as inputs.
 - **`authoring_hash_map.new_hash` is NOT unique.** Old to new is many-to-one (see above); `recordLegacySidecar` returns the other old hashes already on a new hash so the migration can report the collision.
 
-## The rehash migration (6.2 / A3) — `pnpm --filter @genui/server migrate:authoring`
+## The rehash migration (6.2 / A3) - history
 
-`store/migrations/2026-10-authoring-experience.ts` (+ `authoringPlan.ts`, `authoringCarry.ts`,
-`authoringCli.ts`) turns every `v_<40 hex>` authoring version into a sealed `sha256:` Experience and
-rewrites every pointer to it. **Dry run is the default**; `--confirm-live` is the only mode that writes;
-`--verify` re-runs scrub on the new hashes (op chain included) and prints `convertedAll`. A lineage that does not replay (a
-shared-old-hash loser, a broken op chain) **blocks the 6.3 drop**: `convertedAll` stays false until an operator resolves it. An unproven
-version holding an approved approval or a still-counting promotion is reported in `unprovenWithAuthority`. The dry run lists
-shared-old-hash loser lineages in a section of their own. One process at a time (advisory lock),
-idempotent, no drop of its own (the drop is the separate, user-run `migrate:drop-legacy`, 6.3 X1; see the root README).
-
-**Exit codes** (`--help` prints them): `0` clean · `1` needs a look and nothing was committed (a dry run with quarantined lineages,
-unconvertible versions, shared-old-hash losers or replay mismatches is the gate; `--verify` not `convertedAll`) or the run aborted ·
-`2` refused before running (bad args, unwritable report, lock held) · `3` a **live** run committed but left lineages that need review
-(shared-old-hash losers, replay mismatch).
-
-| Phase | What | Transaction |
-|---|---|---|
-| 0 | additive DDL (`AUTHORING_REHASH_DDL`) | a dry run creates it inside its own transaction and rolls back |
-| 1 | per version, parents first: forward-convert, put the QuickJS scripts, **read them back from the content store**, run `proveIdentity` against those bytes, recompute the OLD address (tamper check), validate against the authoring catalogue, seal, store, record sidecar + proof | one per version |
-| 1.5 | per lineage, in memory: convert every op, replay `F(genesis)` + ops with `legacyBind` and compare each step to the stored result hash (scrub's `matchesStored`) | none |
-| 2 | rewrite ops / lineages / reports / approvals / promotions; carry authority by the rule below; census; record `schema_migrations` | ONE, tables locked |
-
-A **dry run executes the same code** inside one outer transaction (a savepoint per version) and rolls it
-back, so its report is what a live run produces and it writes nothing.
-
-### The carry rule (authority never crosses on anything but a proof)
-
-An **approved** approval is carried onto the new hash only if ALL hold, else it becomes `superseded` (history kept, pointers follow):
-(1) its version is `proven` (no blocking finding, no difference, the old address recomputes, the sidecar reads back, catalogue validation clean);
-(2) its lineage replays (Phase 1.5); (3) its report exists and is about that version;
-(4) **if its new hash is shared by other old versions (a collision), EVERY member was approved AND proven, else NONE is carried.**
-A *pending* approval is always superseded (U3); a *rejected* one stays rejected. A promotion is carried only if its version is proven,
-its lineage replays, the collision group agrees, the approval it cites was carried AND is about the promotion's own version;
-otherwise the row is kept and marked `migration_status = 'uncarried'` (`getProduction` ignores it: nothing is in production, and
-`rollback` refuses to target it; a rollback also needs its cited approval to still be `approved` for that version). An approval or
-promotion naming a version that is not in the hash map (dangling) is superseded / marked uncarried, with an audit row. Each carried / not carried approval and
-promotion has a row in `app.authoring_migration_audit` (carried rows name the proof digest).
-
-A version with a blocking finding (`tied-order-reorders`, `sibling-order-reorders`, `message-params-unsupported`, `undeclared-prop`,
-`unknown-type`, `old-hash-mismatch`, ...) is **still migrated** (content preserved) and reported as unproven; it carries nothing.
-
-### Collisions
-
-Old to new is many-to-one (the floor is not in the hash; a bare title equals a keyed one). `authoring_hash_map.new_hash` is not unique.
-The report's `collisions` are re-derived from the table with `GROUP BY new_hash HAVING count(*) > 1` after Phase 2, never from a counter.
-
-### Added schema (all `IF NOT EXISTS`, none rewrites a row)
-
-`authoring_hash_map` += `proven`, `proof_digest`, `proof`, `migration_id`; `authoring_order_key_map(family_id, old_key, new_key)`;
-`authoring_report_map(old_report, new_report, ...)`; `authoring_migration_audit(id, kind, subject_id, old, new, migration_id)`
-(APPEND-ONLY per run: the id carries `run_id`, a clash does nothing, so a re-run never overwrites earlier evidence);
-`blueprint_promotions.migration_status`.
-
-### Lineages it does not migrate
-
-A lineage already in the new world (a `sha256:` genesis) is skipped, never quarantined. A lineage with an unconvertible version, a
-missing/unconverted referenced version, an unconvertible op or an unrepresentable order-key family is **quarantined**: left legacy,
-audited, and `schema_migrations` is NOT recorded (the boot guard stays closed; `--verify` says `convertedAll: false`).
-A lineage that converts but does not replay (`replay: mismatch`) is migrated, carries no authority, and is listed.
-
-### Gate without a production dataset (G2 skipped)
-
-`test/migrate-authoring.itest.ts` seeds a legacy database with genUI's OLD reducer and real `v_` hashes (forks, a merge, approvals,
-votes, promotions, a public link, a tamper, a reorder, `params`, two collisions), then proves the above.
+`pnpm --filter @genui/server migrate:authoring` turned every `v_<40 hex>` authoring version into a sealed
+`sha256:` Experience and rewrote every pointer. It ran (a no-op: this estate held no legacy authoring data) before the
+one-time drop, and the code, its carry rule, collision handling and added schema (`authoring_hash_map` +=
+`proven`, `proof_digest`, `proof`, `migration_id`; `authoring_order_key_map`; `authoring_report_map`;
+`authoring_migration_audit`; `blueprint_promotions.migration_status`, all kept in the baseline) were deleted in 6.3 F5.
+The git history holds them.
 
 ## The flip (6.2 / A4b) — the routes serve the new store
 
 `http/authoringRoutes.ts` is the whole `/api/authoring/*` surface; the old `services/blueprints.ts`, the
 `apply-operation` flow and the dual copy of the transient interpreter in `services/hydrate.ts` are gone
-(the OLD TABLES are removed only by the user-run 6.3 X1 drop).
+(the OLD TABLES were removed by the one-time 6.3 X1 drop).
 
 ### Boot guard (U6, migrate-before-serve)
 
 `assertAuthoringReady` runs ONCE at the top of the router, before any ownership check and before the body
-is read, for every path under `/api/authoring/` — the public page (`GET /api/authoring/public/:token`,
-above the auth gate) takes the same gate. It answers `503 authoring data not migrated — run
-migrate:authoring` until `app.schema_migrations` holds `2026-10-authoring-experience`, or there is no
-legacy `blueprint_versions` row at all.
-
-**Quarantine (decision, A4b):** any quarantined lineage means the migration is NOT recorded, so the guard
-stays closed: authoring routes AND public pages answer 503, including the pages of lineages that
-converted and the pages of lineages whose production pointer is still a legacy `v_` hash (only the
-legacy `publish.ts` ever resolved those, and it is gone). The alternatives — serving converted lineages
-while others are quarantined, or keeping a legacy reader for the quarantined ones — were rejected: a
-second read path is exactly the second implementation of the migration that U6 ruled out, and a public
-link that works for some lineages and 503s for others is harder to operate than one clearly closed
-switch. The fix is operational: resolve the quarantine list, re-run `--confirm-live`.
+is read, for every path under `/api/authoring/` - the public page (`GET /api/authoring/public/:token`,
+above the auth gate) takes the same gate. It answers `503 authoring data not migrated` while a legacy
+`blueprint_versions` row exists and no migration is recorded. Since F5 that state is unreachable: the pre-6.3 boot
+guard (`store/legacyGuard.ts`) refuses to start on a database that still has the table, so the gate is always open.
 
 ### Authorization model, route by route
 

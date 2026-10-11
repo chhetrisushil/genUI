@@ -42,7 +42,7 @@ const experienceFor = (id: string) =>
 
 let pool: Pool;
 beforeAll(async () => {
-  pool = await migrateLoomDb({ legacy: true });
+  pool = await migrateLoomDb();
   experienceBlobs.attach(new PgContentStore(pool));
 });
 afterAll(async () => {
@@ -206,18 +206,12 @@ describe("checkpoints carry a sealed Experience", () => {
     // An unsealed experience is sealed on the way in.
     expect((await putVersion(id, { ...exp, versionHash: "" })).versionHash).toBe(exp.versionHash);
 
-    // A row from before the Experience model (legacy columns only, no version) is ARCHIVED to the
-    // code: it has no version and no fields, and NOTHING of its legacy columns is read back.
+    // An archived row (no version, no fields) reads back with neither, and no layout or manifest.
     const legacyId = "ckpt_legacy_store_itest";
     await pool.query(
-      `INSERT INTO app.checkpoints (id, dashboard_id, seq, kind, label, public_layout, private_manifest)
-       VALUES ($1, $2, 99, 'prompt', 'legacy', $3, $4)`,
-      [
-        legacyId,
-        id,
-        JSON.stringify({ blueprintId: "bp", title: "Legacy title", components: [] }),
-        JSON.stringify({ nodes: [] }),
-      ]
+      `INSERT INTO app.checkpoints (id, dashboard_id, seq, kind, label)
+       VALUES ($1, $2, 99, 'prompt', 'archived')`,
+      [legacyId, id]
     );
     const legacyRow = await getCheckpoint(legacyId);
     expect(legacyRow?.versionHash).toBeUndefined();

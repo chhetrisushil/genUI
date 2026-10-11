@@ -304,7 +304,7 @@ export async function migrateAppTables(pool: Pool): Promise<void> {
     -- app.authoring_versions (below); every authoring mutation is a semantic Operation, never a
     -- state diff, so fork/scrub/rebase/merge are all expressions of one substrate.
     -- The pre-6.2 version table (app.blueprint_versions) is NOT created here: a fresh database
-    -- never had it, and the 6.3 drop migration (migrate:drop-legacy) removes it from an old one.
+    -- never had it, and the boot guard (store/legacyGuard.ts) refuses a database that still holds it.
     CREATE TABLE IF NOT EXISTS app.blueprint_lineages (
       id              text PRIMARY KEY,
       title           text NOT NULL,
@@ -427,8 +427,7 @@ export async function migrateAppTables(pool: Pool): Promise<void> {
       created_at   timestamptz NOT NULL DEFAULT now()
     );
     CREATE INDEX IF NOT EXISTS idx_experience_versions_dash ON app.experience_versions (dashboard_id);
-    -- A checkpoint points at a version; NULL = a legacy row the dashboards migration has not
-    -- converted yet (the legacy columns stay populated for every row through 6.1).
+    -- A checkpoint points at a version; NULL = archived (no Experience to serve: the viewer routes answer 410).
     ALTER TABLE app.checkpoints ADD COLUMN IF NOT EXISTS version_hash text REFERENCES app.experience_versions(version_hash);
     ALTER TABLE app.checkpoints ADD COLUMN IF NOT EXISTS fields jsonb;
     CREATE INDEX IF NOT EXISTS idx_checkpoints_version_hash ON app.checkpoints (version_hash);
@@ -447,23 +446,6 @@ export async function migrateAppTables(pool: Pool): Promise<void> {
     -- the owner and editors, never to a viewer (user ruling, provider privacy). NULL on rows
     -- written before it existed — those labels are redacted on the way out instead.
     ALTER TABLE app.checkpoints ADD COLUMN IF NOT EXISTS editor_label text;
-    -- 6.3 D1b: the server no longer WRITES the legacy projection, so a new checkpoint carries
-    -- neither column. Made nullable only while they exist and are still NOT NULL (the information_schema
-    -- guard makes this a no-op — and takes no lock — on every later boot and on a baseline that
-    -- never had the columns; the drop migration removes them for good).
-    DO $$
-    DECLARE col text;
-    BEGIN
-      FOREACH col IN ARRAY ARRAY['public_layout', 'private_manifest'] LOOP
-        IF EXISTS (
-          SELECT 1 FROM information_schema.columns
-           WHERE table_schema = 'app' AND table_name = 'checkpoints'
-             AND column_name = col AND is_nullable = 'NO'
-        ) THEN
-          EXECUTE format('ALTER TABLE app.checkpoints ALTER COLUMN %I DROP NOT NULL', col);
-        END IF;
-      END LOOP;
-    END $$;
     -- Who has opened a dashboard through which share link: the audience its live SSE events
     -- reach, beside the owner, at the MOST privileged of that user's live links (a co-author
     -- revisiting an old review link stays a co-author; revoking one link leaves the others).

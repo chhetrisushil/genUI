@@ -988,9 +988,9 @@ export function irToExperience(
 
 // ── Experience → plan IR (6.3 D1c: was the 6.1 dual-write bridge) ─────────────────────────
 // Nothing writes the legacy `layout`/`manifest` columns any more (D1b). What is left of this half
-// is LIVE in two places: the planner's revise prompt shows the model the current dashboard as a
-// plan (`planner/genuiPlanner.ts` `planFromExperience`), and the V1 identity proof
-// (`store/migrations/legacy/legacyIdentity.ts`, frozen in 6.3 E1 and deleted with the legacy model after X1) re-projects a converted row.
+// is LIVE in one place: the planner's revise prompt shows the model the current dashboard as a
+// plan (`planner/genuiPlanner.ts` `planFromExperience`). (The migration identity proof that was its
+// second user was deleted in 6.3 F5.)
 // The refusals below are therefore the planner's too: a dashboard the IR cannot say faithfully is
 // not offered to the model as one. It inverts `irToExperience`; what it cannot carry back is a documented loss,
 // asserted by roundTrip.test.ts:

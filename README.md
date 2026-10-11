@@ -386,202 +386,36 @@ boot and every `GENUI_ORPHAN_SWEEP_MS` (default 10 min). `GENUI_ORPHAN_SWEEP=0`
 turns it off. The scan folds every execution in the log, so its cost grows until
 retention is wired.
 
-### The authoring boot guard (migrate before serve)
+### The legacy drop (history, 6.3 X1 / F5) and the pre-6.3 boot guard
 
-The authoring platform (`/api/authoring/*`, and the login-free authoring public pages at
-`/api/authoring/public/<token>`) serves only a database whose authoring data has been rehashed to
-sealed Experiences. **Until `pnpm --filter @genui/server migrate:authoring -- --confirm-live` has
-recorded its migration, every one of those routes answers `503 authoring data not migrated`** — a
-fresh database with no legacy authoring versions counts as migrated. The server says so in its boot
-log and keeps serving everything else (dashboards, studio, Slack, MCP).
+The pre-6.2 world (the table `app.blueprint_versions` and the columns `app.checkpoints.public_layout` /
+`private_manifest`) was removed from the shared local database `genui_loom` by a one-time, irreversible
+migration on **2026-10-12**, and the migration code was then deleted (F5): the rehash and dashboard
+conversions, the drop and its CLI, the `migrate:status` readiness tooling, the signed waivers and the
+vendored `Legacy*` model are gone from the tree. Nothing reads or writes the old shapes any more, and a
+fresh baseline never had them.
 
-**A quarantined lineage keeps the guard closed.** The migration records nothing while any lineage
-could not be converted, so the whole authoring surface — public pages of lineages that DID convert
-and of ones that only ever had a legacy `v_` production pointer included — stays 503 until the
-operator resolves the quarantine list (`migrate:authoring` prints it; `--verify` says
-`convertedAll: false`). This is deliberate: fail loud, never a half-served estate, and no legacy
-fallback reader exists for a public page. See `apps/server/app/authoring/README.md`.
+What remains, and why:
 
-At boot, with the guard open, the parked approval executions of `superseded` approvals are
-cancelled (the rehash supersedes every pending approval; its gate run binds evidence that no longer
-exists under that hash). Re-submit for approval after the migration.
+- **The post-drop baseline** (`store/migrate.ts`, `scripts/app-tables.sql`), including the `v_` CHECK
+  constraints (`store/newHashChecks.ts`): a version pointer can only ever be `sha256:<64 hex>`.
+- **`app.legacy_archive` and `app.drop_state`**: read-only history the drop left in `genui_loom` (0 archived rows;
+  the freshness nonce). No code creates or reads them, a fresh baseline does not have them, and the test
+  harness (`resetAppTables`) never truncates them or `app.schema_migrations` (which holds the drop's record).
+- **The pre-6.3 boot guard** (`store/legacyGuard.ts`, run FIRST in `app/main.ts`, before any schema migration):
+  a database that still holds `app.blueprint_versions` or the two checkpoint columns (an old restored dump, an
+  estate that never ran the drop) is refused, exit 1, nothing changed: *"this server cannot open a pre-6.3
+  database; restore it with a 6.3-era release and run the drop first"*. Proved at process level by
+  `test/legacy-guard.itest.ts`.
+- `authoringReady` / `assertAuthoringReady` (the 503 path of the authoring routes) is untouched: after the drop it
+  is always ready, and the boot guard makes the unmigrated case unreachable.
 
-### Readiness for the legacy drop (6.3 V1) - `migrate:dashboards --verify`, `migrate:status`
-
-Both migrations print a machine-checkable "is everything converted": `migrate:dashboards -- --verify`
-(every checkpoint still without a version, each with the reason a fresh in-memory conversion gives;
-exit 0 only when none are left and the migration is recorded) and `migrate:authoring -- --verify`.
-`pnpm --filter @genui/server migrate:status` composes both, is **read-only and idempotent**, itemizes
-every blocker by class (`checkpoint-unconverted`, `authoring-lineage-quarantined`,
-`authoring-unmapped-version`, `authoring-legacy-pointer`, `authoring-replay-mismatch`,
-`authoring-unproven-authority`, the two `*-unrecorded` classes, ...) and prints `readyToDrop`
-(exit 0 only when true). Two more classes: `checkpoint-fields-missing` (a row with a version but no
-`fields` would lose its title, timeRange, filters and view kinds after the drop) and
-`migration-in-progress` (read from `pg_locks`: a dashboards or authoring run holds its advisory lock;
-status never takes the lock, it reports `readyToDrop: false`). Resolve a blocker first.
-
-**One snapshot, enforced read-only.** `migrateStatus(client)` runs every query on the client it is
-handed and opens no connection of its own. The CLI runs it inside
-`BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY` (so dashboards, authoring, the pointer census and
-the waiver digests describe one moment, and Postgres refuses any write); X1 calls the same function
-with its own client inside its drop transaction as the in-lock re-check.
-`authoring-census-disagrees` is kept as defence in depth: on one snapshot it can only fire if the
-snapshot is inconsistent, which should now be impossible. Cost: `verifyAuthoring` replays every
-migrated lineage's whole op chain (an `apply` plus a version hash per op), so it is CPU-bound and
-scales with total ops; `verifyDashboards` reads NULL-version rows in keyset batches of 200, never all
-the legacy JSON at once.
-
-**Unproven versions are always archived (not a blocker).** `migrate:status` prints the archive plan:
-every version with `authoring_hash_map.proven = false` has its original `blueprint_versions` row
-copied by X1 into the in-DB `app.legacy_archive` before the table is dropped, and the count per class
-(`archivePlan`: subjects, `legacy_archive` rows, source rows). V1 creates no table; the schema is the
-typed contract in `apps/server/app/store/migrations/archive.ts`.
-
-**Waivers need a real approver signature.** As a last resort a per-subject waiver is signed by an
-approver with `ssh-keygen -Y sign -n genui-waiver` and verified with
-`ssh-keygen -Y verify -n genui-waiver -f ops/waiver-allowed-signers -I <signedBy> -s <sig>`.
-`ops/waiver-allowed-signers` ships with a comment header and NO keys: an operator adds approver keys
-by PR. The signer (`signedBy`, which is the allowed_signers identity) must differ from the operator
-running the drop (`--operator ID` or `$GENUI_OPERATOR`).
-
-1. `migrate:status -- --report-dir DIR` writes each waivable subject as
-   `DIR/<kind>__<id>.subject.json`: the canonical JSON of EVERY row (all columns except
-   `updated_at`) of EVERY table X1 would archive or delete for it (for a lineage: versions, lineage,
-   operations, reports, approvals, votes, promotions and public links). Its sha256 is the waiver's
-   `contentSha256`; a vote cast or a link minted later voids the waiver.
-2. The approver, after reading that file, writes the canonical waiver JSON (`kind`, `id`, `reason`
-   of at least 20 characters, `signedBy`, `signedAt`, `contentSha256`; sorted keys, no whitespace)
-   to `waiver.json` and runs `ssh-keygen -Y sign -n genui-waiver -f <key> waiver.json`.
-3. **Waiver file format** (`--waive-file`, one file, signature embedded): a JSON array of
-   `{ "waiver": { ...the six fields... }, "signature": "<contents of waiver.json.sig>" }`.
-   The signed message is `canonicalJson(waiver)`, so the file's own formatting does not matter.
-
-A missing, invalid or unlisted-signer signature, a waiver signed by the operator, a stale waiver
-(names no current blocker) and a void waiver (subject changed since signing) are each an error
-(exit 2) and cover nothing. There is no blanket flag. V1 validates and lists waivers; the drop
-migration (X1) applies them.
-
-The dashboards migration no longer refuses a row merely because the legacy columns cannot carry it
-back. A reverse finding is lifted only when its code is on an explicit list
-(`shared-handle-type-mismatch`, `unprojectable-reshaper`) AND `proveContentIdentity` finds no
-difference between the row and the Experience; any other blocking reverse finding keeps the row
-legacy (`refused`, named).
-
-### The legacy drop (6.3 X1) - `migrate:drop-legacy` (IRREVERSIBLE; the operator runs it, never an agent)
-
-Removes the pre-6.2 world: the table `app.blueprint_versions` and the columns
-`app.checkpoints.public_layout` / `private_manifest`, and adds CHECK constraints so a `v_<sha1>`
-pointer can never be written again (`blueprint_lineages.genesis_version|head_version|forked_from`,
-`blueprint_operations.base_version|result_version`, and `version_hash` on `presubmit_reports`,
-`approvals`, `blueprint_promotions`, `authoring_versions.version_hash` and `authoring_report_map.new_version`
-must match `^sha256:[0-9a-f]{64}$`; every element of `authoring_versions.parents` must; the retired
-`old_hash` / `old_version` / `old_report` columns are deliberately unchecked). Before it deletes anything
-it copies into the in-database `app.legacy_archive` (payload JSON, `payload_sha256`, the signed waiver):
-EVERY unproven authoring version (always, no waiver needed), and every waived checkpoint, lineage,
-replay-acknowledgement and authority drop. **The archive is Postgres's canonical jsonb rendering of the row** (the exact stored values; jsonb columns are
-already normalized by Postgres; float8 renders shortest-round-trip, NaN/Infinity as strings, bytea as hex;
-the session timezone is pinned to UTC so a timestamptz renders the same whatever the connection's zone is):
-the payload is `to_jsonb(row)` built by Postgres in an `INSERT ... SELECT` (a row never becomes a JS value, so a big
-integer, a long decimal, `1e400` or a microsecond timestamp is kept exactly), a waived subject is archived
-as its FULL rows (`updated_at` included; the signed digest still ignores `updated_at`, as in V1), and
-`payload_sha256` is `sha256` of the UTF-8 bytes of `payload::text`, lower-case hex, computed by Postgres
-(`archiveDigestSql` in `store/migrations/archive.ts`; the boot guard recomputes it with the same SQL).
-A fresh database never has the old objects at all (`store/migrate.ts` and `scripts/app-tables.sql`
-stopped creating them) and gets the same CHECKs from `migrateAppTables` (gated on there being no
-`app.blueprint_versions`; idempotent by name), so a fresh database and a dropped one have the SAME schema
-(compared with `pg_dump -s` in the integration suite) except `app.legacy_archive`, which only the drop
-creates, and `app.drop_state`, which only `--export` creates (the freshness nonce, below). The migrations' own tests recreate the old objects through `store/migrations/legacy/ddl.ts`,
-which also removes the CHECKs.
-
-**State plainly: after COMMIT nothing in genUI can undo this.** Rollback is: restore the `pg_dump` you
-took below AND deploy the previous release (6.2), whose code reads those tables. The JSONL export keeps
-the old bytes readable but 6.3 has no code that re-ingests them (deliberately).
-
-Runbook (every step is yours; `DATABASE_URL_LOOM` or `--database-url` names the target):
-
-1. **Stop every server** that uses the database (a running 6.2 server would block on the locks; a 6.3
-   server is not needed to run the drop).
-2. **Boot a 6.3 server once** against the database (it refuses to start while a checkpoint is
-   unconverted, which is the point) and stop it: that writes `2026-10-schema-generation-6.3`, the
-   proof the drop requires. Run `migrate:dashboards` / `migrate:authoring` first if it refuses.
-3. **Status**: `pnpm --filter @genui/server migrate:status` must print `readyToDrop: true` (exit 0).
-   For a blocker you cannot resolve, have an approver sign a waiver (section above) and pass
-   `--waive-file waivers.json --operator YOU`. **A waiver holds at boot only while `GENUI_WAIVE_FILE`
-   (+ `GENUI_OPERATOR`) is supplied at EVERY server boot, until the drop archives the row**; after the
-   drop the archive row alone covers it and the file is no longer needed (nor honoured).
-4. **Dry run** (the default; runs every step inside the transaction, then ROLLS BACK, so the SQL and
-   the CHECK validation are proven on your real data): `pnpm --filter @genui/server migrate:drop-legacy
-   [-- --waive-file waivers.json --operator YOU]`. Read the plan it prints. **A dry run takes ACCESS
-   EXCLUSIVE locks on 14 tables, 15 with `app.legacy_archive` (and `lock_timeout` is 15 s): do not run it under live traffic.** Stop the
-   servers first, as in step 1.
-5. **Export** (read-only except ONE write, the freshness nonce): `... migrate:drop-legacy -- --export ~/.genui/exports/pre-drop
-   [--waive-file waivers.json --operator YOU]` writes `blueprint_versions.jsonl`,
-   `checkpoints.legacy.jsonl`, `waived/*.jsonl` (each line is `to_jsonb(row)::text` verbatim, in primary-key
-   order, Postgres's canonical jsonb rendering of the row) and `MANIFEST.json` (row count + sha256 of each file, the database name, cluster
-   `system_identifier` and database oid, the live counts, the waived subjects). The directory must be new
-   or empty. If you use waivers, export WITH the same `--waive-file` you will run live with.
-   **The freshness nonce**: the export generates a random nonce (32 bytes, hex), commits it as a row of
-   `app.drop_state` (`nonce, exported_at, manifest_sha256`; created IF NOT EXISTS) and records it in the
-   manifest. That is the export's only write; the row is kept after the drop as an audit record and the
-   drop report names it.
-6. **Back up LAST**, AFTER `--export` and right before the live run (the dump must CONTAIN the export's
-   nonce row, so a dump taken before the export is refused; nothing may write in between): `pg_dump -Fc genui_loom > ~/.genui/backups/pre-drop-$(date +%F).dump`
-   (custom format; a plain-SQL dump is refused), then `shasum -a 256` of the file. Keep both.
-7. **Live**: `... migrate:drop-legacy -- --confirm-irreversible --export-manifest
-   ~/.genui/exports/pre-drop/MANIFEST.json --pgdump-file <the dump> --pgdump-sha256 <its sha> --operator YOU
-   [--waive-file waivers.json]`. **`--pgdump-file` is required** and is VERIFIED, not just hashed: the CLI
-   refuses unless it hashes to the attested sha, and the run refuses (before it takes a table lock) unless
-   `pg_restore -l` reads it as a non-empty custom-format dump of THIS database (header `dbname` equals
-   `current_database()`) that holds a `TABLE DATA app blueprint_versions` entry AND whose `app.drop_state`
-   data (`pg_restore --data-only -n app -t drop_state -f -`) contains the manifest's nonce. No timestamp is
-   compared (the dump header's time is the dumper's clock shown in the reader's zone), so the dump may come
-   from any machine in any timezone. It also refuses unless the manifest verifies (every file's
-   sha256, size and row count) and names this database (name, cluster `system_identifier`, database oid),
-   and, INSIDE the locked transaction, the nonce row still exists and names this manifest's sha256, every export file recomputed from the live rows hashes the same
-   (an UPDATE is caught, not just an INSERT) and the manifest's waived subjects equal this run's waivers.
-   The sha is recorded in `schema_migrations.report` with the dump's database, the nonce it held and who ran it (the
-   database `current_user` / `session_user` and the OS user).
-8. **Verify**: `migrate:status` now says the drop already ran; start the server. A second
-   `migrate:drop-legacy` is a no-op (exit 0, "already dropped").
-
-What the live run does, in ONE transaction (any failure, a crash or `--dry-run` leaves the database
-untouched): advisory lock; already dropped? no-op; `lock_timeout 15s` and ACCESS EXCLUSIVE on the
-tables it touches; the in-lock re-check (the 6.3 marker, the export vs live counts, then
-`migrateStatus` on the same client: every precondition, blocker and waiver signature); every waiver
-signature verified again; `app.legacy_archive` is created and locked ACCESS EXCLUSIVE with the others;
-the archive inserts (each READ BACK: digest, embedded signature, and `payload::text = to_jsonb(source)::text`
-in SQL, including a row that was already there); the deletes a lineage-removal waiver covers (children
-first, each count equal to the archive; refused if some other table cascades into an unarchived row); the
-migrations a waiver left unrecorded are recorded; **every archived payload is compared with
-`to_jsonb(source)` once more, in SQL, and every unproven version must have its row, BEFORE the drop** (abort
-otherwise); `DROP TABLE`, `DROP COLUMN`; the CHECKs (`NOT VALID` then `VALIDATE`); the
-`2026-10-drop-legacy` row, last.
-
-**If the connection drops during COMMIT** the run prints `outcome unknown: re-run migrate:status` (exit 1),
-not "rolled back": the transaction either committed or it did not. `migrate:status` says the drop already
-ran if it did; do not re-run the drop until you know.
-
-**Restoring.** Restore the `pg_dump` into a NEW database (`createdb`, then `pg_restore -d <new>`), point a 6.2
-release at it, and never restore over the post-drop database (the record and the schema would disagree and
-the boot guard would refuse it). After the drop, `migrate:dashboards` and `migrate:authoring` exit 0 with
-"the legacy model is already dropped", and `migrate:status` on a database that never had the legacy world
-reports it as a fresh baseline.
-
-Exit codes: `0` dry run succeeded / dropped / already dropped; `1` not ready, or the run failed and
-rolled back, or the schema and the record disagree; `2` refused before any write (bad arguments, an
-unusable export or attestation, a waiver or signature that does not verify, another run holds the
-lock). `1` is also "outcome unknown" (the connection died during COMMIT). Flags: `--dry-run`,
-`--export DIR`, `--confirm-irreversible`, `--export-manifest FILE`, `--pgdump-sha256 HEX`, `--pgdump-file FILE`, `--waive-file FILE`, `--operator ID` (or
-`$GENUI_OPERATOR`), `--allowed-signers FILE`, `--database-url URL`, `--report FILE`.
-
-After the drop the boot guard (`store/schemaGeneration.ts`) knows three states: fresh baseline,
-pre-drop (drop pending), post-drop. It REFUSES to start when the schema and the record disagree: the
-drop recorded but the old objects present (a restored older dump), or the old objects gone with no
-drop recorded (dropped by hand). `app.legacy_archive` rows count there as integrity evidence only (the
-app role can write that table): **after the drop the archive is app-writable, so it is a record, not a
-tamper-proof vault** (a row's digest and embedded signature can be re-verified from the row alone, but
-nothing stops a role with write access from replacing both). The signature that authorizes a deletion is
-verified by the drop, before it deletes; the `pg_dump` is the authoritative copy.
+**Where the backups live** (on the maintainer's machine only; neither is committed): the JSON export at
+`~/genui-legacy-export-2026-10-12/` (`MANIFEST.json`, two empty `.jsonl` files: the estate held no legacy rows) and
+the custom-format dump at `~/genui-legacy-pgdump-2026-10-12.dump` (taken right after the export, so it holds the
+export's nonce). To go back: restore the dump into a NEW database and deploy the 6.2 release (6.3 has no code that
+re-ingests the legacy data). The full runbook and the drop's design are in this repo's history
+(`git log -- apps/server/app/store/migrations`).
 
 ## Fitness guards (post-6.3)
 
@@ -590,21 +424,14 @@ rule. Each ships a negative case proving it fires. Where they live:
 
 | Guard | What it holds | Where |
 |---|---|---|
-| G-A | no declaration of the legacy model (`Blueprint`, `LayoutNode`, `PublicLayout*`, `*ExecutionManifest`...) outside `store/migrations/legacy/` (`Legacy*`, exact counts) | `apps/server/app/experience/noLegacyWorld.test.ts` |
+| G-A | no declaration of the legacy model (`Blueprint`, `LayoutNode`, `PublicLayout*`, `*ExecutionManifest`, `Legacy*`...) anywhere; `store/migrations/` does not exist | `apps/server/app/experience/noLegacyWorld.test.ts` |
 | G-B | `packages/{ui-sdk,widgets-lit,renderer-terminal}` absent, no dependency, no lockfile entry | same |
 | G-C / G-D | no `gx-*` element defined or drawn; no e2e spec selects one (`--gx-*` tokens and `data-gx-*` are the theming contract and stay legal) | same |
-| G-F / G-F2 | no import of a deleted package or deleted shared symbol; nothing outside `store/migrations/**` imports the frozen `legacy/` directory; only the boot guard, scripts and tests import the migrations | same; Biome `nursery/noRestrictedImports` (`biome.json`) duplicates the package ban at lint time |
-| G-G | only the listed modules read a legacy checkpoint column, with exact counts | `apps/server/app/experience/legacyReaders.test.ts` |
-| G-H | `v_` hashes minted in one place (code); none survive the authoring routes (`assertNoLegacyHashes` in the `afterAll` of `authoring.itest.ts` and `api-matrix.itest.ts`); post-drop CHECK constraints reject them (database) | `noLegacyWorld.test.ts`, `apps/server/test/legacyHashCensus.ts`, `2026-10-drop-legacy.ts` |
+| G-F / G-F2 | no import of a deleted package or deleted shared symbol; nothing imports the deleted `store/migrations/**`; the boot guard runs before the schema migrations | same; Biome `nursery/noRestrictedImports` (`biome.json`) duplicates the package ban at lint time |
+| G-G | only the boot guard (`legacyGuard.ts`, 2 hits) names a legacy checkpoint column | `apps/server/app/experience/legacyReaders.test.ts` |
+| G-H | no `v_` hash minted or recognised by live code; none survive the authoring routes (`assertNoLegacyHashes` in the `afterAll` of `authoring.itest.ts` and `api-matrix.itest.ts`); the CHECK constraints reject them (database) | `noLegacyWorld.test.ts`, `apps/server/test/legacyHashCensus.ts`, `store/newHashChecks.ts` |
 | G-I | no provider content in `apps/web/dist` or `apps/authoring/dist` | `e2e/journeys/bundle-privacy.spec.ts` (+ `apps/authoring/scripts/assert-build.mjs` at build) |
-| G-J | the boot guard's schema-generation table | `apps/server/app/store/schemaGeneration.test.ts` |
-
-## Retiring the legacy world
-
-There is no legacy model left to run; what remains is data. The one-time, irreversible drop of the
-old tables and columns (`migrate:drop-legacy`) is an operator action: follow the runbook in
-"The legacy drop (6.3 X1)" under **Operating** above (`migrate:status` must print `readyToDrop: true`
-first). `store/migrations/legacy/` is frozen migration code, to be deleted after the drop plus a grace period.
+| G-J | the pre-6.3 boot guard refuses a database holding a legacy object | `apps/server/app/store/legacyGuard.test.ts`, `apps/server/test/legacy-guard.itest.ts` |
 
 ## Testing
 
