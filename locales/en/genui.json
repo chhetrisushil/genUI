@@ -529,6 +529,7 @@
   "copy": "copy",
   "could not publish the dashboard": "could not publish the dashboard",
   "could not publish the update": "could not publish the update",
+  "couldn't build the variant widget": "couldn't build the variant widget",
   "critical": "critical",
   "cycle hydration priority": "cycle hydration priority",
   "cycle time range": "cycle time range",

@@ -1,19 +1,21 @@
 import { messageOf } from "@genui/i18n";
+import { type CanonicalDataShape, type LayoutNode, columnLabel } from "@genui/shared";
+import type { Blueprint } from "@loom/blueprint-runtime";
 import {
-  type CanonicalDataShape,
-  type LayoutNode,
-  type PublicLayoutSchema,
-  type UIComponent,
-  columnLabel,
-} from "@genui/shared";
+  flattenWidgets,
+  handleOf,
+  inReadingOrder,
+  textProp,
+  typeOf,
+} from "../experience/blueprintWidgets";
 
 // ── The MCP Apps render payload ──────────────────────────────────────────────
 //
 // One flat, transport-shaped projection of a genUI dashboard for the pinned
 // dashboard-host template. It is deliberately NOT either internal layout model:
 //
-//   • studio dashboards are a `PublicLayoutSchema` (flat components on a 12-col
-//     grid with absolute x/y/w/h),
+//   • studio dashboards are the compiled loom Blueprint a viewer is served
+//     (`experienceWire`: a grid of cells with spans and placement),
 //   • authoring blueprints are a `LayoutNode` container/slot tree with fractional
 //     sibling ordering,
 //
@@ -133,31 +135,29 @@ function widgetFrom(input: {
   };
 }
 
-/** Reading order on the 12-column grid: top row first, then left to right. */
-function readingOrder(a: UIComponent, b: UIComponent): number {
-  return a.position.y - b.position.y || a.position.x - b.position.x || a.id.localeCompare(b.id);
-}
-
-/** Project a studio dashboard (Flow 1) — a flat, absolutely-positioned layout. */
-export function widgetsFromPublicLayout(
-  layout: PublicLayoutSchema,
+/**
+ * Project a studio dashboard (Flow 1) from the Blueprint a viewer is served (`experienceWire`):
+ * already compiled for the viewer's locale, so titles and prose are final strings, and carrying
+ * hydration PATHS (`values.<handle>`) — never a tool, a provider or a script. The cells are read
+ * in reading order (row, then column) so the flat card list matches the page.
+ */
+export function widgetsFromBlueprint(
+  blueprint: Blueprint,
   data: Record<string, CanonicalDataShape>
 ): DashboardWidget[] {
-  return [...layout.components].sort(readingOrder).map((component) =>
-    widgetFrom({
-      id: component.id,
-      type: component.type,
-      ...(textOf(messageOf(component.title ?? "")) !== undefined && {
-        title: messageOf(component.title ?? ""),
-      }),
-      span: clampSpan(component.position.w),
-      ...(component.opaqueHandle !== undefined && { handle: component.opaqueHandle }),
-      ...(textOf(component.config?.text) !== undefined && {
-        text: component.config?.text as string,
-      }),
+  return inReadingOrder(flattenWidgets(blueprint)).map(({ widget, span }) => {
+    const handle = handleOf(widget);
+    const text = textProp(widget, "text");
+    return widgetFrom({
+      id: widget.id,
+      type: typeOf(widget),
+      ...(textOf(widget.title) !== undefined && { title: widget.title as string }),
+      span: clampSpan(span),
+      ...(handle !== undefined && { handle }),
+      ...(text !== undefined && { text }),
       data,
-    })
-  );
+    });
+  });
 }
 
 /**

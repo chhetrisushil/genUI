@@ -1,7 +1,11 @@
 // apps/server/app/experience/fixtures.test-support.ts
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { messageOf } from "@genui/i18n";
 import type { PublicLayoutSchema } from "@genui/shared";
+import { type Experience, compile } from "@loom-ui/core";
+import { HYDRATION_PROJECTION_ID, HYDRATION_PROJECTION_VERSION } from "@loom-ui/hydration";
+import type { Blueprint } from "@loom/blueprint-runtime";
 import { jsonSchemaHash } from "@loom/core";
 import { offlineTools } from "../../test/fixtures";
 import { registerUserWidget } from "../compose/catalogue";
@@ -11,6 +15,8 @@ import { type GeneratePlan, GeneratePlanSchema } from "../compose/validate";
 import { makeDomainTools } from "../domain/tools";
 import { OfflineLlmProvider } from "../llm/offline";
 import { GENERATE_SYSTEM } from "../llm/prompts";
+import { catalogFor } from "./catalog";
+import { artifactsToExperience } from "./convert";
 
 export interface LegacyFixture {
   name: string;
@@ -314,4 +320,38 @@ export async function legacyFixtures(): Promise<LegacyFixture[]> {
     expectFindings: ["schema-unpinned"],
   });
   return out;
+}
+
+/**
+ * The Blueprint a viewer is served for a legacy fixture: converted to an Experience and compiled
+ * for the web surface (no model, no database) — what `experienceWire` returns for it.
+ */
+export function compiledFor(fx: LegacyFixture): {
+  blueprint: Blueprint;
+  title: string;
+  experience: Experience;
+} {
+  const r = artifactsToExperience({
+    dashboardId: `dash_${fx.name}`,
+    ownerId: fx.ownerId,
+    layout: fx.layout,
+    manifest: fx.manifest,
+    intent: { objective: "fixture", source: "user" },
+    meta: {
+      author: fx.ownerId,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      sourceKind: "genui.dashboard",
+    },
+  });
+  if (r.experience === undefined) throw new Error(`${fx.name}: ${JSON.stringify(r.findings)}`);
+  const title = messageOf(fx.layout.title);
+  const { blueprint } = compile(r.experience, {
+    surface: "web",
+    catalog: catalogFor(fx.ownerId),
+    hydrationProjectionId: HYDRATION_PROJECTION_ID,
+    hydrationProjectionVersion: HYDRATION_PROJECTION_VERSION,
+    resolveLabel: (l) => l.fallback,
+    title: { key: title, fallback: title },
+  });
+  return { blueprint, title, experience: r.experience };
 }

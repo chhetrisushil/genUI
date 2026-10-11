@@ -1,4 +1,5 @@
-import type { CanonicalDataShape, PublicLayoutSchema, UIComponent } from "@genui/shared";
+import type { CanonicalDataShape } from "@genui/shared";
+import type { Blueprint, Widget } from "@loom/blueprint-runtime";
 import {
   type A2UIClientMessage,
   type A2UIServerMessage,
@@ -10,21 +11,24 @@ import {
   isAction,
 } from "@loom/plugin-a2ui";
 import { a2uiCatalogFor } from "../compose/catalogue";
+import { flattenWidgets, handleOf, inReadingOrder, typeOf } from "../experience/blueprintWidgets";
 
-// ── A2UI egress projection (Phase 4) ─────────────────────────────────────────
+// ── A2UI egress projection (Phase 4; ported to the compiled Blueprint in slice 6.2) ──────────
 //
 // Projects a hydrated genUI dashboard onto the Google A2UI v1.0 wire protocol so
 // any A2UI-compliant client can render it — the interop leg of the integration.
-// genUI's dashboards are a component tree (PublicLayoutSchema) + canonical data,
-// not a streaming loom execution surface, so this builds the A2UI messages
-// directly from that snapshot (reusing @loom/plugin-a2ui's wire types, version,
-// and the owner's A2UI catalog) rather than folding SURFACE_PATCH events.
+// A dashboard is the Blueprint a viewer is served (`experienceWire`: already compiled for
+// the viewer's locale and clearance, a restricted node already a bare placeholder) + canonical
+// data, not a streaming loom execution surface, so this builds the A2UI messages directly from
+// that snapshot (reusing @loom/plugin-a2ui's wire types, version, and the owner's A2UI catalog)
+// rather than folding SURFACE_PATCH events.
 //
 // The component tree is an adjacency list under a "root" Column; each data
 // component binds its canonical payload from the surface data model by JSON
 // Pointer (`{ path: "/<componentId>" }`), matching the catalog's `data` prop.
-// Static components inline their content. No opaque handles, tools, or params
-// cross the wire — only the public layout and already-client-visible data.
+// Static components inline their content. No opaque handles, tools, scripts or params
+// cross the wire — a Blueprint binding names a hydration path and nothing else, and the data
+// model is keyed by component id, never by handle.
 
 export interface DashboardSurfaceOptions {
   /** The A2UI surfaceId emitted on the wire. */
@@ -33,37 +37,41 @@ export interface DashboardSurfaceOptions {
   ownerId: string;
 }
 
-/** Project one genUI component into an A2UI node, populating `dataModel` with any
- * data it binds. */
-function projectComponent(
-  c: UIComponent,
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  v !== null && typeof v === "object" && !Array.isArray(v);
+
+/** Project one compiled widget into an A2UI node, populating `dataModel` with any data it binds. */
+function projectWidget(
+  w: Widget,
   data: Record<string, CanonicalDataShape>,
   dataModel: Record<string, unknown>
 ): ComponentInstance {
-  const cfg = c.config ?? {};
-  const titled = c.title !== undefined ? { title: c.title } : {};
+  const props = w.props;
+  const component = typeOf(w);
+  const titled = w.title !== undefined && w.title !== "" ? { title: w.title } : {};
 
   // Data component: bind its canonical payload from the data model by pointer.
-  if (c.opaqueHandle !== undefined) {
-    dataModel[c.id] = data[c.opaqueHandle] ?? null;
-    return { id: c.id, component: c.type, ...titled, data: bind(`/${c.id}`) };
+  const handle = handleOf(w);
+  if (handle !== undefined) {
+    dataModel[w.id] = data[handle] ?? null;
+    return { id: w.id, component, ...titled, data: bind(`/${w.id}`) };
   }
   // Static prose (note).
-  if (typeof cfg.text === "string") {
-    return { id: c.id, component: c.type, ...titled, text: cfg.text };
+  if (typeof props.text === "string") {
+    return { id: w.id, component, ...titled, text: props.text };
   }
   // Static form (fields + submit).
-  if (cfg.form !== undefined) {
-    return { id: c.id, component: c.type, ...titled, form: cfg.form, submit: cfg.submit };
+  if (props.form !== undefined) {
+    return { id: w.id, component, ...titled, form: props.form, submit: props.submit };
   }
   // User component with a declarative view / static data — expose its data model.
-  if (cfg.a2uiView !== undefined || cfg.a2uiData !== undefined) {
-    dataModel[c.id] = cfg.a2uiData ?? {};
-    return { id: c.id, component: c.type, ...titled, data: bind(`/${c.id}`) };
+  if (props.view !== undefined || props.data !== undefined) {
+    dataModel[w.id] = isRecord(props.data) ? props.data : {};
+    return { id: w.id, component, ...titled, data: bind(`/${w.id}`) };
   }
   // Anything else (e.g. a sandboxed-code component): the type still resolves in
   // the catalog; the client decides how to render it.
-  return { id: c.id, component: c.type, ...titled };
+  return { id: w.id, component, ...titled };
 }
 
 /**
@@ -72,20 +80,18 @@ function projectComponent(
  * A2UI client needs to render the dashboard.
  */
 export function dashboardCreateSurface(
-  layout: PublicLayoutSchema,
+  blueprint: Blueprint,
   data: Record<string, CanonicalDataShape>,
   opts: DashboardSurfaceOptions
 ): A2UIServerMessage {
   const catalog = a2uiCatalogFor(opts.ownerId);
   const dataModel: Record<string, unknown> = {};
-  const nodes: ComponentInstance[] = [];
-  for (const c of layout.components) {
-    nodes.push(projectComponent(c, data, dataModel));
-  }
+  const widgets = inReadingOrder(flattenWidgets(blueprint)).map((f) => f.widget);
+  const nodes: ComponentInstance[] = widgets.map((w) => projectWidget(w, data, dataModel));
   // Exactly one node has id "root" (A2UI requirement): a Column of every component.
   const root = column(
     "root",
-    layout.components.map((c) => c.id)
+    widgets.map((w) => w.id)
   );
   return {
     version: A2UI_VERSION,
@@ -94,7 +100,7 @@ export function dashboardCreateSurface(
       catalogId: catalog.id,
       components: [root, ...nodes],
       dataModel,
-      surfaceProperties: { agentDisplayName: layout.title },
+      surfaceProperties: { agentDisplayName: blueprint.title },
     },
   };
 }

@@ -5,6 +5,7 @@ import type {
   ExperimentResults,
   ExperimentSummary,
   ServeVariantResponse,
+  ServedExperience,
 } from "@genui/shared";
 import { getCheckpoint } from "../store/dashboards";
 import * as expStore from "../store/experiments";
@@ -101,10 +102,10 @@ async function stickyVariant(exp: expStore.ExperimentRecord, userKey: string): P
   return expStore.assignVariant(exp.id, userKey, assigned);
 }
 
-export async function serveVariant(
-  experimentId: string,
-  userKey: string
-): Promise<ServeVariantResponse> {
+/** Which variant a visitor is bucketed into; the route adds the variant's compiled wire + title. */
+export type ServedVariant = Omit<ServeVariantResponse, "title" | keyof ServedExperience>;
+
+export async function serveVariant(experimentId: string, userKey: string): Promise<ServedVariant> {
   const exp = await expStore.getExperiment(experimentId);
   if (!exp) throw new UserFacingError("experiment not found", 404);
   const variant = await stickyVariant(exp, userKey);
@@ -116,7 +117,6 @@ export async function serveVariant(
     variant,
     dashboardId: exp.dashboardId,
     checkpointId,
-    layout: ckpt.layout,
     goal: exp.goal,
   };
 }

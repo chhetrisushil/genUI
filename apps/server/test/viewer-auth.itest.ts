@@ -1,7 +1,7 @@
 import type { GenerateResponse, PublicPageResponse, PublishResponse } from "@genui/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { mintViewerToken } from "../app/http/viewerToken";
-import { type ApiClient, apiClient, login, startTestServer } from "./server";
+import { type ApiClient, apiClient, hydrateRequestsOf, login, startTestServer } from "./server";
 
 // Per-viewer scoping (NFR3): when an application requires a viewer token, its
 // published page hydrates under the EXTERNAL viewer's asserted regions — NOT the
@@ -18,16 +18,10 @@ const SECRET = "embedding-app-shared-secret-000";
 
 // Count the regions in the by-region bar chart's hydrated data (one bar per region).
 async function regionCount(viewerToken?: string): Promise<number> {
-  const page = (await (await fetch(`${baseUrl}/api/public/pages/${token}`)).json()) as {
-    layout: PublicPageResponse["layout"];
-  };
-  const requests = page.layout.components
-    .filter((c) => c.opaqueHandle)
-    .map((c) => ({
-      componentId: c.id,
-      opaqueHandle: c.opaqueHandle as string,
-      priority: c.priority ?? "P0",
-    }));
+  const page = (await (
+    await fetch(`${baseUrl}/api/public/pages/${token}`)
+  ).json()) as PublicPageResponse;
+  const requests = hydrateRequestsOf(page.blueprint);
   const res = await fetch(`${baseUrl}/api/public/pages/${token}/hydrate`, {
     method: "POST",
     headers: {

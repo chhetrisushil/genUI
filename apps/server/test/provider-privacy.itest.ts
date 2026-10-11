@@ -16,7 +16,7 @@ import { experienceBlobs, getVersion } from "../app/store/experiences";
 import { addNotification } from "../app/store/notifications";
 import { audienceOf } from "../app/store/shareVisits";
 import { migrateLoomDb } from "./db";
-import { type ApiClient, apiClient, login, startTestServer } from "./server";
+import { type ApiClient, MCP_APPS_TOKEN, apiClient, login, startTestServer } from "./server";
 
 // Spec §3.3 + user ruling P8: providers — tool names, arguments, scripts, schema pins — never
 // reach a VIEWER-FACING response. Each response below is scanned for the spec's field names AND
@@ -85,6 +85,7 @@ function stringLeaves(value: unknown, out: string[] = []): string[] {
 }
 
 let baseUrl: string;
+let mcpAppsUrl: string;
 let close: () => Promise<void>;
 let alice: ApiClient;
 let bob: ApiClient;
@@ -103,6 +104,7 @@ const hydrateBody = (extra: Record<string, unknown> = {}) => ({
 beforeAll(async () => {
   const server = await startTestServer();
   baseUrl = server.baseUrl;
+  mcpAppsUrl = server.mcpAppsUrl;
   close = server.close;
   alice = apiClient(baseUrl, await login(baseUrl, "alice"));
   bob = apiClient(baseUrl, await login(baseUrl, "bob"));
@@ -621,6 +623,80 @@ describe("every viewer-reachable route, as a viewer (fix round 1)", () => {
       "GET /api/notifications (owner, catalogue notices excluded)",
       JSON.stringify(ownerFeed.filter((n) => !n.type.startsWith("tool_")))
     );
+  });
+
+  // Slice 6.2 (R1): these egresses used to project the stored layout; they now project the
+  // compiled Blueprint a viewer is served. Each is scanned for every provider byte — and shown
+  // non-vacuous (it carries the dashboard's widgets and its data).
+  it("the A2UI surface (owner and viewer), as projected from the compiled Blueprint", async () => {
+    for (const [who, get] of [
+      ["owner", () => alice("GET", `/api/a2ui/dashboards/${dashboardId}`)],
+      ["viewer", () => asBob("GET", `/api/a2ui/dashboards/${dashboardId}`)],
+    ] as const) {
+      const res = await get();
+      expect(res.status, who).toBe(200);
+      const text = await res.text();
+      const message = JSON.parse(text) as {
+        createSurface: { components: { id: string }[]; dataModel: Record<string, unknown> };
+      };
+      expect(message.createSurface.components.length, who).toBeGreaterThan(2);
+      expect(Object.keys(message.createSurface.dataModel).length, who).toBeGreaterThan(0);
+      assertPrivate(`GET /api/a2ui/dashboards/:id (${who})`, text);
+    }
+  });
+
+  it("the MCP App payload and its refresh (the published page's Blueprint), under the publisher", async () => {
+    const pub = await alice.json<PublishResponse>("POST", `/api/dashboards/${dashboardId}/publish`);
+    const token = pub.publicToken as string;
+    for (const path of ["", "/app"]) {
+      const tool = path === "" ? "genui_open_dashboard" : "genui_dashboard_data";
+      const res = await fetch(`${mcpAppsUrl}${path}`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${MCP_APPS_TOKEN}`,
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: tool, arguments: { token } },
+        }),
+      });
+      expect(res.status, tool).toBe(200);
+      const text = await res.text();
+      const body = JSON.parse(text) as {
+        result: { structuredContent: { widgets: unknown[] }; isError?: boolean };
+      };
+      expect(body.result.isError, tool).toBeUndefined();
+      expect(body.result.structuredContent.widgets.length, tool).toBeGreaterThan(2);
+      assertPrivate(`MCP ${tool}`, text);
+    }
+  });
+
+  it("codegen output (html, react, changelist) carries handles and data, never a provider; a viewer is refused", async () => {
+    for (const target of ["html", "react"] as const) {
+      const res = await alice("POST", `/api/dashboards/${dashboardId}/codegen`, { target });
+      expect(res.status, target).toBe(200);
+      const text = await res.text();
+      const out = JSON.parse(text) as { files: { contents: string }[] };
+      expect(out.files.length, target).toBeGreaterThan(0);
+      expect(out.files.map((f) => f.contents).join("\n"), target).toMatch(/OPQ_|data-handle/);
+      assertPrivate(`POST /codegen (${target})`, text);
+    }
+    const changelist = await alice("POST", `/api/dashboards/${dashboardId}/changelists`, {
+      target: "react",
+      team: "web-platform",
+    });
+    expect(changelist.status).toBe(200);
+    assertPrivate("POST /changelists", await changelist.text());
+    for (const path of ["codegen", "changelists"]) {
+      const refused = await asBob("POST", `/api/dashboards/${dashboardId}/${path}`, {
+        target: "html",
+      });
+      expect(refused.status, path).toBe(403);
+      assertPrivate(`POST /${path} (viewer, refused)`, await refused.text());
+    }
   });
 
   it("a fork needs edit rights: a review share, a snapshot share and a stranger get 403 with no provider bytes", async () => {
