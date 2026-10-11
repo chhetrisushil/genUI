@@ -4,6 +4,7 @@ import {
   createDashboardHydration,
   createSignal,
 } from "@genui/client";
+import { DashboardStore } from "@genui/client";
 import { messageOf } from "@genui/i18n";
 import type { CheckpointDetail, ExperienceWire } from "@genui/shared";
 import { Box, Text, useInput } from "ink";
@@ -15,7 +16,6 @@ import { useTerminalSize } from "../hooks/useTerminalSize.js";
 import { t } from "../i18n.js";
 import { CanvasGrid } from "../studio/CanvasGrid.js";
 import { ChatPanel } from "../studio/ChatPanel.js";
-import { DashboardStore } from "../studio/DashboardStore.js";
 import { HelpOverlay } from "../studio/HelpOverlay.js";
 import { HistoryDrawer } from "../studio/HistoryDrawer.js";
 import { StatusLine } from "../studio/StatusLine.js";

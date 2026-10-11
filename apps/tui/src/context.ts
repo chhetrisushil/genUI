@@ -4,9 +4,9 @@ import {
   type Signal,
   createSignal,
 } from "@genui/client";
+import type { DashboardStore } from "@genui/client";
 import type { ExperienceWire, TimeRange, UserInfo } from "@genui/shared";
 import { createContext, useContext } from "react";
-import type { DashboardStore } from "./studio/DashboardStore.js";
 
 export type Screen = { name: "login" } | { name: "home" } | { name: "studio"; dashboardId: string };
 export type Pane = "canvas" | "chat" | "history" | "help";

@@ -1,7 +1,7 @@
+import type { AgentPanel, ChatEntry } from "@genui/client";
 import { t } from "@genui/i18n/browser";
 import { localized } from "@genui/i18n/lit";
 import { localizeNeutral } from "@genui/shared";
-import type { AgentPanel, ChatEntry } from "./dashboard-store.js";
 import "@loom-ui/renderer-lit/elements/lu-a2ui-view"; // defines <lu-a2ui-view>, the agent answer panels' renderer
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property } from "lit/decorators.js";

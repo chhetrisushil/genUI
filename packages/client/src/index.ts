@@ -15,3 +15,4 @@ export {
   type DashboardHydration,
 } from "./dashboardHydration.js";
 export { projectValue } from "./projectValue.js";
+export { DashboardStore, type ChatEntry, type AgentPanel } from "./DashboardStore.js";
