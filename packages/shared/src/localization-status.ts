@@ -1,6 +1,8 @@
 import { KeyRegistry, scopeFor } from "@genui/i18n";
+import type { ExperienceNode } from "@loom-ui/core";
 import type { LayoutNode } from "./blueprint.js";
-import { collectBlueprintText } from "./translatable.js";
+import { collectExperienceText } from "./experience-translatable.js";
+import { type TranslatableText, collectBlueprintText } from "./translatable.js";
 
 // ── What an author needs to see, and a reader must not ───────────────────────
 //
@@ -53,8 +55,23 @@ export function localizationStatus(
   root: LayoutNode,
   catalog: Readonly<Record<string, string>>
 ): StringStatus[] {
+  return classify(collectBlueprintText(root), catalog);
+}
+
+/** `localizationStatus` over an Experience tree (6.2 / A4a). Same lookup, same rows. */
+export function experienceLocalizationStatus(
+  root: ExperienceNode,
+  catalog: Readonly<Record<string, string>>
+): StringStatus[] {
+  return classify(collectExperienceText(root), catalog);
+}
+
+function classify(
+  items: readonly TranslatableText[],
+  catalog: Readonly<Record<string, string>>
+): StringStatus[] {
   const registry = new KeyRegistry();
-  return collectBlueprintText(root).map((item) => {
+  return items.map((item) => {
     const key = item.key ?? registry.resolve(item.text, scopeFor(item.where));
     const hit = catalog[key] ?? catalog[item.text];
     const translated = typeof hit === "string" && hit !== "";

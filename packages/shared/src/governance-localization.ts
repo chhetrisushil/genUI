@@ -31,7 +31,7 @@ import type { CheckResult, CheckStatus } from "./governance.js";
 // report imply coverage it does not have.
 
 /** Where a message lives, for a report a human has to act on. */
-interface Located {
+export interface Located {
   value: MessageLike;
   where: string;
 }
@@ -67,7 +67,7 @@ function messagesOf(bp: Blueprint): Located[] {
 }
 
 /** Prop names that hold prose rather than configuration. */
-const TEXT_KEYS = new Set([
+export const TEXT_KEYS = new Set([
   "title",
   "text",
   "label",
@@ -113,12 +113,19 @@ function result(id: string, title: string, status: CheckStatus, detail: string):
  * traversal of the artifact.
  */
 export function checkLocalization(bp: Blueprint): CheckResult {
+  return evaluateMessages(messagesOf(bp));
+}
+
+/**
+ * The rules over a list of located messages, whatever model they were collected from. The
+ * Blueprint and the Experience checks share this, so the report wording cannot drift.
+ */
+export function evaluateMessages(messages: Located[]): CheckResult {
   const id = "localization";
   const title = "Localization";
 
   const failures: string[] = [];
   const warnings: string[] = [];
-  const messages = messagesOf(bp);
   const keyOwners = new Map<string, string>();
 
   for (const { value, where } of messages) {
