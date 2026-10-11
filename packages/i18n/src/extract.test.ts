@@ -130,6 +130,15 @@ describe("message constructors", () => {
     ]);
   });
 
+  it("collects the literal a UserFacingError subclass passes to super()", () => {
+    const src = `class Archived extends UserFacingError { constructor() { super("this is archived", 410); } }`;
+    expect(keys(scan(src))).toEqual(["this is archived"]);
+    // A subclass of anything else is not a message constructor.
+    expect(
+      keys(scan(`class Other extends Error { constructor() { super("not copy"); } }`))
+    ).toEqual([]);
+  });
+
   it("ignores other constructors", () => {
     expect(keys(scan(`throw new Error("internal detail");`))).toEqual([]);
   });

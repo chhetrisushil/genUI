@@ -1,4 +1,4 @@
-import { type DashboardHydration, createDashboardHydration } from "@genui/client";
+import { ApiError, type DashboardHydration, createDashboardHydration } from "@genui/client";
 import { t } from "@genui/i18n/browser";
 import { localized } from "@genui/i18n/lit";
 import type { ExperienceWire, SharedViewResponse } from "@genui/shared";
@@ -20,6 +20,8 @@ export class SharedPage extends LitElement {
   @property() token = "";
   @state() private view: SharedViewResponse | null = null;
   @state() private missing = false;
+  /** 410 `{ archived: true }`: the dashboard exists but this version is archived (not "missing"). */
+  @state() private archived = false;
 
   @state() private hydration: DashboardHydration | null = null;
   @state() private wire: ExperienceWire | null = null;
@@ -111,8 +113,9 @@ export class SharedPage extends LitElement {
       });
       this.wire = wireOf(view);
       this.view = view;
-    } catch {
-      this.missing = true;
+    } catch (e) {
+      if (e instanceof ApiError && e.archived) this.archived = true;
+      else this.missing = true;
     }
   }
 
@@ -122,6 +125,7 @@ export class SharedPage extends LitElement {
   }
 
   render() {
+    if (this.archived) return html`<legacy-notice></legacy-notice>`;
     if (this.missing)
       return html`<div class="missing">
         ${t("This share link doesn't exist (or you need to log in).")}

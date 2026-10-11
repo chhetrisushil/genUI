@@ -201,7 +201,7 @@ describe("FLOW_GRANTS", () => {
 
   it("found every flow on disk", () => {
     // Guards the whole suite against going vacuous if the layout changes.
-    expect(reach.size).toBeGreaterThanOrEqual(11); // was 12; 6.3 D1b deleted hydrate-blueprint and repair-manifest
+    expect(reach.size).toBe(11); // 6.3 D1b deleted hydrate-blueprint and repair-manifest (was 13)
   });
 
   it("has an entry for every flow", () => {

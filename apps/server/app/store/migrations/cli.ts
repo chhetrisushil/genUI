@@ -177,7 +177,7 @@ export async function runMigrationCli(
     for (const r of flagged) {
       const note =
         r.status === "not-dual-writable"
-          ? " (NOT dual-writable — left legacy, same as the dashboard path)"
+          ? " (NOT dual-writable — left legacy)"
           : r.status === "refused"
             ? " (NOT converted — left legacy)"
             : r.status === "failed"

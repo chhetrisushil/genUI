@@ -1,3 +1,4 @@
+import { ApiError } from "@genui/client";
 import { type Blueprint, blueprint$, cell, grid } from "@loom/blueprint-runtime";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { client } from "../state.js";
@@ -126,6 +127,22 @@ describe("shared-page", () => {
     expect(el.shadowRoot?.querySelector("dashboard-canvas")).toBeNull();
   });
 
+  it("a 410 archived share shows the notice, not 'doesn't exist'", async () => {
+    vi.spyOn(client, "getShared").mockRejectedValue(new ApiError("archived", 410, true));
+    const el = mount();
+    const n = await notice(el);
+    expect(n.shadowRoot?.textContent).toContain("is not available");
+    expect(el.shadowRoot?.textContent).not.toContain("doesn't exist");
+    expect(el.shadowRoot?.querySelector("dashboard-canvas")).toBeNull();
+  });
+
+  it("a 410 WITHOUT the archived flag is still a missing share", async () => {
+    vi.spyOn(client, "getShared").mockRejectedValue(new ApiError("gone", 410));
+    const el = mount();
+    await vi.waitFor(() => expect(el.shadowRoot?.textContent).toContain("doesn't exist"));
+    expect(el.shadowRoot?.querySelector("legacy-notice")).toBeNull();
+  });
+
   it("a missing share says so", async () => {
     vi.spyOn(client, "getShared").mockRejectedValue(new Error("404"));
     const el = mount();
@@ -155,6 +172,14 @@ describe("experiment-page", () => {
     serve();
     const frame = await frameIn(mount());
     expect(frame.shadowRoot?.querySelector(FILTER_PIN)).not.toBeNull();
+  });
+
+  it("a 410 archived variant shows the notice, and no error toast", async () => {
+    vi.spyOn(client, "serveVariant").mockRejectedValue(new ApiError("archived", 410, true));
+    const el = mount();
+    const n = await notice(el);
+    expect(n.shadowRoot?.textContent).toContain("is not available");
+    expect(el.shadowRoot?.querySelector("dashboard-canvas")).toBeNull();
   });
 
   it("a legacy variant shows the not-converted notice", async () => {

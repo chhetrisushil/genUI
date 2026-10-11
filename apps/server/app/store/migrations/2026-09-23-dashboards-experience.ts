@@ -16,9 +16,9 @@ import { judgeConversion } from "../legacyIdentity";
 // through that dashboard's client), so a lock is held for one dashboard's rows, never for a
 // batch — well under the server's statement_timeout while the app keeps serving.
 //
-// The per-row rules MIRROR the dashboard path (`ensureExperience` → `convertInMemory` in
-// services/experience.ts), so a row converts here iff it would convert there:
-//   - the same `convertLegacyRow` + `persistConversion`; intent from the generate prompt, else
+// This is the ONLY conversion of a legacy row: the dashboard path no longer converts lazily
+// (6.3 D1b deleted `ensureExperience`), so the per-row rules below are this migration's own:
+//   - `convertLegacyRow` + `persistConversion`; intent from the generate prompt, else
 //     THE ROW'S OWN title (not the dashboard's first row's);
 //   - 6.3: the REVERSE check is lifted (`judgeConversion`): a row the legacy columns cannot carry
 //     back converts when its reverse finding is on the liftable list AND content identity is
@@ -58,7 +58,7 @@ export class MigrationLockLostError extends Error {
 export type RowStatus =
   | "converted" // live: re-pointed at `versionHash`
   | "would-convert" // dry run: what a live run would write
-  | "skipped" // the dashboard path converted it first (`versionHash` = what it points at), or the row/dashboard was deleted
+  | "skipped" // converted by someone else meanwhile (a concurrent run; `versionHash` = what it points at), or the row/dashboard was deleted
   | "refused" // the converter refuses the row; stays legacy
   | "not-dual-writable" // OLD REPORTS ONLY (6.1/6.2 runs): never produced since 6.3 V1 lifted the reverse check
   | "failed" // a thrown (transient) error; the whole dashboard rolled back
@@ -86,7 +86,7 @@ export interface MigrationReport {
   scanned: number;
   converted: number;
   wouldConvert: number;
-  /** Converted concurrently by the dashboard path, or deleted mid-run. */
+  /** Converted concurrently (another run), or deleted mid-run. */
   skipped: number;
   /** Rows left legacy that need a look: refused + not-dual-writable + thrown. The CLI exits 1 while > 0. */
   failed: number;
@@ -192,7 +192,7 @@ async function migrateDashboard(
       // before we decide what to do with it.
       await client.query("SAVEPOINT row");
       try {
-        // Same rule as the lazy path: the generate prompt, else THIS ROW's own title.
+        // The generate prompt, else THIS ROW's own title.
         const intent = intentFor(generateLabel, row.public_layout.title);
         const parent =
           row.parent_checkpoint_id !== null ? hashes.get(row.parent_checkpoint_id) : undefined;
@@ -228,7 +228,7 @@ async function migrateDashboard(
               })
             );
           } else {
-            // The dashboard path converted the row meanwhile. Undo what persistConversion wrote
+            // The row was converted meanwhile (a concurrent run). Undo what persistConversion wrote
             // (an unreferenced version + blob nothing sweeps), and use the hash the row ACTUALLY
             // has: children parent on it, the report says it.
             await client.query("ROLLBACK TO SAVEPOINT row");

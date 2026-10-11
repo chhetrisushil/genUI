@@ -1,20 +1,48 @@
+import type { PoolClient } from "pg";
 import type { Queryable } from "./content";
 import { appDb } from "./db";
+import { verifyDashboards } from "./migrations/dashboardsVerify";
+import { DEFAULT_ALLOWED_SIGNERS } from "./migrations/statusCli";
+import {
+  type LoadedWaivers,
+  type SigningOptions,
+  type Waiver,
+  WaiverFileError,
+  checkSignatures,
+  evaluateWaivers,
+  loadWaiverFile,
+  sha256Hex,
+  waiverContentDigest,
+  waiverKey,
+} from "./migrations/waivers";
 
 // ── The dashboard boot guard (6.3 D1b, user ruling U-S: refuse to start) ─────
 // Since D1b the server reads and writes ONLY the Experience format: no lazy conversion of an old
 // checkpoint, no fallback to `public_layout` / `private_manifest`. A checkpoint that never got a
-// `version_hash` is therefore either
-//   - ARCHIVED: an operator waived it (a `kind: "checkpoint-archive"` row in `app.legacy_archive`,
-//     which the drop migration X1 writes), and every viewer route answers 410 `archived`; or
+// `version_hash` (or got one but no `fields`) is therefore one of
+//   - CONVERTED: it has both; nothing to say.
+//   - ARCHIVED (it has no version; every viewer route answers 410 `archived`), by EITHER
+//       (a) a REAL X1 archive row: `app.legacy_archive` holds a `checkpoint-archive` row for it
+//           with a non-null `waiver` AND a `payload_sha256` that matches its `payload` (what the
+//           drop migration writes before it deletes the legacy columns; after the drop this is the
+//           only evidence left), or
+//       (b) a VALID SIGNED WAIVER, supplied now: `GENUI_WAIVE_FILE` names a waiver file, and the
+//           row's `checkpoint-archive` entry verifies exactly as `migrate:status` verifies it (an
+//           approver's ssh signature against `GENUI_ALLOWED_SIGNERS`, default
+//           ops/waiver-allowed-signers; signer != `GENUI_OPERATOR`; `contentSha256` equal to the
+//           live row's digest) AND the row is genuinely unconvertible. A void, stale, unsigned,
+//           operator-signed, wrong-kind waiver covers nothing; a row `migrate:dashboards` would
+//           convert is never waivable; `no-fields` (a version with no fields) is never waivable.
+//       Without (b) a waiver could only take effect AFTER the drop migration, which itself
+//       requires this guard's marker: refuse -> no marker -> no drop -> no archive row -> refuse.
 //   - UNCONVERTED: nothing can serve it, and the only honest behaviour is to refuse to start.
-// There is no third state. Booting and answering 410 for an unconverted dashboard would turn a
+// There is no fourth state. Booting and answering 410 for an unconverted dashboard would turn a
 // migration nobody ran into a quiet outage of the end-user surface, which is why this refuses.
 //
-// It runs in `main.ts` right after the schema migrations, before anything listens. It is a pure
-// read until it passes; on a pass it records `SCHEMA_GENERATION_ID` in `app.schema_migrations`,
-// which is the proof the drop migration (X1) requires that a 6.3 server has run against this
-// database. A fresh database (no checkpoint) passes.
+// It runs in `main.ts` right after the schema migrations, before the retention backfill/sweep
+// (which delete blobs) and before anything listens. It is a pure read until it passes; on a pass it
+// records `SCHEMA_GENERATION_ID` in `app.schema_migrations`, which is the proof the drop migration
+// (X1) requires that a 6.3 server has run against this database. A fresh database passes.
 //
 // The authoring side has its own, softer guard (`authoringReady`): an unmigrated authoring store
 // answers 503 on /api/authoring/* but the server still boots. Dashboards are the end-user surface
@@ -30,17 +58,23 @@ export interface UnconvertedCheckpoint {
   checkpointId: string;
   dashboardId: string;
   /** `no-version`: `version_hash IS NULL` (what `migrate:dashboards` converts);
-   * `no-fields`: a version with no dashboard fields beside it (cannot be served either). */
+   * `no-fields`: a version with no dashboard fields beside it (cannot be served; never waivable). */
   reason: "no-version" | "no-fields";
 }
 
 export interface SchemaGenerationState {
-  /** Checkpoints that are neither converted nor archived (a refusal when > 0). */
+  /** Checkpoints that are neither converted nor archived nor waived (a refusal when > 0). */
   unconverted: number;
   /** The first SAMPLE_SIZE of them, oldest first. */
   sample: UnconvertedCheckpoint[];
-  /** Checkpoints with no version that an operator archived (informational). */
+  /** Version-less checkpoints with a REAL X1 archive row (informational). */
   archived: number;
+  /** Version-less checkpoints covered by a valid signed waiver supplied at this boot: 410 until X1 archives them. */
+  waived: number;
+  /** Why a supplied waiver file / entry did not count (empty when none was supplied). */
+  waiverProblems: string[];
+  /** sha256 of the waiver file's bytes, when one was supplied and read. */
+  waiverFileSha256?: string;
 }
 
 /** Whatever refuses boot: carries the full operator-facing message. */
@@ -54,41 +88,142 @@ export class SchemaGenerationRefused extends Error {
   }
 }
 
-/** Reads the state; writes nothing. Works whether or not `app.legacy_archive` exists yet. */
-export async function readSchemaGeneration(db: Queryable = appDb): Promise<SchemaGenerationState> {
-  const { rows: reg } = await db.query<{ t: string | null }>(
-    "SELECT to_regclass('app.legacy_archive')::text AS t"
-  );
-  const hasArchive = reg[0]?.t != null;
-  // A waived checkpoint is archived only by an explicit, subject-named archive row.
-  const archivedRow = hasArchive
-    ? `EXISTS (SELECT 1 FROM app.legacy_archive a
-                WHERE a.kind = 'checkpoint-archive' AND a.subject_id = c.id)`
-    : "false";
+/** The waiver environment: the same three inputs `migrate:status` takes as flags. */
+function waiverEnv(env: NodeJS.ProcessEnv): {
+  file?: string;
+  operator?: string;
+  allowedSigners: string;
+} {
+  const nonEmpty = (v: string | undefined) => (v === undefined || v === "" ? undefined : v);
+  const file = nonEmpty(env.GENUI_WAIVE_FILE);
+  const operator = nonEmpty(env.GENUI_OPERATOR);
+  return {
+    ...(file !== undefined && { file }),
+    ...(operator !== undefined && { operator }),
+    allowedSigners: nonEmpty(env.GENUI_ALLOWED_SIGNERS) ?? DEFAULT_ALLOWED_SIGNERS,
+  };
+}
+
+/** True when `a` is a REAL X1 archive: a waiver beside it and a payload that still matches its digest. */
+function isRealArchive(a: { payload: unknown; payload_sha256: string; waiver: unknown }): boolean {
+  return a.waiver !== null && a.waiver !== undefined && sha256Hex(a.payload) === a.payload_sha256;
+}
+
+/**
+ * Reads the state; writes nothing. Works whether or not `app.legacy_archive` exists yet.
+ * `env` supplies the waiver inputs (GENUI_WAIVE_FILE / GENUI_OPERATOR / GENUI_ALLOWED_SIGNERS).
+ */
+export async function readSchemaGeneration(
+  db: Queryable = appDb,
+  env: NodeJS.ProcessEnv = process.env
+): Promise<SchemaGenerationState> {
   const { rows } = await db.query<{
     id: string;
     dashboard_id: string;
     no_version: boolean;
-    archived: boolean;
   }>(
-    `SELECT c.id, c.dashboard_id, (c.version_hash IS NULL) AS no_version, ${archivedRow} AS archived
+    `SELECT c.id, c.dashboard_id, (c.version_hash IS NULL) AS no_version
        FROM app.checkpoints c
       WHERE c.version_hash IS NULL OR c.fields IS NULL
       ORDER BY c.created_at, c.id`
   );
-  const live = rows.filter((r) => !r.archived);
-  return {
-    unconverted: live.length,
-    sample: live.slice(0, SAMPLE_SIZE).map((r) => ({
-      checkpointId: r.id,
-      dashboardId: r.dashboard_id,
-      reason: r.no_version ? "no-version" : "no-fields",
-    })),
-    archived: rows.filter((r) => r.archived && r.no_version).length,
+  const state: SchemaGenerationState = {
+    unconverted: 0,
+    sample: [],
+    archived: 0,
+    waived: 0,
+    waiverProblems: [],
   };
+  if (rows.length === 0) return state;
+
+  // (a) real X1 archive rows (the table only exists once X1 created it).
+  const reg = await db.query<{ t: string | null }>(
+    "SELECT to_regclass('app.legacy_archive')::text AS t"
+  );
+  const archivedIds = new Set<string>();
+  if (reg.rows[0]?.t != null) {
+    const ids = rows.filter((r) => r.no_version).map((r) => r.id);
+    if (ids.length > 0) {
+      const { rows: arch } = await db.query<{
+        subject_id: string;
+        payload: unknown;
+        payload_sha256: string;
+        waiver: unknown;
+      }>(
+        `SELECT subject_id, payload, payload_sha256, waiver FROM app.legacy_archive
+          WHERE kind = 'checkpoint-archive' AND subject_id = ANY($1)`,
+        [ids]
+      );
+      for (const a of arch) if (isRealArchive(a)) archivedIds.add(a.subject_id);
+    }
+  }
+
+  // (b) a valid signed waiver, for what is still unaccounted for. Only worth the work (and the
+  // in-memory conversion probe) when a waiver file was supplied.
+  const open = rows.filter((r) => r.no_version && !archivedIds.has(r.id));
+  const waivedIds = new Set<string>();
+  const cfg = waiverEnv(env);
+  if (open.length > 0 && cfg.file !== undefined) {
+    let loaded: LoadedWaivers | undefined;
+    try {
+      loaded = loadWaiverFile(cfg.file);
+      state.waiverFileSha256 = loaded.fileSha256;
+    } catch (e) {
+      state.waiverProblems.push(e instanceof WaiverFileError ? e.message : String(e));
+    }
+    if (loaded !== undefined && cfg.operator === undefined)
+      state.waiverProblems.push(
+        "GENUI_WAIVE_FILE needs GENUI_OPERATOR: a waiver signed by the operator running the server is refused"
+      );
+    else if (loaded !== undefined && cfg.operator !== undefined) {
+      const signing: SigningOptions = {
+        allowedSigners: cfg.allowedSigners,
+        operator: cfg.operator,
+      };
+      // Only `checkpoint-archive` waivers can say anything about a dashboard checkpoint.
+      const mine: LoadedWaivers = {
+        ...loaded,
+        entries: loaded.entries.filter((e) => e.waiver.kind === "checkpoint-archive"),
+      };
+      const { valid, errors } = checkSignatures(mine, signing);
+      state.waiverProblems.push(...errors);
+      if (valid.length > 0) {
+        // A row a `migrate:dashboards` run would convert is NOT waivable (same probe as migrate:status).
+        const probe = await verifyDashboards(db as unknown as PoolClient);
+        const convertible = new Set(
+          probe.unconverted
+            .filter((u) => u.reason === "convertible-not-migrated")
+            .map((u) => u.checkpointId)
+        );
+        const waivable = new Map<string, string>();
+        for (const r of open) {
+          if (convertible.has(r.id)) continue;
+          const digest = await waiverContentDigest(db, "checkpoint-archive", r.id);
+          if (digest !== undefined) waivable.set(waiverKey("checkpoint-archive", r.id), digest);
+        }
+        const ev = evaluateWaivers(valid as Waiver[], waivable);
+        state.waiverProblems.push(...ev.errors);
+        for (const r of open)
+          if (ev.covering.has(waiverKey("checkpoint-archive", r.id))) waivedIds.add(r.id);
+      }
+    }
+  }
+
+  const live = rows.filter(
+    (r) => !(r.no_version && (archivedIds.has(r.id) || waivedIds.has(r.id)))
+  );
+  state.unconverted = live.length;
+  state.sample = live.slice(0, SAMPLE_SIZE).map((r) => ({
+    checkpointId: r.id,
+    dashboardId: r.dashboard_id,
+    reason: r.no_version ? "no-version" : "no-fields",
+  }));
+  state.archived = archivedIds.size;
+  state.waived = waivedIds.size;
+  return state;
 }
 
-/** The refusal text: what is wrong, that nothing was changed, and exactly how to fix it. */
+/** The refusal text: what is wrong, what this start did and did not touch, and exactly how to fix it. */
 export function refusalMessage(state: SchemaGenerationState): string {
   const more = state.unconverted - state.sample.length;
   const lines = state.sample.map(
@@ -100,33 +235,53 @@ export function refusalMessage(state: SchemaGenerationState): string {
       }`
   );
   return [
-    `[genui] REFUSING TO START: ${state.unconverted} dashboard checkpoint(s) were never converted to the Experience format.`,
+    `[genui] REFUSING TO START: ${state.unconverted} dashboard checkpoint(s) were never converted to the Experience format and are not covered by a valid signed waiver.`,
     "        This server (6.3) reads and writes only that format - it no longer converts an old row on the fly,",
-    "        and it will not serve a dashboard it cannot read. Nothing was changed in the database.",
+    "        and it will not serve a dashboard it cannot read. This start changed no dashboard row or version",
+    "        (only the additive schema migrations have run; no blob was swept).",
     ...lines,
     ...(more > 0 ? [`    ... and ${more} more`] : []),
     "        To fix it:",
     "          1. pnpm --filter @genui/server migrate:dashboards -- --dry-run          (see what converts; writes nothing)",
     "          2. pnpm --filter @genui/server migrate:dashboards -- --confirm-live     (convert the rows)",
     "          3. pnpm --filter @genui/server migrate:status                           (lists every row that still blocks, and why)",
-    "          4. A row that genuinely cannot convert can be archived under a signed waiver - see `migrate:status`",
-    "             and apps/server/README.md. An archived dashboard version answers 410 and the server starts.",
+    "          4. A row that genuinely cannot convert can be waived: have an approver sign a `checkpoint-archive` waiver",
+    "             for it (`migrate:status --report-dir` prints what to sign; see apps/server/README.md), then start with",
+    "               GENUI_WAIVE_FILE=<waivers.json> GENUI_OPERATOR=<you> [GENUI_ALLOWED_SIGNERS=<file>]",
+    "             (default allowed signers: ops/waiver-allowed-signers). A covered row answers 410 `archived` (and its",
+    "             dashboard is read-only) until the drop migration archives it. A waiver that is void, stale, unsigned,",
+    "             signed by the operator or of another kind does not count; a row that can convert, or a version with no",
+    "             fields, is never waivable.",
+    ...(state.waiverProblems.length > 0
+      ? [
+          "        The waiver input was not accepted:",
+          ...state.waiverProblems.map((p) => `          - ${p}`),
+        ]
+      : []),
     "        Then start the server again.",
   ].join("\n");
 }
 
 /**
- * Throws `SchemaGenerationRefused` when any checkpoint is neither converted nor archived;
- * otherwise records the generation marker and resolves with the state it judged.
+ * Throws `SchemaGenerationRefused` when any checkpoint is neither converted, archived nor covered by
+ * a valid signed waiver; otherwise records the generation marker and resolves with the state it judged.
  */
 export async function assertSchemaGeneration(
-  db: Queryable = appDb
+  db: Queryable = appDb,
+  env: NodeJS.ProcessEnv = process.env
 ): Promise<SchemaGenerationState> {
-  const state = await readSchemaGeneration(db);
+  const state = await readSchemaGeneration(db, env);
   if (state.unconverted > 0) throw new SchemaGenerationRefused(refusalMessage(state), state);
   await db.query(
     "INSERT INTO app.schema_migrations (id, report) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING",
-    [SCHEMA_GENERATION_ID, JSON.stringify({ archivedCheckpoints: state.archived })]
+    [
+      SCHEMA_GENERATION_ID,
+      JSON.stringify({
+        archivedCheckpoints: state.archived,
+        waivedCheckpoints: state.waived,
+        ...(state.waiverFileSha256 !== undefined && { waiverFileSha256: state.waiverFileSha256 }),
+      }),
+    ]
   );
   return state;
 }

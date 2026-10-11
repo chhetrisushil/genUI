@@ -69,7 +69,7 @@ const pageBody = (over: Record<string, unknown> = {}) => ({
 });
 
 let hydrateStatus = 200;
-let page: Record<string, unknown> | { notFound: true };
+let page: Record<string, unknown> | { notFound: true } | { archived: true };
 beforeEach(() => {
   subs.length = 0;
   hydrateStatus = 200;
@@ -83,6 +83,8 @@ beforeEach(() => {
           status: hydrateStatus,
         });
       if ("notFound" in page) return new Response("{}", { status: 404 });
+      if ("archived" in page)
+        return new Response(JSON.stringify({ error: "archived", archived: true }), { status: 410 });
       return new Response(JSON.stringify(page), { status: 200 });
     })
   );
@@ -178,6 +180,19 @@ describe("genui-page (the public embed surface)", () => {
     // An anonymous reader cannot ask an agent: the studio's call to action must not appear.
     expect(notice.shadowRoot?.textContent).toContain("is not available");
     expect(notice.shadowRoot?.textContent).not.toContain("ask the agent");
+  });
+
+  it("a 410 archived page shows the notice, not 'page not found'", async () => {
+    page = { archived: true };
+    const el = await mount();
+    const notice = el.shadowRoot?.querySelector("legacy-notice") as HTMLElement & {
+      updateComplete: Promise<unknown>;
+    };
+    expect(notice).not.toBeNull();
+    await notice.updateComplete;
+    expect(el.shadowRoot?.textContent).not.toContain("page not found");
+    expect(notice.shadowRoot?.textContent).toContain("is not available");
+    expect(el.shadowRoot?.querySelector(".msg")).toBeNull();
   });
 
   it("a missing page is an error message", async () => {
