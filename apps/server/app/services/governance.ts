@@ -242,7 +242,8 @@ export async function castVote(input: {
     };
     await app.runtime.resume(approval.executionId, { eventType: GATE_SIGNAL, payload });
     await waitForExecutionChange(approval.executionId, 5000);
-    await setApprovalStatus(input.approvalId, final);
+    if (!(await setApprovalStatus(input.approvalId, final)))
+      throw new UserFacingError("approval is no longer pending (it was superseded)", 409);
   }
   return { status: final ?? "pending", votes };
 }
@@ -317,11 +318,22 @@ export async function rollback(input: {
   actor: string;
 }): Promise<PromotionRecord> {
   const promotions = await listPromotions(input.blueprintId);
+  // Rollback is an authority path: an `uncarried` promotion (the A3 rehash could not prove it) is
+  // history, and the approval it cites must still be `approved` (not superseded by a migration).
   const prior = promotions.find(
-    (p) => p.versionHash === input.versionHash && p.action === "promote"
+    (p) =>
+      p.versionHash === input.versionHash &&
+      p.action === "promote" &&
+      p.migrationStatus !== "uncarried"
   );
   if (!prior)
     throw new UserFacingError("can only roll back to a version that was previously promoted", 422);
+  const cited = await getApproval(prior.approvalId);
+  if (!cited || cited.status !== "approved" || cited.versionHash !== input.versionHash)
+    throw new UserFacingError(
+      "cannot roll back: the approval behind that promotion is no longer approved for this version",
+      422
+    );
   const current = await getProduction(input.blueprintId);
   if (current && current.versionHash === input.versionHash)
     throw new UserFacingError("that version is already in production", 409);

@@ -542,4 +542,269 @@ export async function seedQuarantineWorld(
   return { healthy, badGenesis: good.versionHash, forkGenesis: good.versionHash };
 }
 
+export interface AuthorityWorld {
+  /** lineage -> versions (old hashes), genesis first. */
+  v: Record<string, Blueprint[]>;
+  /** The old hash the dangling approval / promotion name (no such version exists). */
+  ghost: string;
+  /** The two colliding old hashes where one is unproven (every member approved). */
+  unprovenCollision: [string, string];
+}
+
+/**
+ * The AUTHORITY world: one case per carry gate, so that a gate removed from the wiring fails a test.
+ * Every version below converts; what differs is what stands between an approval / promotion and its
+ * carry. (Each lineage uses its OWN rows; the main world is left alone.)
+ *   bp_ev     evidence: an approval whose report is MISSING, one whose report is about ANOTHER
+ *             version, a clean control; a promotion whose ONLY failing gate is its approval not
+ *             being carried; a promotion citing an approval about ANOTHER version
+ *   bp_s1/s2  the shared-old-hash pair: the second lineage reaches the first one's version
+ *   bp_chain  a lineage whose op chain is broken (replay mismatch) holding an approved, proven head
+ *   bp_cu     a collision where every member is approved but one is UNPROVEN (a tampered address)
+ *   bp_rb     two carried promotions, for the rollback tests
+ *   dangling  an approval and a promotion naming a version that does not exist
+ */
+export async function seedAuthorityWorld(w: LegacyWorld): Promise<AuthorityWorld> {
+  const v: AuthorityWorld["v"] = {};
+  const mk = (id: string): Blueprint =>
+    stamp(
+      draft(container("root", "U", [widget("m1", "G", { props: { title: "Revenue" } })]), {
+        blueprintId: id,
+      })
+    );
+  const ins = (nid: string, order: string, title: string): OldOperation => ({
+    type: "insertNode",
+    parentId: "root",
+    node: widget(nid, order, { props: { title } }),
+  });
+
+  // bp_ev
+  {
+    const e = await w.history({
+      id: "bp_ev",
+      title: "Evidence",
+      owner: "alice",
+      genesis: mk("bp_ev"),
+      ops: [ins("m2", "H", "Orders"), ins("m3", "I", "Refunds"), ins("m4", "J", "Churn")],
+    });
+    v.bp_ev = e;
+    const h = (i: number) => (e[i] as Blueprint).versionHash;
+    // report MISSING
+    await w.approval({
+      id: "ap_ev_missing",
+      lineage: "bp_ev",
+      version: h(1),
+      status: "approved",
+      reportHash: `r_${"0".repeat(40)}`,
+    });
+    // report about ANOTHER version (e1's report cited for e2)
+    await w.approval({
+      id: "ap_ev_other",
+      lineage: "bp_ev",
+      version: h(2),
+      status: "approved",
+      reportHash: await w.report("bp_ev", h(1)),
+    });
+    // the control: carried
+    const goodReport = await w.approval({
+      id: "ap_ev_good",
+      lineage: "bp_ev",
+      version: h(3),
+      status: "approved",
+    });
+    await w.promotion({
+      id: "promo_ev_good",
+      lineage: "bp_ev",
+      version: h(3),
+      reportHash: goodReport,
+      approvalId: "ap_ev_good",
+    });
+    // gated ONLY by approvalCarried: version e1 is proven and replays, the approval it cites is not carried
+    await w.promotion({
+      id: "promo_ev_gate",
+      lineage: "bp_ev",
+      version: h(1),
+      reportHash: await w.report("bp_ev", h(1)),
+      approvalId: "ap_ev_missing",
+    });
+    // cites a CARRIED approval, but one about ANOTHER version (e3's, for e2)
+    await w.promotion({
+      id: "promo_ev_xver",
+      lineage: "bp_ev",
+      version: h(2),
+      reportHash: await w.report("bp_ev", h(2)),
+      approvalId: "ap_ev_good",
+    });
+  }
+
+  // bp_s1 / bp_s2: the SAME old hash made twice (a fork of the genesis applying the same op)
+  {
+    const g = mk("bp_s1");
+    const s1 = await w.history({
+      id: "bp_s1",
+      title: "Shared",
+      owner: "alice",
+      genesis: g,
+      ops: [ins("m2", "H", "Orders")],
+    });
+    const s2 = await w.history({
+      id: "bp_s2",
+      title: "Shared (second)",
+      owner: "alice",
+      genesis: g,
+      genesisExists: true,
+      forkedFrom: g.versionHash,
+      ops: [ins("m2", "H", "Orders")],
+    });
+    v.bp_s1 = s1;
+    v.bp_s2 = s2;
+    const head = (s1[1] as Blueprint).versionHash;
+    if ((s2[1] as Blueprint).versionHash !== head) throw new Error("seed: shared hash not shared");
+    const r1 = await w.approval({
+      id: "ap_s1",
+      lineage: "bp_s1",
+      version: head,
+      status: "approved",
+    });
+    await w.promotion({
+      id: "promo_s1",
+      lineage: "bp_s1",
+      version: head,
+      reportHash: r1,
+      approvalId: "ap_s1",
+    });
+    const r2 = await w.approval({
+      id: "ap_s2",
+      lineage: "bp_s2",
+      version: head,
+      status: "approved",
+      reportHash: r1,
+    });
+    await w.promotion({
+      id: "promo_s2",
+      lineage: "bp_s2",
+      version: head,
+      reportHash: r2,
+      approvalId: "ap_s2",
+    });
+  }
+
+  // bp_chain: the second op's recorded base is the genesis, not the first result
+  {
+    const c = await w.history({
+      id: "bp_chain",
+      title: "Broken chain",
+      owner: "alice",
+      genesis: mk("bp_chain"),
+      ops: [ins("m2", "H", "Orders"), ins("m3", "I", "Refunds")],
+    });
+    v.bp_chain = c;
+    await w.pool.query("UPDATE app.blueprint_operations SET base_version = $1 WHERE id = $2", [
+      (c[0] as Blueprint).versionHash,
+      "op_bp_chain_1",
+    ]);
+    const head = (c[2] as Blueprint).versionHash;
+    const r = await w.approval({
+      id: "ap_chain",
+      lineage: "bp_chain",
+      version: head,
+      status: "approved",
+    });
+    await w.promotion({
+      id: "promo_chain",
+      lineage: "bp_chain",
+      version: head,
+      reportHash: r,
+      approvalId: "ap_chain",
+    });
+  }
+
+  // bp_cu: the same stored content under TWO addresses; the second address is not its content's (unproven)
+  let unprovenCollision: [string, string] = ["", ""];
+  {
+    const c = await w.history({
+      id: "bp_cu",
+      title: "Collision (one unproven)",
+      owner: "alice",
+      genesis: mk("bp_cu"),
+      ops: [ins("m2", "H", "Orders")],
+    });
+    v.bp_cu = c;
+    const good = c[1] as Blueprint;
+    // addressed as if it had another floor, but STORED with the same content as `good`
+    const twin = await w.version(
+      { ...good, vocabularyFloor: OLD_FLOOR_B },
+      { vocabularyFloor: good.vocabularyFloor }
+    );
+    unprovenCollision = [good.versionHash, twin.versionHash];
+    await w.approval({
+      id: "ap_cu_good",
+      lineage: "bp_cu",
+      version: good.versionHash,
+      status: "approved",
+    });
+    await w.approval({
+      id: "ap_cu_twin",
+      lineage: "bp_cu",
+      version: twin.versionHash,
+      status: "approved",
+    });
+  }
+
+  // bp_rb: two carried promotions (rollback target = the first)
+  {
+    const r = await w.history({
+      id: "bp_rb",
+      title: "Rollback",
+      owner: "alice",
+      genesis: mk("bp_rb"),
+      ops: [ins("m2", "H", "Orders"), ins("m3", "I", "Refunds")],
+    });
+    v.bp_rb = r;
+    for (const [i, id] of [
+      [1, "rb1"],
+      [2, "rb2"],
+    ] as const) {
+      const ver = (r[i] as Blueprint).versionHash;
+      const rep = await w.approval({
+        id: `ap_${id}`,
+        lineage: "bp_rb",
+        version: ver,
+        status: "approved",
+      });
+      await w.promotion({
+        id: `promo_${id}`,
+        lineage: "bp_rb",
+        version: ver,
+        reportHash: rep,
+        approvalId: `ap_${id}`,
+      });
+    }
+  }
+
+  // dangling: an approval and a promotion about a version that was never stored
+  const ghost = `v_${"d".repeat(40)}`;
+  await w.approval({
+    id: "ap_ghost",
+    lineage: "bp_cu",
+    version: ghost,
+    status: "approved",
+  });
+  await w.approval({
+    id: "ap_ghost_pend",
+    lineage: "bp_cu",
+    version: ghost,
+    status: "pending",
+    reportHash: await w.report("bp_cu", ghost),
+  });
+  await w.promotion({
+    id: "promo_ghost",
+    lineage: "bp_cu",
+    version: ghost,
+    reportHash: await w.report("bp_cu", ghost),
+    approvalId: "ap_ghost",
+  });
+  return { v, ghost, unprovenCollision };
+}
+
 export { hashOf };

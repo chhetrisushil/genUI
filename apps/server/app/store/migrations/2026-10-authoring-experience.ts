@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { Blueprint, type Operation as OldOperation, stableStringify } from "@genui/shared";
 import {
   type Experience,
@@ -126,6 +127,14 @@ export interface CollisionReport {
   decision: "no-approvals" | "carried-all" | "carried-none";
   reason?: string;
 }
+/** A lineage whose op log reached a version another lineage OWNS (the same old hash made twice). */
+export interface SharedOldHashLoser {
+  /** The loser lineage: it replays to a hash that carries the OTHER lineage's experienceId. */
+  lineage: string;
+  version: string;
+  /** The lineage that owns the version (and its experienceId). */
+  owner: string;
+}
 export interface AuthoringMigrationReport {
   id: typeof MIGRATION_ID;
   dryRun: boolean;
@@ -151,6 +160,8 @@ export interface AuthoringMigrationReport {
   unproven: VersionReport[];
   unconvertible: VersionReport[];
   correctedExperienceIds: number;
+  /** Lineages that lost a shared old hash: no authority is carried for them; operators must look. */
+  sharedOldHashLosers: SharedOldHashLoser[];
   collisions: CollisionReport[];
   orderKeys: { families: number; rekeyed: number };
   approvals: {
@@ -310,6 +321,8 @@ async function loadSealed(db: Queryable, newHash: string): Promise<Experience | 
 
 interface Env {
   c: PoolClient;
+  /** One id per invocation: audit rows are appended under it, never overwritten. */
+  runId: string;
   dry: boolean;
   acceptParamLoss: boolean;
   data: LegacyData;
@@ -496,7 +509,9 @@ async function convertVersion(env: Env, row: VersionRow): Promise<VersionOutcome
     ]
   );
   if (f0.droppedParams.length > 0)
-    await audit(env.c, "params-dropped", row.versionHash, null, { params: f0.droppedParams });
+    await audit(env.c, env.runId, "params-dropped", row.versionHash, null, {
+      params: f0.droppedParams,
+    });
 
   env.sealed.set(row.versionHash, exp0);
   env.newHashes.set(row.versionHash, exp0.versionHash);
@@ -512,24 +527,30 @@ async function sha256Hex(s: string): Promise<string> {
   return createHash("sha256").update(s).digest("hex");
 }
 
+/**
+ * APPEND-ONLY per run: the row id carries the run, and a clash does nothing, so a re-run can never
+ * overwrite the evidence an earlier run recorded (the carried-approval provenance is permanent).
+ */
 async function audit(
   db: Queryable,
+  runId: string,
   kind: string,
   subject: string,
   oldV: unknown,
   newV: unknown
 ): Promise<void> {
   await db.query(
-    `INSERT INTO app.authoring_migration_audit (id, kind, subject_id, old, new, migration_id)
-     VALUES ($1, $2, $3, $4, $5, $6)
-     ON CONFLICT (id) DO UPDATE SET old = EXCLUDED.old, new = EXCLUDED.new`,
+    `INSERT INTO app.authoring_migration_audit (id, kind, subject_id, old, new, migration_id, run_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7)
+     ON CONFLICT (id) DO NOTHING`,
     [
-      `${MIGRATION_ID}:${kind}:${subject}`,
+      `${MIGRATION_ID}:${runId}:${kind}:${subject}`,
       kind,
       subject,
       oldV === null ? null : JSON.stringify(oldV),
       newV === null ? null : JSON.stringify(newV),
       MIGRATION_ID,
+      runId,
     ]
   );
 }
@@ -604,8 +625,28 @@ async function replayLineage(env: Env, l: LineageRow): Promise<LineageReplay> {
       out.reasons.push(`op-chain-broken:seq ${rec.seq}`);
     }
     if (noop) {
-      // A record that made no version: scrub (A2) skips it; the chain stays where it was.
+      // A record that made no version (base == result) is NOT skipped unchecked: its converted op is
+      // applied and must leave the base's hash exactly where it was (scrub does the same).
       out.reasons.push(`noop-record:seq ${rec.seq}`);
+      const same = apply(cur, stored, { legacyBind: true });
+      let reHash: string | undefined;
+      if (same.ok) {
+        try {
+          // the applied child names its base as parent; the base's own content has its own parents
+          reHash = mintVersionHash({
+            ...same.value,
+            experienceId: l.id,
+            meta: cur.meta,
+            parents: cur.parents,
+          });
+        } catch {
+          reHash = undefined;
+        }
+      }
+      if (reHash !== cur.versionHash) {
+        out.replays = false;
+        out.reasons.push(`noop-record-changes-version:seq ${rec.seq}`);
+      }
       continue;
     }
     const next = await sealedOf(env, rec.resultVersion);
@@ -674,6 +715,7 @@ async function collisionGroups(db: Queryable): Promise<Map<string, string[]>> {
 async function phase2(p: Phase2Input): Promise<Phase2Result> {
   const { env, migratable, replays, quarantined } = p;
   const c = env.c;
+  const runId = env.runId;
   const mig = new Set(migratable.map((l) => l.id));
   const migIds = [...mig];
 
@@ -742,7 +784,7 @@ async function phase2(p: Phase2Input): Promise<Phase2Result> {
     const s = dangling.get(table) ?? new Set<string>();
     s.add(id);
     dangling.set(table, s);
-    await audit(c, "dangling-reference", `${table}:${id}`, { what }, null);
+    await audit(c, runId, "dangling-reference", `${table}:${id}`, { what }, null);
   };
   const mapOf = (old: string): string | undefined => map.get(old)?.newHash;
 
@@ -794,7 +836,14 @@ async function phase2(p: Phase2Input): Promise<Phase2Result> {
     if ((taken.rowCount ?? 0) > 0 && nr !== r.report_hash) {
       // The same evidence about the same new version already exists (colliding old versions).
       await c.query("DELETE FROM app.presubmit_reports WHERE report_hash = $1", [r.report_hash]);
-      await audit(c, "report-merged", r.report_hash, { report: r.report_hash }, { report: nr });
+      await audit(
+        c,
+        runId,
+        "report-merged",
+        r.report_hash,
+        { report: r.report_hash },
+        { report: nr }
+      );
       reportsMerged += 1;
     } else {
       await c.query(
@@ -820,13 +869,32 @@ async function phase2(p: Phase2Input): Promise<Phase2Result> {
     byReason: {},
   };
   const approvalCarried = new Map<string, boolean>();
+  /** approval id -> the OLD version it is about (a promotion may only cite an approval of ITS version). */
+  const approvalVersion = new Map(allApprovals.map((a) => [a.id, a.version_hash]));
   for (const a of allApprovals) {
     if (!mig.has(a.blueprint_id)) continue;
     approvals.total += 1;
     const nv = mapOf(a.version_hash);
     if (nv === undefined) {
+      // The version it names is not in the hash map (and never will be): the approval can bind to
+      // nothing. Pending/approved authority is superseded (history kept), a rejection stays.
       await noteDangling("approvals", a.id, "version_hash");
       approvalCarried.set(a.id, false);
+      if (a.status === "rejected") approvals.rejectedKept += 1;
+      else if (a.status === "approved" || a.status === "pending") {
+        await c.query("UPDATE app.approvals SET status = 'superseded' WHERE id = $1", [a.id]);
+        if (a.status === "pending") approvals.pendingSuperseded += 1;
+        else approvals.notCarried += 1;
+        approvals.byReason["dangling-version"] = (approvals.byReason["dangling-version"] ?? 0) + 1;
+        await audit(
+          c,
+          runId,
+          "approval-not-carried",
+          a.id,
+          { version: a.version_hash, report: a.report_hash, status: a.status },
+          { status: "superseded", reason: "dangling-version" }
+        );
+      }
       continue;
     }
     const rep = reportsOld.get(a.report_hash);
@@ -854,6 +922,7 @@ async function phase2(p: Phase2Input): Promise<Phase2Result> {
       approvals.carried += 1;
       await audit(
         c,
+        runId,
         "approval-carried",
         a.id,
         { version: a.version_hash, report: a.report_hash },
@@ -871,6 +940,7 @@ async function phase2(p: Phase2Input): Promise<Phase2Result> {
       approvals.byReason[reason] = (approvals.byReason[reason] ?? 0) + 1;
       await audit(
         c,
+        runId,
         a.status === "pending" ? "approval-superseded-pending" : "approval-not-carried",
         a.id,
         { version: a.version_hash, report: a.report_hash, status: a.status },
@@ -912,7 +982,21 @@ async function phase2(p: Phase2Input): Promise<Phase2Result> {
     promotions.total += 1;
     const nv = mapOf(pr.version_hash);
     if (nv === undefined) {
+      // A promotion of a version that is not in the map keeps its old pointer: it must not be served.
       await noteDangling("blueprint_promotions", pr.id, "version_hash");
+      await c.query(
+        "UPDATE app.blueprint_promotions SET migration_status = 'uncarried' WHERE id = $1",
+        [pr.id]
+      );
+      promotions.notCarried += 1;
+      await audit(
+        c,
+        runId,
+        "promotion-not-carried",
+        pr.id,
+        { version: pr.version_hash },
+        { reason: "dangling-version" }
+      );
       continue;
     }
     const d = decidePromotionCarry({
@@ -921,6 +1005,7 @@ async function phase2(p: Phase2Input): Promise<Phase2Result> {
         lineageReplays(pr.blueprint_id) &&
         lineageReplays(map.get(pr.version_hash)?.lineageId ?? ""),
       approvalCarried: approvalCarried.get(pr.approval_id) === true,
+      approvalSameVersion: approvalVersion.get(pr.approval_id) === pr.version_hash,
       collision: collisionOf(pr.version_hash),
     });
     const nr = reportMap.get(pr.report_hash)?.newReport ?? pr.report_hash;
@@ -932,6 +1017,7 @@ async function phase2(p: Phase2Input): Promise<Phase2Result> {
       promotions.carried += 1;
       await audit(
         c,
+        runId,
         "promotion-carried",
         pr.id,
         { version: pr.version_hash },
@@ -941,6 +1027,7 @@ async function phase2(p: Phase2Input): Promise<Phase2Result> {
       promotions.notCarried += 1;
       await audit(
         c,
+        runId,
         "promotion-not-carried",
         pr.id,
         { version: pr.version_hash },
@@ -962,12 +1049,12 @@ async function phase2(p: Phase2Input): Promise<Phase2Result> {
   };
 
   // Quarantine / replay audit.
-  for (const id of quarantined) await audit(c, "lineage-quarantined", id, null, null);
+  for (const id of quarantined) await audit(c, runId, "lineage-quarantined", id, null, null);
   for (const [id, r] of replays)
     if (!r.replays && mig.has(id))
-      await audit(c, "lineage-replay-mismatch", id, null, { reasons: r.reasons });
+      await audit(c, runId, "lineage-replay-mismatch", id, null, { reasons: r.reasons });
   for (const [newHash, olds] of groups)
-    await audit(c, "hash-collision", newHash, { oldHashes: olds }, null);
+    await audit(c, runId, "hash-collision", newHash, { oldHashes: olds }, null);
 
   // 2h — the census: nothing still in the old form outside what was left on purpose.
   const cols = (
@@ -993,7 +1080,9 @@ async function phase2(p: Phase2Input): Promise<Phase2Result> {
     for (const column of columns.filter((x) => POINTER_COLUMN.test(x))) {
       checked += 1;
       const hasBp = columns.includes("blueprint_id");
-      const hasId = columns.includes("id");
+      // presubmit_reports is keyed by report_hash, every other table by id.
+      const pk = table === "presubmit_reports" ? "report_hash" : "id";
+      const hasId = columns.includes(pk);
       const where: string[] = [`${quote(column)} ~ $1`];
       const params: unknown[] = [LEGACY_SQL];
       let scope = "false";
@@ -1007,7 +1096,7 @@ async function phase2(p: Phase2Input): Promise<Phase2Result> {
       const dang = [...(dangling.get(table) ?? [])];
       if (hasId && dang.length > 0) {
         params.push(dang);
-        scope += ` OR id = ANY($${params.length})`;
+        scope += ` OR ${pk} = ANY($${params.length})`;
       }
       const total = Number(
         (
@@ -1155,6 +1244,7 @@ const emptyReport = (
   unproven: [],
   unconvertible: [],
   correctedExperienceIds: 0,
+  sharedOldHashLosers: [],
   collisions: [],
   orderKeys: { families: 0, rekeyed: 0 },
   approvals: {
@@ -1214,6 +1304,7 @@ async function run(
         (await exists(c, "app.authoring_report_map")) &&
         (await exists(c, "app.authoring_order_key_map")) &&
         (await columnExists(c, "authoring_hash_map", "proven")) &&
+        (await columnExists(c, "authoring_migration_audit", "run_id")) &&
         (await columnExists(c, "blueprint_promotions", "migration_status"));
       if (!ddlPresent) await c.query(AUTHORING_REHASH_DDL);
 
@@ -1227,6 +1318,13 @@ async function run(
         mapped.has(h)
       ).length;
       report.lineages.newWorldSkipped = a.newWorld.length;
+      for (const [version, losers] of [...a.sharedOwners].sort(([x], [y]) => (x < y ? -1 : 1)))
+        for (const lineage of losers)
+          report.sharedOldHashLosers.push({
+            lineage,
+            version,
+            owner: a.owner.get(version) as string,
+          });
       report.lineages.legacy = a.legacyLineages.length;
       for (const id of a.newWorld)
         report.lineageDetails.push({
@@ -1244,6 +1342,7 @@ async function run(
 
       const env: Env = {
         c,
+        runId: `run_${Date.now().toString(36)}_${randomBytes(4).toString("hex")}`,
         dry,
         acceptParamLoss,
         data,
@@ -1419,6 +1518,10 @@ export interface VerifyReport {
 /**
  * Re-run scrub on every migrated lineage with the NEW code and compare to the stored result hashes,
  * assert the census, and report whether the old table could now be dropped (`convertedAll`).
+ *
+ * A lineage that does not replay (a shared-old-hash loser, a broken op chain) shows up in
+ * `replayMismatches` and so keeps `convertedAll` false: it BLOCKS the 6.3 drop until an operator
+ * resolves it (its content was converted and kept, but no authority was carried for it).
  */
 export async function verifyAuthoring(pool: Pool): Promise<VerifyReport> {
   const c = await pool.connect();
@@ -1453,12 +1556,19 @@ export async function verifyAuthoring(pool: Pool): Promise<VerifyReport> {
         ).rows[0].n
       );
     }
+    // Every lineage this migration touched: an owner of a converted version, or one that STARTS at a
+    // converted version (a shared-old-hash loser owns nothing, yet must be replayed: it is the one
+    // that does not replay).
     const lineageIds = (
       await c.query(
-        "SELECT DISTINCT lineage_id FROM app.authoring_hash_map WHERE migration_id = $1",
+        `SELECT lineage_id AS id FROM app.authoring_hash_map WHERE migration_id = $1
+         UNION
+         SELECT l.id FROM app.blueprint_lineages l
+          WHERE l.genesis_version IN (SELECT new_hash FROM app.authoring_hash_map)
+          ORDER BY id`,
         [MIGRATION_ID]
       )
-    ).rows.map((r) => r.lineage_id as string);
+    ).rows.map((r) => r.id as string);
     const replayMismatches: { lineage: string; seq: number }[] = [];
     let lineagesChecked = 0;
     for (const id of lineageIds) {
@@ -1472,17 +1582,27 @@ export async function verifyAuthoring(pool: Pool): Promise<VerifyReport> {
           [id]
         )
       ).rows;
+      let prev = l.genesis_version as string;
       for (const rec of ops) {
         if (cur === undefined) {
           replayMismatches.push({ lineage: id, seq: rec.seq });
           break;
         }
-        if (rec.result_version === rec.base_version) continue;
+        // the recorded chain must be unbroken: each op's base is the previous result
+        if (rec.base_version !== prev) replayMismatches.push({ lineage: id, seq: rec.seq });
+        prev = rec.result_version;
         const next = await loadSealed(c, rec.result_version);
         const r = apply(cur, rec.op as Operation, { legacyBind: true });
         let h: string | undefined;
         try {
-          h = r.ok ? mintVersionHash({ ...r.value, experienceId: id, meta: cur.meta }) : undefined;
+          h = r.ok
+            ? mintVersionHash({
+                ...r.value,
+                experienceId: id,
+                meta: cur.meta,
+                ...(rec.result_version === rec.base_version && { parents: cur.parents }),
+              })
+            : undefined;
         } catch {
           h = undefined;
         }
@@ -1491,11 +1611,18 @@ export async function verifyAuthoring(pool: Pool): Promise<VerifyReport> {
         cur = next;
       }
     }
+    // An UNPROVEN version must hold no authority: neither an approved approval NOR a promotion that
+    // still counts (an `uncarried` one is history only).
     const unprovenWithAuthority = (
       await c.query(
-        `SELECT DISTINCT m.old_hash FROM app.authoring_hash_map m
+        `SELECT m.old_hash FROM app.authoring_hash_map m
            JOIN app.approvals a ON a.version_hash = m.new_hash AND a.status = 'approved'
-          WHERE m.proven IS NOT TRUE`
+          WHERE m.proven IS NOT TRUE
+         UNION
+         SELECT m.old_hash FROM app.authoring_hash_map m
+           JOIN app.blueprint_promotions p ON p.version_hash = m.new_hash AND p.migration_status IS NULL
+          WHERE m.proven IS NOT TRUE
+          ORDER BY old_hash`
       )
     ).rows.map((r) => r.old_hash as string);
     return {

@@ -148,14 +148,20 @@ export async function listApprovals(blueprintId: string): Promise<ApprovalRecord
   return rows.map(toApproval);
 }
 
+/**
+ * Settle a PENDING approval. Conditional on `status = 'pending'`: a settle racing the A3 rehash
+ * (which supersedes and rewrites the row) must not write `approved` onto it. Returns whether the
+ * row was settled; false means it was no longer pending.
+ */
 export async function setApprovalStatus(
   id: string,
   status: "approved" | "rejected"
-): Promise<void> {
-  await appDb.query("UPDATE app.approvals SET status = $2, decided_at = now() WHERE id = $1", [
-    id,
-    status,
-  ]);
+): Promise<boolean> {
+  const r = await appDb.query(
+    "UPDATE app.approvals SET status = $2, decided_at = now() WHERE id = $1 AND status = 'pending'",
+    [id, status]
+  );
+  return (r.rowCount ?? 0) > 0;
 }
 
 export interface VoteRecord {
@@ -210,6 +216,8 @@ export interface PromotionRecord {
   action: "promote" | "rollback";
   actor: string;
   createdAt: string;
+  /** `uncarried`: the A3 rehash could not prove this promotion; it is history, never authority. */
+  migrationStatus?: "uncarried";
 }
 
 function toPromotion(r: Record<string, unknown>): PromotionRecord {
@@ -222,6 +230,7 @@ function toPromotion(r: Record<string, unknown>): PromotionRecord {
     action: r.action as PromotionRecord["action"],
     actor: r.actor as string,
     createdAt: new Date(r.created_at as string).toISOString(),
+    ...(r.migration_status === "uncarried" && { migrationStatus: "uncarried" as const }),
   };
 }
 

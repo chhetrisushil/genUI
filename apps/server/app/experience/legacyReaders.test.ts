@@ -91,6 +91,11 @@ const ALLOWED: Record<string, { hits: number; why: Why; note: string }> = {
     why: "columns",
     note: "the 6.1 batch migration",
   },
+  "app/store/migrations/2026-10-authoring-experience.ts": {
+    hits: 1,
+    why: "authoring",
+    note: "A3 rehash: loadLegacy reads r.layout off the AUTHORING `blueprint_versions` rows (not a checkpoint); deleted with the table in 6.3",
+  },
 };
 
 /** A bridge / column name, or `<checkpoint-ish receiver>.layout|manifest`. */
@@ -211,6 +216,10 @@ describe("legacy projection readers", () => {
     "app/authoring/roundtrip.ts": {
       hits: 1,
       note: "bp.layout: the Blueprint's own layout node (round-trip canonicalisation)",
+    },
+    "app/store/migrations/authoringPlan.ts": {
+      hits: 2,
+      note: "v.layout: the AUTHORING version row's layout (A3 rehash plan: blueprintOf + order-key census), not a checkpoint",
     },
     "app/experience/blueprintWidgets.ts": {
       hits: 1,

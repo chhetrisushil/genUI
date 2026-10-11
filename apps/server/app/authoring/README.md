@@ -119,7 +119,10 @@ Rules worth knowing:
 `store/migrations/2026-10-authoring-experience.ts` (+ `authoringPlan.ts`, `authoringCarry.ts`,
 `authoringCli.ts`) turns every `v_<40 hex>` authoring version into a sealed `sha256:` Experience and
 rewrites every pointer to it. **Dry run is the default**; `--confirm-live` is the only mode that writes;
-`--verify` re-runs scrub on the new hashes and prints `convertedAll`. One process at a time (advisory lock),
+`--verify` re-runs scrub on the new hashes (op chain included) and prints `convertedAll`. A lineage that does not replay (a
+shared-old-hash loser, a broken op chain) **blocks the 6.3 drop**: `convertedAll` stays false until an operator resolves it. An unproven
+version holding an approved approval or a still-counting promotion is reported in `unprovenWithAuthority`. The dry run lists
+shared-old-hash loser lineages in a section of their own. One process at a time (advisory lock),
 idempotent, no drop (verify-then-drop is 6.3; `blueprint_versions` stays, read-only).
 
 | Phase | What | Transaction |
@@ -139,8 +142,10 @@ An **approved** approval is carried onto the new hash only if ALL hold, else it 
 (2) its lineage replays (Phase 1.5); (3) its report exists and is about that version;
 (4) **if its new hash is shared by other old versions (a collision), EVERY member was approved AND proven, else NONE is carried.**
 A *pending* approval is always superseded (U3); a *rejected* one stays rejected. A promotion is carried only if its version is proven,
-its lineage replays, the collision group agrees and the approval it cites was carried; otherwise the row is kept and marked
-`migration_status = 'uncarried'` (`getProduction` ignores it: nothing is in production). Each carried / not carried approval and
+its lineage replays, the collision group agrees, the approval it cites was carried AND is about the promotion's own version;
+otherwise the row is kept and marked `migration_status = 'uncarried'` (`getProduction` ignores it: nothing is in production, and
+`rollback` refuses to target it; a rollback also needs its cited approval to still be `approved` for that version). An approval or
+promotion naming a version that is not in the hash map (dangling) is superseded / marked uncarried, with an audit row. Each carried / not carried approval and
 promotion has a row in `app.authoring_migration_audit` (carried rows name the proof digest).
 
 A version with a blocking finding (`tied-order-reorders`, `sibling-order-reorders`, `message-params-unsupported`, `undeclared-prop`,
@@ -155,7 +160,8 @@ The report's `collisions` are re-derived from the table with `GROUP BY new_hash 
 
 `authoring_hash_map` += `proven`, `proof_digest`, `proof`, `migration_id`; `authoring_order_key_map(family_id, old_key, new_key)`;
 `authoring_report_map(old_report, new_report, ...)`; `authoring_migration_audit(id, kind, subject_id, old, new, migration_id)`
-(deterministic id: a re-run refreshes, never duplicates); `blueprint_promotions.migration_status`.
+(APPEND-ONLY per run: the id carries `run_id`, a clash does nothing, so a re-run never overwrites earlier evidence);
+`blueprint_promotions.migration_status`.
 
 ### Lineages it does not migrate
 
