@@ -5,6 +5,51 @@ import type { Pool } from "pg";
 // statement is IF NOT EXISTS / additive. Base tables come from
 // scripts/app-tables.sql on fresh setups; Flow 2 additions live here.
 
+/**
+ * Additive tables and columns of the authoring rehash migration (6.2 / A3), kept apart so the
+ * migration can create them on its own connection (inside its transaction: a dry run creates
+ * nothing). Every statement is IF NOT EXISTS; none rewrites a row.
+ *  - authoring_hash_map gains the per-version PROOF: proven, a digest of the proof, its findings.
+ *  - authoring_order_key_map: the family order-key re-key map (old key -> new key), empty in practice.
+ *  - authoring_report_map: old presubmit report hash -> recomputed one (non-unique new side: two old
+ *    versions that collide on a new hash can produce the same new report).
+ *  - authoring_migration_audit: one row per approval/promotion carried or refused, per quarantine,
+ *    collision and correction; the id is deterministic so a re-run refreshes instead of duplicating.
+ *  - blueprint_promotions.migration_status: 'uncarried' marks a promotion the migration could not
+ *    prove; the production pointer ignores it (store/governance.ts getProduction).
+ */
+export const AUTHORING_REHASH_DDL = `
+    ALTER TABLE app.authoring_hash_map ADD COLUMN IF NOT EXISTS proven boolean;
+    ALTER TABLE app.authoring_hash_map ADD COLUMN IF NOT EXISTS proof_digest text;
+    ALTER TABLE app.authoring_hash_map ADD COLUMN IF NOT EXISTS proof jsonb;
+    ALTER TABLE app.authoring_hash_map ADD COLUMN IF NOT EXISTS migration_id text;
+    CREATE TABLE IF NOT EXISTS app.authoring_order_key_map (
+      family_id text NOT NULL,
+      old_key   text NOT NULL,
+      new_key   text NOT NULL,
+      PRIMARY KEY (family_id, old_key)
+    );
+    CREATE TABLE IF NOT EXISTS app.authoring_report_map (
+      old_report text PRIMARY KEY,
+      new_report text NOT NULL,
+      old_version text NOT NULL,
+      new_version text NOT NULL,
+      migration_id text NOT NULL,
+      created_at timestamptz NOT NULL DEFAULT now()
+    );
+    CREATE TABLE IF NOT EXISTS app.authoring_migration_audit (
+      id           text PRIMARY KEY,
+      kind         text NOT NULL,
+      subject_id   text NOT NULL,
+      old          jsonb,
+      new          jsonb,
+      migration_id text NOT NULL,
+      created_at   timestamptz NOT NULL DEFAULT now()
+    );
+    CREATE INDEX IF NOT EXISTS idx_authoring_audit_kind ON app.authoring_migration_audit (kind, subject_id);
+    ALTER TABLE app.blueprint_promotions ADD COLUMN IF NOT EXISTS migration_status text;
+`;
+
 export async function migrateAppTables(pool: Pool): Promise<void> {
   await pool.query(`
     CREATE SCHEMA IF NOT EXISTS app;
@@ -467,6 +512,7 @@ export async function migrateAppTables(pool: Pool): Promise<void> {
       converted_at      timestamptz NOT NULL DEFAULT now()
     );
     CREATE INDEX IF NOT EXISTS idx_authoring_hash_map_new ON app.authoring_hash_map (new_hash);
+    ${AUTHORING_REHASH_DDL}
     -- One-off data migrations (scripts under apps/server/scripts) record their run here.
     CREATE TABLE IF NOT EXISTS app.schema_migrations (
       id         text PRIMARY KEY,
