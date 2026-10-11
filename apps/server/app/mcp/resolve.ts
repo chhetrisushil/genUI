@@ -1,9 +1,9 @@
-import { messageOf } from "@genui/i18n";
 import { UserFacingError } from "../errors";
 import { serverI18n } from "../i18n";
 import * as dashboardService from "../services/dashboards";
+import { servedWire } from "../services/experience";
 import * as publishService from "../services/publish";
-import { localizeData, localizeLayout } from "../services/translate";
+import { localizeData } from "../services/translate";
 import { getLinkByBlueprint, getLinkByToken } from "../store/authoringPublic";
 import { listLineages } from "../store/blueprints";
 import * as store from "../store/dashboards";
@@ -12,8 +12,8 @@ import { getPublishedLink, getPublishedLinkByDashboard } from "../store/publishe
 import {
   type DashboardPayload,
   type DashboardStrings,
+  widgetsFromBlueprint,
   widgetsFromBlueprintLayout,
-  widgetsFromPublicLayout,
 } from "./payload";
 
 // ── Resolving a public token to a render payload ─────────────────────────────
@@ -105,19 +105,21 @@ async function studioPayload(
   if (checkpoint === undefined)
     throw new UserFacingError("no published dashboard for that token", 404);
 
+  // The published checkpoint's Blueprint, compiled for the PUBLISHER in the payload's locale — the
+  // very wire a login-free public page serves (`servedWire`), so an MCP App shows exactly what the
+  // public page shows and no more (no provider, tool or script is in a Blueprint).
+  const wire = await servedWire(checkpoint, publisherId, locale);
   // Hydrate the PUBLISHED checkpoint under the publisher — the public-page rule.
   const data = await dashboardService.hydrateAll(checkpoint, publisherId);
   const fetchedAt = new Date().toISOString();
-  // Localize the LAYOUT and the hydrated data before projecting them into widgets:
-  // the projection reads titles and measure names out of both, so translating
-  // afterwards would mean walking the derived shape instead of the source.
-  const layout = localizeLayout(checkpoint.layout, locale);
-  const widgets = widgetsFromPublicLayout(layout, localizeData(data, locale));
+  // Localize the hydrated data before projecting it into widgets: the projection reads measure
+  // names out of it. The Blueprint's own text is already in `locale` (compile-time labels).
+  const widgets = widgetsFromBlueprint(wire.blueprint, localizeData(data, locale));
   return {
     kind: "genui.dashboard",
     token,
     source: "studio",
-    title: messageOf(layout.title),
+    title: wire.dashboard.title,
     version: checkpoint.id,
     widgets,
     fetchedAt,

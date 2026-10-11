@@ -1,7 +1,7 @@
 #!/usr/bin/env tsx
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { GenerateResponse, PublicLayoutSchema } from "@genui/shared";
+import type { GenerateResponse } from "@genui/shared";
 import type { GenerationOutcome } from "../app/compose/outcome";
 import { judgeDashboard } from "../app/eval/judge";
 import { EVAL_PROMPTS } from "../app/eval/prompts";
@@ -13,6 +13,7 @@ import {
   compareReports,
   formatReport,
 } from "../app/eval/report";
+import { flattenWidgets, typeOf } from "../app/experience/blueprintWidgets";
 import { GeminiJsonProvider } from "../app/llm/provider";
 import { getGenerationOutcome } from "../app/store/generationOutcomes";
 import { type ApiClient, apiClient, login, startTestServer } from "../test/server";
@@ -107,11 +108,10 @@ async function main(): Promise<void> {
     for (const spec of EVAL_PROMPTS) {
       for (let i = 0; i < SAMPLES; i += 1) {
         const startedAt = Date.now();
-        const gen = await alice.json<GenerateResponse & { layout: PublicLayoutSchema }>(
-          "POST",
-          "/api/generate",
-          { prompt: spec.prompt, requestId: `eval-${spec.id}-${i}-${startedAt}` }
-        );
+        const gen = await alice.json<GenerateResponse>("POST", "/api/generate", {
+          prompt: spec.prompt,
+          requestId: `eval-${spec.id}-${i}-${startedAt}`,
+        });
         const durationMs = Date.now() - startedAt;
         summaries.push(gen.agentSummary ?? "");
 
@@ -119,7 +119,15 @@ async function main(): Promise<void> {
         if (outcome === undefined) {
           throw new Error(`no recorded outcome for ${gen.dashboardId} — is the metric wired up?`);
         }
-        const widgets = gen.layout.components.length;
+        // What the generation SERVED the user — the compiled Blueprint, not the stored layout.
+        if (gen.blueprint === undefined || gen.dashboard === undefined)
+          throw new Error(`generate ${gen.dashboardId} returned no Blueprint`);
+        const served = flattenWidgets(gen.blueprint).map(({ widget }) => ({
+          type: typeOf(widget),
+          title: widget.title ?? widget.id,
+          ...(typeof widget.props.role === "string" && { role: widget.props.role }),
+        }));
+        const widgets = served.length;
         const judged =
           JUDGE &&
           (await judgeDashboard(
@@ -128,7 +136,7 @@ async function main(): Promise<void> {
                 await judgeProvider.complete({ messages: [{ role: "user", content: p }] })
               ).content,
             spec.prompt,
-            gen.layout
+            { title: gen.dashboard.title, widgets: served }
           ));
         samples.push({
           promptId: spec.id,

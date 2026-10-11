@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { type KeyRecord, type LocalizationSpec, diffSpecs, resourceStatus } from "@genui/i18n";
 import { DEFAULT_NAMESPACE } from "@genui/i18n/node";
-import type { CanonicalDataShape, LayoutNode, PublicLayoutSchema } from "@genui/shared";
+import type { CanonicalDataShape, LayoutNode, TranslatableText } from "@genui/shared";
 import { specFromMany } from "@genui/shared";
 import { migratePostgresStores } from "@loom/plugin-postgres";
 import { Pool } from "pg";
@@ -59,7 +59,7 @@ function repoRoot(): string {
 
 interface Collected {
   artifacts: {
-    layout?: PublicLayoutSchema;
+    items?: TranslatableText[];
     blueprint?: LayoutNode;
     data?: Record<string, CanonicalDataShape>;
   }[];
@@ -70,6 +70,7 @@ async function collect(includeDrafts: boolean, hydrate: boolean): Promise<Collec
   const { appDb } = await import("../app/store/db");
   const dashboardStore = await import("../app/store/dashboards");
   const services = await import("../app/services/dashboards");
+  const { checkpointText } = await import("../app/services/experience");
   const blueprintStore = await import("../app/store/blueprints");
   const { getProduction } = await import("../app/store/governance");
 
@@ -122,7 +123,11 @@ async function collect(includeDrafts: boolean, hydrate: boolean): Promise<Collec
         data = undefined;
       }
     }
-    artifacts.push({ layout: checkpoint.layout, ...(data !== undefined && { data }) });
+    // The strings the checkpoint's compile resolves, read from its Experience (R1), not the layout.
+    artifacts.push({
+      items: await checkpointText(checkpoint),
+      ...(data !== undefined && { data }),
+    });
     dashboards++;
   }
 

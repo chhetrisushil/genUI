@@ -1,6 +1,7 @@
 import type { GenerateResponse, PublicPageResponse, PublishResponse } from "@genui/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { type ApiClient, apiClient, login, startTestServer } from "./server";
+import { flattenWidgets } from "../app/experience/blueprintWidgets";
+import { type ApiClient, apiClient, hydrateRequestsOf, login, startTestServer } from "./server";
 
 // Public serving: a published page is reachable, hydratable, and iframe-able with
 // NO authentication (the unguessable published-link token is the grant), and the
@@ -54,7 +55,10 @@ describe("public page serving (no auth)", () => {
 
     const page = (await res.json()) as PublicPageResponse & { private_manifest?: unknown };
     expect(page.dashboardId).toBe(pageId);
-    expect(page.layout.components.length).toBeGreaterThan(0);
+    // The viewer gets the compiled Blueprint alone — no legacy layout rides beside it (R1).
+    expect(flattenWidgets(page.blueprint).length).toBeGreaterThan(0);
+    expect((page as { layout?: unknown }).layout).toBeUndefined();
+    expect(page.title).toBe(page.dashboard.title);
     expect(page.private_manifest).toBeUndefined(); // NFR1: tools/params never cross the wire
     expect(JSON.stringify(page)).not.toMatch(/sales\.summary|opaqueHandle.*tool/);
   });
@@ -63,13 +67,7 @@ describe("public page serving (no auth)", () => {
     const page = (await (
       await fetch(`${baseUrl}/api/public/pages/${token}`)
     ).json()) as PublicPageResponse;
-    const requests = page.layout.components
-      .filter((c) => c.opaqueHandle)
-      .map((c) => ({
-        componentId: c.id,
-        opaqueHandle: c.opaqueHandle!,
-        priority: c.priority ?? "P0",
-      }));
+    const requests = hydrateRequestsOf(page.blueprint);
     expect(requests.length).toBeGreaterThan(0);
 
     const res = await fetch(`${baseUrl}/api/public/pages/${token}/hydrate`, {

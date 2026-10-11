@@ -363,9 +363,8 @@ export interface ShareResponse {
   access: ShareAccess;
 }
 
-export interface SharedViewResponse extends ServedExperience {
+export interface SharedViewResponse extends ExperienceWire {
   dashboardId: string;
-  layout: PublicLayoutSchema;
   mode: ShareMode;
   access: ShareAccess;
   title: string;
@@ -510,12 +509,11 @@ export interface PublicNavItem {
   token: string;
 }
 
-/** The public (login-free) page payload: the published blueprint layout, plus the
- * owning application's brand tokens (if any) so the page renders on-brand. */
-export interface PublicPageResponse extends ServedExperience {
+/** The public (login-free) page payload: the published checkpoint's compiled wire, plus the
+ * owning application's brand tokens (if any) so the page renders on-brand. No legacy layout. */
+export interface PublicPageResponse extends ExperienceWire {
   dashboardId: string;
   title: string;
-  layout: PublicLayoutSchema;
   style?: StyleTokens;
   /** The owning application requires a per-viewer token (NFR3): the embed must send
    * one (X-Viewer-Token) on hydrate, else the data requests are rejected (401). */
@@ -572,13 +570,14 @@ export interface CreateExperimentRequest {
   variantACheckpointId: string;
   variantBCheckpointId: string;
 }
-export interface ServeVariantResponse extends ServedExperience {
+export interface ServeVariantResponse extends ExperienceWire {
   experimentId: string;
   variant: "A" | "B";
   dashboardId: string;
   /** The variant's checkpoint — the client hydrates THIS, not the head. */
   checkpointId: string;
-  layout: PublicLayoutSchema;
+  /** The variant's dashboard title, in the viewer's locale. */
+  title: string;
   goal: string;
 }
 

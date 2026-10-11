@@ -161,6 +161,14 @@ test("a published page renders translated for a login-free visitor", async ({ re
   const page = await request.get(`/api/public/pages/${publicToken}`, {
     headers: { "accept-language": "zz" },
   });
-  const { layout } = (await page.json()) as { layout: Layout };
-  expect(layout.title).toBe("[human] Verkaufs- und Bestandsübersicht");
+  // A login-free visitor is served the compiled wire alone (no legacy layout, slice 6.2 R1): the
+  // dashboard's title and the page's title are translated by the compile.
+  const served = (await page.json()) as {
+    layout?: unknown;
+    title: string;
+    dashboard: { title: string };
+  };
+  expect(served.layout).toBeUndefined();
+  expect(served.dashboard.title).toBe("[human] Verkaufs- und Bestandsübersicht");
+  expect(served.title).toBe(served.dashboard.title);
 });

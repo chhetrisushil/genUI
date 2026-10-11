@@ -1,6 +1,7 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
 import * as path from "node:path";
+import { flattenWidgets, handleOf } from "../app/experience/blueprintWidgets";
 import { TEST_DOMAIN_URL, TEST_LOOM_URL, migrateLoomDb, seedDomainDb } from "./db";
 
 // ── Booted-server harness (HTTP/API integration tests) ───────────────────────
@@ -133,4 +134,20 @@ export function apiClient(baseUrl: string, token: string): ApiClient {
     return (await res.json()) as T;
   };
   return client;
+}
+
+/**
+ * The hydrate requests a client builds from the Blueprint it was served: one per bound widget,
+ * keyed by the handle its binding reads (`values.<handle>`). The server's wire has no priority,
+ * so every request is P0.
+ */
+export function hydrateRequestsOf(
+  blueprint: Parameters<typeof flattenWidgets>[0]
+): { componentId: string; opaqueHandle: string; priority: "P0" }[] {
+  return flattenWidgets(blueprint).flatMap(({ widget }) => {
+    const handle = handleOf(widget);
+    return handle === undefined
+      ? []
+      : [{ componentId: widget.id, opaqueHandle: handle, priority: "P0" as const }];
+  });
 }

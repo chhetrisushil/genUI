@@ -2,12 +2,7 @@ import * as path from "node:path";
 import { SOURCE_LOCALE } from "@genui/i18n";
 import { DEFAULT_NAMESPACE } from "@genui/i18n/node";
 import type { TranslatableText } from "@genui/shared";
-import {
-  collectBlueprintText,
-  collectDataText,
-  collectLayoutText,
-  mergeTranslatable,
-} from "@genui/shared";
+import { collectBlueprintText, collectDataText, mergeTranslatable } from "@genui/shared";
 import { migratePostgresStores } from "@loom/plugin-postgres";
 import { Pool } from "pg";
 import { openToolSession } from "./boot-tools";
@@ -63,6 +58,7 @@ async function collect(
   const { appDb } = await import("../app/store/db");
   const dashboardStore = await import("../app/store/dashboards");
   const dashboardStore2 = await import("../app/services/dashboards");
+  const { checkpointText } = await import("../app/services/experience");
   const blueprintStore = await import("../app/store/blueprints");
   const { getProduction } = await import("../app/store/governance");
 
@@ -97,7 +93,7 @@ async function collect(
     if (!row.checkpoint_id) continue;
     const checkpoint = await dashboardStore.getCheckpoint(row.checkpoint_id);
     if (checkpoint === undefined) continue;
-    lists.push(collectLayoutText(checkpoint.layout));
+    lists.push(await checkpointText(checkpoint));
     dashboards++;
 
     // A table's COLUMN HEADERS and a chart's series labels exist only in

@@ -1,4 +1,3 @@
-import { messageOf } from "@genui/i18n";
 import { t } from "@genui/i18n/browser";
 import { localized } from "@genui/i18n/lit";
 import type { ExperienceWire, SharedViewResponse } from "@genui/shared";
@@ -131,7 +130,7 @@ export class SharedPage extends LitElement {
     if (!v) return nothing;
     return html`
       <div class="banner">
-        <strong>${messageOf(v.layout.title)}</strong>
+        <strong>${v.title}</strong>
         <span class="dim">${t("shared by {who}", { who: v.sharedBy })}</span>
         <span class="mode ${v.mode}">
           ${

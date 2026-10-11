@@ -1,4 +1,5 @@
 import { createHmac } from "node:crypto";
+import { messageOf } from "@genui/i18n";
 import {
   type ExperienceWire,
   type LayoutOp,
@@ -104,6 +105,28 @@ export function collectLocalized(exp: Experience): LocalizedText[] {
   return out;
 }
 
+/** `LocalizedText`s as the translatable items the catalogue and the spec are built from. */
+export function translatableOf(texts: readonly LocalizedText[]): TranslatableText[] {
+  return texts.map((l) => ({
+    text: l.fallback,
+    origin: "authored",
+    ...(l.key !== l.fallback && { key: l.key }),
+  }));
+}
+
+/**
+ * Every translatable string a checkpoint's compile resolves — its Experience's labels, container
+ * titles and text props, plus the dashboard's own title — read from the Experience (a row not yet
+ * converted is converted in memory), never from the stored layout. Empty for a row the converter
+ * refuses. The content-extraction scripts (`i18n:extract-content`, `i18n:spec`) read this.
+ */
+export async function checkpointText(ckpt: CheckpointRecord): Promise<TranslatableText[]> {
+  const ce = (await experienceOf(ckpt)) ?? (await experienceForCopy(ckpt));
+  return ce === undefined
+    ? []
+    : translatableOf([...collectLocalized(ce.experience), toLocalizedText(ce.fields.title)]);
+}
+
 /**
  * One `resolveTranslations` batch per compile: the same key → text lookup `localizeLayout`
  * uses. A label whose key IS its text was a bare string, so it is looked up by text alone.
@@ -114,12 +137,7 @@ export function labelResolver(
   locale: string,
   extra: readonly LocalizedText[] = []
 ): (l: LocalizedText) => string {
-  const items: TranslatableText[] = [...collectLocalized(exp), ...extra].map((l) => ({
-    text: l.fallback,
-    origin: "authored",
-    ...(l.key !== l.fallback && { key: l.key }),
-  }));
-  const map = resolveTranslations(items, locale);
+  const map = resolveTranslations(translatableOf([...collectLocalized(exp), ...extra]), locale);
   return (l) => translationOf(map, l.key) ?? translationOf(map, l.fallback) ?? l.fallback;
 }
 
@@ -196,7 +214,39 @@ export async function experienceWire(
   locale: string
 ): Promise<ExperienceWire | undefined> {
   const ce = await experienceOf(ckpt);
-  if (ce === undefined) return undefined;
+  return ce === undefined ? undefined : wireOf(ce, ckpt, ownerId, locale);
+}
+
+/**
+ * The wire for a VIEWER-facing read (public page, share, experiment, MCP App, A2UI, codegen): the
+ * checkpoint's Experience compiled for them, and nothing else — no legacy `layout` rides beside
+ * it. A row not yet converted is converted IN MEMORY (the migration's own rules, never
+ * persisted: a read writes nothing), so every reader has one source. Only a row the converter
+ * refuses has no wire; it cannot be displayed (422), as it could not be hydrated through an
+ * Experience either.
+ */
+export async function servedWire(
+  ckpt: CheckpointRecord,
+  ownerId: string,
+  locale: string
+): Promise<ExperienceWire> {
+  const ce = (await experienceOf(ckpt)) ?? (await experienceForCopy(ckpt));
+  if (ce === undefined) throw new UserFacingError("this dashboard cannot be displayed", 422);
+  return wireOf(ce, ckpt, ownerId, locale);
+}
+
+/** The dashboard's title for a nav entry / listing: the checkpoint's own field, never a layout read. */
+export async function checkpointTitle(ckpt: CheckpointRecord, fallback: string): Promise<string> {
+  const ce = (await experienceOf(ckpt)) ?? (await experienceForCopy(ckpt));
+  return ce === undefined ? fallback : messageOf(ce.fields.title);
+}
+
+function wireOf(
+  ce: CheckpointExperience,
+  ckpt: CheckpointRecord,
+  ownerId: string,
+  locale: string
+): ExperienceWire {
   const { title, ...rest } = ce.fields;
   const titleText = toLocalizedText(title);
   // ONE translation batch serves the compile and the title.

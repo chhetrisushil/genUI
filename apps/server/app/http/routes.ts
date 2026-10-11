@@ -6,6 +6,7 @@ import { SOURCE_LOCALE } from "@genui/i18n";
 import type {
   CreateExperimentRequest,
   DashboardDetail,
+  ExperienceWire,
   ForkResponse,
   GenerateRequest,
   HydrateRequest,
@@ -17,6 +18,7 @@ import type {
   PublicPageResponse,
   RefineRequest,
   RemapRequest,
+  ServeVariantResponse,
   ShareRequest,
   SharedViewResponse,
   StyleGuide,
@@ -24,7 +26,6 @@ import type {
 } from "@genui/shared";
 import { STYLE_TOKEN_VARS } from "@genui/shared";
 import { getChat } from "../chat/surface";
-import { injectUserRender } from "../compose/publicLayout";
 import type { DomainMcpServer } from "../domain/mcpServer";
 import { serverI18n } from "../i18n";
 import {
@@ -38,11 +39,12 @@ import * as authoring from "../services/blueprints";
 import * as codegen from "../services/codegen";
 import * as svc from "../services/dashboards";
 import { UserFacingError } from "../services/dashboards";
-import { experienceWire } from "../services/experience";
+import { checkpointTitle, experienceWire, servedWire } from "../services/experience";
 import * as experiments from "../services/experiments";
 import * as governance from "../services/governance";
 import * as authhydrate from "../services/hydrate";
 import * as ingest from "../services/ingest";
+import { compatLayout } from "../services/legacyWire";
 import * as publish from "../services/publish";
 import { releaseManifest } from "../services/release-locales";
 import { isSourceLocale } from "../services/translate";
@@ -51,7 +53,6 @@ import {
   localizeData,
   localizeGenerated,
   localizeHydration,
-  localizeLayout,
 } from "../services/translate";
 import * as userComponents from "../services/userComponents";
 import { chatFor, checkpointLabel } from "../services/viewerText";
@@ -331,13 +332,13 @@ export function createApiRouter(
         const viewerAuth = dash.applicationId
           ? await getApplicationViewerAuth(dash.applicationId)
           : undefined;
-        // The published checkpoint's compiled Blueprint, handle inventory and dashboard fields
-        // (absent on a legacy row) — compiled for the publisher, whose components these are.
-        const wire = await experienceWire(checkpoint, link.publisherId, locale);
+        // The published checkpoint's compiled Blueprint, handle inventory and dashboard fields —
+        // compiled for the publisher, whose components these are. The wire is ALL a viewer gets:
+        // no legacy layout rides beside it (slice 6.2, R1).
+        const wire = await servedWire(checkpoint, link.publisherId, locale);
         json(res, 200, {
           dashboardId: link.dashboardId,
-          title: messageOf(checkpoint.layout.title),
-          layout: localizeLayout(injectUserRender(checkpoint.layout, link.publisherId), locale),
+          title: wire.dashboard.title,
           ...wire,
           ...(style && { style }),
           ...(viewerAuth?.required && { requiresViewerToken: true }),
@@ -424,7 +425,11 @@ export function createApiRouter(
           const cp =
             d?.publishedCheckpointId && (await store.getCheckpoint(d.publishedCheckpointId));
           if (!pubLink || !cp) continue; // skip unpublished / dangling entries
-          nav.push({ label: item.label, title: messageOf(cp.layout.title), token: pubLink.token });
+          nav.push({
+            label: item.label,
+            title: await checkpointTitle(cp, d.title),
+            token: pubLink.token,
+          });
         }
         json(res, 200, { nav });
       });
@@ -1032,8 +1037,11 @@ export function createApiRouter(
         const meta = await store.getDashboard(dashboardId);
         const head = await store.getHead(dashboardId);
         if (!meta || !head) return json(res, 404, { error: msg("dashboard not found") });
+        // The Blueprint the requester would be served (compiled for the dashboard's owner, whose
+        // catalogue applies) + the data hydrated for them — never the stored layout.
+        const wire = await servedWire(head, meta.ownerId, locale);
         const data = await svc.hydrateAll(head, userId);
-        const message = a2ui.dashboardCreateSurface(head.layout, data, {
+        const message = a2ui.dashboardCreateSurface(wire.blueprint, data, {
           surfaceId: a2ui.dashboardSurfaceId(dashboardId),
           ownerId: meta.ownerId,
         });
@@ -1204,14 +1212,15 @@ export function createApiRouter(
         const explicit = url.searchParams.get("user");
         const key = explicit && access.canEdit(level) ? explicit : userId;
         const served = await experiments.serveVariant(expServeMatch[1], key);
-        // The variant checkpoint's wire (absent on a legacy row), compiled for the dashboard owner.
+        // The variant checkpoint's wire, compiled for the dashboard owner — all a visitor gets;
+        // the title is the wire's (the variant is a checkpoint of the owner's dashboard).
         const ckpt = await store.getCheckpoint(served.checkpointId);
         const owner = (await store.getDashboard(served.dashboardId))?.ownerId;
-        const wire =
-          ckpt !== undefined && owner !== undefined
-            ? await experienceWire(ckpt, owner, locale)
-            : undefined;
-        json(res, 200, localizeGenerated({ ...served, ...wire }, locale));
+        if (ckpt === undefined || owner === undefined)
+          return json(res, 404, { error: msg("variant checkpoint missing") });
+        const wire = await servedWire(ckpt, owner, locale);
+        const response: ServeVariantResponse = { ...served, title: wire.dashboard.title, ...wire };
+        json(res, 200, response);
       });
     }
     const expConvertMatch = /^\/api\/experiments\/([^/]+)\/convert$/.exec(path);
@@ -1284,14 +1293,11 @@ export function createApiRouter(
         const checkpoint = await store.getCheckpoint(share.checkpointId);
         if (!checkpoint) return json(res, 404, { error: msg("shared content missing") });
         const sharer = await getUser(share.createdBy);
-        const response: SharedViewResponse = {
+        const response: Omit<SharedViewResponse, keyof ExperienceWire> = {
           dashboardId: share.dashboardId,
-          // The sharer owns any user components in this layout — inject their
-          // render defs so the recipient can draw them.
-          layout: localizeLayout(injectUserRender(checkpoint.layout, share.createdBy), locale),
           mode: share.mode,
           access: share.mode === "snapshot" ? "review" : share.access,
-          title: messageOf(checkpoint.layout.title),
+          title: await checkpointTitle(checkpoint, ""),
           sharedBy: sharer?.name ?? share.createdBy,
           sharedAt: share.createdAt,
         };
@@ -1316,11 +1322,12 @@ export function createApiRouter(
             response.sharedAt = snap.createdAt;
           }
         }
-        // The shared checkpoint's wire (absent on a legacy row), compiled for the sharer — only
-        // once the region check above has passed, so a refused recipient costs no compile.
+        // The shared checkpoint's wire, compiled for the sharer (who owns any user components in
+        // it) — only once the region check above has passed, so a refused recipient costs no
+        // compile. A user component's render definition rides in the compiled Blueprint.
         json(res, 200, {
           ...response,
-          ...(await experienceWire(checkpoint, share.createdBy, locale)),
+          ...(await servedWire(checkpoint, share.createdBy, locale)),
         } satisfies SharedViewResponse);
       });
     }
@@ -1392,7 +1399,7 @@ export function createApiRouter(
           // `layout` stays the HEAD's legacy layout (the old web reads it); the wire — the
           // compiled Blueprint for the viewer's locale, the handle inventory and the dashboard
           // fields — is the served checkpoint's, and absent on a legacy row.
-          const layout = localizeLayout(injectUserRender(head.layout, meta.ownerId), locale);
+          const layout = compatLayout(head.layout, meta.ownerId, locale);
           const wire = await experienceWire(served, meta.ownerId, locale);
           json(res, 200, { layout, meta, access: level, ...wire } satisfies DashboardDetail);
         });

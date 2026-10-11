@@ -128,6 +128,8 @@ export function specFromMany(
   artifacts: {
     layout?: PublicLayoutSchema;
     blueprint?: LayoutNode;
+    /** Pre-collected strings (an Experience's labels, read by the caller — no layout needed). */
+    items?: TranslatableText[];
     /**
      * Hydrated data, when the caller has it.
      *
@@ -143,6 +145,7 @@ export function specFromMany(
   const registry = options.registry ?? new KeyRegistry(options.knownKeys);
   const lists = artifacts.flatMap((a) => [
     ...(a.layout !== undefined ? [collectLayoutText(a.layout)] : []),
+    ...(a.items !== undefined ? [a.items] : []),
     ...(a.blueprint !== undefined ? [collectBlueprintText(a.blueprint)] : []),
     ...(a.data !== undefined ? [collectDataText(a.data)] : []),
   ]);

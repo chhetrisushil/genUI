@@ -1,6 +1,7 @@
-import type { CanonicalDataShape, LayoutNode, PublicLayoutSchema } from "@genui/shared";
+import type { CanonicalDataShape, LayoutNode } from "@genui/shared";
+import type { Blueprint, Widget } from "@loom/blueprint-runtime";
 import { describe, expect, it } from "vitest";
-import { describePayload, widgetsFromBlueprintLayout, widgetsFromPublicLayout } from "./payload";
+import { describePayload, widgetsFromBlueprint, widgetsFromBlueprintLayout } from "./payload";
 
 const METRIC: CanonicalDataShape = {
   type: "metric",
@@ -16,56 +17,71 @@ const BARS: CanonicalDataShape = {
   ],
 };
 
-function studioLayout(): PublicLayoutSchema {
+const widget = (
+  id: string,
+  type: string,
+  extra: Partial<Widget> & { handle?: string } = {}
+): Widget => {
+  const { handle, ...rest } = extra;
   return {
-    blueprintId: "bp_1",
-    title: "Sales",
-    components: [
-      // Deliberately out of reading order — the projection must sort.
-      {
-        id: "c_bars",
-        type: "bar_chart",
-        title: "By region",
-        position: { x: 0, y: 4, w: 8, h: 4 },
-        opaqueHandle: "OPQ_2",
-        priority: "P1",
-      },
-      {
-        id: "c_metric",
-        type: "metric_card",
-        title: "Revenue",
-        position: { x: 0, y: 0, w: 4, h: 2 },
-        opaqueHandle: "OPQ_1",
-        priority: "P0",
-      },
-      {
-        id: "c_note",
-        type: "note",
-        position: { x: 4, y: 0, w: 8, h: 2 },
-        priority: "P2",
-        config: { text: "Q3 wrap-up" },
-      },
-      {
-        id: "c_controls",
-        type: "controls",
-        position: { x: 0, y: 2, w: 12, h: 1 },
-        priority: "P2",
-        config: { controls: { fields: [] } },
-      },
-      {
-        id: "c_orphan",
-        type: "data_table",
-        title: "Orders",
-        position: { x: 8, y: 4, w: 4, h: 4 },
-        opaqueHandle: "OPQ_MISSING",
-        priority: "P1",
-      },
-    ],
+    _tag: "Widget",
+    id,
+    kind: type,
+    props: {},
+    source: { type, version: "1.0.0" },
+    ...(handle !== undefined && {
+      binding: { projectionId: "loom-ui.hydration", path: `values.${handle}` },
+    }),
+    ...rest,
   };
+};
+
+/** The compiled Blueprint a viewer is served for a studio dashboard (cells out of reading order on purpose). */
+function studioBlueprint(): Blueprint {
+  return {
+    _tag: "Blueprint",
+    irVersion: "2.4.0",
+    id: "bp_1@sha256:x",
+    title: "Sales",
+    layout: {
+      type: "grid",
+      id: "root",
+      columns: 12,
+      children: [
+        {
+          span: 8,
+          row: 5,
+          column: 1,
+          node: widget("c_bars", "bar_chart", { title: "By region", handle: "OPQ_2" }),
+        },
+        {
+          span: 4,
+          row: 1,
+          column: 1,
+          node: widget("c_metric", "metric_card", { title: "Revenue", handle: "OPQ_1" }),
+        },
+        {
+          span: 8,
+          row: 1,
+          column: 5,
+          node: widget("c_note", "note", { props: { text: "Q3 wrap-up" } }),
+        },
+        { span: 12, row: 3, column: 1, node: widget("c_controls", "controls") },
+        {
+          span: 4,
+          row: 5,
+          column: 9,
+          node: widget("c_orphan", "data_table", { title: "Orders", handle: "OPQ_MISSING" }),
+        },
+      ],
+    },
+    projections: ["loom-ui.hydration"],
+    projectionVersions: { "loom-ui.hydration": "1.1.0" },
+  } as Blueprint;
 }
 
-describe("widgetsFromPublicLayout", () => {
-  const widgets = widgetsFromPublicLayout(studioLayout(), { OPQ_1: METRIC, OPQ_2: BARS });
+describe("widgetsFromBlueprint", () => {
+  const widgets = widgetsFromBlueprint(studioBlueprint(), { OPQ_1: METRIC, OPQ_2: BARS });
 
   it("orders widgets top-to-bottom, then left-to-right", () => {
     expect(widgets.map((w) => w.id)).toEqual([
@@ -77,7 +93,7 @@ describe("widgetsFromPublicLayout", () => {
     ]);
   });
 
-  it("binds hydrated data by opaque handle and drops the handle itself", () => {
+  it("binds hydrated data by the binding's handle and drops the handle itself", () => {
     const metric = widgets.find((w) => w.id === "c_metric");
     expect(metric?.data).toEqual(METRIC);
     expect(metric?.span).toBe(4);
@@ -93,6 +109,39 @@ describe("widgetsFromPublicLayout", () => {
   it("distinguishes an unrunnable widget from one whose data is missing", () => {
     expect(widgets.find((w) => w.id === "c_controls")?.unavailable).toMatch(/interactive/);
     expect(widgets.find((w) => w.id === "c_orphan")?.unavailable).toBe("no data returned");
+  });
+
+  it("reads views as sections: a second view's cells come after the first", () => {
+    const bp = studioBlueprint();
+    bp.layout = {
+      type: "grid",
+      id: "root",
+      columns: 12,
+      children: [
+        {
+          span: 12,
+          node: {
+            type: "grid",
+            id: "view:b",
+            columns: 12,
+            children: [{ span: 12, row: 1, node: widget("b1", "note", { props: { text: "b" } }) }],
+          },
+        },
+        {
+          span: 12,
+          node: {
+            type: "flex",
+            id: "view:c",
+            direction: "column",
+            children: [widget("c1", "note", { props: { text: "c" } })],
+          },
+        },
+      ],
+    };
+    expect(widgetsFromBlueprint(bp, {}).map((w) => [w.id, w.span])).toEqual([
+      ["b1", 12],
+      ["c1", 12],
+    ]);
   });
 });
 
@@ -177,7 +226,7 @@ describe("describePayload", () => {
         refreshFailed: "Could not refresh — the dashboard's data source did not respond.",
         meta: "2 widgets",
       },
-      widgets: widgetsFromPublicLayout(studioLayout(), { OPQ_1: METRIC, OPQ_2: BARS }),
+      widgets: widgetsFromBlueprint(studioBlueprint(), { OPQ_1: METRIC, OPQ_2: BARS }),
     });
     expect(text).toContain('"Sales"');
     expect(text).toContain("10700000 USD (+4.2%)");

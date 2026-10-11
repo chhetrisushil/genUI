@@ -1,11 +1,11 @@
-import { messageOf } from "@genui/i18n";
 import type {
   CanonicalDataShape,
   CodegenFile,
   CodegenResult,
   CodegenTarget,
-  PublicLayoutSchema,
+  ExperienceWire,
 } from "@genui/shared";
+import { flattenWidgets, handleOf, inReadingOrder } from "../experience/blueprintWidgets";
 
 // ── Legacy code generation (Flow 2 §3.3) ─────────────────────────────────────
 // Deterministically compile a blueprint into standalone frontend code that does
@@ -13,13 +13,67 @@ import type {
 //   html  — one self-contained file, data snapshot embedded, inline SVG render
 //   react — a typed React component tree the owning team drops into their app
 // Both embed the point-in-time data snapshot so the output renders immediately.
+//
+// The input is the Blueprint the dashboard's owner is served (`experienceWire`, compiled for them
+// — slice 6.2), never the stored layout: titles are final strings and a cell's place is its
+// placement. The output carries the opaque handle a cell reads and the snapshot of its data;
+// no tool, provider, parameter or reshape script is in a Blueprint to leak.
+
+/** The part of the wire a generator reads. */
+export type CodegenSource = Pick<ExperienceWire, "blueprint"> & { dashboard: { title: string } };
+
+/** One grid cell of the generated page: 0-based x/y, w/h in grid units. */
+interface Cell {
+  id: string;
+  title: string;
+  handle: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+const DEFAULT_CELL_ROWS = 2;
+
+/**
+ * The Blueprint's widgets as absolutely-placed cells. A cell with a grid placement keeps it; a
+ * flow cell (a stack/doc view) is stacked below what its section has so far; each section (view)
+ * starts below the previous one, so views never overprint each other.
+ */
+function cellsOf(source: CodegenSource): Cell[] {
+  const out: Cell[] = [];
+  let base = 0;
+  let section = -1;
+  let used = 0; // rows the current section occupies so far
+  for (const f of inReadingOrder(flattenWidgets(source.blueprint))) {
+    if (f.section !== section) {
+      base += used;
+      used = 0;
+      section = f.section;
+    }
+    const x = Math.min(11, Math.max(0, (f.column ?? 1) - 1));
+    const h = f.rowSpan ?? DEFAULT_CELL_ROWS;
+    const y = f.row !== undefined ? f.row - 1 : used;
+    used = Math.max(used, y + h);
+    out.push({
+      id: f.widget.id,
+      title: f.widget.title ?? f.widget.id,
+      handle: handleOf(f.widget) ?? "",
+      x,
+      y: base + y,
+      w: Math.max(1, Math.min(f.span, 12 - x)),
+      h,
+    });
+  }
+  return out;
+}
 
 export function generateCode(
-  layout: PublicLayoutSchema,
+  source: CodegenSource,
   data: Record<string, CanonicalDataShape>,
   target: CodegenTarget
 ): CodegenResult {
-  return target === "react" ? reactTarget(layout, data) : htmlTarget(layout, data);
+  return target === "react" ? reactTarget(source, data) : htmlTarget(source, data);
 }
 
 /** Shared: a compact vanilla-JS renderer for canonical shapes (inline SVG). */
@@ -38,15 +92,16 @@ return el('div',{},['?']);}
 `.trim();
 
 function htmlTarget(
-  layout: PublicLayoutSchema,
+  source: CodegenSource,
   data: Record<string, CanonicalDataShape>
 ): CodegenResult {
+  const layout = { title: source.dashboard.title, components: cellsOf(source) };
   const cells = layout.components
     .map(
       (c) =>
-        `    <section class="cell" style="grid-column:${c.position.x + 1}/span ${Math.min(c.position.w, 12 - c.position.x)};grid-row:${c.position.y + 1}/span ${c.position.h}">
-      <h3>${escapeHtml(messageOf(c.title ?? c.id))}</h3>
-      <div class="body" data-handle="${c.opaqueHandle ?? ""}"></div>
+        `    <section class="cell" style="grid-column:${c.x + 1}/span ${c.w};grid-row:${c.y + 1}/span ${c.h}">
+      <h3>${escapeHtml(c.title)}</h3>
+      <div class="body" data-handle="${escapeHtml(c.handle)}"></div>
     </section>`
     )
     .join("\n");
@@ -55,7 +110,7 @@ function htmlTarget(
 <html lang="en">
 <head>
 <meta charset="utf-8"/>
-<title>${escapeHtml(messageOf(layout.title))}</title>
+<title>${escapeHtml(layout.title)}</title>
 <style>
   :root{--bg:#0e1116;--panel:#161b22;--border:#30363d;--text:#e6edf3;--dim:#8b949e;--accent:#6366f1}
   body{margin:0;background:var(--bg);color:var(--text);font-family:Inter,system-ui,sans-serif}
@@ -74,7 +129,7 @@ function htmlTarget(
 </style>
 </head>
 <body>
-  <header>${escapeHtml(messageOf(layout.title))}</header>
+  <header>${escapeHtml(layout.title)}</header>
   <div class="grid">
 ${cells}
   </div>
@@ -93,14 +148,15 @@ document.querySelectorAll('[data-handle]').forEach(function(node){
   return {
     target: "html",
     summary: `Self-contained HTML dashboard (${layout.components.length} widgets, data snapshot embedded). Opens with no build step or runtime.`,
-    files: [{ path: `${slug(messageOf(layout.title))}.html`, language: "html", contents: html }],
+    files: [{ path: `${slug(layout.title)}.html`, language: "html", contents: html }],
   };
 }
 
 function reactTarget(
-  layout: PublicLayoutSchema,
+  source: CodegenSource,
   data: Record<string, CanonicalDataShape>
 ): CodegenResult {
+  const layout = { title: source.dashboard.title, components: cellsOf(source) };
   const dataFile = `// AUTO-GENERATED by GenUI code generation — point-in-time data snapshot.
 // Swap embedded values for a fetch() against your API when wiring live data.
 import type { CanonicalDataShape } from "./types";
@@ -118,10 +174,10 @@ export const DASHBOARD_DATA: Record<string, CanonicalDataShape> = ${JSON.stringi
 
   const componentJsx = layout.components
     .map((c) => {
-      const gridStyle = `{{ gridColumn: "${c.position.x + 1} / span ${Math.min(c.position.w, 12 - c.position.x)}", gridRow: "${c.position.y + 1} / span ${c.position.h}" }}`;
+      const gridStyle = `{{ gridColumn: "${c.x + 1} / span ${c.w}", gridRow: "${c.y + 1} / span ${c.h}" }}`;
       return `      <section className="genui-cell" style=${gridStyle}>
-        <h3>${escapeHtml(messageOf(c.title ?? c.id))}</h3>
-        <Widget shape={DASHBOARD_DATA["${c.opaqueHandle ?? ""}"]} />
+        <h3>${escapeHtml(c.title)}</h3>
+        <Widget shape={DASHBOARD_DATA[${JSON.stringify(c.handle)}]} />
       </section>`;
     })
     .join("\n");
@@ -133,10 +189,10 @@ import { DASHBOARD_DATA } from "./data";
 import { Widget } from "./widgets";
 import "./dashboard.css";
 
-export function ${pascal(messageOf(layout.title))}Dashboard() {
+export function ${pascal(layout.title)}Dashboard() {
   return (
     <div className="genui-dashboard">
-      <header>${escapeHtml(messageOf(layout.title))}</header>
+      <header>${escapeHtml(layout.title)}</header>
       <div className="genui-grid">
 ${componentJsx}
       </div>
@@ -248,7 +304,7 @@ function BarChart({ shape }: { shape: Extract<CanonicalDataShape, { type: "bars"
 .genui-cell td{padding:4px 8px;border-bottom:1px solid rgba(139,148,158,.08)}
 `;
 
-  const base = `src/genui/${slug(messageOf(layout.title))}`;
+  const base = `src/genui/${slug(layout.title)}`;
   return {
     target: "react",
     summary: `React + TypeScript dashboard component (${layout.components.length} widgets) with an embedded data snapshot. Drop into a legacy React app; no GenUI runtime dependency.`,

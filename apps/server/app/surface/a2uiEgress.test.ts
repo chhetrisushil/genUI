@@ -1,4 +1,5 @@
-import type { CanonicalDataShape, PublicLayoutSchema } from "@genui/shared";
+import type { CanonicalDataShape } from "@genui/shared";
+import type { Blueprint } from "@loom/blueprint-runtime";
 import { A2UI_VERSION } from "@loom/plugin-a2ui";
 import { describe, expect, it } from "vitest";
 import { GENUI_CATALOG_ID, a2uiCatalogFor } from "../compose/catalogue";
@@ -9,28 +10,48 @@ import {
   ingestDashboardAction,
 } from "./a2uiEgress";
 
-const layout: PublicLayoutSchema = {
-  blueprintId: "bp",
+/** The compiled Blueprint a viewer is served (what `experienceWire` returns), not a stored layout. */
+const blueprint = {
+  _tag: "Blueprint",
+  irVersion: "2.4.0",
+  id: "bp@sha256:x",
   title: "Sales",
-  components: [
-    {
-      id: "rev",
-      type: "metric_card",
-      title: "Revenue",
-      position: { x: 0, y: 0, w: 3, h: 2 },
-      priority: "P0",
-      opaqueHandle: "OPQ_001",
-      config: {},
-    },
-    {
-      id: "intro",
-      type: "note",
-      position: { x: 0, y: 2, w: 12, h: 1 },
-      priority: "P2",
-      config: { text: "Quarterly overview" },
-    },
-  ],
-};
+  layout: {
+    type: "grid",
+    id: "root",
+    columns: 12,
+    children: [
+      {
+        span: 3,
+        row: 1,
+        column: 1,
+        node: {
+          _tag: "Widget",
+          id: "rev",
+          kind: "Kpi",
+          title: "Revenue",
+          props: {},
+          source: { type: "metric_card", version: "1.0.0" },
+          binding: { projectionId: "loom-ui.hydration", path: "values.OPQ_001" },
+        },
+      },
+      {
+        span: 12,
+        row: 3,
+        column: 1,
+        node: {
+          _tag: "Widget",
+          id: "intro",
+          kind: "Note",
+          props: { text: "Quarterly overview" },
+          source: { type: "note", version: "1.0.0" },
+        },
+      },
+    ],
+  },
+  projections: ["loom-ui.hydration"],
+  projectionVersions: { "loom-ui.hydration": "1.1.0" },
+} as Blueprint;
 
 const data: Record<string, CanonicalDataShape> = {
   OPQ_001: { type: "metric", value: 4200, unit: "$" },
@@ -50,7 +71,7 @@ const asCreate = (m: ReturnType<typeof dashboardCreateSurface>) =>
 
 describe("dashboardCreateSurface", () => {
   const surfaceId = dashboardSurfaceId("d1");
-  const msg = dashboardCreateSurface(layout, data, { surfaceId, ownerId: "owner1" });
+  const msg = dashboardCreateSurface(blueprint, data, { surfaceId, ownerId: "owner1" });
   const cs = asCreate(msg);
 
   it("is a versioned createSurface under the owner's catalog", () => {
@@ -90,8 +111,19 @@ describe("dashboardCreateSurface", () => {
     expect(cs.dataModel.intro).toBeUndefined();
   });
 
+  it("carries the Blueprint's title and no handle, tool or path", () => {
+    const wire = JSON.stringify(msg);
+    expect(
+      (msg as { createSurface: { surfaceProperties: unknown } }).createSurface.surfaceProperties
+    ).toEqual({
+      agentDisplayName: "Sales",
+    });
+    expect(wire).not.toContain("OPQ_001");
+    expect(wire).not.toContain("values.");
+  });
+
   it("maps a missing hydration to null at the bound path", () => {
-    const cs2 = asCreate(dashboardCreateSurface(layout, {}, { surfaceId, ownerId: "owner1" }));
+    const cs2 = asCreate(dashboardCreateSurface(blueprint, {}, { surfaceId, ownerId: "owner1" }));
     expect(cs2.dataModel.rev).toBeNull();
   });
 
