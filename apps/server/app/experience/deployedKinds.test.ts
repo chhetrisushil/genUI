@@ -10,7 +10,7 @@ import { DEPLOYED_RENDERER_KINDS } from "./deployedKinds";
 describe("DEPLOYED_RENDERER_KINDS", () => {
   it("is exactly the kinds the web registry registers", () => {
     const src = fs.readFileSync(
-      path.resolve(__dirname, "../../../web/src/studio/genui-registry.ts"),
+      path.resolve(__dirname, "../../../web/src/studio/kind-tags.ts"),
       "utf8"
     );
     const block = /const TAG_FOR_KIND[^=]*=\s*\{([\s\S]*?)\n\};/.exec(src)?.[1] ?? "";
