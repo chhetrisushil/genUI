@@ -1,0 +1,152 @@
+// apps/server/app/authoring/nodes.ts
+import type { LayoutNode } from "@genui/shared";
+import type { ExperienceNode, Finding, LocalizedText, SemanticNode } from "@loom-ui/core";
+import { TYPE_VERSION } from "../experience/catalog";
+import { isValidOrderKey } from "./orderKeys";
+import { messageToText } from "./text";
+
+// ── LayoutNode → ExperienceNode (shared by a snapshot's tree and an op's `insertNode` subtree) ──
+// Renames: widget → semantic, component{name,version} → type/typeVersion, binding.opaqueHandle →
+// binding.handle. `props.title` is the node's LABEL (a MessageLike → LocalizedText, spec §4.4);
+// every other prop is carried verbatim. NOTHING is dropped: a prop outside the type's allow-list
+// is kept AND reported (`undeclared-prop`, error) so an approved version carrying one is
+// quarantined by the caller rather than silently losing it.
+
+export interface DroppedParams {
+  nodeId: string;
+  where: string;
+  params: Record<string, unknown>;
+}
+
+/** What the type's entry allows: its props, and which of them are display text. */
+export interface TypeInfo {
+  props: ReadonlySet<string>;
+  textProps: ReadonlySet<string>;
+}
+
+export interface NodeEnv {
+  /** type name → its catalogue entry's allow-list (undefined entry ⇒ `unknown-type`). */
+  types: ReadonlyMap<string, TypeInfo>;
+  /** The family's order-key remap (only the keys that changed). */
+  orderKeys?: ReadonlyMap<string, string>;
+  acceptParamLoss: boolean;
+  findings: Finding[];
+  dropped: DroppedParams[];
+}
+
+export const err = (code: string, message: string, nodeId?: string): Finding => ({
+  code,
+  severity: "error",
+  message,
+  ...(nodeId !== undefined && { nodeId }),
+});
+
+export function mapOrderKey(order: string, env: NodeEnv, nodeId: string): string {
+  const mapped = env.orderKeys?.get(order);
+  if (mapped !== undefined) return mapped;
+  if (!isValidOrderKey(order))
+    env.findings.push(
+      err(
+        "order-key-invalid",
+        `node "${nodeId}": order key ${JSON.stringify(order)} is not base-62 and has no remap`,
+        nodeId
+      )
+    );
+  return order;
+}
+
+/** The label and remaining props of a widget's `props` (or of a `setProps` patch). */
+export function convertProps(
+  nodeId: string,
+  type: string,
+  props: Readonly<Record<string, unknown>>,
+  env: NodeEnv
+): { label?: LocalizedText; props: Record<string, unknown> } {
+  const info = env.types.get(type);
+  const out: Record<string, unknown> = {};
+  let label: LocalizedText | undefined;
+  const text = (key: string, v: unknown): LocalizedText | undefined => {
+    const m = messageToText(v, env.acceptParamLoss);
+    if (!m.ok) {
+      env.findings.push(err(m.code, `node "${nodeId}": prop "${key}": ${m.reason}`, nodeId));
+      return undefined;
+    }
+    if (m.droppedParams !== undefined) {
+      env.dropped.push({ nodeId, where: `prop "${key}"`, params: m.droppedParams });
+      env.findings.push({
+        code: "message-params-dropped",
+        severity: "warn",
+        message: `node "${nodeId}": the params of prop "${key}" were dropped (accepted loss)`,
+        nodeId,
+      });
+    }
+    return m.text;
+  };
+  for (const [key, v] of Object.entries(props)) {
+    if (key === "title") {
+      const t = text(key, v);
+      if (t !== undefined) {
+        label = t;
+        continue;
+      }
+      out[key] = v; // kept (and reported): an unreadable title is not silently dropped
+      continue;
+    }
+    if (info !== undefined && !info.props.has(key))
+      env.findings.push(
+        err("undeclared-prop", `node "${nodeId}": prop "${key}" is not a prop of ${type}`, nodeId)
+      );
+    if (info?.textProps.has(key)) {
+      const t = text(key, v);
+      out[key] = t ?? v;
+      continue;
+    }
+    out[key] = v;
+  }
+  return { ...(label !== undefined && { label }), props: out };
+}
+
+export function convertNode(n: LayoutNode, env: NodeEnv): ExperienceNode {
+  const order = mapOrderKey(n.order, env, n.id);
+  if (n.kind === "container")
+    return {
+      id: n.id,
+      order,
+      kind: "container",
+      direction: n.direction,
+      span: n.span,
+      ...(n.gap !== undefined && { gap: n.gap }),
+      children: n.children.map((c) => convertNode(c, env)),
+    };
+  if (!env.types.has(n.component.name))
+    env.findings.push(
+      err(
+        "unknown-type",
+        `node "${n.id}" has type "${n.component.name}", which is not in the owner's catalogue`,
+        n.id
+      )
+    );
+  else if (n.component.version !== TYPE_VERSION)
+    env.findings.push(
+      err(
+        "unknown-type-version",
+        `node "${n.id}": ${n.component.name}@${n.component.version} is not in the catalogue (only ${TYPE_VERSION})`,
+        n.id
+      )
+    );
+  const { label, props } = convertProps(n.id, n.component.name, n.props, env);
+  const node: SemanticNode = {
+    id: n.id,
+    order,
+    kind: "semantic",
+    type: n.component.name,
+    typeVersion: n.component.version,
+    span: n.span,
+    ...(label !== undefined && { label }),
+    props,
+    ...(n.binding !== undefined && {
+      binding: { handle: n.binding.opaqueHandle, priority: n.binding.priority },
+    }),
+  };
+  return node;
+}
