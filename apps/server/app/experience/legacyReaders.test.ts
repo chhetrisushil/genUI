@@ -46,7 +46,7 @@ const ALLOWED: Record<string, { hits: number; why: Why; note: string }> = {
     note: "the guarded ALTER that makes public_layout / private_manifest nullable (D1b); the drop migration (X1) removes them",
   },
   "app/store/legacyConversion.ts": {
-    hits: 6,
+    hits: 8,
     why: "columns",
     note: "the one legacy-row conversion, now the batch migration's only (D1b removed the lazy dashboard path)",
   },
@@ -56,12 +56,12 @@ const ALLOWED: Record<string, { hits: number; why: Why; note: string }> = {
     note: "6.3 V1: the content-identity proof reads the legacy row (+ the reverse projection it replaces as the gate); deleted with the legacy model in 6.3 (X1/E1)",
   },
   "app/store/migrations/2026-09-23-dashboards-experience.ts": {
-    hits: 1,
+    hits: 5,
     why: "columns",
     note: "the 6.1 batch migration (reads the legacy row; the reverse check moved to legacyIdentity.ts in V1)",
   },
   "app/store/migrations/dashboardsVerify.ts": {
-    hits: 1,
+    hits: 5,
     why: "columns",
     note: "6.3 V1: `--verify` re-runs the conversion on the live legacy rows",
   },
@@ -74,7 +74,7 @@ const ALLOWED: Record<string, { hits: number; why: Why; note: string }> = {
 
 /** A bridge / column name, or `<checkpoint-ish receiver>.layout|manifest`. */
 const READER =
-  /\b(public_layout|private_manifest|experienceToArtifacts|planFromCheckpoint|planToArtifacts|saveArtifacts|applyOpsToArtifacts|legacyHydrate|injectUserRender)\b|\b(head|checkpoint|ckpt|source|src|served|cp|kept|written|next|row|r|c)\.(layout|manifest)\b/g;
+  /\b(public_layout|private_manifest|experienceToArtifacts|planFromCheckpoint|planToArtifacts|saveArtifacts|applyOpsToArtifacts|legacyHydrate|injectUserRender|convertLegacyRow|LEGACY_ROW_COLUMNS|ensureExperience|reviseFromArtifacts)\b|\b(head|checkpoint|ckpt|source|src|served|cp|kept|written|next|row|r|c)\.(layout|manifest)\b/g;
 
 // ── Viewer-facing directories: ANY legacy-named property, whatever the receiver ──────────────
 // The READER regex above only knows some receiver names (`snap.layout`, `ck.layout` or
@@ -161,6 +161,12 @@ describe("legacy projection readers", () => {
     expect(runtime).toEqual([]);
     // Not vacuous: the scan does see a reader in a services/ path (it is the same regex).
     expect("saveArtifacts(x); legacyHydrate(y);".match(READER)?.length).toBe(2);
+    // ...and a RUNTIME re-import of the legacy conversion (the lazy path D1b deleted) is caught by name.
+    expect(
+      "convertLegacyRow(r); LEGACY_ROW_COLUMNS; ensureExperience(c); reviseFromArtifacts(a);".match(
+        READER
+      )?.length
+    ).toBe(4);
   });
 
   it("viewer-facing directories touch NO legacy-named property, bar the listed non-checkpoint reads", () => {

@@ -48,6 +48,24 @@ const MESSAGE_CONSTRUCTORS = new Set(["UserFacingError"]);
 const SOURCE_EXTENSIONS = [".ts", ".tsx"];
 const SKIP_DIRECTORIES = new Set(["node_modules", "dist", ".loom", "coverage", ".git"]);
 
+/**
+ * `super("message", ...)` inside a class that extends a message constructor
+ * (`class ArchivedCheckpoint extends UserFacingError`): the subclass fixes the copy
+ * for every throw, so the literal in its `super` call is the catalogue key.
+ */
+function isMessageSuper(node: ts.CallExpression): boolean {
+  if (node.expression.kind !== ts.SyntaxKind.SuperKeyword) return false;
+  for (let p: ts.Node | undefined = node.parent; p !== undefined; p = p.parent) {
+    if (ts.isClassLike(p)) {
+      const ext = p.heritageClauses?.find((h) => h.token === ts.SyntaxKind.ExtendsKeyword);
+      const base = ext?.types[0]?.expression;
+      const name = base === undefined ? undefined : calleeName(base);
+      return name !== undefined && MESSAGE_CONSTRUCTORS.has(name);
+    }
+  }
+  return false;
+}
+
 function* walkSources(dir: string): Generator<string> {
   let entries: fs.Dirent[];
   try {
@@ -124,6 +142,7 @@ export function extractFromSource(
     if (ts.isCallExpression(node)) {
       const name = calleeName(node.expression);
       if (name !== undefined && TRANSLATE_FNS.has(name)) record(node, true);
+      else if (isMessageSuper(node)) record(node, false);
     } else if (ts.isNewExpression(node)) {
       const name = calleeName(node.expression);
       // A non-literal message here is normal (an interpolated detail, a rethrow),

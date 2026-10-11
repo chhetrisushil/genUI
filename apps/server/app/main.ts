@@ -137,6 +137,36 @@ async function main(): Promise<void> {
     // provider's scriptRef here) and sealed Experiences (checkpoint versions).
     const { attachDurableContent } = await import("./store/durableContent");
     attachDurableContent(appDb);
+    // The dashboard boot guard (6.3 D1b, U-S): this server reads only the Experience format, so it
+    // refuses to start on a checkpoint that was never converted (and is neither archived nor covered
+    // by a valid signed waiver, GENUI_WAIVE_FILE) - loudly, with the fix - rather than boot into a
+    // half-readable dashboard store. It runs HERE, after the additive schema migrations it reads and
+    // BEFORE the retention backfill/sweep, which delete blobs: a refused start must not mutate
+    // anything. Fails CLOSED: a guard that cannot run is a refusal too.
+    try {
+      const { assertSchemaGeneration, SchemaGenerationRefused } = await import(
+        "./store/schemaGeneration"
+      );
+      try {
+        const gen = await assertSchemaGeneration(appDb);
+        if (gen.archived + gen.waived > 0)
+          console.warn(
+            `[genui] ${gen.archived + gen.waived} archived/waived dashboard checkpoint(s) (${gen.waived} by a signed waiver supplied now): they answer 410 and are read-only`
+          );
+      } catch (err) {
+        if (err instanceof SchemaGenerationRefused) {
+          console.error(err.message);
+          process.exit(1);
+        }
+        throw err;
+      }
+    } catch (err) {
+      console.error(
+        `[genui] REFUSING TO START: could not verify that every dashboard checkpoint is converted (${String(err)}).`
+      );
+      process.exit(1);
+    }
+
     // Retention: record the references of versions written before app.experience_refs existed.
     const { backfillExperienceRefs, sweepOrphanVersions } = await import("./store/experiences");
     const backfilled = await backfillExperienceRefs();
@@ -176,34 +206,6 @@ async function main(): Promise<void> {
         `[genui] database not ready (${detail}).\n        Run \`pnpm db:setup\` first (creates the genui role, databases, tables, and seed).`
       );
     }
-    process.exit(1);
-  }
-
-  // The dashboard boot guard (6.3 D1b, U-S): this server reads only the Experience format, so it
-  // refuses to start on a checkpoint that was never converted (and not waived) - loudly, with the
-  // fix - rather than boot into a half-readable dashboard store. Fails CLOSED: a guard that cannot
-  // run is a refusal too.
-  try {
-    const { assertSchemaGeneration, SchemaGenerationRefused } = await import(
-      "./store/schemaGeneration"
-    );
-    try {
-      const gen = await assertSchemaGeneration(appDb);
-      if (gen.archived > 0)
-        console.warn(
-          `[genui] ${gen.archived} archived (waived) dashboard checkpoint(s): they answer 410 and are read-only`
-        );
-    } catch (err) {
-      if (err instanceof SchemaGenerationRefused) {
-        console.error(err.message);
-        process.exit(1);
-      }
-      throw err;
-    }
-  } catch (err) {
-    console.error(
-      `[genui] REFUSING TO START: could not verify that every dashboard checkpoint is converted (${String(err)}).`
-    );
     process.exit(1);
   }
 

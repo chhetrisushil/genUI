@@ -130,7 +130,11 @@ export class GenUIClient {
       })) as T & { error?: string };
       if (timedOut) throw new WriteTimeoutError(method, path, timeoutMs as number);
       if (!res.ok) {
-        throw new ApiError(payload.error ?? `HTTP ${res.status}`, res.status);
+        throw new ApiError(
+          payload.error ?? `HTTP ${res.status}`,
+          res.status,
+          (payload as { archived?: unknown }).archived === true
+        );
       }
       return payload;
     } catch (err) {
@@ -504,7 +508,9 @@ export class GenUIClient {
 export class ApiError extends Error {
   constructor(
     message: string,
-    readonly status: number
+    readonly status: number,
+    /** The 410 body said `{ archived: true }`: the dashboard version exists but is archived (6.3). */
+    readonly archived = false
   ) {
     super(message);
   }

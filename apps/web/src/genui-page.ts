@@ -114,7 +114,19 @@ export class GenuiPage extends LitElement {
       const res = await fetch(`${base}/api/public/pages/${token}`, {
         headers: { "accept-language": currentLocale() },
       });
-      if (!res.ok) throw new Error(t("page not found"));
+      if (!res.ok) {
+        // 410 `{ archived: true }`: the page exists, its dashboard version is archived - the same
+        // notice as a version-less row, never "page not found".
+        if (res.status === 410) {
+          const body = (await res.json().catch(() => ({}))) as { archived?: unknown };
+          if (body.archived === true) {
+            if (gen !== this.loadGen) return;
+            this.legacy = true;
+            return;
+          }
+        }
+        throw new Error(t("page not found"));
+      }
       const page = (await res.json()) as PublicPageResponse;
       if (gen !== this.loadGen) return; // superseded or disconnected while fetching
       // The page needs a per-viewer token but none was supplied — fail clearly

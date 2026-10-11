@@ -1,4 +1,4 @@
-import { type DashboardHydration, createDashboardHydration } from "@genui/client";
+import { ApiError, type DashboardHydration, createDashboardHydration } from "@genui/client";
 import { t } from "@genui/i18n/browser";
 import { localized } from "@genui/i18n/lit";
 import type { ExperienceWire, ServeVariantResponse } from "@genui/shared";
@@ -21,6 +21,8 @@ export class ExperimentPage extends LitElement {
   @state() private served: ServeVariantResponse | null = null;
   @state() private visitor = `visitor-${Math.floor(Date.now() % 100000)}`;
   @state() private converted = false;
+  /** 410 `{ archived: true }`: the served variant's checkpoint is archived. */
+  @state() private archived = false;
   constructor() {
     super();
     localized(this);
@@ -59,6 +61,7 @@ export class ExperimentPage extends LitElement {
     try {
       const served = await client.serveVariant(this.experimentId, this.visitor);
       this.converted = false;
+      this.archived = false;
       // Hydrate the VARIANT's checkpoint (not the head) so widget-level B shows
       // B's data, not A's.
       this.hydration?.dispose();
@@ -71,11 +74,19 @@ export class ExperimentPage extends LitElement {
       this.wire = wireOf(served);
       this.served = served;
     } catch (err) {
+      if (err instanceof ApiError && err.archived) {
+        // Not a failure to toast: the variant exists, its version is archived.
+        this.served = null;
+        this.wire = null;
+        this.archived = true;
+        return;
+      }
       showToast(err instanceof Error ? err.message : String(err), true);
     }
   }
 
   render() {
+    if (this.archived) return html`<legacy-notice></legacy-notice>`;
     const s = this.served;
     if (!s) return nothing;
     return html`
