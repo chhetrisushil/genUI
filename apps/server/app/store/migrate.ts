@@ -298,24 +298,12 @@ export async function migrateAppTables(pool: Pool): Promise<void> {
       revoked_at   timestamptz
     );
 
-    -- ── Authoring platform: version-controlled blueprints (developer workflow) ──
-    -- A "lineage" names a line of authoring history; a "version" names an
-    -- immutable, content-addressed artifact (layout tree + provider map). The
-    -- operation log is the merge/replay unit: every authoring mutation is a
-    -- semantic Operation, never a state diff, so fork/scrub/rebase/merge are all
-    -- expressions of one substrate.
-    CREATE TABLE IF NOT EXISTS app.blueprint_versions (
-      version_hash     text PRIMARY KEY,          -- sha256 of the canonical artifact
-      blueprint_id     text NOT NULL,             -- the lineage this artifact belongs to
-      parents          jsonb NOT NULL,            -- 0 genesis · 1 linear · 2 merge
-      layout           jsonb NOT NULL,            -- container/slot tree, stable ids
-      providers        jsonb NOT NULL,            -- opaque-handle → ProviderSpec
-      vocabulary_floor jsonb NOT NULL,
-      meta             jsonb NOT NULL,
-      created_at       timestamptz NOT NULL DEFAULT now()
-    );
-    CREATE INDEX IF NOT EXISTS idx_bp_versions_lineage ON app.blueprint_versions (blueprint_id);
-
+    -- ── Authoring platform: lineages, the operation log, governance (developer workflow) ──
+    -- A "lineage" names a line of authoring history. Its versions are sealed Experiences in
+    -- app.authoring_versions (below); every authoring mutation is a semantic Operation, never a
+    -- state diff, so fork/scrub/rebase/merge are all expressions of one substrate.
+    -- The pre-6.2 version table (app.blueprint_versions) is NOT created here: a fresh database
+    -- never had it, and the 6.3 drop migration (migrate:drop-legacy) removes it from an old one.
     CREATE TABLE IF NOT EXISTS app.blueprint_lineages (
       id              text PRIMARY KEY,
       title           text NOT NULL,

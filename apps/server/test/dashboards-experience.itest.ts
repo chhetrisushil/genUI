@@ -48,7 +48,7 @@ beforeAll(async () => {
   serverUrl = server.baseUrl;
   close = server.close;
   alice = apiClient(server.baseUrl, await login(server.baseUrl, "alice"));
-  pool = await migrateLoomDb();
+  pool = await migrateLoomDb({ legacy: true });
   experienceBlobs.attach(new PgContentStore(pool));
 }, 90_000);
 

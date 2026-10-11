@@ -149,6 +149,10 @@ async function main(): Promise<void> {
       );
       try {
         const gen = await assertSchemaGeneration(appDb);
+        if (gen.dropState === "pre-drop")
+          console.log(
+            "[genui] legacy tables present, drop pending (pnpm --filter @genui/server migrate:drop-legacy)"
+          );
         if (gen.archived + gen.waived > 0)
           console.warn(
             `[genui] ${gen.archived + gen.waived} archived/waived dashboard checkpoint(s) (${gen.waived} by a signed waiver supplied now): they answer 410 and are read-only`

@@ -26,16 +26,15 @@ CREATE TABLE IF NOT EXISTS app.dashboards (
   updated_at            timestamptz NOT NULL DEFAULT now()
 );
 
--- Full layout + manifest stored per checkpoint (no diffs): restore/fork are
--- trivially correct. private_manifest never leaves the server.
+-- One row per checkpoint. The content is the Experience it points at (version_hash + fields, added
+-- by migrateAppTables); the pre-6.1 public_layout / private_manifest columns were dropped by
+-- the 6.3 drop migration (migrate:drop-legacy) and a fresh database never has them.
 CREATE TABLE IF NOT EXISTS app.checkpoints (
   id                   text PRIMARY KEY,
   dashboard_id         text NOT NULL REFERENCES app.dashboards(id) ON DELETE CASCADE,
   seq                  int  NOT NULL,
   kind                 text NOT NULL CHECK (kind IN ('generate','prompt','visual','repair','fork','restore')),
   label                text NOT NULL,
-  public_layout        jsonb NOT NULL,
-  private_manifest     jsonb NOT NULL,
   parent_checkpoint_id text,
   created_at           timestamptz NOT NULL DEFAULT now(),
   UNIQUE (dashboard_id, seq)

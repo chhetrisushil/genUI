@@ -3,6 +3,7 @@ import * as path from "node:path";
 import { migratePostgresStores } from "@loom/plugin-postgres";
 import { Pool } from "pg";
 import { migrateAppTables } from "../app/store/migrate";
+import { ensureLegacyDdl } from "../app/store/migrations/legacy/ddl";
 
 // ── Test-DB harness (integration tests) ──────────────────────────────────────
 // Provides seeded/migrated Postgres pools for DB-touching integration tests
@@ -51,12 +52,20 @@ export async function seedDomainDb(): Promise<Pool> {
  * app schema (app-tables.sql — app.users seeded with alice/bob, dashboards, …), then
  * migrateAppTables for the rest. Mirrors the runtime bootstrap order. Idempotent
  * (CREATE ... IF NOT EXISTS). For store and HTTP/API integration tests. Caller closes. */
-export async function migrateLoomDb(): Promise<Pool> {
+export async function migrateLoomDb(opts: { legacy?: boolean } = {}): Promise<Pool> {
   const pool = new Pool({ connectionString: TEST_LOOM_URL, max: 4 });
+  await bootstrapLoomDb(pool);
+  // A fresh database no longer has the pre-6.3 objects (blueprint_versions, the two legacy
+  // checkpoint columns). The migrations' own tests seed a pre-6.3 world, so they ask for them.
+  if (opts.legacy === true) await ensureLegacyDdl(pool);
+  return pool;
+}
+
+/** The runtime bootstrap order on any pool (the shared test DB, or a scratch database a test made). */
+export async function bootstrapLoomDb(pool: Pool): Promise<void> {
   await migratePostgresStores(pool);
   await pool.query(readFileSync(APP_TABLES_SQL_PATH, "utf8"));
   await migrateAppTables(pool);
-  return pool;
 }
 
 /** Truncate the mutable app.* tables between suites, keeping schema + the seeded

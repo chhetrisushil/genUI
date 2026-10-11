@@ -13,7 +13,25 @@ import {
 // which rows the SQL selects: that (the `fields IS NULL` half, real archive rows, signed waivers)
 // is proved against Postgres in test/schema-generation.itest.ts.
 
-function fake(rows: { id: string; dashboard_id: string; no_version: boolean }[]) {
+interface DropFacts {
+  bv: boolean;
+  cols: boolean;
+  dropped: boolean;
+  old_migrations: boolean;
+  v_pointers: boolean;
+}
+const FRESH: DropFacts = {
+  bv: false,
+  cols: false,
+  dropped: false,
+  old_migrations: false,
+  v_pointers: false,
+};
+
+function fake(
+  rows: { id: string; dashboard_id: string; no_version: boolean }[],
+  facts: DropFacts = FRESH
+) {
   const writes: { sql: string; params: unknown[] }[] = [];
   const db = {
     query: async (sql: string, params: unknown[] = []) => {
@@ -21,7 +39,9 @@ function fake(rows: { id: string; dashboard_id: string; no_version: boolean }[])
         writes.push({ sql, params });
         return { rows: [] };
       }
-      if (sql.includes("to_regclass")) return { rows: [{ t: null }] };
+      // The drop-state read (the only statement that names the legacy objects).
+      if (sql.includes("AS old_migrations")) return { rows: [facts] };
+      if (sql.includes("to_regclass('app.legacy_archive')")) return { rows: [{ t: null }] };
       return { rows };
     },
   };
@@ -62,6 +82,7 @@ describe("the dashboard boot guard", () => {
       archived: 0,
       waived: 0,
       waiverProblems: [],
+      dropState: "pre-drop",
     });
     expect(msg).toContain("GENUI_WAIVE_FILE");
     expect(msg).toContain("GENUI_OPERATOR");
@@ -79,6 +100,7 @@ describe("the dashboard boot guard", () => {
       archived: 0,
       waived: 0,
       waiverProblems: ["void waiver checkpoint-archive:ck_a: the subject changed"],
+      dropState: "pre-drop",
     };
     expect(refusalMessage(state)).toContain("void waiver checkpoint-archive:ck_a");
   });
@@ -104,6 +126,7 @@ describe("the dashboard boot guard", () => {
       archived: 0,
       waived: 0,
       waiverProblems: [],
+      dropState: "pre-drop",
     };
     const msg = refusalMessage(state);
     expect(msg).toContain(`${SAMPLE_SIZE + 5} dashboard checkpoint(s)`);
@@ -118,5 +141,51 @@ describe("the dashboard boot guard", () => {
       },
     };
     await expect(assertSchemaGeneration(db as never, {})).rejects.toThrow(/connection lost/);
+  });
+});
+
+// G-J: the boot guard's drop-state table (plan 3.6), one case per row. A fake database answers the
+// single drop-state read with the facts we hand it; the SQL that computes them is itest-proved
+// against a real pre-drop and post-drop database (test/drop-legacy.itest.ts).
+describe("the boot guard and the legacy drop (G-J)", () => {
+  const facts = (over: Partial<DropFacts>): DropFacts => ({ ...FRESH, ...over });
+  const boots = async (f: DropFacts) => {
+    const fk = fake([], f);
+    const state = await assertSchemaGeneration(fk.db, {});
+    return { state, writes: fk.writes };
+  };
+  const refuses = async (f: DropFacts) => {
+    const fk = fake([], f);
+    const err = (await assertSchemaGeneration(fk.db, {}).catch((e: unknown) => e)) as Error;
+    expect(err).toBeInstanceOf(SchemaGenerationRefused);
+    expect(fk.writes).toEqual([]); // a refused boot writes nothing, not even the marker
+    return err.message;
+  };
+
+  it("a fresh baseline boots", async () => {
+    expect((await boots(FRESH)).state.dropState).toBe("fresh");
+  });
+  it("pre-drop (blueprint_versions present, drop not recorded) boots and says the drop is pending", async () => {
+    const r = await boots(facts({ bv: true, cols: true, old_migrations: true }));
+    expect(r.state.dropState).toBe("pre-drop");
+    expect(r.writes).toHaveLength(1); // the marker the drop requires
+  });
+  it("post-drop (drop recorded, old objects gone) boots", async () => {
+    expect((await boots(facts({ dropped: true, old_migrations: true }))).state.dropState).toBe(
+      "post-drop"
+    );
+  });
+  it("the drop recorded BUT blueprint_versions exists (a restored older dump) refuses", async () => {
+    const m = await refuses(facts({ dropped: true, bv: true }));
+    expect(m).toMatch(/2026-10-drop-legacy is recorded but app\.blueprint_versions still exist/);
+  });
+  it("the drop recorded BUT the legacy checkpoint columns exist refuses", async () => {
+    expect(await refuses(facts({ dropped: true, cols: true }))).toMatch(
+      /legacy checkpoint columns/
+    );
+  });
+  it("blueprint_versions gone with NO drop recorded (dropped by hand) refuses, whichever trace shows it", async () => {
+    for (const trace of [{ old_migrations: true }, { cols: true }, { v_pointers: true }] as const)
+      expect(await refuses(facts(trace))).toMatch(/dropped by hand/);
   });
 });

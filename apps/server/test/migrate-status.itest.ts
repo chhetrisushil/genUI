@@ -64,7 +64,7 @@ vi.mock("../app/store/migrations/2026-10-authoring-experience", async (importOri
 
 let pool: Pool;
 beforeAll(async () => {
-  pool = await migrateLoomDb();
+  pool = await migrateLoomDb({ legacy: true });
   const durable = new PgContentStore(pool);
   experienceBlobs.attach(durable);
   scripts.attach(durable);
