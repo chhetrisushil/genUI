@@ -124,18 +124,38 @@ test("author a blueprint, get a second person's approval, promote, publish, and 
     data: { decision: "approve" },
   });
   expect(own.status()).toBe(404);
-  // Bob signs in to the authoring app: he does not see Alice's blueprint
+  // Bob signs in to the authoring app: he does not see Alice's blueprint, but her request is in his
+  // "Awaiting your approval" inbox, and he reviews the version and approves THROUGH THE UI.
   const bobContext = await browser.newContext({ baseURL });
   const bobPage = await bobContext.newPage();
   await login(bobPage, /Sign in as Bob/);
   await expect(bobPage.locator(".bp", { hasText: title })).toHaveCount(0);
+  await bobPage.locator(".seg", { hasText: "Awaiting your approval" }).click();
+  const inbox = bobPage.locator("approval-inbox");
+  const entry = inbox.locator(".item", { hasText: title });
+  await expect(entry).toBeVisible();
+  await expect(entry).toContainText("from Alice");
+  // opening it draws the bound version (approver-scoped preview; Bob cannot read the lineage)
+  await entry.click();
+  await expect(inbox.locator("preview-canvas lu-kpi").first()).toBeVisible();
+  await expect(inbox).toContainText(title);
+  expect(
+    (
+      await request.get(`/api/authoring/blueprints/${id}/preview`, {
+        headers: { authorization: `Bearer ${bobToken}` },
+      })
+    ).status()
+  ).toBe(404);
+  await inbox.getByRole("button", { name: "approve", exact: true }).click();
+  await expect(inbox.locator(".item", { hasText: title })).toHaveCount(0);
   await bobContext.close();
-  const vote = await request.post(`/api/authoring/approvals/${approval?.id}/vote`, {
-    headers: { authorization: `Bearer ${bobToken}` },
-    data: { decision: "approve" },
-  });
-  expect(vote.status()).toBe(200);
-  expect(((await vote.json()) as { status: string }).status).toBe("approved");
+  // the vote landed: the approval is approved (read as Alice)
+  const settled = (await (
+    await request.get(`/api/authoring/blueprints/${id}/governance`, {
+      headers: { authorization: `Bearer ${aliceToken}` },
+    })
+  ).json()) as { approvals: { id: string; status: string }[] };
+  expect(settled.approvals.find((a) => a.id === approval?.id)?.status).toBe("approved");
 
   // ── Alice refreshes: approved -> promote -> publish ──────────────────────────
   await gov.getByRole("button", { name: /refresh/ }).click();

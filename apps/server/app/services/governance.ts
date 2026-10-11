@@ -37,12 +37,14 @@ import {
   listPromotions,
   listSupersededApprovals,
   listVotes,
+  pendingApprovalCandidates,
   putReport,
   recordVote,
   setApprovalStatus,
 } from "../store/governance";
 import { listToolInfo } from "../wiring";
 import { hasSecondPersonApproval, mayVote, selfApprovalAllowed } from "./approvalPolicy";
+import { authoringPreviewWire } from "./experience";
 import { evaluateReleaseLocales, releasePolicy } from "./release-locales";
 
 // ── Governance service: presubmit → approval → promote (design §7/§8) ────────
@@ -297,6 +299,124 @@ export async function castVote(input: {
     await waitForExecutionChange(approval.executionId, 5000);
   }
   return { status: final ?? "pending", votes };
+}
+
+// ── The approver inbox ───────────────────────────────────────────────────────
+// What an approver needs to act, and nothing else: no lineage owner, no head, no approver roster,
+// no report. Being a LISTED approver is the grant to see that these exist (the vote route already
+// lets an external approver act on a lineage they cannot read).
+
+export interface InboxItem {
+  approvalId: string;
+  lineageId: string;
+  lineageTitle: string;
+  versionHash: string;
+  creatorName: string;
+  createdAt: string;
+  quorum: number;
+  votes: { approver: string; decision: "approve" | "reject" }[];
+}
+
+export interface InboxPage {
+  items: InboxItem[];
+  /** Pass back as `after` for the next page; absent on the last. */
+  next?: string;
+}
+
+export const INBOX_MAX_LIMIT = 100;
+export const INBOX_DEFAULT_LIMIT = 25;
+
+const encodeCursor = (at: string, id: string): string =>
+  Buffer.from(JSON.stringify({ at, id }), "utf8").toString("base64url");
+
+function decodeCursor(raw: string): { at: string; id: string } {
+  try {
+    const v = JSON.parse(Buffer.from(raw, "base64url").toString("utf8")) as {
+      at?: unknown;
+      id?: unknown;
+    };
+    if (typeof v.at === "string" && typeof v.id === "string" && !Number.isNaN(Date.parse(v.at)))
+      return { at: v.at, id: v.id };
+  } catch {
+    /* falls through */
+  }
+  throw new UserFacingError("invalid cursor", 400);
+}
+
+/**
+ * The PENDING approvals `userId` may vote on right now: EXACTLY `castVote`'s rule (the same
+ * `mayVote` predicate), minus the ones they already voted on (nothing left to do there). The SQL
+ * is a coarse prefilter; the exact predicate runs here, over keyset batches, until the page is full.
+ */
+export async function pendingApprovalsFor(
+  userId: string,
+  opts: { limit?: number; after?: string } = {}
+): Promise<InboxPage> {
+  const limit = Math.min(
+    Math.max(1, Math.trunc(opts.limit ?? INBOX_DEFAULT_LIMIT)),
+    INBOX_MAX_LIMIT
+  );
+  let cursor = opts.after === undefined ? undefined : decodeCursor(opts.after);
+  const items: InboxItem[] = [];
+  let last: { at: string; id: string } | undefined;
+  let more = false;
+  for (;;) {
+    const batch = await pendingApprovalCandidates(userId, cursor, limit + 1);
+    for (const c of batch) {
+      const a = c.approval;
+      cursor = { at: c.cursorAt, id: a.id };
+      if (!mayVote(a.approvers, a.createdBy, userId)) continue;
+      if (items.length === limit) {
+        more = true;
+        break;
+      }
+      items.push({
+        approvalId: a.id,
+        lineageId: a.blueprintId,
+        lineageTitle: c.lineageTitle,
+        versionHash: a.versionHash,
+        creatorName: c.creatorName,
+        createdAt: a.createdAt,
+        quorum: a.requiredQuorum,
+        votes: c.votes,
+      });
+      last = cursor;
+    }
+    if (more || batch.length < limit + 1) break;
+  }
+  return {
+    items,
+    ...(more && last !== undefined && { next: encodeCursor(last.at, last.id) }),
+  };
+}
+
+/**
+ * The version an approval binds, drawn for the approver who may vote on it (the same audience the
+ * owner's preview draws: the public-compiled Blueprint plus deterministic samples; no hydrate, no
+ * lineage content beyond this one version). The SAME 404 as the vote route for an unknown id, a
+ * non-approver, the creator (two-person rule) or an approval that is no longer pending.
+ */
+export async function previewForApprover(input: {
+  approvalId: string;
+  approver: string;
+  locale: string;
+}) {
+  const approval = await getApproval(input.approvalId);
+  if (
+    !approval ||
+    approval.status !== "pending" ||
+    !mayVote(approval.approvers, approval.createdBy, input.approver)
+  )
+    throw new UserFacingError("approval not found", 404);
+  const [lineage, version] = await Promise.all([
+    getLineage(approval.blueprintId),
+    getAuthoringVersion(approval.versionHash),
+  ]);
+  if (!lineage || !version) throw new UserFacingError("approval not found", 404);
+  return {
+    versionHash: approval.versionHash,
+    ...authoringPreviewWire(version, lineage.ownerId, input.locale, lineage.title),
+  };
 }
 
 const TWO_PERSON_MESSAGE =

@@ -204,6 +204,24 @@ export interface GovernanceView {
   headForeign: boolean;
 }
 
+/** One approval awaiting the caller (`GET …/approvals?pendingFor=me`). */
+export interface InboxItem {
+  approvalId: string;
+  lineageId: string;
+  lineageTitle: string;
+  versionHash: string;
+  creatorName: string;
+  createdAt: string;
+  quorum: number;
+  votes: { approver: string; decision: "approve" | "reject" }[];
+}
+
+export interface InboxPage {
+  items: InboxItem[];
+  /** Pass back as `after` for the next page; absent on the last. */
+  next?: string;
+}
+
 export interface SubmitResult {
   ok: boolean;
   error?: string;
@@ -350,6 +368,26 @@ export class AuthoringClient {
     opts: { versionHash?: string; quorum?: number; approvers?: string[] } = {}
   ): Promise<SubmitResult> {
     return this.request("POST", `/api/authoring/blueprints/${id}/approvals`, opts);
+  }
+  /** Whether the server lets an approver vote on their own request (GENUI_ALLOW_SELF_APPROVAL=1). */
+  async selfApprovalAllowed(): Promise<boolean> {
+    const r = await this.request<{ selfApprovalAllowed: boolean }>("GET", "/api/authoring/policy");
+    return r.selfApprovalAllowed === true;
+  }
+  /** The pending approvals the caller may vote on, newest first (keyset-paged). */
+  pendingApprovals(opts: { limit?: number; after?: string } = {}): Promise<InboxPage> {
+    const q = new URLSearchParams({ pendingFor: "me" });
+    if (opts.limit !== undefined) q.set("limit", String(opts.limit));
+    if (opts.after !== undefined) q.set("after", opts.after);
+    return this.request("GET", `/api/authoring/approvals?${q}`);
+  }
+  /** The version an approval binds, drawn for the approver (who need not own the lineage). */
+  approvalPreview(approvalId: string): Promise<PreviewPayload> {
+    const q = new URLSearchParams({ locale: currentLocale() });
+    return this.request(
+      "GET",
+      `/api/authoring/approvals/${encodeURIComponent(approvalId)}/preview?${q}`
+    );
   }
   vote(approvalId: string, decision: "approve" | "reject", comment?: string): Promise<VoteResult> {
     return this.request("POST", `/api/authoring/approvals/${approvalId}/vote`, {

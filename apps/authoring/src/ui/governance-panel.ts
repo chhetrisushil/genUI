@@ -49,6 +49,8 @@ export class GovernancePanel extends LitElement {
   /** The head carries another lineage's id: it can be neither submitted nor promoted from here. */
   @property({ type: Boolean }) headForeign = false;
   @property({ attribute: false }) users: UserInfo[] = [];
+  /** The server's opt-out (`GET /api/authoring/policy`): when on, the creator may vote on their own request. */
+  @property({ type: Boolean }) selfApprovalAllowed = false;
 
   @state() private view?: GovernanceView;
   @state() private report?: StoredReport;
@@ -153,7 +155,7 @@ export class GovernancePanel extends LitElement {
     return html`
       <h3 style="margin-top:16px">${t("Approvals")}</h3>
       ${approvals.map((a) => {
-        const mayVote = canVote(a, this.currentUser);
+        const mayVote = canVote(a, this.currentUser, this.selfApprovalAllowed);
         const approves = a.votes.filter((v) => v.decision === "approve").length;
         return html`
           <div class="approval">

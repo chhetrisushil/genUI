@@ -49,7 +49,7 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 const mount = async (
   currentUser: string,
   v: GovernanceView,
-  opts: { headForeign?: boolean } = {}
+  opts: { headForeign?: boolean; selfApprovalAllowed?: boolean } = {}
 ): Promise<{ panel: GovernancePanel; root: ShadowRoot }> => {
   vi.spyOn(client, "governance").mockResolvedValue(v);
   const panel = document.createElement("governance-panel") as GovernancePanel;
@@ -57,6 +57,7 @@ const mount = async (
   panel.currentUser = currentUser;
   panel.headVersion = HEAD;
   panel.headForeign = opts.headForeign ?? false;
+  panel.selfApprovalAllowed = opts.selfApprovalAllowed ?? false;
   panel.blueprintId = "bp_1";
   document.body.append(panel);
   await panel.updateComplete;
@@ -135,6 +136,31 @@ describe("governance-panel: who is offered a vote (two-person rule)", () => {
     find(root, "approve").click();
     await tick();
     expect(vote).toHaveBeenCalledWith("appr_1", "approve");
+  });
+});
+
+describe("governance-panel: the self-approval policy flag", () => {
+  const own = view({ approvals: [approval({ approvers: ["alice", "bob"] })] });
+
+  it("opt-out: the creator is shown a vote button exactly when the server would accept the vote", async () => {
+    const on = await mount("alice", own, { selfApprovalAllowed: true });
+    expect(buttons(on.root)).toEqual(expect.arrayContaining(["approve", "reject"]));
+    document.body.replaceChildren();
+    // not a listed approver: the server's mayVote refuses, so no button even in opt-out mode
+    const unlisted = await mount("alice", view({ approvals: [approval()] }), {
+      selfApprovalAllowed: true,
+    });
+    expect(buttons(unlisted.root)).not.toContain("approve");
+    document.body.replaceChildren();
+    // an empty approver list is open to any signed-in user in opt-out mode, and to nobody otherwise
+    const open = view({ approvals: [approval({ approvers: [] })] });
+    const anyone = await mount("carol", open, { selfApprovalAllowed: true });
+    expect(buttons(anyone.root)).toContain("approve");
+  });
+
+  it("default policy: the creator still sees no vote button", async () => {
+    const { root } = await mount("alice", own, { selfApprovalAllowed: false });
+    expect(buttons(root)).not.toContain("approve");
   });
 });
 

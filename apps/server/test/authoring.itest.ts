@@ -1370,3 +1370,234 @@ describe("the two-person rule (default) and its GENUI_ALLOW_SELF_APPROVAL opt-ou
     }
   }, 120_000);
 });
+
+// ═════════════════════════════════════════════════════════════════════════════════════════════
+describe("the approver inbox, the approver-scoped preview, and the policy route (F1)", () => {
+  let mallory: ApiClient;
+  let carol: ApiClient;
+  const inbox = (who: ApiClient, qs = "") =>
+    who("GET", `/api/authoring/approvals?pendingFor=me${qs}`);
+  interface InboxBody {
+    items: {
+      approvalId: string;
+      lineageId: string;
+      lineageTitle: string;
+      versionHash: string;
+      creatorName: string;
+      createdAt: string;
+      quorum: number;
+      votes: { approver: string; decision: string }[];
+    }[];
+    next?: string;
+  }
+  const page = async (who: ApiClient, qs = ""): Promise<InboxBody> =>
+    (await (await inbox(who, qs)).json()) as InboxBody;
+  const ids = async (who: ApiClient, qs = ""): Promise<string[]> =>
+    (await page(who, qs)).items.map((i) => i.approvalId);
+
+  const board = async (title: string): Promise<string> => {
+    const g = await create(alice, `${title} ${RUN}`);
+    await op(alice, g.id, { op: insertOp("kpi", "a0", "Revenue") });
+    await alice.json("POST", `/api/authoring/blueprints/${g.id}/bind-tool`, {
+      nodeId: "kpi",
+      toolName: "sales.summary",
+    });
+    return g.id;
+  };
+  const submit = async (
+    id: string,
+    body: Record<string, unknown>,
+    who: ApiClient = alice
+  ): Promise<string> => {
+    const res = await who("POST", `/api/authoring/blueprints/${id}/approvals`, {
+      quorum: 1,
+      ...body,
+    });
+    expect(res.status).toBe(200);
+    return ((await res.json()) as { approval: { id: string } }).approval.id;
+  };
+  const vote = (who: ApiClient, approvalId: string, decision: string) =>
+    who("POST", `/api/authoring/approvals/${approvalId}/vote`, { decision });
+  const preview = (who: ApiClient, approvalId: string) =>
+    who("GET", `/api/authoring/approvals/${approvalId}/preview`);
+
+  beforeAll(async () => {
+    await pool.query(
+      "INSERT INTO app.users (id, name, allowed_regions) VALUES ('mallory', 'Mallory', ARRAY['NA']), ('carol', 'Carol', ARRAY['NA']) ON CONFLICT DO NOTHING"
+    );
+    mallory = apiClient(baseUrl, await login(baseUrl, "mallory"));
+    carol = apiClient(baseUrl, await login(baseUrl, "carol"));
+  });
+
+  it("policy route: signed-in only, default false", async () => {
+    const res = await alice("GET", "/api/authoring/policy");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ selfApprovalAllowed: false });
+    expect((await fetch(`${baseUrl}/api/authoring/policy`)).status).toBe(401);
+    expect((await fetch(`${baseUrl}/api/authoring/approvals?pendingFor=me`)).status).toBe(401);
+  });
+
+  it("inbox contents: a listed approver sees it; the creator, a non-approver and a stranger see nothing", async () => {
+    await resetAppTables(pool);
+    const a = await board("Inbox A");
+    const approvalA = await submit(a, { approvers: ["alice", "bob"] }); // creator listed too
+    const b = await board("Inbox B");
+    const approvalB = await submit(b, { approvers: ["bob"] });
+
+    const bobBody = await page(bob);
+    expect(bobBody.items.map((i) => i.approvalId)).toEqual([approvalB, approvalA]); // newest first
+    const item = bobBody.items[0];
+    expect(Object.keys(item as object).sort()).toEqual([
+      "approvalId",
+      "createdAt",
+      "creatorName",
+      "lineageId",
+      "lineageTitle",
+      "quorum",
+      "versionHash",
+      "votes",
+    ]);
+    expect(item).toMatchObject({
+      lineageId: b,
+      lineageTitle: `Inbox B ${RUN}`,
+      creatorName: "Alice",
+      quorum: 1,
+      votes: [],
+    });
+    // exactly the set castVote would accept: the creator's own request is not hers to vote on,
+    // even though she is listed on A
+    expect(await ids(alice)).toEqual([]);
+    expect(await ids(mallory)).toEqual([]);
+    expect((await vote(alice, approvalA, "approve")).status).toBe(404);
+  });
+
+  it("no leakage: a response never names a lineage, title or version the caller is not an approver of", async () => {
+    const text = await (await inbox(mallory)).text();
+    expect(JSON.parse(text)).toEqual({ items: [] });
+    expect(text).not.toContain("Inbox");
+    // bob is NOT shown the other fields of a lineage he cannot read (no owner, head, approver list)
+    const bobText = await (await inbox(bob)).text();
+    for (const leaked of ["ownerId", "headVersion", "approvers", "reportHash", "executionId"])
+      expect(bobText).not.toContain(leaked);
+    // and being an approver is no read access to the lineage itself
+    const first = (JSON.parse(bobText) as InboxBody).items[0];
+    expect((await bob("GET", `/api/authoring/blueprints/${first?.lineageId}`)).status).toBe(404);
+  });
+
+  it("keyset pagination: bounded pages, no gaps or duplicates, malformed input is a 400", async () => {
+    await resetAppTables(pool);
+    const made: string[] = [];
+    for (let i = 0; i < 5; i++)
+      made.push(await submit(await board(`Page ${i}`), { approvers: ["bob"] }));
+    const seen: string[] = [];
+    let after: string | undefined;
+    let pages = 0;
+    do {
+      const body = await page(bob, `&limit=2${after ? `&after=${after}` : ""}`);
+      expect(body.items.length).toBeLessThanOrEqual(2);
+      seen.push(...body.items.map((i) => i.approvalId));
+      after = body.next;
+      pages++;
+    } while (after !== undefined && pages < 10);
+    expect(pages).toBe(3);
+    expect(seen).toEqual([...made].reverse());
+    // a new approval between pages is neither a duplicate nor a gap in what was already walked
+    const first = await page(bob, "&limit=2");
+    const extra = await submit(await board("Page extra"), { approvers: ["bob"] });
+    const rest = await page(bob, `&limit=10&after=${first.next}`);
+    expect(rest.items.map((i) => i.approvalId)).toEqual([...made].reverse().slice(2));
+    expect(await ids(bob, "&limit=1")).toEqual([extra]);
+    // the page size is bounded; bad input is refused
+    expect((await inbox(bob, "&limit=100000")).status).toBe(200);
+    for (const qs of ["&limit=0", "&limit=abc", "&limit=1.5", "&after=%25%25%25", "&after=e30"])
+      expect((await inbox(bob, qs)).status, qs).toBe(400);
+    expect((await alice("GET", "/api/authoring/approvals")).status).toBe(400);
+    expect((await alice("GET", "/api/authoring/approvals?pendingFor=alice")).status).toBe(400);
+  }, 120_000);
+
+  it("settled, superseded and already-voted approvals leave the inbox", async () => {
+    await resetAppTables(pool);
+    const solo = await submit(await board("Solo"), { approvers: ["bob"] });
+    const quorum2 = await submit(await board("Quorum2"), {
+      approvers: ["bob", "carol"],
+      quorum: 2,
+    });
+    const stale = await submit(await board("Stale"), { approvers: ["bob"] });
+    const rej = await submit(await board("Rej"), { approvers: ["bob"] });
+    expect(new Set(await ids(bob))).toEqual(new Set([solo, quorum2, stale, rej]));
+
+    expect((await vote(bob, solo, "approve")).status).toBe(200); // settles
+    expect((await vote(bob, rej, "reject")).status).toBe(200); // settles
+    await sql("UPDATE app.approvals SET status = 'superseded' WHERE id = $1", [stale]);
+    expect((await vote(bob, quorum2, "approve")).status).toBe(200); // pending, but bob is done
+    expect(await ids(bob)).toEqual([]);
+    expect(await ids(carol)).toEqual([quorum2]); // the second approver still sees it, with the tally
+    const tally = (await page(carol)).items[0];
+    expect(tally?.votes).toEqual([{ approver: "bob", decision: "approve" }]);
+    expect(tally?.quorum).toBe(2);
+  }, 120_000);
+
+  it("approver preview: an approver who does not own the lineage draws the bound version; everyone else gets the vote route's 404", async () => {
+    await resetAppTables(pool);
+    const id = await board("Preview");
+    const approvalId = await submit(id, { approvers: ["alice", "bob"] });
+    const res = await preview(bob, approvalId);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      versionHash: string;
+      title: string;
+      blueprint: unknown;
+    };
+    expect(body.title).toBe(`Preview ${RUN}`);
+    expect(body.versionHash).toMatch(/^sha256:/);
+    expect(body.blueprint).toBeDefined();
+    expect(JSON.stringify(body)).not.toContain("ownerId");
+    // ... and that grants nothing on the lineage routes
+    expect((await bob("GET", `/api/authoring/blueprints/${id}/preview`)).status).toBe(404);
+    expect((await bob("GET", `/api/authoring/blueprints/${id}/governance`)).status).toBe(404);
+    // creator (two-person rule), a non-approver and an unknown id: ONE indistinguishable 404
+    const unknown = await preview(alice, "appr_nope");
+    expect(unknown.status).toBe(404);
+    for (const who of [alice, mallory]) {
+      const r = await preview(who, approvalId);
+      expect(r.status).toBe(404);
+      expect(await r.text()).toBe(await unknown.clone().text());
+    }
+    // once it is settled (or superseded) the preview closes too
+    expect((await vote(bob, approvalId, "approve")).status).toBe(200);
+    expect((await preview(bob, approvalId)).status).toBe(404);
+    const other = await submit(await board("Preview 2"), { approvers: ["bob"] });
+    await sql("UPDATE app.approvals SET status = 'superseded' WHERE id = $1", [other]);
+    expect((await preview(bob, other)).status).toBe(404);
+  }, 120_000);
+
+  it("opt-out (GENUI_ALLOW_SELF_APPROVAL=1): the policy says so, and the inbox mirrors castVote (creator included, empty list open)", async () => {
+    await close();
+    process.env.GENUI_ALLOW_SELF_APPROVAL = "1";
+    try {
+      await boot();
+      mallory = apiClient(baseUrl, await login(baseUrl, "mallory"));
+      expect(await (await alice("GET", "/api/authoring/policy")).json()).toEqual({
+        selfApprovalAllowed: true,
+      });
+      await resetAppTables(pool);
+      const own = await submit(await board("Own"), { approvers: ["alice"] });
+      const open = await submit(await board("Open"), {}); // empty list: any signed-in user
+      const bobOnly = await submit(await board("BobOnly"), { approvers: ["bob"] });
+      expect(new Set(await ids(alice))).toEqual(new Set([own, open]));
+      expect(new Set(await ids(mallory))).toEqual(new Set([open]));
+      expect(new Set(await ids(bob))).toEqual(new Set([open, bobOnly]));
+      // the inbox agrees with the vote route, item for item
+      expect((await preview(alice, own)).status).toBe(200);
+      expect((await preview(mallory, bobOnly)).status).toBe(404);
+      expect((await vote(mallory, bobOnly, "approve")).status).toBe(404);
+      expect((await vote(alice, own, "approve")).status).toBe(200);
+      expect(new Set(await ids(alice))).toEqual(new Set([open]));
+    } finally {
+      await close();
+      // biome-ignore lint/performance/noDelete: an env var set to undefined becomes the string "undefined"
+      delete process.env.GENUI_ALLOW_SELF_APPROVAL;
+      await boot();
+    }
+  }, 120_000);
+});

@@ -187,6 +187,18 @@ describe("governance rules", () => {
     expect(canVote(appr(), "")).toBe(false);
   });
 
+  it("opt-out (selfApprovalAllowed) mirrors the server: the creator may vote, an empty list means anyone", () => {
+    expect(canVote(appr(), "alice", true)).toBe(false); // alice is not LISTED: the list still gates
+    expect(canVote(appr({ approvers: ["alice", "bob"] }), "alice", true)).toBe(true);
+    expect(canVote(appr({ approvers: [] }), "carol", true)).toBe(true);
+    expect(canVote(appr(), "mallory", true)).toBe(false); // a non-empty list still gates
+    expect(
+      canVote(appr({ votes: [{ approver: "alice" }], approvers: ["alice"] }), "alice", true)
+    ).toBe(false);
+    expect(canVote(appr({ status: "approved" }), "bob", true)).toBe(false);
+    expect(canVote(appr({ approvers: [] }), "bob", false)).toBe(false); // default stays strict
+  });
+
   it("approvers are chosen from everyone but the asker, and one other person is required", () => {
     const users = [{ id: "alice" }, { id: "bob" }, { id: "carol" }];
     expect(approverChoices(users, "alice").map((u) => u.id)).toEqual(["bob", "carol"]);
