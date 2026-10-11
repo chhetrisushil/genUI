@@ -331,6 +331,29 @@ export const INBOX_SCAN_CAP = 1000;
 // created_at::text from Postgres ("2026-10-11 00:00:59.123456+00") or its ISO spelling, then an id.
 const CURSOR_AT = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|[+-]\d{2}(:?\d{2})?)$/;
 const CURSOR_ID = /^[A-Za-z0-9_-]{1,64}$/;
+
+/** The shape check passes "2026-13-45" or "2026-02-31"; a real calendar instant must round-trip. */
+function isRealInstant(at: string): boolean {
+  const m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})/.exec(at);
+  if (m === null) return false;
+  const [y, mo, d, h, mi, se] = m.slice(1).map(Number) as [
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+  ];
+  const t = new Date(Date.UTC(y, mo - 1, d, h, mi, se));
+  return (
+    t.getUTCFullYear() === y &&
+    t.getUTCMonth() === mo - 1 &&
+    t.getUTCDate() === d &&
+    t.getUTCHours() === h &&
+    t.getUTCMinutes() === mi &&
+    t.getUTCSeconds() === se
+  );
+}
 export const INBOX_DEFAULT_LIMIT = 25;
 
 const encodeCursor = (at: string, id: string): string =>
@@ -346,6 +369,7 @@ function decodeCursor(raw: string): { at: string; id: string } {
       typeof v.at === "string" &&
       typeof v.id === "string" &&
       CURSOR_AT.test(v.at) &&
+      isRealInstant(v.at) &&
       CURSOR_ID.test(v.id)
     )
       return { at: v.at, id: v.id };
