@@ -34,14 +34,17 @@ export class PgContentStore implements ContentStore {
 
   /**
    * Reference-aware: a blob that a version still needs (its own bytes, or a script one of its
-   * providers names — `app.experience_refs`) is KEPT; anything else is deleted. Dashboard
+   * providers names — `app.experience_refs`, or an authoring version's — `app.authoring_version_refs`)
+   * is KEPT; anything else is deleted. Dashboard
    * retention (`deleteDashboard` → `collectUnreferenced`) is the path that erases content.
    */
   async delete(ref: ContentRef): Promise<void> {
     await this.pool.query(
       `DELETE FROM app.content_blobs b WHERE b.address = $1
          AND NOT EXISTS (SELECT 1 FROM app.experience_refs r WHERE r.blob_address = b.address)
-         AND NOT EXISTS (SELECT 1 FROM app.experience_versions v WHERE v.content_ref = b.address)`,
+         AND NOT EXISTS (SELECT 1 FROM app.experience_versions v WHERE v.content_ref = b.address)
+         AND NOT EXISTS (SELECT 1 FROM app.authoring_version_refs ar WHERE ar.blob_address = b.address)
+         AND NOT EXISTS (SELECT 1 FROM app.authoring_versions av WHERE av.content_ref = b.address)`,
       [ref.__loomContent]
     );
   }

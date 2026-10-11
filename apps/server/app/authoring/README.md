@@ -93,3 +93,23 @@ the sidecar (floor) beside the row.
 `forward.test.ts` — the golden corpus (28 scenarios) per version AND per op record;
 `property.test.ts` — fast-check over random histories (round trip + replay identity, with
 non-vacuity assertions); `units.test.ts` — catalogue, order keys, intent, provider, messages.
+
+## The store and services (6.2 / A2) — beside the old ones, not routed to
+
+| File | What it does |
+|---|---|
+| `store/authoringVersions.ts` | Sealed authoring Experiences in `app.authoring_versions` (+ `app.authoring_version_refs`), NOT `experience_versions` (the dashboard orphan sweep would reap them). `lineage_id` is the `experienceId`, which is inside the hash. Also `authoringReady()` (the migrate-before-serve boot guard) and `recordLegacySidecar` (`app.authoring_hash_map`). |
+| `store/blueprintLineage.ts` | Lineage / operation accessors over the SAME tables as the old store (they hold hashes only); `op` is a loom-ui `Operation`; every accessor takes the `db` so a version, an op and the head move share one transaction. |
+| `services/authoringStore.ts` | The storage seam (`AuthoringStore`) and its Postgres implementation. Every write is ONE `land`: versions + refs + lineage + operations + head compare-and-set commit together, the bytes of a failed landing are deleted again (reference-aware). |
+| `services/authoringBlueprints.ts` | create / `applyOp` (loom-ui `applyAt`) / `landRefinement` / fork / scrub / rebase / merge (`mergeExperiences`) / graph. `createAuthoringService(deps)` is pure logic over the seam; the production instance reduces through the `apply-authoring-operation` flow (event-log tenet). |
+| `flows/apply-authoring-operation` | The `apply`-based runner (granted nothing; never forwards `allowDeclassify`). |
+
+Rules worth knowing:
+
+- **Every version is stamped `experienceId = lineage.id`** (U5). loom-ui's `apply` keeps the base's id, so a fork's first edit would otherwise be filed under the parent and its scrub would disagree with its stored hashes. Scrub applies the same override.
+- **Retention.** `collectUnreferenced` and `PgContentStore.delete` both consult `authoring_version_refs`/`authoring_versions.content_ref`: a QuickJS script is content-addressed and may be shared by a dashboard and a blueprint. Two regressions in `test/authoring-store.itest.ts`.
+- **Scrub / rebase replay recorded history with `legacyBind`**; new writes are strict.
+- **A rebase conflict lands nothing** (the old service left a half lineage); the failing seq is returned.
+- **Fork barriers must be in the parent's history** (its own version or an ancestor).
+- **Not enforced here, for the A4b routes:** ownership of `ontoVersion` / merge operands / `atVersion` of a *foreign* lineage. `getAuthoringSummary(hash).lineageId` now makes that check one lookup.
+- **`authoring_hash_map.new_hash` is NOT unique.** Old to new is many-to-one (see above); `recordLegacySidecar` returns the other old hashes already on a new hash so the migration can report the collision.

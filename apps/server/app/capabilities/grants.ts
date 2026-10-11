@@ -115,6 +115,7 @@ export const FLOW_GRANTS: Record<string, readonly string[]> = {
   // they are granted-nothing deliberately rather than by omission, which reads
   // identically at runtime but not to a reader.
   "apply-operation": [],
+  "apply-authoring-operation": [],
   "approval-gate": [],
   presubmit: [],
 

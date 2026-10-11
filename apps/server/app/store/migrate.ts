@@ -424,6 +424,47 @@ export async function migrateAppTables(pool: Pool): Promise<void> {
       PRIMARY KEY (dashboard_id, user_id, token)
     );
     CREATE INDEX IF NOT EXISTS idx_share_recipients_token ON app.share_recipients (token);
+    -- ── loom-ui authoring path (slice 6.2 / A2) ───────────────────────────────
+    -- Sealed authoring Experiences. DELIBERATELY not app.experience_versions: that table is
+    -- swept (sweepOrphanVersions reaps any version no checkpoint references), and nothing in the
+    -- checkpoint world references an authoring version. The bytes live in app.content_blobs, the
+    -- row denormalises what listing/graphing needs (so they never load a blob). lineage_id is
+    -- the Experience's experienceId, which is INSIDE the hash: a version has exactly one owner.
+    CREATE TABLE IF NOT EXISTS app.authoring_versions (
+      version_hash text PRIMARY KEY,
+      lineage_id   text NOT NULL,
+      parents      jsonb NOT NULL,
+      author       text NOT NULL,
+      source_kind  text NOT NULL,
+      seq          bigint GENERATED ALWAYS AS IDENTITY,
+      created_at   timestamptz NOT NULL DEFAULT clock_timestamp(),
+      content_ref  text NOT NULL REFERENCES app.content_blobs(address)
+    );
+    CREATE INDEX IF NOT EXISTS idx_authoring_versions_lineage ON app.authoring_versions (lineage_id, seq);
+    -- Every blob an authoring version needs: its own bytes and each QuickJS script its providers
+    -- name. collectUnreferenced and the content store's delete both consult this table, so a
+    -- script shared with a dashboard survives that dashboard's deletion.
+    CREATE TABLE IF NOT EXISTS app.authoring_version_refs (
+      version_hash text NOT NULL REFERENCES app.authoring_versions(version_hash) ON DELETE CASCADE,
+      blob_address text NOT NULL REFERENCES app.content_blobs(address),
+      PRIMARY KEY (version_hash, blob_address)
+    );
+    CREATE INDEX IF NOT EXISTS idx_authoring_version_refs_blob ON app.authoring_version_refs (blob_address);
+    -- The rehash migration's (A3) old -> new map AND the sidecar the Experience cannot carry: the
+    -- old vocabulary floor, the old parents, the old blueprint id. Old -> new is MANY-TO-ONE (two
+    -- floors, or a bare "Revenue" versus {key,defaultMessage}, can seal to one hash), so new_hash
+    -- is deliberately NOT unique: a collision is recorded and reported, never a primary-key crash.
+    CREATE TABLE IF NOT EXISTS app.authoring_hash_map (
+      old_hash          text PRIMARY KEY,
+      new_hash          text NOT NULL REFERENCES app.authoring_versions(version_hash),
+      lineage_id        text NOT NULL,
+      legacy_blueprint_id text,
+      legacy_parents    jsonb NOT NULL DEFAULT '[]',
+      legacy_floor      jsonb,
+      findings          jsonb NOT NULL DEFAULT '[]',
+      converted_at      timestamptz NOT NULL DEFAULT now()
+    );
+    CREATE INDEX IF NOT EXISTS idx_authoring_hash_map_new ON app.authoring_hash_map (new_hash);
     -- One-off data migrations (scripts under apps/server/scripts) record their run here.
     CREATE TABLE IF NOT EXISTS app.schema_migrations (
       id         text PRIMARY KEY,
