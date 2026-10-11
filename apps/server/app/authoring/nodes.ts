@@ -111,24 +111,28 @@ export function convertProps(
  * stored array order. Where a tie's array order is not id order the two disagree, so the render
  * order would change and an approval would carry onto a layout the approver never saw. The
  * converter does not re-key (the family remap is keyed by KEY, and ops address keys); it fails
- * closed with `tied-order-reorders` instead.
+ * closed with `tied-order-reorders` instead. Siblings stored out of KEY order (no tie) disagree
+ * the same way and fail closed with `sibling-order-reorders` — the old fold key-sorts, so only a
+ * hand-built blueprint has that shape.
  */
 function checkTiedOrder(n: Extract<LayoutNode, { kind: "container" }>, env: NodeEnv): void {
-  const lastId = new Map<string, string>();
+  let prev: { key: string; id: string } | undefined;
   for (const c of n.children) {
     const key = env.orderKeys?.get(c.order) ?? c.order;
-    const prev = lastId.get(key);
-    if (prev !== undefined && c.id < prev) {
+    if (prev !== undefined && (key < prev.key || (key === prev.key && c.id < prev.id))) {
+      const tied = key === prev.key;
       env.findings.push(
         err(
-          "tied-order-reorders",
-          `container "${n.id}": siblings "${prev}" and "${c.id}" share order key ${JSON.stringify(c.order)} and are stored out of id order; loom-ui renders ties by id, so the render order would change`,
+          tied ? "tied-order-reorders" : "sibling-order-reorders",
+          tied
+            ? `container "${n.id}": siblings "${prev.id}" and "${c.id}" share order key ${JSON.stringify(c.order)} and are stored out of id order; loom-ui renders ties by id, so the render order would change`
+            : `container "${n.id}": sibling "${c.id}" is stored after "${prev.id}" but has a lower order key; loom-ui renders by order key, so the render order would change`,
           n.id
         )
       );
       return;
     }
-    lastId.set(key, c.id);
+    prev = { key, id: c.id };
   }
 }
 
