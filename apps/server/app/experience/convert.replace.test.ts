@@ -438,3 +438,58 @@ describe("experienceToArtifacts — a step reference legacy cannot resolve is ne
     expect(JSON.stringify(dep.params)).toMatch(/\{\{nodes\.[^.}]+\.output\.[^}]+\}\}/);
   });
 });
+
+describe("provider-template-unknown-step exemption is safe only because templates fold into dependsOn", () => {
+  it("a template reading another data node, NOT listed in dependsOn, still orders that node first and validates clean", () => {
+    const comp = (id: string, handle: string) => ({
+      id,
+      type: "status_card" as const,
+      title: id,
+      position: { x: 0, y: 0, w: 4, h: 2 },
+      priority: "P1" as const,
+      opaqueHandle: handle,
+      config: {},
+    });
+    const dataNode = (id: string, handle: string, params: Record<string, unknown>) => ({
+      id,
+      componentId: id,
+      componentType: "status_card",
+      outputHandle: handle,
+      tool: "inventory.levels",
+      params,
+      dependsOn: [] as string[],
+      expectedSchemaHash: "h",
+      reshape: { script: "(() => ({ type: 'status', level: 'ok', headline: 'x' }))()" },
+      priority: "P1" as const,
+    });
+    const r = artifactsToExperience({
+      dashboardId: "d",
+      ownerId: "alice",
+      layout: {
+        blueprintId: "d",
+        title: "t",
+        components: [comp("first", "OPQ_001"), comp("second", "OPQ_002")],
+      },
+      manifest: {
+        nodes: [
+          dataNode("first", "OPQ_001", {}),
+          dataNode("second", "OPQ_002", { skus: ["{{nodes.first.output.rows[0].sku}}"] }),
+        ],
+      },
+      intent: INTENT,
+      meta: META,
+    });
+    const exp = must(r.experience);
+    const steps = exp.providers.OPQ_002?.executionGraph ?? [];
+    const second = must(steps.find((s) => s.stepId === "second"));
+    // the folded dependency is what makes loom-ui's "does not run before it" variant unreachable
+    expect(second.dependsOn).toContain("first");
+    expect(steps.map((s) => s.stepId).indexOf("first")).toBeLessThan(
+      steps.map((s) => s.stepId).indexOf("second")
+    );
+    const bad = validateExperience(exp, catalogFor("alice"), "web").findings.filter(
+      (f) => f.code === "provider-template-unknown-step"
+    );
+    expect(bad).toEqual([]);
+  });
+});

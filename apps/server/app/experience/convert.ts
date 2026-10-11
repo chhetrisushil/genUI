@@ -73,7 +73,10 @@ export function fieldsOf(layout: PublicLayoutSchema): DashboardFields {
 
 /** The error codes that do NOT block a conversion (spec §3.8.6). */
 // `provider-template-unknown-step` is loom-ui's (LU-2, `validateExperience`) spelling of the same
-// latent legacy bug: a `{{steps.x…}}` naming no step of the provider's graph.
+// latent legacy bug: a `{{steps.x…}}` naming no step of the provider's graph. The exemption is by
+// CODE, so it also covers loom-ui's second variant ("ref exists but does not run before the
+// step"). That variant cannot arise from this converter only because the template targets are
+// folded into `dependsOn` (`wanted`, below); convert.replace.test.ts pins that invariant.
 const NON_BLOCKING_ERRORS: ReadonlySet<string> = new Set([
   "unresolved-template",
   "provider-template-unknown-step",

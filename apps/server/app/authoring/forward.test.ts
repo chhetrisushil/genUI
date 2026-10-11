@@ -46,6 +46,7 @@ describe("golden corpus: old -> Experience -> old", () => {
       "prompt-op-with-materialized-primitives",
       "fork-barrier-and-merge-rows",
       "tied-order-keys",
+      "tied-order-keys-reorders",
       "non-base-62-order-key-remapped",
       "message-with-params",
       "unknown-component-type",

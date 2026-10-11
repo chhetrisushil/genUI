@@ -17,7 +17,7 @@ import { experienceToBlueprint, invertRemap } from "./reverse";
 
 /** The closed list (README.md "Round-trip differences"), applied identically to B and R(F(B)). */
 export const NORMALISATIONS = [
-  "sibling arrays are compared after the stable sort by order key (the hash path's own order)",
+  "sibling arrays are compared in RENDER order: sorted by (order key, node id), as loom-ui compiles them",
   "a localized message whose key equals its defaultMessage equals the bare string (same key, same text)",
   "reshaping.engine is the meaning the runtime gave it: scriptRef non-empty ⇒ QuickJS, empty ⇒ JSONPath",
 ] as const;
@@ -34,8 +34,12 @@ function canonLayout(n: LayoutNode): unknown {
       ...n,
       children: n.children
         .map(canonLayout)
-        .map((c, i) => ({ c, i, o: (n.children[i] as LayoutNode).order }))
-        .sort((a, b) => (a.o < b.o ? -1 : a.o > b.o ? 1 : a.i - b.i))
+        .map((c, i) => ({
+          c,
+          o: (n.children[i] as LayoutNode).order,
+          id: (n.children[i] as LayoutNode).id,
+        }))
+        .sort((a, b) => (a.o < b.o ? -1 : a.o > b.o ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
         .map((x) => x.c),
     };
   const props: Record<string, unknown> = { ...n.props };
@@ -66,7 +70,7 @@ export function canonBlueprint(bp: Blueprint): string {
 }
 
 /** The differing top-level planes (and node ids) between two canon forms; [] iff identical. */
-function diffPlanes(a: Blueprint, b: Blueprint): string[] {
+export function diffPlanes(a: Blueprint, b: Blueprint): string[] {
   const out: string[] = [];
   const pa = JSON.parse(canonBlueprint(a)) as Record<string, unknown>;
   const pb = JSON.parse(canonBlueprint(b)) as Record<string, unknown>;
