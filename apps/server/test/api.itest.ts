@@ -2,7 +2,7 @@ import type { DashboardSummary, GenerateResponse } from "@genui/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { experienceOf } from "../app/services/experience";
 import { getHead, saveCheckpoint } from "../app/store/dashboards";
-import { headView } from "./headView";
+import { ensureDurableContent, headView } from "./headView";
 import { expectNoLegacyLayout } from "./noLayout";
 import { type ApiClient, apiClient, login, startTestServer } from "./server";
 
@@ -17,6 +17,7 @@ let alice: ApiClient;
 let bob: ApiClient;
 
 beforeAll(async () => {
+  ensureDurableContent();
   const server = await startTestServer();
   baseUrl = server.baseUrl;
   close = server.close;

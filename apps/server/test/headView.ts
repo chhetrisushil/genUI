@@ -2,6 +2,8 @@ import type { DashboardFields } from "../app/experience/convert";
 import { semanticNodes } from "../app/experience/providerView";
 import { experienceOf } from "../app/services/experience";
 import { getHead } from "../app/store/dashboards";
+import { appDb } from "../app/store/db";
+import { attachDurableContent } from "../app/store/durableContent";
 
 // ── What an itest asks of a dashboard's head, read off its Experience ────────
 // Until 6.3 D1b the itests read a head's widgets from the legacy `layout` column the server
@@ -26,7 +28,16 @@ export interface HeadView {
   versionHash: string;
 }
 
+let attached = false;
+/** The test process reads sealed versions from Postgres, as the server does (once per process). */
+export function ensureDurableContent(): void {
+  if (attached) return;
+  attachDurableContent(appDb);
+  attached = true;
+}
+
 export async function headView(dashboardId: string): Promise<HeadView> {
+  ensureDurableContent();
   const head = await getHead(dashboardId);
   if (head === undefined) throw new Error(`no head for ${dashboardId}`);
   const ce = await experienceOf(head);

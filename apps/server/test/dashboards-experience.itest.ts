@@ -1021,7 +1021,7 @@ describe("a snapshot recipient never reaches the live head, whichever route or t
       // snapshot dashboard's (absent) ones had every chance to arrive before.
       for (const id of [dashboardId, liveDash]) {
         const moved = await alice("PATCH", `/api/dashboards/${id}/layout`, {
-          ops: [{ op: "move", componentId: "revenue_summary", x: 0, y: 41 }],
+          ops: [{ type: "setPlacement", nodeId: "revenue_summary", row: 42, column: 1 }],
           label: "move for sse",
         });
         expect(moved.status).toBe(200);
@@ -1116,7 +1116,10 @@ describe("deleting a dashboard deletes what only it referenced", () => {
     const moved = await alice.json<{ checkpointId: string }>(
       "PATCH",
       `/api/dashboards/${gen.dashboardId}/layout`,
-      { ops: [{ op: "move", componentId: "revenue_summary", x: 0, y: 30 }], label: "move" }
+      {
+        ops: [{ type: "setPlacement", nodeId: "revenue_summary", row: 31, column: 1 }],
+        label: "move",
+      }
     );
     const hashes = [
       (await headOf(gen.dashboardId)).versionHash as string,
