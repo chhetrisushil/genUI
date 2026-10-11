@@ -64,10 +64,17 @@ const isString = (v: unknown): v is string => typeof v === "string" && v !== "";
 const stringsOf = (v: unknown): string[] | undefined =>
   Array.isArray(v) && v.every((x) => typeof x === "string") ? (v as string[]) : undefined;
 
-/** The head, as a view a client can show: the graph plus whether the head is another lineage's. */
-async function viewOf(id: string): Promise<authoring.GraphView & { headForeign: boolean }> {
-  const graph = await authoring.graphOf(id);
-  return { ...graph, headForeign: graph.head.experienceId !== graph.lineage.id };
+/**
+ * The head, as a view a client can show: the graph plus whether the head is another principal's
+ * (`headForeign`; then the view is redacted by `graphOf`: no head content, no foreign graph entries).
+ */
+async function viewOf(id: string): Promise<Omit<authoring.GraphView, "headForeign"> & { headForeign: boolean }> {
+  const { headForeign, ...graph } = await authoring.graphOf(id);
+  // Redacted (another owner's head) OR filed under another of the caller's own lineages.
+  return {
+    ...graph,
+    headForeign: headForeign === true || graph.head?.experienceId !== graph.lineage.id,
+  };
 }
 
 /**
