@@ -1,6 +1,6 @@
 import type { FilterValue, HydrateRequest, HydrationResponse, TimeRange } from "@genui/shared";
 // ONLY the browser-safe subpath (loom-ui gap G3): the package root reaches the sandbox and MCP
-// plugins, so a bundle importing ui-sdk must never touch it.
+// plugins, so a bundle importing @genui/client must never touch it.
 import {
   type HandleInventory,
   type HandleLoadRequest,

@@ -1,5 +1,4 @@
-import { type GenUIClient, WriteTimeoutError } from "@genui/client";
-import { type Signal, createSignal } from "@genui/client";
+import { type GenUIClient, WriteTimeoutError, createSignal } from "@genui/client";
 import type {
   A2UIView,
   AgentSurfaceState,
@@ -8,16 +7,20 @@ import type {
   ExperienceWire,
   LayoutOp,
   NotificationInfo,
-  PublicLayoutSchema,
   ServerEvent,
-  UIComponent,
 } from "@genui/shared";
 import { REPAIR_CHAT } from "@genui/shared";
 import type { Operation } from "@loom-ui/core";
-import type { HydrationController } from "./HydrationController.js";
 
-// Client-side state for one open dashboard: the layout signal (optimistic for
-// visual edits), checkpoint history, notifications, and the chat feed.
+// Client-side state for one open dashboard in the studio: the served Experience wire, checkpoint
+// history, notifications, and the chat feed.
+//
+// There is NO legacy layout here (6.3 C1). The studio draws only `wire` (the compiled Blueprint +
+// inventory + dashboard fields); a response's `layout` compat field is never read. A write is
+// NOT optimistic: the server folds loom-ui Operations through `interpretAction` + `apply` and
+// answers with the recompiled wire, which the canvas lands with `handle.update` (focus and typed
+// input survive, loom-ui slice 6a). Applying an Operation locally would need the authoring
+// Experience tree, which a compiled Blueprint is not.
 
 /** A chat entry mirrors the durable ChatMessage plus client-only kinds. */
 export type ChatEntry = ChatMessage;
@@ -30,8 +33,7 @@ export interface AgentPanel {
 }
 
 export class DashboardStore {
-  readonly layout = createSignal<PublicLayoutSchema | null>(null);
-  /** The served Experience wire (Blueprint + inventory + dashboard fields); null until loaded or for a legacy-only response. */
+  /** The served Experience wire; null until loaded or for a legacy-only response. */
   readonly wire = createSignal<ExperienceWire | null>(null);
   readonly checkpoints = createSignal<CheckpointDetail[]>([]);
   readonly notifications = createSignal<NotificationInfo[]>([]);
@@ -44,7 +46,7 @@ export class DashboardStore {
   /** Non-null while previewing a historical checkpoint (read-only banner). */
   readonly viewingCheckpoint = createSignal<CheckpointDetail | null>(null);
   private chatSeq = 0;
-  /** Tail of the layout-write queue: every server-bound layout write runs strictly one at a time. */
+  /** Tail of the write queue: every server-bound write runs strictly one at a time. */
   private writeQueue: Promise<unknown> = Promise.resolve();
   private pendingWrites = 0;
   /** The head re-read waiting in the write queue (not yet started), joined by later callers. */
@@ -53,22 +55,13 @@ export class DashboardStore {
     ifChanged: boolean;
     promise: Promise<boolean>;
   } | null = null;
-  private confirmed: PublicLayoutSchema | null = null;
-  private lastOptimistic: PublicLayoutSchema | null = null;
 
   constructor(
     private readonly client: GenUIClient,
-    /** The legacy hydration controller; optional: a surface hydrating through an Experience wire
-     * (the TUI) has none, and nothing in the store reads it. */
-    readonly hydration?: HydrationController,
     /** The dashboard this store's chat belongs to: a repair card is shown only in the chat of
      * the dashboard it repaired (never another's, never one that names none). */
     readonly dashboardId?: string
   ) {}
-
-  get currentLayout(): Signal<PublicLayoutSchema | null> {
-    return this.layout;
-  }
 
   addChat(entry: Omit<ChatEntry, "id">): void {
     this.chat.update((c) => [...c, { ...entry, id: `m${++this.chatSeq}` }]);
@@ -115,113 +108,94 @@ export class DashboardStore {
     this.chat.update((c) => c.filter((e) => e.kind !== "progress"));
   }
 
-  /** Apply visual ops optimistically, then reconcile with the server. */
-  async applyOps(dashboardId: string, ops: LayoutOp[], label: string): Promise<void> {
+  /**
+   * Land loom-ui Operations on the server and show the recompiled wire it answers with.
+   *
+   * Calls are SERIALIZED on a promise chain (as are `applyDisplayEdit` and head re-reads): each
+   * waits for the previous write to settle before it sends, so every success is shown in order
+   * and the last one wins. A refusal throws to its own caller and leaves the wire as the previous
+   * success left it; later queued calls still run. A TIMEOUT is an unknown outcome (the server may
+   * have applied it): the head is re-read and shown instead.
+   */
+  async applyOperations(dashboardId: string, ops: Operation[], label: string): Promise<void> {
     if (this.isForeign(dashboardId)) {
       // Not the dashboard this store shows: still write, but never touch what is displayed.
       await this.enqueue(() => this.client.patchLayout(dashboardId, { ops, label }));
       return;
     }
-    const optimistic = this.beginOptimistic(ops);
+    this.pendingWrites++;
     let res: Awaited<ReturnType<GenUIClient["patchLayout"]>>;
     try {
-      // Serialized with applyOperations: a queued success can never land over a newer write.
       res = await this.enqueue(() => this.client.patchLayout(dashboardId, { ops, label }));
     } catch (err) {
       await this.settleFailure(dashboardId, err);
       throw err;
     }
-    this.settleSuccess(res.layout);
-    await this.refreshCheckpoints(dashboardId);
-  }
-
-  // ── Optimistic bookkeeping ─────────────────────────────────────────────
-  // Invariant: once the write queue drains, the displayed layout is the server's. `confirmed` is
-  // the last layout the server answered with (or the displayed one when the queue was idle).
-
-  /** A write is in flight or queued; snapshot the server-confirmed layout when the queue was idle. */
-  private beginWrite(): void {
-    if (this.pendingWrites++ === 0) this.confirmed = this.layout.get();
-  }
-
-  /** beginWrite + apply `ops` to the displayed layout; returns the optimistic value (or null). */
-  private beginOptimistic(ops: LayoutOp[]): PublicLayoutSchema | null {
-    const before = this.layout.get();
-    // Apply locally BEFORE counting the write: a throwing apply must not leak the pending count.
-    const optimistic = before ? applyOpsLocally(before, ops) : before;
-    this.beginWrite();
-    if (before) {
-      this.layout.set(optimistic);
-      this.lastOptimistic = optimistic;
-    }
-    return optimistic;
-  }
-
-  private settleSuccess(serverLayout: PublicLayoutSchema | null | undefined): void {
     this.pendingWrites--;
-    // A success whose body lacks a layout must never land `undefined` into the display.
-    if (serverLayout === undefined || serverLayout === null) {
-      console.warn("layout write succeeded without a layout in the response; keeping the display");
-      return;
+    // A successful response WITHOUT the wire fields is a legacy-only row: `wire` goes to null
+    // rather than keep describing the previous head.
+    this.wire.set(wireOfDetail(res));
+    try {
+      await this.refreshCheckpoints(dashboardId);
+    } catch (err) {
+      // The ops LANDED; only the history list is stale. Don't report the edit as failed.
+      console.warn("applyOperations: checkpoint refresh failed after the ops landed", err);
     }
-    this.confirmed = serverLayout;
-    this.layout.set(serverLayout);
   }
 
   /**
-   * A write TIMED OUT: the server may or may not have applied it, so the pre-write `confirmed`
-   * layout is not trustworthy. Re-fetch the dashboard and show the server's layout, if this is
-   * still the store's dashboard and nothing newer has been shown meanwhile. If the re-fetch
-   * fails, fall back to the ordinary rollback.
+   * A deterministic sub-widget display edit (hide/show a column or series). The server answers
+   * with no wire, so nothing is shown here: the caller re-reads the head (`reloadHead`) once the
+   * edit has landed. Serialized with every other write.
    */
-  private async settleTimeout(dashboardId: string, reconcileWire: boolean): Promise<void> {
+  async applyDisplayEdit(
+    dashboardId: string,
+    instruction: string,
+    op: LayoutOp,
+    summary: string
+  ): Promise<void> {
+    const write = () => this.client.deterministicEdit(dashboardId, instruction, op, summary);
+    if (this.isForeign(dashboardId)) {
+      await this.enqueue(write);
+      return;
+    }
+    this.pendingWrites++;
+    try {
+      await this.enqueue(write);
+    } catch (err) {
+      await this.settleFailure(dashboardId, err);
+      throw err;
+    }
     this.pendingWrites--;
-    const shownAtTimeout = this.layout.get();
+    await this.refreshCheckpoints(dashboardId);
+  }
+
+  /**
+   * A write TIMED OUT: the server may or may not have applied it, so the wire shown is not
+   * trustworthy. Re-fetch the head and show it, if this is still the store's dashboard and nothing
+   * newer has been shown meanwhile. If the re-fetch fails the wire stays as it was (a reload shows
+   * the server's state; see `GenUIClient.writeTimeoutMs`).
+   */
+  private async settleTimeout(dashboardId: string): Promise<void> {
+    this.pendingWrites--;
+    const shownAtTimeout = this.wire.get();
     try {
       // Bounded like the write itself, so a hung GET cannot hold the caller's error back forever.
       const detail = await this.client.getDashboard(dashboardId, {
         timeoutMs: this.client.writeTimeoutMs,
       });
-      const fresh = detail.layout;
-      if (fresh === undefined || fresh === null) throw new Error("re-fetch returned no layout");
       // Another write (or an external set) displaced what was shown: it reconciles itself.
-      // Residual: if that later write is then REFUSED, its rollback restores the `confirmed` it
-      // snapshotted, which may still be this timed-out write's unreconciled optimistic layout; the
-      // next successful write or a reload shows the server's state (see `writeTimeoutMs`).
-      if (this.pendingWrites !== 0 || this.layout.get() !== shownAtTimeout) return;
-      this.confirmed = fresh;
-      this.layout.set(fresh);
-      // An Operations write that may have landed moved the head: `wire` must describe the same
-      // head as `layout`, exactly as the success path keeps them together.
-      if (reconcileWire) this.wire.set(wireOfDetail(detail));
+      if (this.pendingWrites !== 0 || this.wire.get() !== shownAtTimeout) return;
+      this.wire.set(wireOfDetail(detail));
     } catch (e) {
-      console.warn("write timed out and the layout re-fetch failed; rolling back", e);
-      if (this.pendingWrites === 0 && this.layout.get() === this.lastOptimistic) {
-        this.layout.set(this.confirmed);
-      }
+      console.warn("write timed out and the head re-fetch failed; keeping the displayed wire", e);
     }
   }
 
-  /** Dispatch a failed write to the timeout reconcile or the ordinary refusal rollback. */
-  private async settleFailure(
-    dashboardId: string,
-    err: unknown,
-    reconcileWire = false
-  ): Promise<void> {
-    if (err instanceof WriteTimeoutError) await this.settleTimeout(dashboardId, reconcileWire);
-    else this.settleRefusal();
-  }
-
-  /**
-   * A write was refused. While later writes are still queued they will reconcile the layout with
-   * the server, so do nothing; the LAST refusal of a drained queue puts back the confirmed layout,
-   * but only if the display still holds an optimistic value (never clobber a newer external set).
-   */
-  private settleRefusal(): void {
-    this.pendingWrites--;
-    if (this.pendingWrites === 0 && this.layout.get() === this.lastOptimistic) {
-      this.layout.set(this.confirmed);
-    }
+  /** Dispatch a failed write to the timeout reconcile or the (no-op) refusal path. */
+  private async settleFailure(dashboardId: string, err: unknown): Promise<void> {
+    if (err instanceof WriteTimeoutError) await this.settleTimeout(dashboardId);
+    else this.pendingWrites--;
   }
 
   /** A response for a dashboard this store is not showing must not land over the current state. */
@@ -237,42 +211,7 @@ export class DashboardStore {
   }
 
   /**
-   * Land loom-ui Operations on the server. NOT optimistic: the server folds them through
-   * `interpretAction` + `apply` and answers with the recompiled wire, which the canvas lands with
-   * `handle.update` (focus and typed input survive, loom-ui slice 6a).
-   *
-   * Calls are SERIALIZED on a promise chain (as are `applyOps` / `applyDisplayEdit`): each waits
-   * for the previous write to settle before it sends, so every success is shown in order and the
-   * last one wins. A refusal throws to its own caller and leaves the state as the previous success
-   * left it; later queued calls still run.
-   */
-  async applyOperations(dashboardId: string, ops: Operation[], label: string): Promise<void> {
-    if (this.isForeign(dashboardId)) {
-      await this.enqueue(() => this.client.patchLayout(dashboardId, { ops, label }));
-      return;
-    }
-    this.beginWrite();
-    let res: Awaited<ReturnType<GenUIClient["patchLayout"]>>;
-    try {
-      res = await this.enqueue(() => this.client.patchLayout(dashboardId, { ops, label }));
-    } catch (err) {
-      await this.settleFailure(dashboardId, err, true);
-      throw err;
-    }
-    this.settleSuccess(res.layout);
-    // A successful response WITHOUT the wire fields is a legacy-only row: `wire` goes to null
-    // rather than keep describing the previous head.
-    this.wire.set(wireOfDetail(res));
-    try {
-      await this.refreshCheckpoints(dashboardId);
-    } catch (err) {
-      // The ops LANDED; only the history list is stale. Don't report the edit as failed.
-      console.warn("applyOperations: checkpoint refresh failed after the ops landed", err);
-    }
-  }
-
-  /**
-   * Re-read the head and show it: `layout`, `wire` and the confirmed baseline together. For every
+   * Re-read the head and show it: the `wire`. For every
    * write whose response carries no wire (a display edit, a restore) and for a head that moved
    * under another surface (SSE).
    *
@@ -329,14 +268,9 @@ export class DashboardStore {
       if (mine.ifChanged) {
         const shown = this.wire.get();
         if (next !== null && next.blueprint.id === shown?.blueprint.id) return false;
-        // A legacy head already shown as legacy: nothing to re-land. Deliberate trade-off: if
-        // another surface changes a legacy head's LAYOUT, an `ifChanged` (SSE) re-read does not
-        // pick it up — narrow, since a legacy row converts to an Experience on its first edit; a
-        // non-`ifChanged` re-read (restore, reload) always re-lands.
+        // A legacy head already shown as legacy: nothing to re-land (there is no layout to refresh).
         if (next === null && shown === null) return false;
       }
-      this.confirmed = detail.layout ?? null;
-      this.layout.set(detail.layout ?? null);
       this.wire.set(next);
       return true;
     })();
@@ -347,35 +281,6 @@ export class DashboardStore {
   async refreshCheckpoints(dashboardId: string): Promise<void> {
     const res = await this.client.listCheckpoints(dashboardId);
     this.checkpoints.set(res.checkpoints);
-  }
-
-  /** Apply a deterministic sub-widget display edit (hide/show a column or series):
-   * optimistic for an instant projection, then reconcile with the server, which
-   * records + broadcasts the chat (so we don't echo it locally). */
-  async applyDisplayEdit(
-    dashboardId: string,
-    instruction: string,
-    op: LayoutOp,
-    summary: string
-  ): Promise<void> {
-    if (this.isForeign(dashboardId)) {
-      await this.enqueue(() =>
-        this.client.deterministicEdit(dashboardId, instruction, op, summary)
-      );
-      return;
-    }
-    this.beginOptimistic([op]);
-    let res: Awaited<ReturnType<GenUIClient["deterministicEdit"]>>;
-    try {
-      res = await this.enqueue(() =>
-        this.client.deterministicEdit(dashboardId, instruction, op, summary)
-      );
-    } catch (err) {
-      await this.settleFailure(dashboardId, err);
-      throw err;
-    }
-    this.settleSuccess(res.layout);
-    await this.refreshCheckpoints(dashboardId);
   }
 
   /** Notifications already shown in this chat — prevents a live SSE event and
@@ -464,27 +369,4 @@ function wireOfDetail(r: {
   return r.blueprint !== undefined && r.inventory !== undefined && r.dashboard !== undefined
     ? { blueprint: r.blueprint, inventory: r.inventory, dashboard: r.dashboard }
     : null;
-}
-
-/** Pure local mirror of the server's op semantics for optimistic updates. */
-export function applyOpsLocally(layout: PublicLayoutSchema, ops: LayoutOp[]): PublicLayoutSchema {
-  let components: UIComponent[] = [...layout.components];
-  for (const op of ops) {
-    if (op.op === "remove") {
-      components = components.filter((c) => c.id !== op.componentId);
-      continue;
-    }
-    components = components.map((c) => {
-      if (c.id !== op.componentId) return c;
-      if (op.op === "move") return { ...c, position: { ...c.position, x: op.x, y: op.y } };
-      if (op.op === "resize") return { ...c, position: { x: op.x, y: op.y, w: op.w, h: op.h } };
-      return {
-        ...c,
-        config: { ...c.config, ...op.config },
-        ...(op.title !== undefined && { title: op.title }),
-        ...(op.priority !== undefined && { priority: op.priority }),
-      };
-    });
-  }
-  return { ...layout, components };
 }

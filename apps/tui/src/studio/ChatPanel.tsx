@@ -1,11 +1,11 @@
 import { localizeNeutral } from "@genui/shared";
-import type { ChatEntry } from "@genui/ui-sdk";
 import { Box, Text } from "ink";
 import Spinner from "ink-spinner";
 import TextInput from "ink-text-input";
 import { useState } from "react";
 import { t } from "../i18n.js";
 import { theme } from "../theme.js";
+import type { ChatEntry } from "./DashboardStore.js";
 
 function authorColor(e: ChatEntry): string {
   if (e.author === "user") return theme.accent;

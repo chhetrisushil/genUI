@@ -1,5 +1,5 @@
+import type { GenUIClient } from "@genui/client";
 import type { UserInfo } from "@genui/shared";
-import type { GenUIClient } from "@genui/ui-sdk";
 import { render } from "ink-testing-library";
 import { describe, expect, it } from "vitest";
 import { App } from "./app.js";

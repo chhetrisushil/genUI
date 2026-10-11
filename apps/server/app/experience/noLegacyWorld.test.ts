@@ -3,7 +3,7 @@ import * as path from "node:path";
 import { describe, expect, it } from "vitest";
 
 // ── Slice 6.3 fitness guards: deleted packages stay deleted (G-B), no gx-* elements (G-C) ──────────
-// `widgets-lit` and `renderer-terminal` were deleted in G1a. The loom-ui renderers own drawing now;
+// `widgets-lit` and `renderer-terminal` were deleted in G1a, `ui-sdk` in C2. The loom-ui renderers own drawing now;
 // genUI defines no `gx-*` custom element. Deleted names must not creep back as a directory, a
 // dependency, a lockfile entry, or an element definition.
 //
@@ -13,8 +13,8 @@ import { describe, expect, it } from "vitest";
 
 const REPO = path.resolve(__dirname, "../../../..");
 
-// `ui-sdk` joins this list in C2 (when it is actually deleted), not before.
-const DELETED_PACKAGES = ["widgets-lit", "renderer-terminal"];
+// `ui-sdk` was deleted in C2 (the TUI moved onto `@genui/client` and its own DashboardStore).
+const DELETED_PACKAGES = ["widgets-lit", "renderer-terminal", "ui-sdk"];
 const DELETED_SCOPES = DELETED_PACKAGES.map((n) => `@genui/${n}`);
 
 /** G-B: which deleted package directories exist, which package.json files depend on one. */
@@ -142,6 +142,27 @@ describe("G-B: deleted packages stay deleted", () => {
       "dir packages/widgets-lit exists",
       "apps/x/package.json dependencies depends on @genui/renderer-terminal",
       "pnpm-lock.yaml mentions @genui/widgets-lit",
+    ]);
+  });
+});
+
+describe("G-B: ui-sdk (deleted in C2)", () => {
+  it("fires on a resurrected ui-sdk directory, dependency and importer (negative case)", () => {
+    expect(
+      deletedPackageViolations(
+        (rel) => rel === "packages/ui-sdk",
+        [
+          {
+            file: "apps/tui/package.json",
+            json: { dependencies: { "@genui/ui-sdk": "workspace:*" } },
+          },
+        ],
+        "  packages/ui-sdk:\n"
+      )
+    ).toEqual([
+      "dir packages/ui-sdk exists",
+      "apps/tui/package.json dependencies depends on @genui/ui-sdk",
+      "pnpm-lock.yaml has an importer packages/ui-sdk",
     ]);
   });
 });

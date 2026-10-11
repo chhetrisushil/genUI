@@ -1,6 +1,6 @@
+import { type DashboardHydration, projectValue } from "@genui/client";
 import { messageOf } from "@genui/i18n";
 import { hydrationErrorFor } from "@genui/shared";
-import { type DashboardHydration, projectValue } from "@genui/ui-sdk";
 import type { HandleSlice } from "@loom-ui/hydration/client";
 import { terminalRegistry } from "@loom-ui/renderer-terminal";
 import { Box, Text } from "ink";

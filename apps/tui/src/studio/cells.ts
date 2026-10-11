@@ -1,4 +1,4 @@
-import { handleOfWidget } from "@genui/ui-sdk";
+import { handleOfWidget } from "@genui/client";
 import type { HandleInventory } from "@loom-ui/hydration/client";
 import type { Blueprint, GridCell, Layout, Widget } from "@loom/blueprint-runtime";
 

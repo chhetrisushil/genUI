@@ -1,12 +1,11 @@
-import { messageOf } from "@genui/i18n";
-import type { CheckpointDetail, ExperienceWire } from "@genui/shared";
 import {
   type DashboardHydration,
-  DashboardStore,
   WriteTimeoutError,
   createDashboardHydration,
   createSignal,
-} from "@genui/ui-sdk";
+} from "@genui/client";
+import { messageOf } from "@genui/i18n";
+import type { CheckpointDetail, ExperienceWire } from "@genui/shared";
 import { Box, Text, useInput } from "ink";
 import { useEffect, useMemo, useRef } from "react";
 import { type Studio, StudioContext, createStudioUi, useServices, useStudio } from "../context.js";
@@ -16,6 +15,7 @@ import { useTerminalSize } from "../hooks/useTerminalSize.js";
 import { t } from "../i18n.js";
 import { CanvasGrid } from "../studio/CanvasGrid.js";
 import { ChatPanel } from "../studio/ChatPanel.js";
+import { DashboardStore } from "../studio/DashboardStore.js";
 import { HelpOverlay } from "../studio/HelpOverlay.js";
 import { HistoryDrawer } from "../studio/HistoryDrawer.js";
 import { StatusLine } from "../studio/StatusLine.js";
@@ -55,7 +55,7 @@ export function StudioScreen({ dashboardId }: { dashboardId: string }): React.Re
       transport: (req) => client.hydrate(req),
       dashboardId,
     });
-    const store = new DashboardStore(client, undefined, dashboardId);
+    const store = new DashboardStore(client, dashboardId);
     return {
       dashboardId,
       store,
@@ -77,7 +77,6 @@ export function StudioScreen({ dashboardId }: { dashboardId: string }): React.Re
         // Restore and fork need edit rights (a fork copies the providers into a dashboard the
         // forker owns); the server refuses a viewer either way — the keys follow suit.
         ui.canEdit.set(res.access === "owner" || res.access === "edit");
-        store.layout.set(res.layout ?? null);
         const served = wireOf(res);
         // Seed first-paint data handed over from a generate() hop BEFORE the wire binds, so the
         // first load keeps it on screen.
@@ -143,7 +142,7 @@ export function StudioScreen({ dashboardId }: { dashboardId: string }): React.Re
         store.appendServerMessage(e.message);
       }
       // Live dashboard-state sync: a new head checkpoint (another surface or a
-      // co-author) — reload the layout + re-hydrate, not just the history list.
+      // co-author) — reload the head wire + re-hydrate, not just the history list.
       if (e.kind === "checkpoint_created" && e.dashboardId === dashboardId) {
         void (async () => {
           if (store.viewingCheckpoint.get() != null) return; // previewing history
@@ -167,7 +166,6 @@ export function StudioScreen({ dashboardId }: { dashboardId: string }): React.Re
               (served.inventory.versionHash !== shown?.inventory.versionHash ||
                 JSON.stringify(served.dashboard) !== JSON.stringify(shown?.dashboard))
             ) {
-              store.layout.set(res.layout ?? null);
               store.wire.set(served);
             }
             await store.refreshCheckpoints(dashboardId);
@@ -200,7 +198,6 @@ function StudioBody(): React.ReactElement {
   const { dashboardId, store, hydration, ui, historyHydration, historyWire } = useStudio();
   const { cols, rows } = useTerminalSize();
 
-  const layoutSig = useSignal(store.layout);
   const headWire = useSignal(store.wire);
   const viewing = useSignal(store.viewingCheckpoint);
   const chat = useSignal(store.chat);
@@ -243,7 +240,6 @@ function StudioBody(): React.ReactElement {
     try {
       const res = await client.refine(dashboardId, prompt, `req_${Date.now()}`, ctx ?? undefined);
       store.clearProgress();
-      store.layout.set(res.layout ?? null);
       // Targeted update: seed fresh data straight to "ready" (no invalidate → no
       // dashboard-wide skeleton flash), then bind the recomposed wire, which re-asks only the
       // handles whose revision moved.
@@ -330,8 +326,7 @@ function StudioBody(): React.ReactElement {
     try {
       const res = await client.restoreCheckpoint(dashboardId, ckpt.id);
       await viewCheckpoint(null);
-      store.layout.set(res.layout ?? null);
-      // The restore answers with the legacy layout only: the new head's wire is a re-read.
+      // The restore answers with no wire: the new head's wire is a re-read.
       const served = wireOf(await client.getDashboard(dashboardId));
       if (served) store.wire.set(served);
       hydration.invalidateAll();
@@ -514,14 +509,6 @@ function StudioBody(): React.ReactElement {
   });
 
   if (pane === "help") return <HelpOverlay />;
-  if (!layoutSig) {
-    return (
-      <Box padding={1}>
-        <Text color={theme.dim}>{t("Loading dashboard…")}</Text>
-      </Box>
-    );
-  }
-
   const contextTitle = refineContext
     ? messageOf(cells.find((c) => c.id === refineContext)?.widget.title ?? "") || null
     : null;
@@ -536,7 +523,7 @@ function StudioBody(): React.ReactElement {
     <Box flexDirection="column" height={rows}>
       <TopBar
         title={messageOf(
-          viewing ? (headWire?.dashboard.title ?? "") : (wire?.dashboard.title ?? layoutSig.title)
+          viewing ? (headWire?.dashboard.title ?? "") : (wire?.dashboard.title ?? "")
         )}
         mode={mode}
         pane={pane}

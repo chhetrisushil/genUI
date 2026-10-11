@@ -26,7 +26,6 @@ const ROOTS = [
   "apps/tui/src",
   "apps/server/app",
   "packages/shared/src",
-  "packages/ui-sdk/src",
   "packages/client/src",
 ];
 

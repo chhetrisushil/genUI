@@ -1,8 +1,12 @@
+import {
+  type DashboardHydration,
+  type GenUIClient,
+  type Signal,
+  createSignal,
+} from "@genui/client";
 import type { ExperienceWire, TimeRange, UserInfo } from "@genui/shared";
-import { type Signal, createSignal } from "@genui/ui-sdk";
-import type { DashboardHydration, DashboardStore } from "@genui/ui-sdk";
-import type { GenUIClient } from "@genui/ui-sdk";
 import { createContext, useContext } from "react";
+import type { DashboardStore } from "./studio/DashboardStore.js";
 
 export type Screen = { name: "login" } | { name: "home" } | { name: "studio"; dashboardId: string };
 export type Pane = "canvas" | "chat" | "history" | "help";

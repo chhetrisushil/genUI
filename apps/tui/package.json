@@ -16,7 +16,7 @@
   "dependencies": {
     "@genui/i18n": "workspace:*",
     "@genui/shared": "workspace:*",
-    "@genui/ui-sdk": "workspace:*",
+    "@genui/client": "workspace:*",
     "@loom-ui/core": "*",
     "@loom-ui/hydration": "*",
     "@loom-ui/renderer-terminal": "*",

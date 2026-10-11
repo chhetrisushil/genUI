@@ -11,7 +11,7 @@
     "rootDir": "src",
     "composite": true
   },
-  "references": [{ "path": "../../packages/shared" }, { "path": "../../packages/ui-sdk" }],
+  "references": [{ "path": "../../packages/shared" }, { "path": "../../packages/client" }],
   "include": ["src/**/*"],
   "exclude": [
     "src/**/*.test.ts",
