@@ -10,6 +10,12 @@ import { orderKeyBetween } from "@loom-ui/core";
 // The remap is computed PER FAMILY over the set S of every distinct key in snapshots AND ops, so
 // one injective, strictly order-preserving map is applied to both. A valid key maps to itself.
 
+/**
+ * The salt every order key the SERVER mints is minted with: the author (loom-ui U4: two authors
+ * minting into the same gap never collide). One definition for ingest, refine and the service.
+ */
+export const orderSaltFor = (authorId: string): { salt: string } => ({ salt: authorId });
+
 const VALID = /^[0-9A-Za-z]+$/;
 export const isValidOrderKey = (k: string): boolean => VALID.test(k);
 

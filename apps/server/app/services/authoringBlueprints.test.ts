@@ -629,12 +629,48 @@ describe("merge", () => {
       sourceKind: "merge",
       forkedFrom: oa.versionHash,
       genesisVersion: m.versionHash,
-      title: "ours + theirs (merge)",
+      // "theirs" is bob's lineage: the auto-title never lends a title the caller does not own.
+      title: "ours + branch (merge)",
     });
     expect(view.head.parents).toEqual([oa.versionHash, ob.versionHash]);
     expect(view.head.experienceId).toBe(m.blueprintId);
     expect(nodeIds(view.head).sort()).toEqual(["na", "nb", "root"]);
     expect(view.head.intent).toEqual((await headOf(svc, a)).intent); // family intent, unchanged
+  });
+
+  it("the auto-title names both lineages only when the caller owns both", async () => {
+    const s = await seeded();
+    const a = await s.svc.forkBlueprint({ blueprintId: s.id, ownerId: "alice", title: "ours" });
+    const b = await s.svc.forkBlueprint({ blueprintId: s.id, ownerId: "alice", title: "mine too" });
+    const oa = await s.svc.applyOp({
+      blueprintId: a.lineage.id,
+      op: insert("root", widget("na", "V")),
+      author: "alice",
+    });
+    const ob = await s.svc.applyOp({
+      blueprintId: b.lineage.id,
+      op: insert("root", widget("nb", "W")),
+      author: "alice",
+    });
+    const m = await s.svc.mergeBlueprints({
+      ourVersion: oa.versionHash as string,
+      theirVersion: ob.versionHash as string,
+      ownerId: "alice",
+      author: "alice",
+    });
+    expect((await s.svc.loadHead(m.blueprintId as string)).lineage.title).toBe(
+      "ours + mine too (merge)"
+    );
+    // A third party merging the same operands learns neither title.
+    const leaked = await s.svc.mergeBlueprints({
+      ourVersion: oa.versionHash as string,
+      theirVersion: ob.versionHash as string,
+      ownerId: "mallory",
+      author: "mallory",
+    });
+    expect((await s.svc.loadHead(leaked.blueprintId as string)).lineage.title).toBe(
+      "branch + branch (merge)"
+    );
   });
 
   it("an edit/edit conflict is returned with the ours-biased partial and NOTHING lands", async () => {

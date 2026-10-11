@@ -114,7 +114,6 @@ export const FLOW_GRANTS: Record<string, readonly string[]> = {
   // Pure computation — no `ctx.run` anywhere in their import closure. Present so
   // they are granted-nothing deliberately rather than by omission, which reads
   // identically at runtime but not to a reader.
-  "apply-operation": [],
   "apply-authoring-operation": [],
   "approval-gate": [],
   presubmit: [],

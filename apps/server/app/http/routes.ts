@@ -36,18 +36,12 @@ import {
 } from "../observability/localization";
 import { profileReport, resetProfile } from "../profile";
 import * as access from "../services/access";
-import * as authoring from "../services/blueprints";
 import * as codegen from "../services/codegen";
 import * as svc from "../services/dashboards";
 import { UserFacingError } from "../services/dashboards";
 import { checkpointTitle, experienceWire, servedWire } from "../services/experience";
 import * as experiments from "../services/experiments";
-import * as governance from "../services/governance";
-import * as authhydrate from "../services/hydrate";
-import * as ingest from "../services/ingest";
 import { compatLayout } from "../services/legacyWire";
-import * as publish from "../services/publish";
-import { releaseManifest } from "../services/release-locales";
 import { isSourceLocale } from "../services/translate";
 import {
   localizeChat,
@@ -68,10 +62,6 @@ import {
   setStyle,
   setViewerAuth,
 } from "../store/applications";
-import {
-  getLineage as getBlueprintLineage,
-  getVersion as getBlueprintVersion,
-} from "../store/blueprints";
 import * as comments from "../store/comments";
 import * as store from "../store/dashboards";
 import { newId } from "../store/db";
@@ -88,6 +78,7 @@ import {
 import * as a2ui from "../surface/a2uiEgress";
 import { getAgentSurface } from "../surface/agentSurface";
 import { AUTH_MODE, hashPassword, isAdmin, login, revoke, tokenOf, userIdFor } from "./auth";
+import { publicAuthoringPage, routeAuthoring } from "./authoringRoutes";
 import { healthCheck } from "./health";
 import { liveViewerData } from "./liveViewerData";
 import { addClient, pushEvent, removeClient } from "./sse";
@@ -438,14 +429,15 @@ export function createApiRouter(
     }
 
     // Login-free public render of an authoring blueprint's production version.
-    // Above the auth gate; the unguessable token is the access grant.
+    // Above the auth gate; the unguessable token is the access grant. Behind the authoring boot
+    // guard (503 while the authoring data is not migrated), like every authoring route.
     const authPublicMatch = /^\/api\/authoring\/public\/([^/]+)$/.exec(path);
     if (authPublicMatch && method === "GET") {
       publicCors(res);
       // A published blueprint is opened by people outside the organisation, so the
       // visitor's own Accept-Language (or a ?locale= on the link) decides.
       return handle(async () =>
-        json(res, 200, await publish.publicPayload(authPublicMatch[1], locale))
+        json(res, 200, await publicAuthoringPage(authPublicMatch[1] as string, locale))
       );
     }
 
@@ -458,341 +450,11 @@ export function createApiRouter(
     const shareToken = shareTokenOf(req, url);
 
     // ── Authoring platform: version-controlled blueprints (developer workflow) ─
-    // Fork, history scrub, rebase, and merge over a content-addressed version
-    // store + an append-only operation log. Every route is owner-scoped; an
-    // unowned/unknown lineage returns 404 so ids aren't probeable.
-    const requireOwnedBlueprint = async (id: string): Promise<void> => {
-      const lineage = await getBlueprintLineage(id);
-      if (!lineage || lineage.ownerId !== userId) {
-        throw new UserFacingError("blueprint not found", 404);
-      }
-    };
-    if (path === "/api/authoring/blueprints" && method === "GET") {
-      return handle(async () =>
-        json(res, 200, { blueprints: await authoring.listBlueprints(userId) })
-      );
-    }
-    if (path === "/api/authoring/blueprints" && method === "POST") {
-      return handle(async () => {
-        const body = (await parseBody(req)) as {
-          title?: string;
-          sourceKind?: authoring.BlueprintView["lineage"]["sourceKind"];
-        };
-        const title = String(body.title ?? "").trim() || "Untitled blueprint";
-        json(
-          res,
-          200,
-          await authoring.createBlueprint({
-            ownerId: userId,
-            title,
-            ...(body.sourceKind && { sourceKind: body.sourceKind }),
-          })
-        );
-      });
-    }
-    // Tools an author can bind a widget to (built-in reshaper exists for the type).
-    if (path === "/api/authoring/tools" && method === "GET") {
-      return handle(async () => {
-        const component = url.searchParams.get("component") ?? "";
-        json(res, 200, { tools: await authhydrate.compatibleTools(component) });
-      });
-    }
-    if (path === "/api/authoring/ingest" && method === "POST") {
-      return handle(async () => {
-        const body = (await parseBody(req)) as {
-          kind?: ingest.IngestKind;
-          title?: string;
-          figma?: unknown;
-          text?: string;
-          imageBase64?: string;
-          mimeType?: string;
-        };
-        if (
-          body.kind !== "figma" &&
-          body.kind !== "prd" &&
-          body.kind !== "prompt" &&
-          body.kind !== "screenshot"
-        ) {
-          return json(res, 400, { error: msg("kind must be one of figma|prd|prompt|screenshot") });
-        }
-        json(
-          res,
-          200,
-          await ingest.ingestBlueprint({
-            ownerId: userId,
-            kind: body.kind,
-            ...(body.title && { title: body.title }),
-            ...(body.figma !== undefined && { figma: body.figma }),
-            ...(body.text && { text: body.text }),
-            ...(body.imageBase64 && { imageBase64: body.imageBase64 }),
-            ...(body.mimeType && { mimeType: body.mimeType }),
-          })
-        );
-      });
-    }
-    if (path === "/api/authoring/merge" && method === "POST") {
-      return handle(async () => {
-        const body = (await parseBody(req)) as {
-          ourVersion?: string;
-          theirVersion?: string;
-          title?: string;
-        };
-        if (!body.ourVersion || !body.theirVersion)
-          return json(res, 400, { error: msg("ourVersion and theirVersion are required") });
-        // Both operands must sit in a lineage the caller owns.
-        for (const v of [body.ourVersion, body.theirVersion]) {
-          const ver = await getBlueprintVersion(v);
-          if (!ver) return json(res, 404, { error: msg("version not found") });
-          await requireOwnedBlueprint(ver.blueprintId);
-        }
-        json(
-          res,
-          200,
-          await authoring.mergeBlueprints({
-            ourVersion: body.ourVersion,
-            theirVersion: body.theirVersion,
-            ownerId: userId,
-            author: userId,
-            ...(body.title && { title: body.title }),
-          })
-        );
-      });
-    }
-    const versionMatch = /^\/api\/authoring\/versions\/([^/]+)$/.exec(path);
-    if (versionMatch && method === "GET") {
-      return handle(async () => {
-        const ver = await getBlueprintVersion(versionMatch[1]);
-        if (!ver) return json(res, 404, { error: msg("version not found") });
-        await requireOwnedBlueprint(ver.blueprintId);
-        json(res, 200, ver);
-      });
-    }
-    // Approval vote is gated by APPROVER MEMBERSHIP (enforced in the service),
-    // not blueprint ownership — an external approver must be able to vote on a
-    // lineage they don't own.
-    const voteMatch = /^\/api\/authoring\/approvals\/([^/]+)\/vote$/.exec(path);
-    if (voteMatch && method === "POST") {
-      return handle(async () => {
-        const body = (await parseBody(req)) as { decision?: string; comment?: string };
-        if (body.decision !== "approve" && body.decision !== "reject") {
-          return json(res, 400, { error: msg("decision must be 'approve' or 'reject'") });
-        }
-        json(
-          res,
-          200,
-          await governance.castVote({
-            approvalId: voteMatch[1],
-            approver: userId,
-            decision: body.decision,
-            ...(body.comment && { comment: body.comment }),
-          })
-        );
-      });
-    }
-    const bpMatch =
-      /^\/api\/authoring\/blueprints\/([^/]+)(\/op|\/refine|\/fork|\/scrub|\/rebase|\/presubmit|\/governance|\/approvals|\/promote|\/rollback|\/publish|\/bind-tool|\/hydrate|\/release-locales)?$/.exec(
-        path
-      );
-    if (bpMatch) {
-      const id = bpMatch[1];
-      const sub = bpMatch[2];
-      if (method === "GET" && sub === undefined) {
-        return handle(async () => {
-          await requireOwnedBlueprint(id);
-          json(res, 200, await authoring.graphOf(id));
-        });
-      }
-      if (method === "POST" && sub === "/op") {
-        return handle(async () => {
-          await requireOwnedBlueprint(id);
-          const body = (await parseBody(req)) as { op?: unknown; expectedHead?: string };
-          if (body.op === undefined) return json(res, 400, { error: msg("op is required") });
-          const result = await authoring.applyOp({
-            blueprintId: id,
-            op: body.op as Parameters<typeof authoring.applyOp>[0]["op"],
-            author: userId,
-            ...(body.expectedHead && { expectedHead: body.expectedHead }),
-          });
-          json(res, result.ok ? 200 : 422, result);
-        });
-      }
-      if (method === "POST" && sub === "/refine") {
-        return handle(async () => {
-          await requireOwnedBlueprint(id);
-          const body = (await parseBody(req)) as { instruction?: string };
-          if (!body.instruction?.trim())
-            return json(res, 400, { error: msg("instruction is required") });
-          const result = await authoring.refineBlueprint({
-            blueprintId: id,
-            instruction: body.instruction.trim(),
-            author: userId,
-          });
-          json(res, result.ok ? 200 : 422, result);
-        });
-      }
-      if (method === "POST" && sub === "/fork") {
-        return handle(async () => {
-          await requireOwnedBlueprint(id);
-          const body = (await parseBody(req)) as { atVersion?: string; title?: string };
-          json(
-            res,
-            200,
-            await authoring.forkBlueprint({
-              blueprintId: id,
-              ownerId: userId,
-              ...(body.atVersion && { atVersion: body.atVersion }),
-              ...(body.title && { title: body.title }),
-            })
-          );
-        });
-      }
-      if (method === "POST" && sub === "/scrub") {
-        return handle(async () => {
-          await requireOwnedBlueprint(id);
-          const body = (await parseBody(req)) as { uptoSeq?: number };
-          json(
-            res,
-            200,
-            await authoring.scrubBlueprint({
-              blueprintId: id,
-              ...(typeof body.uptoSeq === "number" && { uptoSeq: body.uptoSeq }),
-            })
-          );
-        });
-      }
-      if (method === "POST" && sub === "/rebase") {
-        return handle(async () => {
-          await requireOwnedBlueprint(id);
-          const body = (await parseBody(req)) as { ontoVersion?: string; title?: string };
-          if (!body.ontoVersion) return json(res, 400, { error: msg("ontoVersion is required") });
-          const result = await authoring.rebaseBlueprint({
-            blueprintId: id,
-            ontoVersion: body.ontoVersion,
-            ownerId: userId,
-            author: userId,
-            ...(body.title && { title: body.title }),
-          });
-          json(res, result.ok ? 200 : 422, result);
-        });
-      }
-      // ── Governance: presubmit → approval → promote ──────────────────────────
-      if (method === "GET" && sub === "/governance") {
-        return handle(async () => {
-          await requireOwnedBlueprint(id);
-          json(res, 200, await governance.governanceView(id));
-        });
-      }
-      if (method === "POST" && sub === "/presubmit") {
-        return handle(async () => {
-          await requireOwnedBlueprint(id);
-          const body = (await parseBody(req)) as { versionHash?: string };
-          const versionHash = body.versionHash ?? (await authoring.graphOf(id)).head.versionHash;
-          json(
-            res,
-            200,
-            await governance.runPresubmit({ blueprintId: id, versionHash, actor: userId })
-          );
-        });
-      }
-      if (method === "POST" && sub === "/approvals") {
-        return handle(async () => {
-          await requireOwnedBlueprint(id);
-          const body = (await parseBody(req)) as {
-            versionHash?: string;
-            quorum?: number;
-            approvers?: string[];
-          };
-          const versionHash = body.versionHash ?? (await authoring.graphOf(id)).head.versionHash;
-          const result = await governance.submitForApproval({
-            blueprintId: id,
-            versionHash,
-            createdBy: userId,
-            ...(typeof body.quorum === "number" && { requiredQuorum: body.quorum }),
-            ...(Array.isArray(body.approvers) && { approvers: body.approvers }),
-          });
-          json(res, result.ok ? 200 : 422, result);
-        });
-      }
-      // Locale readiness for this version, BEFORE anyone hits the block. A gate
-      // whose answer is only discoverable by tripping it is a gate people learn
-      // to route around.
-      if (method === "GET" && sub === "/release-locales") {
-        return handle(async () => {
-          await requireOwnedBlueprint(id);
-          const versionHash =
-            typeof url.searchParams.get("versionHash") === "string" &&
-            url.searchParams.get("versionHash") !== ""
-              ? (url.searchParams.get("versionHash") as string)
-              : (await authoring.graphOf(id)).head.versionHash;
-          const version = await getBlueprintVersion(versionHash);
-          if (version === undefined) return json(res, 404, { error: msg("version not found") });
-          json(res, 200, releaseManifest(version));
-        });
-      }
-      if (method === "POST" && sub === "/promote") {
-        return handle(async () => {
-          await requireOwnedBlueprint(id);
-          const body = (await parseBody(req)) as { versionHash?: string };
-          const versionHash = body.versionHash ?? (await authoring.graphOf(id)).head.versionHash;
-          json(res, 200, {
-            production: await governance.promote({ blueprintId: id, versionHash, actor: userId }),
-          });
-        });
-      }
-      if (method === "POST" && sub === "/rollback") {
-        return handle(async () => {
-          await requireOwnedBlueprint(id);
-          const body = (await parseBody(req)) as { versionHash?: string };
-          if (!body.versionHash) return json(res, 400, { error: msg("versionHash is required") });
-          json(res, 200, {
-            production: await governance.rollback({
-              blueprintId: id,
-              versionHash: body.versionHash,
-              actor: userId,
-            }),
-          });
-        });
-      }
-      if (method === "POST" && sub === "/publish") {
-        return handle(async () => {
-          await requireOwnedBlueprint(id);
-          json(res, 200, await publish.publishBlueprint({ blueprintId: id, publisherId: userId }));
-        });
-      }
-      // ── Live-data hydration ─────────────────────────────────────────────────
-      if (method === "POST" && sub === "/bind-tool") {
-        return handle(async () => {
-          await requireOwnedBlueprint(id);
-          const body = (await parseBody(req)) as { nodeId?: string; toolName?: string };
-          if (!body.nodeId || !body.toolName) {
-            return json(res, 400, { error: msg("nodeId and toolName are required") });
-          }
-          const result = await authhydrate.bindToolProvider({
-            blueprintId: id,
-            nodeId: body.nodeId,
-            toolName: body.toolName,
-            author: userId,
-          });
-          json(res, result.ok ? 200 : 422, result);
-        });
-      }
-      if (method === "POST" && sub === "/hydrate") {
-        return handle(async () => {
-          await requireOwnedBlueprint(id);
-          const body = (await parseBody(req)) as { versionHash?: string; handles?: string[] };
-          const versionHash = body.versionHash ?? (await authoring.graphOf(id)).head.versionHash;
-          json(
-            res,
-            200,
-            await authhydrate.hydrateBlueprint({
-              versionHash,
-              principal: userId,
-              ...(Array.isArray(body.handles) && { handles: body.handles }),
-            })
-          );
-        });
-      }
-    }
+    // Fork, history scrub, rebase, and merge over a content-addressed version store + an
+    // append-only operation log (http/authoringRoutes.ts: the boot guard, the ownership/ancestry
+    // model and the op allowlist live there).
+    if (await routeAuthoring({ req, res, url, path, method, userId, json, parseBody, handle }))
+      return true;
 
     // ── Developer console: applications + navigation (owner-scoped) ──────────
     if (method === "GET" && path === "/api/applications") {

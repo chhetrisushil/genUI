@@ -15,6 +15,7 @@ import {
   type Intent,
   type LocalizedText,
   type Operation,
+  type SemanticCatalog,
   type Surface,
   apply,
   compile,
@@ -34,6 +35,7 @@ import {
 } from "@loom-ui/hydration";
 import { EXPERIENCE_OP_ACTION, interpretAction, orphanedProviders } from "@loom-ui/planner";
 import type { ContentRef } from "@loom/plugin-content";
+import { authoringCatalogFor } from "../authoring/catalog";
 import { widgetEntryFor } from "../compose/catalogue";
 import type { PrivateExecutionManifest } from "../compose/manifest";
 import { UserFacingError } from "../errors";
@@ -171,11 +173,13 @@ function compileWith(
   surface: Surface,
   resolveLabel: (l: LocalizedText) => string,
   /** The dashboard's own title — required: absent, compile would title the Blueprint with the intent (the generate prompt). */
-  title: LocalizedText
+  title: LocalizedText,
+  /** The catalogue the nodes resolve against (default: the owner's dashboard catalogue). */
+  catalog: SemanticCatalog = catalogFor(ownerId)
 ): CompileResult {
   return compile(withUserRender(exp, ownerId), {
     surface,
-    catalog: catalogFor(ownerId),
+    catalog,
     hydrationProjectionId: HYDRATION_PROJECTION_ID,
     hydrationProjectionVersion: HYDRATION_PROJECTION_VERSION,
     resolveLabel,
@@ -235,6 +239,41 @@ export async function servedWire(
   const ce = (await experienceOf(ckpt)) ?? (await experienceForCopy(ckpt));
   if (ce === undefined) throw new UserFacingError("this dashboard cannot be displayed", 422);
   return wireOf(ce, ckpt, ownerId, locale);
+}
+
+/**
+ * What a PUBLISHED authoring blueprint serves (slice 6.2 / A4b): its production Experience
+ * compiled for the page's audience, and the public handle inventory. The audience is an anonymous
+ * visitor, so the compile carries NO clearance (fail-closed: a classified binding is a bare
+ * placeholder, exactly as the dashboards' public pages are). The catalogue is the AUTHORING one
+ * (a published draft may still hold unbound nodes). The title is the lineage's own, resolved
+ * through the same batch as the labels — never the intent. Providers never leave: a Blueprint has
+ * none.
+ */
+export function authoringWire(
+  exp: Experience,
+  ownerId: string,
+  locale: string,
+  title: string
+): { blueprint: CompileResult["blueprint"]; inventory: HandleInventory; title: string } {
+  const titleText: LocalizedText = { key: title, fallback: title };
+  const resolve = labelResolver(exp, locale, [titleText]);
+  const { blueprint, findings } = compileWith(
+    exp,
+    ownerId,
+    "web",
+    resolve,
+    titleText,
+    authoringCatalogFor(ownerId)
+  );
+  const errors = findings.filter((f) => f.severity === "error");
+  if (errors.length > 0)
+    console.warn(
+      `[experience] authoring ${exp.experienceId}@${exp.versionHash} compiled with errors: ${errors.map((f) => `${f.code}${f.nodeId !== undefined ? `(${f.nodeId})` : ""}`).join(", ")}`
+    );
+  if (errors.some((f) => f.code === "tree-too-deep"))
+    throw new UserFacingError("this page cannot be displayed", 500);
+  return { blueprint, inventory: inventoryOf(exp), title: resolve(titleText) };
 }
 
 /** The dashboard's title for a nav entry / listing: the checkpoint's own field, never a layout read. */

@@ -1,15 +1,15 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { defaultLocalesDir } from "@genui/i18n/node";
-import type { Blueprint } from "@genui/shared";
 import {
   type ReleaseEvaluation,
   type ReleasePolicy,
   type StringStatus,
   evaluateRelease,
-  localizationStatus,
+  experienceLocalizationStatus,
   parseReleasePolicy,
 } from "@genui/shared";
+import type { Experience } from "@loom-ui/core";
 import { serverI18n } from "../i18n";
 
 // ── The one thing git cannot do ──────────────────────────────────────────────
@@ -52,7 +52,7 @@ export function releasePolicy(): ReleasePolicy | undefined {
  * block a release on text it does not contain.
  */
 export function evaluateReleaseLocales(
-  version: Blueprint,
+  version: Experience,
   policy: ReleasePolicy
 ): ReleaseEvaluation {
   const available = new Set(serverI18n.available(true));
@@ -62,7 +62,7 @@ export function evaluateReleaseLocales(
     // empty, so the evaluation can tell "nobody has started this language" from
     // "it has been started and is behind" — different problems, different fixes.
     if (!available.has(locale)) continue;
-    byLocale.set(locale, localizationStatus(version.layout, serverI18n.catalog(locale)));
+    byLocale.set(locale, experienceLocalizationStatus(version.root, serverI18n.catalog(locale)));
   }
   return evaluateRelease(byLocale, policy);
 }
@@ -77,16 +77,17 @@ export function evaluateReleaseLocales(
  * with the repository, and the repository would still be right.
  */
 export interface ReleaseLocaleManifest {
+  /** The owning lineage (the version's `experienceId`). */
   blueprintId: string;
   versionHash: string;
   policy: ReleasePolicy | null;
   evaluation: ReleaseEvaluation | null;
 }
 
-export function releaseManifest(version: Blueprint): ReleaseLocaleManifest {
+export function releaseManifest(version: Experience): ReleaseLocaleManifest {
   const policy = releasePolicy();
   return {
-    blueprintId: version.blueprintId,
+    blueprintId: version.experienceId,
     versionHash: version.versionHash,
     policy: policy ?? null,
     evaluation: policy === undefined ? null : evaluateReleaseLocales(version, policy),

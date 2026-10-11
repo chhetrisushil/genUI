@@ -2,19 +2,14 @@ import { UserFacingError } from "../errors";
 import { serverI18n } from "../i18n";
 import * as dashboardService from "../services/dashboards";
 import { servedWire } from "../services/experience";
+import { authoritativeProduction } from "../services/governance";
 import * as publishService from "../services/publish";
 import { localizeData } from "../services/translate";
 import { getLinkByBlueprint, getLinkByToken } from "../store/authoringPublic";
-import { listLineages } from "../store/blueprints";
+import { listLineages } from "../store/blueprintLineage";
 import * as store from "../store/dashboards";
-import { getProduction } from "../store/governance";
 import { getPublishedLink, getPublishedLinkByDashboard } from "../store/published-links";
-import {
-  type DashboardPayload,
-  type DashboardStrings,
-  widgetsFromBlueprint,
-  widgetsFromBlueprintLayout,
-} from "./payload";
+import { type DashboardPayload, type DashboardStrings, widgetsFromBlueprint } from "./payload";
 
 // ── Resolving a public token to a render payload ─────────────────────────────
 //
@@ -134,7 +129,7 @@ async function authoringPayload(token: string, locale: string): Promise<Dashboar
   // publicPayload already projects into the locale, so nothing here re-translates.
   const page = await publishService.publicPayload(token, locale);
   const fetchedAt = new Date().toISOString();
-  const widgets = widgetsFromBlueprintLayout(page.layout, page.data);
+  const widgets = widgetsFromBlueprint(page.blueprint, page.data);
   return {
     kind: "genui.dashboard",
     token,
@@ -177,7 +172,7 @@ export async function listPublishedDashboards(ownerId: string): Promise<Dashboar
   for (const lineage of lineages) {
     const [link, production] = await Promise.all([
       getLinkByBlueprint(lineage.id),
-      getProduction(lineage.id),
+      authoritativeProduction(lineage.id),
     ]);
     if (link === undefined || production === undefined) continue; // draft, or never published
     listings.push({ token: link.token, title: lineage.title, source: "authoring" });

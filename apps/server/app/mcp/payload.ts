@@ -1,5 +1,5 @@
 import { messageOf } from "@genui/i18n";
-import { type CanonicalDataShape, type LayoutNode, columnLabel } from "@genui/shared";
+import { type CanonicalDataShape, columnLabel } from "@genui/shared";
 import type { Blueprint } from "@loom/blueprint-runtime";
 import {
   flattenWidgets,
@@ -17,10 +17,10 @@ import {
 //
 //   • studio dashboards are the compiled loom Blueprint a viewer is served
 //     (`experienceWire`: a grid of cells with spans and placement),
-//   • authoring blueprints are a `LayoutNode` container/slot tree with fractional
-//     sibling ordering,
+//   • published authoring blueprints are the same: their production Experience compiled for an
+//     anonymous visitor (`authoringWire`, slice 6.2 / A4b),
 //
-// and the template must not learn both. It also carries DATA ONLY — no opaque
+// and the template must not learn a second one. It also carries DATA ONLY — no opaque
 // handles, no provider spec, no tool names (vision §7.1/§9): what reaches the
 // rendered iframe is what a public page viewer may see.
 //
@@ -161,40 +161,6 @@ export function widgetsFromBlueprint(
       data,
     });
   });
-}
-
-/**
- * Project an authoring blueprint (the developer workflow) — a container/slot
- * tree. Containers exist to nest and order, not to draw, so the walk flattens
- * them: the template renders one grid, and a widget's `span` already carries the
- * only layout intent that survives a chat-width iframe.
- */
-export function widgetsFromBlueprintLayout(
-  root: LayoutNode,
-  data: Record<string, CanonicalDataShape>
-): DashboardWidget[] {
-  const out: DashboardWidget[] = [];
-  const walk = (node: LayoutNode): void => {
-    if (node.kind === "container") {
-      for (const child of [...node.children].sort((a, b) => a.order.localeCompare(b.order))) {
-        walk(child);
-      }
-      return;
-    }
-    out.push(
-      widgetFrom({
-        id: node.id,
-        type: node.component.name,
-        ...(textOf(node.props.title) !== undefined && { title: node.props.title as string }),
-        span: clampSpan(node.span),
-        ...(node.binding !== undefined && { handle: node.binding.opaqueHandle }),
-        ...(textOf(node.props.text) !== undefined && { text: node.props.text as string }),
-        data,
-      })
-    );
-  };
-  walk(root);
-  return out;
 }
 
 /**

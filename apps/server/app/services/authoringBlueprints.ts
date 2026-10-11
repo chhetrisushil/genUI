@@ -111,8 +111,7 @@ export interface GraphView {
   nodeCount: number;
 }
 
-/** The salt order keys are minted with: the author (loom-ui U4: two authors never collide). */
-export const orderSaltFor = (authorId: string): { salt: string } => ({ salt: authorId });
+export { orderSaltFor } from "../authoring/orderKeys";
 
 const unstorable = (e: unknown): UserFacingError =>
   new UserFacingError(
@@ -535,7 +534,12 @@ export function createAuthoringService(deps: AuthoringDeps) {
       "merge"
     );
     await assertScripts(merged);
-    const titleOf = async (e: Experience) => (await store.getLineage(e.experienceId))?.title;
+    // The auto-title names the operands' lineages: only one the CALLER owns may lend its title (an
+    // operand reachable through a fork or rebase can belong to a lineage they cannot read).
+    const titleOf = async (e: Experience) => {
+      const l = await store.getLineage(e.experienceId);
+      return l !== undefined && l.ownerId === input.ownerId ? l.title : undefined;
+    };
     const title =
       input.title ??
       `${(await titleOf(ours)) ?? "branch"} + ${(await titleOf(theirs)) ?? "branch"} (merge)`;
@@ -628,6 +632,7 @@ export const reduceViaFlow: Reducer = async (input) => {
 
 const service = createAuthoringService({ store: new PgAuthoringStore(), reduce: reduceViaFlow });
 export const {
+  loadHead,
   createBlueprint,
   applyOp,
   landRefinement,

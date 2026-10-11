@@ -756,7 +756,8 @@ describe("every viewer-reachable route, as a viewer (fix round 1)", () => {
     expect(navText).toContain('"token"');
     assertPrivate("GET /api/public/apps/:slug/nav", navText);
 
-    // An authoring blueprint bound to a real tool, approved, promoted and published.
+    // An authoring blueprint bound to a real tool, approved, promoted and published. (Slice 6.2 /
+    // A4b: the blueprint is a sealed Experience; ops are loom-ui operations.)
     const bp = await alice.json<{ lineage: { id: string } }>("POST", "/api/authoring/blueprints", {
       title: "Privacy page",
     });
@@ -768,10 +769,12 @@ describe("every viewer-reachable route, as a viewer (fix round 1)", () => {
         node: {
           id: "w1",
           order: "a0",
-          kind: "widget",
+          kind: "semantic",
           span: 12,
-          component: { name: "metric_card", version: "1.0.0" },
-          props: { title: "Revenue" },
+          type: "metric_card",
+          typeVersion: "1.0.0",
+          label: { key: "Revenue", fallback: "Revenue" },
+          props: {},
         },
       },
     });
@@ -779,6 +782,40 @@ describe("every viewer-reachable route, as a viewer (fix round 1)", () => {
       nodeId: "w1",
       toolName: "sales.summary",
     });
+    // The OWNER's developer view is the explicit exemption: it carries the provider (non-vacuity
+    // for everything scanned below), and a stranger gets the same 404 as a missing blueprint, on
+    // EVERY authoring route, with no provider bytes.
+    const ownerView = await (await alice("GET", `/api/authoring/blueprints/${id}`)).text();
+    expect(ownerView).toContain("sales.summary");
+    const headHash = (JSON.parse(ownerView) as { head: { versionHash: string } }).head.versionHash;
+    const strangerRoutes: Array<[string, string, unknown?]> = [
+      ["GET", `/api/authoring/blueprints/${id}`],
+      ["POST", `/api/authoring/blueprints/${id}/op`, { op: { type: "removeNode", nodeId: "w1" } }],
+      ["POST", `/api/authoring/blueprints/${id}/refine`, { instruction: "add a table" }],
+      ["POST", `/api/authoring/blueprints/${id}/fork`, {}],
+      ["POST", `/api/authoring/blueprints/${id}/scrub`, {}],
+      ["POST", `/api/authoring/blueprints/${id}/rebase`, { ontoVersion: headHash }],
+      ["GET", `/api/authoring/blueprints/${id}/governance`],
+      ["POST", `/api/authoring/blueprints/${id}/presubmit`, {}],
+      ["POST", `/api/authoring/blueprints/${id}/approvals`, {}],
+      ["GET", `/api/authoring/blueprints/${id}/release-locales`],
+      ["POST", `/api/authoring/blueprints/${id}/promote`, {}],
+      ["POST", `/api/authoring/blueprints/${id}/rollback`, { versionHash: headHash }],
+      ["POST", `/api/authoring/blueprints/${id}/publish`, {}],
+      [
+        "POST",
+        `/api/authoring/blueprints/${id}/bind-tool`,
+        { nodeId: "w1", toolName: "sales.summary" },
+      ],
+      ["POST", `/api/authoring/blueprints/${id}/hydrate`, {}],
+      ["GET", `/api/authoring/versions/${encodeURIComponent(headHash)}`],
+      ["POST", "/api/authoring/merge", { ourVersion: headHash, theirVersion: headHash }],
+    ];
+    for (const [method, path, body] of strangerRoutes) {
+      const res = await asBob(method, path, body);
+      expect(res.status, `${method} ${path}`).toBe(404);
+      assertPrivate(`${method} ${path} (stranger)`, await res.text());
+    }
     const approval = await alice.json<{ approval?: { id: string } }>(
       "POST",
       `/api/authoring/blueprints/${id}/approvals`,
@@ -795,8 +832,48 @@ describe("every viewer-reachable route, as a viewer (fix round 1)", () => {
     const page = await fetch(`${baseUrl}/api/authoring/public/${token}`);
     expect(page.status).toBe(200);
     const pageText = await page.text();
-    expect(pageText).toContain('"layout"');
+    // The page is the compiled Blueprint + the public handle inventory + data, in the visitor's
+    // language — and no provider, tool, script or pin.
+    const payload = JSON.parse(pageText) as {
+      blueprint: unknown;
+      inventory: { handles: unknown[] };
+      data: Record<string, unknown>;
+      title: string;
+    };
+    expect(payload.blueprint).toBeDefined();
+    expect(payload.inventory.handles).toHaveLength(1);
+    expect(Object.keys(payload.data).length).toBe(1);
+    expect(payload.title).toBe("Privacy page");
     assertPrivate("GET /api/authoring/public/:token", pageText);
+
+    // The MCP App payload of the same page (and its refresh): the same Blueprint, projected.
+    for (const toolName of ["genui_open_dashboard", "genui_dashboard_data"]) {
+      const res = await fetch(`${mcpAppsUrl}${toolName === "genui_open_dashboard" ? "" : "/app"}`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${MCP_APPS_TOKEN}`,
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: toolName, arguments: { token } },
+        }),
+      });
+      expect(res.status, toolName).toBe(200);
+      const text = await res.text();
+      const body = JSON.parse(text) as {
+        result: {
+          structuredContent: { widgets: { data?: unknown }[]; source?: string };
+          isError?: boolean;
+        };
+      };
+      expect(body.result.isError, toolName).toBeUndefined();
+      expect(body.result.structuredContent.widgets.length, toolName).toBe(1);
+      expect(body.result.structuredContent.widgets[0]?.data, toolName).toBeDefined();
+      assertPrivate(`MCP ${toolName} (authoring page)`, text);
+    }
   });
 
   it("the live audience: a user's most privileged LIVE link wins; revoking one leaves the others", async () => {

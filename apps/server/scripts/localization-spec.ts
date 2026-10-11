@@ -2,7 +2,8 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { type KeyRecord, type LocalizationSpec, diffSpecs, resourceStatus } from "@genui/i18n";
 import { DEFAULT_NAMESPACE } from "@genui/i18n/node";
-import type { CanonicalDataShape, LayoutNode, TranslatableText } from "@genui/shared";
+import type { CanonicalDataShape, TranslatableText } from "@genui/shared";
+import { collectExperienceText } from "@genui/shared";
 import { specFromMany } from "@genui/shared";
 import { migratePostgresStores } from "@loom/plugin-postgres";
 import { Pool } from "pg";
@@ -60,7 +61,6 @@ function repoRoot(): string {
 interface Collected {
   artifacts: {
     items?: TranslatableText[];
-    blueprint?: LayoutNode;
     data?: Record<string, CanonicalDataShape>;
   }[];
   counts: string;
@@ -71,8 +71,8 @@ async function collect(includeDrafts: boolean, hydrate: boolean): Promise<Collec
   const dashboardStore = await import("../app/store/dashboards");
   const services = await import("../app/services/dashboards");
   const { checkpointText } = await import("../app/services/experience");
-  const blueprintStore = await import("../app/store/blueprints");
-  const { getProduction } = await import("../app/store/governance");
+  const { getAuthoringVersion } = await import("../app/store/authoringVersions");
+  const { authoritativeProduction } = await import("../app/services/governance");
 
   const { rows: dashRows } = await appDb.query<{ id: string; checkpoint_id: string | null }>(
     includeDrafts
@@ -136,12 +136,12 @@ async function collect(includeDrafts: boolean, hydrate: boolean): Promise<Collec
   );
   let blueprints = 0;
   for (const row of lineages) {
-    const production = await getProduction(row.id);
+    const production = await authoritativeProduction(row.id);
     const versionHash = production?.versionHash ?? (includeDrafts ? row.head_version : undefined);
     if (versionHash === undefined) continue;
-    const version = await blueprintStore.getVersion(versionHash);
+    const version = await getAuthoringVersion(versionHash);
     if (!version) continue;
-    artifacts.push({ blueprint: version.layout });
+    artifacts.push({ items: collectExperienceText(version.root) });
     blueprints++;
   }
   if (hydrate) {

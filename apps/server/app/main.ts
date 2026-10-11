@@ -221,17 +221,39 @@ async function main(): Promise<void> {
 
   const { bindApp } = await import("./services/dashboards");
   bindApp(app);
-  const { bindBlueprintApp } = await import("./services/blueprints");
-  bindBlueprintApp(app);
-  // The loom-ui authoring service (slice 6.2 / A2): built beside the one above, not yet routed to.
+  // The authoring service over loom-ui Experiences (slice 6.2): its operations run as a durable flow.
   const { bindAuthoringApp } = await import("./services/authoringBlueprints");
   bindAuthoringApp(app);
+  const { bindRefineApp } = await import("./services/authoringRefine");
+  bindRefineApp(app);
   const { bindGovernanceApp } = await import("./services/governance");
   bindGovernanceApp(app);
   const { bindIngestApp } = await import("./services/ingest");
   bindIngestApp(app);
   const { bindHydrateApp } = await import("./services/hydrate");
   bindHydrateApp(app);
+
+  // The authoring boot guard (slice 6.2, user ruling U6: migrate-before-serve). Until the rehash
+  // is recorded — or while ANY lineage is quarantined, which keeps it unrecorded — every
+  // /api/authoring/* route and the public authoring page answer 503. Said loudly here, because a
+  // server that looks healthy while a whole API answers 503 needs its reason in the log.
+  const { authoringReady } = await import("./store/authoringVersions");
+  if (await authoringReady()) {
+    // Cancel the parked approval gates of approvals the rehash superseded (evidence they bind no
+    // longer exists under that hash); idempotent, a no-op on a clean database.
+    const { retireSupersededApprovals } = await import("./services/governance");
+    const retired = await retireSupersededApprovals(app.runtime, (m) =>
+      console.log(`[genui] ${m}`)
+    );
+    if (retired.superseded > 0)
+      console.log(
+        `[genui] authoring: ${retired.superseded} superseded approval(s), ${retired.cancelled} parked execution(s) cancelled${retired.failed > 0 ? `, ${retired.failed} FAILED (retried next boot)` : ""}`
+      );
+  } else {
+    console.error(
+      "[genui] authoring data is NOT migrated — /api/authoring/* and authoring public pages answer 503.\n        Run `pnpm --filter @genui/server migrate:authoring -- --dry-run`, then with --confirm-live.\n        A quarantined lineage keeps this closed on purpose (see apps/server/app/authoring/README.md)."
+    );
+  }
 
   // Fold every stored user-registered component back into the owner-scoped
   // catalogue registry, so the composer can use them from the first request.
