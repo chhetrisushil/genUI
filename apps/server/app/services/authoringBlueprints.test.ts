@@ -433,6 +433,96 @@ describe("rebase", () => {
     expect((store as InMemoryAuthoringStore).lineages.size).toBe(before);
   });
 
+  it("rebase is STRICT: an op that fails strict validation on the target is a conflict at its seq, nothing lands", async () => {
+    const { svc, store, id } = await seeded();
+    const w = await svc.applyOp({
+      blueprintId: id,
+      op: insert("root", widget("w1", "V")),
+      author: "a",
+    });
+    const bind = { type: "bindProvider", nodeId: "w1", handle: "ghost", priority: "P1" } as const;
+    // Recorded history (legacyBind) holds a bind to a handle nobody declared.
+    const head = w.head as Experience;
+    const old = reduceAuthoringOp({ base: head, op: bind, legacyBind: true });
+    if (!old.ok) throw new Error("legacy bind must apply");
+    const sealed = seal({ ...old.experience, experienceId: id });
+    await store.land({
+      lineageId: id,
+      expectHead: head.versionHash,
+      steps: [{ experience: sealed, op: { baseVersion: head.versionHash, op: bind, author: "a" } }],
+      head: sealed.versionHash,
+    });
+    const target = await svc.createBlueprint({ ownerId: "bob", title: "Target" });
+    const before = (store as InMemoryAuthoringStore).lineages.size;
+    const r = await svc.rebaseBlueprint({
+      blueprintId: id,
+      ontoVersion: target.head.versionHash,
+      ownerId: "bob",
+      author: "bob",
+    });
+    // seq 0 inserts w1 (fine); seq 1 is the undeclared bind: refused, so it is a conflict.
+    expect(r).toMatchObject({ ok: false, conflictOpSeq: 1 });
+    expect(r.error).toContain("ghost");
+    expect(r.blueprintId).toBeUndefined();
+    expect((store as InMemoryAuthoringStore).lineages.size).toBe(before);
+  });
+
+  it("rebasing a merge lineage, or one created with a supplied genesis root, is refused (rebase-unsupported), nothing lands", async () => {
+    const { svc, store, id } = await seeded();
+    const fa = await svc.forkBlueprint({ blueprintId: id, ownerId: "alice" });
+    const fb = await svc.forkBlueprint({ blueprintId: id, ownerId: "bob" });
+    const oa = await svc.applyOp({
+      blueprintId: fa.lineage.id,
+      op: insert("root", widget("na", "V")),
+      author: "alice",
+    });
+    const ob = await svc.applyOp({
+      blueprintId: fb.lineage.id,
+      op: insert("root", widget("nb", "W")),
+      author: "bob",
+    });
+    const m = await svc.mergeBlueprints({
+      ourVersion: oa.versionHash as string,
+      theirVersion: ob.versionHash as string,
+      ownerId: "alice",
+      author: "alice",
+    });
+    expect(m.ok).toBe(true);
+    const supplied = await svc.createBlueprint({
+      ownerId: "alice",
+      title: "Seeded root",
+      root: {
+        id: "root",
+        order: "V",
+        kind: "container",
+        direction: "grid",
+        span: 12,
+        children: [widget("seed", "V")],
+      },
+    });
+    const control = await svc.createBlueprint({ ownerId: "alice", title: "Plain" });
+    const before = (store as InMemoryAuthoringStore).lineages.size;
+    for (const source of [m.blueprintId as string, supplied.lineage.id]) {
+      const r = await svc.rebaseBlueprint({
+        blueprintId: source,
+        ontoVersion: control.head.versionHash,
+        ownerId: "alice",
+        author: "alice",
+      });
+      expect(r).toMatchObject({ ok: false, code: "rebase-unsupported" });
+      expect(r.blueprintId).toBeUndefined();
+    }
+    expect((store as InMemoryAuthoringStore).lineages.size).toBe(before);
+    // Control: an ordinary lineage (empty default genesis) still rebases.
+    const ok = await svc.rebaseBlueprint({
+      blueprintId: control.lineage.id,
+      ontoVersion: control.head.versionHash,
+      ownerId: "alice",
+      author: "alice",
+    });
+    expect(ok.ok).toBe(true);
+  });
+
   it("an unknown source or target is a 404", async () => {
     const { svc, id } = await seeded();
     await expect(
@@ -544,17 +634,24 @@ describe("merge", () => {
     expect((store as InMemoryAuthoringStore).lineages.size).toBe(before);
   });
 
-  it("with no common ancestor the empty root is the base: both sides' nodes merge as additions, ours' intent wins", async () => {
+  async function unrelated(titleA: string, titleB: string) {
     const t = testService();
-    const one = await t.svc.createBlueprint({ ownerId: "alice", title: "First" });
-    const two = await t.svc.createBlueprint({ ownerId: "bob", title: "Second" });
+    const one = await t.svc.createBlueprint({ ownerId: "alice", title: titleA });
+    const two = await t.svc.createBlueprint({ ownerId: "bob", title: titleB });
+    return { ...t, one: one.lineage.id, two: two.lineage.id };
+  }
+  const rootTitle = (e: Experience): unknown =>
+    e.root.kind === "container" ? (e.root as { title?: unknown }).title : undefined;
+
+  it("with no common ancestor the base is NEUTRAL: both sides' nodes merge as additions (same intent)", async () => {
+    const t = await unrelated("Board", "Board");
     const o1 = await t.svc.applyOp({
-      blueprintId: one.lineage.id,
+      blueprintId: t.one,
       op: insert("root", widget("p", "V")),
       author: "alice",
     });
     const o2 = await t.svc.applyOp({
-      blueprintId: two.lineage.id,
+      blueprintId: t.two,
       op: insert("root", widget("q", "W")),
       author: "bob",
     });
@@ -565,12 +662,74 @@ describe("merge", () => {
       author: "alice",
     });
     expect(m.ok).toBe(true);
+    expect(m.conflicts).toEqual([]);
     const head = (await t.svc.loadHead(m.blueprintId as string)).head;
     expect(nodeIds(head).sort()).toEqual(["p", "q", "root"]);
-    expect(head.intent.objective).toBe("First");
-    expect((await t.svc.loadHead(m.blueprintId as string)).lineage.title).toBe(
-      "First + Second (merge)"
-    );
+    expect(head.intent.objective).toBe("Board");
+  });
+
+  it("no ancestor: a root edit only ONE side made lands, from either side", async () => {
+    const t = await unrelated("Board", "Board");
+    const edited = await t.svc.applyOp({
+      blueprintId: t.one,
+      op: { type: "setTitle", nodeId: "root", title: { key: "t", fallback: "EDITED" } },
+      author: "alice",
+    });
+    const plain = (await headOf(t.svc, t.two)).versionHash;
+    for (const [ourVersion, theirVersion] of [
+      [edited.versionHash as string, plain],
+      [plain, edited.versionHash as string],
+    ] as const) {
+      const m = await t.svc.mergeBlueprints({
+        ourVersion,
+        theirVersion,
+        ownerId: "alice",
+        author: "alice",
+      });
+      expect(m.conflicts).toEqual([]);
+      expect(m.ok).toBe(true);
+      const head = (await t.svc.loadHead(m.blueprintId as string)).head;
+      expect(rootTitle(head)).toEqual({ key: "t", fallback: "EDITED" }); // never dropped
+    }
+  });
+
+  it("no ancestor: a root field both sides set DIFFERENTLY conflicts, nothing lands, ours is the partial", async () => {
+    const t = await unrelated("Board", "Board");
+    const ours = await t.svc.applyOp({
+      blueprintId: t.one,
+      op: { type: "setTitle", nodeId: "root", title: { key: "t", fallback: "OURS" } },
+      author: "alice",
+    });
+    const theirs = await t.svc.applyOp({
+      blueprintId: t.two,
+      op: { type: "setTitle", nodeId: "root", title: { key: "t2", fallback: "THEIRS" } },
+      author: "bob",
+    });
+    const before = (t.store as InMemoryAuthoringStore).lineages.size;
+    const m = await t.svc.mergeBlueprints({
+      ourVersion: ours.versionHash as string,
+      theirVersion: theirs.versionHash as string,
+      ownerId: "alice",
+      author: "alice",
+    });
+    expect(m.ok).toBe(false);
+    expect(m.conflicts.map((c) => `${c.kind}:${c.ref}`)).toContain("edit/edit:root");
+    expect(m.blueprintId).toBeUndefined();
+    expect((t.store as InMemoryAuthoringStore).lineages.size).toBe(before);
+    expect(rootTitle(m.partial as Experience)).toEqual({ key: "t", fallback: "OURS" });
+  });
+
+  it("no ancestor: a differing intent is a conflict (intent/intent), not silently ours'", async () => {
+    const t = await unrelated("First", "Second");
+    const m = await t.svc.mergeBlueprints({
+      ourVersion: (await headOf(t.svc, t.one)).versionHash,
+      theirVersion: (await headOf(t.svc, t.two)).versionHash,
+      ownerId: "alice",
+      author: "alice",
+    });
+    expect(m.ok).toBe(false);
+    expect(m.conflicts.map((c) => `${c.kind}:${c.ref}`)).toContain("intent/intent:objective");
+    expect(m.partial?.intent.objective).toBe("First");
   });
 
   it("unknown operands are a 404", async () => {

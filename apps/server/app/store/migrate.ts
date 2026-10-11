@@ -441,6 +441,8 @@ export async function migrateAppTables(pool: Pool): Promise<void> {
       content_ref  text NOT NULL REFERENCES app.content_blobs(address)
     );
     CREATE INDEX IF NOT EXISTS idx_authoring_versions_lineage ON app.authoring_versions (lineage_id, seq);
+    -- The reference-aware delete and collectUnreferenced ask "which version names this blob as its bytes".
+    CREATE INDEX IF NOT EXISTS idx_authoring_versions_content_ref ON app.authoring_versions (content_ref);
     -- Every blob an authoring version needs: its own bytes and each QuickJS script its providers
     -- name. collectUnreferenced and the content store's delete both consult this table, so a
     -- script shared with a dashboard survives that dashboard's deletion.
