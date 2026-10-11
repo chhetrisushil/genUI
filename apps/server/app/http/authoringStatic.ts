@@ -40,6 +40,14 @@ const HASHED_ASSET = /^assets\/[^/]+-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+$/;
 // HTML responses are never frameable and send no referrer: the published page carries a capability
 // token in its path. The CSP matches what the built app needs (no inline script; one inline style,
 // lit's style tags / adoptedStyleSheets; a data: favicon).
+/** If-None-Match: a comma list of (possibly weak) validators, or `*` (weak comparison, RFC 9110 13.1.2). */
+export function etagMatches(header: string | string[] | undefined, etag: string): boolean {
+  if (header === undefined) return false;
+  const raw = Array.isArray(header) ? header.join(",") : header;
+  const bare = (t: string) => t.trim().replace(/^W\//, "");
+  return raw.split(",").some((t) => t.trim() === "*" || bare(t) === bare(etag));
+}
+
 const HTML_HEADERS = {
   "content-security-policy":
     "frame-ancestors 'none'; default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; object-src 'none'",
@@ -89,7 +97,11 @@ export function createAuthoringStatic(
       plain404(res, method);
       return;
     }
-    res.writeHead(404, { "content-type": "text/html; charset=utf-8", "cache-control": "no-cache" });
+    res.writeHead(404, {
+      "content-type": "text/html; charset=utf-8",
+      "cache-control": "no-cache",
+      ...HTML_HEADERS,
+    });
     res.end(method === "HEAD" ? undefined : NOT_BUILT_HTML);
   };
 
@@ -156,7 +168,7 @@ export function createAuthoringStatic(
       if (!immutable) {
         const etag = `"${crypto.createHash("sha1").update(data).digest("base64url")}"`;
         headers.etag = etag;
-        if (req.headers["if-none-match"] === etag) {
+        if (etagMatches(req.headers["if-none-match"], etag)) {
           res.writeHead(304, headers).end();
           return;
         }
