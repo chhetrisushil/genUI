@@ -453,7 +453,9 @@ export function createApiRouter(
     // Fork, history scrub, rebase, and merge over a content-addressed version store + an
     // append-only operation log (http/authoringRoutes.ts: the boot guard, the ownership/ancestry
     // model and the op allowlist live there).
-    if (await routeAuthoring({ req, res, url, path, method, userId, json, parseBody, handle }))
+    if (
+      await routeAuthoring({ req, res, url, path, method, userId, locale, json, parseBody, handle })
+    )
       return true;
 
     // ── Developer console: applications + navigation (owner-scoped) ──────────

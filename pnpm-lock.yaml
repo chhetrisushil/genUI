@@ -36,16 +36,37 @@ importers:
       '@genui/widgets-lit':
         specifier: workspace:*
         version: link:../../packages/widgets-lit
+      '@loom-ui/core':
+        specifier: link:../../../loom-ui/packages/core
+        version: link:../../../loom-ui/packages/core
+      '@loom-ui/hydration':
+        specifier: link:../../../loom-ui/packages/hydration
+        version: link:../../../loom-ui/packages/hydration
+      '@loom-ui/renderer-lit':
+        specifier: link:../../../loom-ui/packages/renderer-lit
+        version: link:../../../loom-ui/packages/renderer-lit
+      '@loom/blueprint-runtime':
+        specifier: link:../../../loom/packages/blueprint-runtime
+        version: link:../../../loom/packages/blueprint-runtime
+      '@loom/projection-runtime':
+        specifier: link:../../../loom/packages/projection-runtime
+        version: link:../../../loom/packages/projection-runtime
       lit:
         specifier: ^3.2.1
         version: 3.3.3
     devDependencies:
+      happy-dom:
+        specifier: ^20.11.12
+        version: 20.11.12
       typescript:
         specifier: ^5.6.3
         version: 5.9.3
       vite:
         specifier: ^5.4.11
         version: 5.4.21(@types/node@22.20.1)
+      vitest:
+        specifier: ^2.1.9
+        version: 2.1.9(@types/node@22.20.1)(happy-dom@20.11.12)(jsdom@30.0.1)
 
   apps/server:
     dependencies:

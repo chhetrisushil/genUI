@@ -1,16 +1,20 @@
 import { onLocaleChange, t } from "@genui/i18n/browser";
 import { localized } from "@genui/i18n/lit";
-import type { Blueprint, Operation } from "@genui/shared";
 import { LitElement, css, html } from "lit";
 import { customElement, state } from "lit/decorators.js";
 import {
+  type Experience,
   type GraphView,
+  type HydrateResult,
   type LineageRecord,
   type MergeResult,
+  type Operation,
+  type PreviewPayload,
   type ScrubResult,
   type UserInfo,
   client,
 } from "../api.js";
+import type { CanvasData } from "./preview-canvas.js";
 import { shortHash, tokens } from "./tokens.js";
 import "./tree-view.js";
 import "./localization-panel.js";
@@ -71,29 +75,42 @@ export class AuthoringApp extends LitElement {
   @state() private selectedNodeId = "";
   @state() private previewSeq?: number;
   @state() private scrub?: ScrubResult;
-  @state() private preview?: Blueprint; // reconstructed (scrub) or inspected version
+  /** A scrubbed or inspected version (read-only): the tree it shows and the STORED hash the canvas draws. */
+  @state() private viewing?: { experience: Experience; versionHash: string };
   @state() private previewLabel = "";
   @state() private mergePicks: string[] = [];
   @state() private mergeResult?: MergeResult;
   @state() private toast?: { text: string; err?: boolean };
   @state() private showIngest = false;
   @state() private centerView: "tree" | "preview" = "tree";
-  @state() private hydrated?: Record<string, unknown>;
+  /** The canvas payload (`GET …/preview`) and the hydrate result for the version it draws. */
+  @state() private canvas?: PreviewPayload;
+  @state() private hydrated?: HydrateResult;
+  @state() private hydrating = false;
   @state() private refineBusy = false;
   constructor() {
     super();
     localized(this);
   }
 
+  private offLocale?: () => void;
+
   connectedCallback(): void {
     super.connectedCallback();
     void this.boot();
     // A blueprint's own words are translated on the server, so switching language
-    // has to re-read the graph — repainting from the catalogue only moves the chrome.
-    onLocaleChange(() => {
+    // has to re-read the graph and the canvas payload (a recompile in the new language,
+    // landed with `handle.update`) — repainting from the catalogue only moves the chrome.
+    this.offLocale = onLocaleChange(() => {
       void this.refreshList();
       void this.reloadGraph();
     });
+  }
+
+  disconnectedCallback(): void {
+    this.offLocale?.();
+    this.offLocale = undefined;
+    super.disconnectedCallback();
   }
 
   private async boot() {
@@ -138,29 +155,80 @@ export class AuthoringApp extends LitElement {
     this.graph = await client.graph(this.currentId);
     this.previewSeq = undefined;
     this.scrub = undefined;
-    this.preview = undefined;
+    this.viewing = undefined;
     this.previewLabel = "";
-    if (resetSelection || !this.selectedNodeId) this.selectedNodeId = this.graph.head.layout.id;
-    await this.refreshHydration();
+    if (resetSelection || !this.selectedNodeId) this.selectedNodeId = this.graph.head.root.id;
+    await this.refreshCanvas();
   }
 
-  /** Hydrate bound providers of the currently shown version (preview mode only). */
-  private async refreshHydration() {
-    if (!this.currentId || !this.graph || this.centerView !== "preview") {
+  /** The version the center column shows: a scrubbed / inspected one, else the head. */
+  private get shown(): Experience | undefined {
+    return this.viewing?.experience ?? this.graph?.head;
+  }
+
+  private canvasSeq = 0;
+
+  /**
+   * Fetch the canvas payload for the version shown (compiled in the active locale, with samples for
+   * unbound nodes), then hydrate its bound providers. Preview mode only; a newer request wins.
+   */
+  private async refreshCanvas() {
+    const id = this.currentId;
+    const graph = this.graph;
+    if (!id || !graph || this.centerView !== "preview") {
+      this.canvas = undefined;
       this.hydrated = undefined;
+      this.hydrating = false;
       return;
     }
-    const versionHash = (this.preview ?? this.graph.head).versionHash;
+    const seq = ++this.canvasSeq;
+    const versionHash = this.viewing?.versionHash ?? graph.head.versionHash;
     try {
-      this.hydrated = (await client.hydrate(this.currentId, versionHash)).data;
-    } catch {
-      this.hydrated = {};
+      const canvas = await client.preview(id, versionHash);
+      if (seq !== this.canvasSeq) return;
+      const live = canvas.inventory.handles.length > 0;
+      // Samples draw at once; the real handles wait for their hydrate.
+      this.canvas = canvas;
+      this.hydrated = undefined;
+      this.hydrating = live;
+      if (!live) return;
+      const hydrated = await client.hydrate(id, versionHash).catch(
+        (e: Error): HydrateResult => ({
+          data: {},
+          errors: Object.fromEntries(canvas.inventory.handles.map((h) => [h.handle, e.message])),
+        })
+      );
+      if (seq !== this.canvasSeq) return;
+      this.hydrated = hydrated;
+    } catch (e) {
+      if (seq !== this.canvasSeq) return;
+      this.canvas = undefined;
+      this.flash((e as Error).message, true);
+    } finally {
+      if (seq === this.canvasSeq) this.hydrating = false;
     }
+  }
+
+  /** What the canvas draws: preview samples, then the hydrated values over them. */
+  private canvasData(): CanvasData {
+    const canvas = this.canvas;
+    if (!canvas) return {};
+    const handles = canvas.inventory.handles.map((h) => h.handle);
+    const hydrated = this.hydrated;
+    return {
+      values: { ...canvas.samples, ...(hydrated?.data ?? {}) },
+      errors: hydrated?.errors ?? {},
+      pending: hydrated === undefined ? handles : [],
+      empty:
+        hydrated === undefined
+          ? []
+          : handles.filter((h) => !(h in hydrated.data) && !(h in hydrated.errors)),
+    };
   }
 
   private async showPreview() {
     this.centerView = "preview";
-    await this.refreshHydration();
+    await this.refreshCanvas();
   }
 
   private async onRefine(instruction: string) {
@@ -227,29 +295,32 @@ export class AuthoringApp extends LitElement {
     if (uptoSeq === undefined) {
       this.previewSeq = undefined;
       this.scrub = undefined;
-      this.preview = undefined;
+      this.viewing = undefined;
       this.previewLabel = "";
+      await this.refreshCanvas();
       return;
     }
     const res = await client.scrub(this.currentId, uptoSeq);
     this.scrub = res;
     this.previewSeq = uptoSeq;
-    this.preview = res.reconstructed;
+    // The canvas draws the STORED version at that barrier (the replay reproduced it when `matchesStored`).
+    this.viewing = { experience: res.reconstructed, versionHash: res.storedVersion };
     this.previewLabel = `scrub @ op ${uptoSeq}`;
-    this.selectedNodeId = res.reconstructed.layout.id;
-    await this.refreshHydration();
+    this.selectedNodeId = res.reconstructed.root.id;
+    await this.refreshCanvas();
   }
 
   private async onVersionAction(action: VersionAction, hash: string) {
     if (!this.currentId) return;
     try {
       if (action === "inspect") {
-        this.preview = await client.getVersion(hash);
+        const experience = await client.getVersion(hash);
+        this.viewing = { experience, versionHash: hash };
         this.previewLabel = `version ${shortHash(hash)}`;
         this.scrub = undefined;
         this.previewSeq = undefined;
-        this.selectedNodeId = this.preview.layout.id;
-        await this.refreshHydration();
+        this.selectedNodeId = experience.root.id;
+        await this.refreshCanvas();
       } else if (action === "fork") {
         const view = await client.fork(this.currentId, hash);
         await this.refreshList();
@@ -339,13 +410,14 @@ export class AuthoringApp extends LitElement {
   private renderCenter() {
     if (!this.graph)
       return html`<div class="col"><p class="muted">${t("Select or create a blueprint.")}</p></div>`;
-    const shownLayout = (this.preview ?? this.graph.head).layout;
-    const previewing = this.preview !== undefined;
+    const shown = this.shown as Experience;
+    const previewing = this.viewing !== undefined;
     return html`
       <div class="col">
         <div class="bar">
           <strong>${this.graph.lineage.title}</strong>
           <span class="mono muted">${shortHash(this.graph.head.versionHash)}</span>
+          ${this.graph.headForeign ? html`<span class="tag muted" title=${t("This head belongs to another lineage — edit it before submitting.")}>${t("foreign head")}</span>` : ""}
           ${this.graph.lineage.forkedFrom ? html`<span class="tag muted">${t("forked")}</span>` : ""}
           <span class="muted">· ${t("{count, plural, one {# node} other {# nodes}}", { count: this.graph.nodeCount })}</span>
         </div>
@@ -366,19 +438,21 @@ export class AuthoringApp extends LitElement {
             ${
               this.centerView === "preview"
                 ? html`<span class="muted" style="font-size:11px">${
-                    Object.keys(this.hydrated ?? {}).length > 0
+                    Object.keys(this.hydrated?.data ?? {}).length > 0
                       ? t("live · {count, number} hydrated + sample", {
-                          count: Object.keys(this.hydrated as object).length,
+                          count: Object.keys(this.hydrated?.data ?? {}).length,
                         })
-                      : t("live · sample data")
+                      : this.hydrating
+                        ? t("live · loading data…")
+                        : t("live · sample data")
                   }</span>`
                 : ""
             }
           </div>
           ${
             this.centerView === "tree"
-              ? html`<tree-view .root=${shownLayout} .selected=${this.selectedNodeId} @select-node=${(e: CustomEvent<string>) => (this.selectedNodeId = e.detail)}></tree-view>`
-              : html`<preview-canvas .root=${shownLayout} .hydrated=${this.hydrated}></preview-canvas>`
+              ? html`<tree-view .root=${shown.root} .selected=${this.selectedNodeId} @select-node=${(e: CustomEvent<string>) => (this.selectedNodeId = e.detail)}></tree-view>`
+              : html`<preview-canvas .blueprint=${this.canvas?.blueprint ?? null} .scope=${this.graph.lineage.id} .data=${this.canvasData()}></preview-canvas>`
           }
         </div>
         ${
@@ -400,6 +474,7 @@ export class AuthoringApp extends LitElement {
             .headVersion=${this.graph.head.versionHash}
             .currentUser=${this.session?.id ?? ""}
             .users=${this.users}
+            .headForeign=${this.graph.headForeign}
             @governance-changed=${() => this.refreshList()}
           ></governance-panel>
         </div>
@@ -430,7 +505,7 @@ export class AuthoringApp extends LitElement {
         }
         <div class="section">
           <h3>${t("Localization")}</h3>
-          <localization-panel .blueprint=${this.preview ?? this.graph.head}></localization-panel>
+          <localization-panel .experience=${this.shown}></localization-panel>
         </div>
         <div class="section">
           <h3>${t("Version graph")}</h3>

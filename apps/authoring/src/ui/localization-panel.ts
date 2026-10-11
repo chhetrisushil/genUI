@@ -2,14 +2,14 @@ import { KeyRegistry, type LocalizationEntry, isRtlLanguage } from "@genui/i18n"
 import { formattingLocale, i18n, t } from "@genui/i18n/browser";
 import { localized } from "@genui/i18n/lit";
 import {
-  type Blueprint,
   type StringStatus,
   coverageOf,
-  localizationStatus,
-  specFromBlueprint,
+  experienceLocalizationStatus,
+  specFromExperience,
 } from "@genui/shared";
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
+import type { Experience } from "../api.js";
 
 // ── What an author can see that a reader must not ────────────────────────────
 //
@@ -33,7 +33,7 @@ type Row = StringStatus & { entry?: LocalizationEntry };
 
 @customElement("localization-panel")
 export class LocalizationPanel extends LitElement {
-  @property({ attribute: false }) blueprint?: Blueprint;
+  @property({ attribute: false }) experience?: Experience;
   @state() private expanded = false;
   @state() private selected?: Row;
 
@@ -139,14 +139,14 @@ export class LocalizationPanel extends LitElement {
    * renderer will not use, or vice versa.
    */
   private rows(): Row[] {
-    const bp = this.blueprint;
-    if (bp === undefined) return [];
+    const exp = this.experience;
+    if (exp === undefined) return [];
     // The classification itself is a pure function in @genui/shared, tested
     // there: whether a string is translated is not a judgement that should go
     // unverified because the UI showing it lives in a package with no runner.
-    const spec = specFromBlueprint("genui", bp.layout, { registry: new KeyRegistry() });
+    const spec = specFromExperience("genui", exp.root, { registry: new KeyRegistry() });
     const entries = new Map(spec.entries.map((e) => [e.sourceMessage, e]));
-    return localizationStatus(bp.layout, i18n.catalog).map((row) => {
+    return experienceLocalizationStatus(exp.root, i18n.catalog).map((row) => {
       const entry = entries.get(row.source);
       return entry === undefined ? row : { ...row, entry };
     });

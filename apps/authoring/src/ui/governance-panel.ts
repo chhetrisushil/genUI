@@ -4,12 +4,18 @@ import type { CheckResult } from "@genui/shared";
 import { LitElement, css, html } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { type GovernanceView, type StoredReport, type UserInfo, client } from "../api.js";
+import { approverChoices, canVote, clampQuorum, hasOtherApprover } from "../model.js";
 import { shortHash, tokens } from "./tokens.js";
 
 // The governance pipeline surface: run the presubmit gate, request approval
 // (a durable suspension), collect quorum votes, and promote/roll back the
 // production pointer. Self-contained — fetches its own view and refreshes after
 // each action; emits `governance-changed` so the shell can resync the graph.
+//
+// The checks shown are the SERVER's report (the gate is the server's: it holds the tool registry
+// and the deployed renderer registry), never a client re-computation. The two-person rule is the
+// default: approvers are chosen from everyone BUT the asker (and at least one is required), and the
+// vote buttons go only to a listed approver who is not the asker.
 @customElement("governance-panel")
 export class GovernancePanel extends LitElement {
   static styles = [
@@ -40,6 +46,8 @@ export class GovernancePanel extends LitElement {
   @property() blueprintId = "";
   @property() headVersion = "";
   @property() currentUser = "";
+  /** The head carries another lineage's id: it can be neither submitted nor promoted from here. */
+  @property({ type: Boolean }) headForeign = false;
   @property({ attribute: false }) users: UserInfo[] = [];
 
   @state() private view?: GovernanceView;
@@ -83,6 +91,7 @@ export class GovernancePanel extends LitElement {
   }
 
   private toggleApprover(id: string) {
+    if (id === this.currentUser) return; // the asker cannot approve their own request
     this.approvers = this.approvers.includes(id)
       ? this.approvers.filter((a) => a !== id)
       : [...this.approvers, id];
@@ -107,24 +116,30 @@ export class GovernancePanel extends LitElement {
       </div>
       ${reportForHead ? this.report?.checks.map((c) => this.renderCheck(c)) : this.report ? html`<p class="sub muted">${t("Report is for a different version — re-run on head.")}</p>` : ""}
       ${
-        reportForHead && this.report?.verdict === "pass"
+        this.headForeign
+          ? html`<p class="sub" style="color:var(--gx-amber)">${t("This head belongs to another lineage — edit it before submitting.")}</p>`
+          : ""
+      }
+      ${
+        reportForHead && this.report?.verdict === "pass" && !this.headForeign
           ? html`
             <div class="row" style="margin-top:10px">
               <label class="sub">${t("quorum")}</label>
-              <input type="number" min="1" style="width:56px" .value=${String(this.quorum)} @input=${(e: Event) => (this.quorum = Math.max(1, Number((e.target as HTMLInputElement).value) || 1))} />
+              <input type="number" min="1" max=${Math.max(1, this.approvers.length)} style="width:56px" .value=${String(clampQuorum(this.quorum, this.approvers.length))} @input=${(e: Event) => (this.quorum = Math.max(1, Number((e.target as HTMLInputElement).value) || 1))} />
               <span class="sub muted">${t("approvers:")}</span>
-              ${this.users.map((u) => html`<label class="sub"><input type="checkbox" .checked=${this.approvers.includes(u.id)} @change=${() => this.toggleApprover(u.id)} /> ${u.name ?? u.id}</label>`)}
+              ${approverChoices(this.users, this.currentUser).map((u) => html`<label class="sub"><input type="checkbox" .checked=${this.approvers.includes(u.id)} @change=${() => this.toggleApprover(u.id)} /> ${u.name ?? u.id}</label>`)}
             </div>
             <div class="row">
-              <button class="primary" ?disabled=${this.busy} @click=${() =>
+              <button class="primary" ?disabled=${this.busy || !hasOtherApprover(this.approvers, this.currentUser)} @click=${() =>
                 this.run(async () => {
                   const r = await client.submitApproval(this.blueprintId, {
                     versionHash: this.headVersion,
-                    quorum: this.quorum,
+                    quorum: clampQuorum(this.quorum, this.approvers.length),
                     approvers: this.approvers,
                   });
                   if (!r.ok) this.err = r.error ?? t("submit failed");
                 })}>${t("Submit for approval →")}</button>
+              ${hasOtherApprover(this.approvers, this.currentUser) ? "" : html`<span class="sub muted">${t("name at least one approver other than yourself")}</span>`}
             </div>
           `
           : ""
@@ -138,16 +153,12 @@ export class GovernancePanel extends LitElement {
     return html`
       <h3 style="margin-top:16px">${t("Approvals")}</h3>
       ${approvals.map((a) => {
-        const voted = a.votes.some((v) => v.approver === this.currentUser);
-        const canVote =
-          a.status === "pending" &&
-          !voted &&
-          (a.approvers.length === 0 || a.approvers.includes(this.currentUser));
+        const mayVote = canVote(a, this.currentUser);
         const approves = a.votes.filter((v) => v.decision === "approve").length;
         return html`
           <div class="approval">
             <div class="hdr">
-              <span class="badge ${a.status === "approved" ? "pass" : a.status === "rejected" ? "fail" : "warn"}">${t("{status, select, approved {approved} rejected {rejected} pending {pending} other {{status}}}", { status: a.status })}</span>
+              <span class="badge ${a.status === "approved" ? "pass" : a.status === "rejected" ? "fail" : "warn"}">${t("{status, select, approved {approved} rejected {rejected} pending {pending} superseded {superseded} other {{status}}}", { status: a.status })}</span>
               <span class="mono">${shortHash(a.versionHash)}</span>
               <span class="sub muted">${t("↔ report {hash} · {approves} of {quorum} approvals", { hash: shortHash(a.reportHash), approves, quorum: a.requiredQuorum })}</span>
             </div>
@@ -155,7 +166,7 @@ export class GovernancePanel extends LitElement {
               ${a.votes.length === 0 ? t("no votes yet") : a.votes.map((v) => `${v.approver}:${v.decision}`).join("  ·  ")}${a.approvers.length ? html` <span class="sub">${t("— approvers: {who}", { who: formatList(a.approvers) })}</span>` : ""}
             </div>
             ${
-              canVote
+              mayVote
                 ? html`<div class="row">
                   <button ?disabled=${this.busy} @click=${() => this.run(() => client.vote(a.id, "approve"))}>${t("approve")}</button>
                   <button ?disabled=${this.busy} style="border-color:var(--gx-red);color:var(--gx-red)" @click=${() => this.run(() => client.vote(a.id, "reject"))}>${t("reject")}</button>
@@ -234,6 +245,9 @@ export class GovernancePanel extends LitElement {
       <div class="prod ${prod ? "live" : ""}">
         <span class="badge ${prod ? "pass" : ""}">${prod ? t("● PRODUCTION") : t("○ not in production")}</span>
         ${prod ? html`<span class="mono">${shortHash(prod.versionHash)}</span> <span class="sub muted">${t("via {action} by {actor}", { action: prod.action, actor: prod.actor })}</span>` : ""}
+        <span style="flex:1"></span>
+        <!-- An approver votes from outside this page: re-read the approvals when asked. -->
+        <button ?disabled=${this.busy} title=${t("Re-read approvals and production")} @click=${() => this.run(async () => {})}>${t("↻ refresh")}</button>
       </div>
       ${prod ? this.renderPublicLink() : ""}
       ${this.err ? html`<p class="sub" style="color:var(--gx-red)">${this.err}</p>` : ""}

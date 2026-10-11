@@ -1,12 +1,11 @@
 import { t } from "@genui/i18n/browser";
 import { localized } from "@genui/i18n/lit";
-import type { Operation } from "@genui/shared";
 import { LitElement, css, html } from "lit";
 import { customElement, property } from "lit/decorators.js";
-import type { OperationRecord, ScrubResult } from "../api.js";
+import type { Operation, OperationRecord, ScrubResult } from "../api.js";
 import { shortHash, tokens } from "./tokens.js";
 
-function summarize(op: Operation): string {
+export function summarize(op: Operation): string {
   switch (op.type) {
     case "insertNode":
       return t("insert {kind} {id} under {parent}", {
@@ -24,14 +23,30 @@ function summarize(op: Operation): string {
         id: op.nodeId,
         keys: Object.keys(op.patch).join(", "),
       });
+    case "setLabel":
+      return t("title {id} → {text}", { id: op.nodeId, text: op.label?.fallback ?? "—" });
+    case "setTitle":
+      return t("heading {id} → {text}", { id: op.nodeId, text: op.title?.fallback ?? "—" });
+    case "setPlacement":
+      return t("place {id}", { id: op.nodeId });
     case "bindProvider":
-      return t("bind {id} ← {handle}", { id: op.nodeId, handle: op.opaqueHandle });
+      return t("bind {id} ← {handle}", { id: op.nodeId, handle: op.handle });
+    case "unbindProvider":
+      return t("unbind {id}", { id: op.nodeId });
     case "remapProvider":
-      return t("remap {handle}", { handle: op.opaqueHandle });
+      return t("remap {handle}", { handle: op.handle });
+    case "removeProvider":
+      return t("remove provider {handle}", { handle: op.handle });
     case "prompt":
       return t('prompt "{text}" ({count, plural, one {# op} other {# ops}})', {
         text: op.text.slice(0, 40),
         count: op.materialized.length,
+      });
+    default:
+      // setRole, bindProjection, declassify*: never sent by this app, but a log may hold one.
+      return t("{type} {id}", {
+        type: op.type,
+        id: "nodeId" in op ? op.nodeId : "handle" in op ? op.handle : "",
       });
   }
 }

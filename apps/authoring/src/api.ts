@@ -1,18 +1,16 @@
 import { currentLocale } from "@genui/i18n/browser";
-import type {
-  Blueprint,
-  CanonicalDataShape,
-  CheckResult,
-  LayoutNode,
-  MergeConflict,
-  Operation,
-  ProviderSpec,
-  Verdict,
-} from "@genui/shared";
+import type { CanonicalDataShape, CheckResult, Verdict } from "@genui/shared";
+// TYPES ONLY from the loom-ui main entry: its runtime reaches `node:crypto`, which a browser
+// bundle must never carry (the authoring build asserts it). The browser-safe runtime pieces come
+// from `@loom-ui/core/browser`, `@loom-ui/hydration/client` and `@loom-ui/renderer-lit`.
+import type { Experience, ExperienceNode, Operation } from "@loom-ui/core";
+import type { Blueprint } from "@loom/blueprint-runtime";
 
-// ── DTOs mirroring the server's authoring service (apps/server/app/services/blueprints.ts) ──
+// ── DTOs mirroring the server's authoring routes (apps/server/app/http/authoringRoutes.ts) ──
+// Slice 6.2 / A5: the stored artifact is a loom-ui `Experience`; the client never sees a provider
+// on the public side, and never sends a `prompt` (refine mints it server-side).
 
-export type SourceKind = Blueprint["meta"]["sourceKind"];
+export type { Experience, ExperienceNode, Operation };
 
 export interface LineageRecord {
   id: string;
@@ -20,17 +18,20 @@ export interface LineageRecord {
   ownerId: string;
   genesisVersion: string;
   headVersion: string;
+  /** A replay barrier VERSION hash (fork / rebase / merge). */
   forkedFrom?: string;
-  sourceKind: SourceKind;
+  sourceKind: string;
   createdAt: string;
   updatedAt: string;
+  /** The head carries another lineage's id: it can be neither submitted nor promoted from here. */
+  headForeign?: boolean;
 }
 
 export interface VersionSummary {
   versionHash: string;
-  blueprintId: string;
+  lineageId: string;
   parents: string[];
-  sourceKind: SourceKind;
+  sourceKind: string;
   author: string;
   createdAt: string;
 }
@@ -48,12 +49,10 @@ export interface OperationRecord {
 
 export interface BlueprintView {
   lineage: LineageRecord;
-  head: Blueprint;
+  head: Experience;
 }
 
-export interface IngestResult {
-  lineage: LineageRecord;
-  head: Blueprint;
+export interface IngestResult extends BlueprintView {
   fellBack: boolean;
   tokens: { input: number; output: number };
 }
@@ -62,31 +61,49 @@ export interface GraphView {
   lineage: LineageRecord;
   versions: VersionSummary[];
   operations: OperationRecord[];
-  head: Blueprint;
+  head: Experience;
   nodeCount: number;
+  headForeign: boolean;
+}
+
+export interface Finding {
+  code: string;
+  severity: string;
+  message: string;
+  nodeId?: string;
 }
 
 export interface ApplyResult {
   ok: boolean;
   error?: string;
+  code?: string;
+  finding?: Finding;
   versionHash?: string;
-  head?: Blueprint;
+  head?: Experience;
   op?: OperationRecord;
 }
 
 export interface ScrubResult {
   atSeq: number;
-  reconstructed: Blueprint;
+  reconstructed: Experience;
   matchesStored: boolean;
+  /** The STORED version at that barrier: the preview route can draw it. */
   storedVersion: string;
 }
 
 export interface RebaseResult {
   ok: boolean;
   error?: string;
+  code?: string;
   conflictOpSeq?: number;
   blueprintId?: string;
   headVersion?: string;
+}
+
+export interface MergeConflict {
+  kind: string;
+  ref: string;
+  detail: string;
 }
 
 export interface MergeResult {
@@ -94,12 +111,37 @@ export interface MergeResult {
   conflicts: MergeConflict[];
   blueprintId?: string;
   versionHash?: string;
-  partial?: { layout: LayoutNode; providers: Record<string, ProviderSpec> };
+  partial?: Experience;
 }
 
 export interface UserInfo {
   id: string;
   name?: string;
+}
+
+/** What `GET …/preview` serves: the version compiled for the public audience plus samples. */
+export interface PreviewPayload {
+  versionHash: string;
+  title: string;
+  blueprint: Blueprint;
+  /** The handles `POST …/hydrate` serves (the version's own bound providers). */
+  inventory: { handles: { handle: string; priority: "P0" | "P1" | "P2" }[] };
+  /** Preview-only synthetic handle -> a deterministic sample for an unbound data node. */
+  samples: Record<string, CanonicalDataShape>;
+}
+
+/** What `GET /api/authoring/public/:token` serves. */
+export interface PublicPayload {
+  title: string;
+  versionHash: string;
+  blueprint: Blueprint;
+  inventory: { handles: { handle: string; priority: "P0" | "P1" | "P2" }[] };
+  data: Record<string, CanonicalDataShape>;
+}
+
+export interface HydrateResult {
+  data: Record<string, CanonicalDataShape>;
+  errors: Record<string, string>;
 }
 
 // ── Governance DTOs ──────────────────────────────────────────────────────────
@@ -129,7 +171,7 @@ export interface ApprovalRecord {
   blueprintId: string;
   versionHash: string;
   reportHash: string;
-  status: "pending" | "approved" | "rejected";
+  status: "pending" | "approved" | "rejected" | "superseded";
   requiredQuorum: number;
   approvers: string[];
   executionId: string;
@@ -157,6 +199,8 @@ export interface GovernanceView {
   approvals: (ApprovalRecord & { votes: VoteRecord[] })[];
   promotions: PromotionRecord[];
   publicToken?: string;
+  /** The head carries another lineage's id: it can be neither submitted nor promoted from here. */
+  headForeign: boolean;
 }
 
 export interface SubmitResult {
@@ -195,7 +239,9 @@ export class AuthoringClient {
     });
     const text = await res.text();
     const data = text.length > 0 ? JSON.parse(text) : {};
-    if (!res.ok)
+    // A 422 from `/op` is a typed refusal ({ ok:false, error }) the caller shows; every other
+    // failure is an error.
+    if (!res.ok && !(res.status === 422 && typeof (data as { ok?: unknown }).ok === "boolean"))
       throw new Error((data as { error?: string }).error ?? `${res.status} ${method} ${path}`);
     return data as T;
   }
@@ -232,8 +278,14 @@ export class AuthoringClient {
   graph(id: string): Promise<GraphView> {
     return this.request("GET", `/api/authoring/blueprints/${id}`);
   }
-  getVersion(hash: string): Promise<Blueprint> {
-    return this.request("GET", `/api/authoring/versions/${hash}`);
+  getVersion(hash: string): Promise<Experience> {
+    return this.request("GET", `/api/authoring/versions/${encodeURIComponent(hash)}`);
+  }
+  /** The canvas payload for a version of this lineage (default: the head), in the active locale. */
+  preview(id: string, versionHash?: string): Promise<PreviewPayload> {
+    const q = new URLSearchParams({ locale: currentLocale() });
+    if (versionHash !== undefined) q.set("version", versionHash);
+    return this.request("GET", `/api/authoring/blueprints/${id}/preview?${q}`);
   }
   applyOp(id: string, op: Operation, expectedHead?: string): Promise<ApplyResult> {
     return this.request("POST", `/api/authoring/blueprints/${id}/op`, {
@@ -249,7 +301,7 @@ export class AuthoringClient {
     error?: string;
     summary?: string;
     versionHash?: string;
-    head?: Blueprint;
+    head?: Experience;
     opCount?: number;
   }> {
     return this.request("POST", `/api/authoring/blueprints/${id}/refine`, { instruction });
@@ -317,16 +369,13 @@ export class AuthoringClient {
   ): Promise<{
     ok: boolean;
     error?: string;
-    opaqueHandle?: string;
+    handle?: string;
     versionHash?: string;
     generated?: boolean;
   }> {
     return this.request("POST", `/api/authoring/blueprints/${id}/bind-tool`, { nodeId, toolName });
   }
-  hydrate(
-    id: string,
-    versionHash?: string
-  ): Promise<{ data: Record<string, CanonicalDataShape>; errors: Record<string, string> }> {
+  hydrate(id: string, versionHash?: string): Promise<HydrateResult> {
     return this.request(
       "POST",
       `/api/authoring/blueprints/${id}/hydrate`,

@@ -1,29 +1,34 @@
-import { type MessageLike, messageOf } from "@genui/i18n";
 import { t } from "@genui/i18n/browser";
 import { localized } from "@genui/i18n/lit";
-import {
-  type Blueprint,
-  type ContainerNode,
-  type LayoutNode,
-  type Operation,
-  orderKeyAfterAll,
-  orderKeyBetween,
-  walk,
-} from "@genui/shared";
 import { LitElement, css, html } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
-import { client } from "../api.js";
+import { type Experience, type Operation, client } from "../api.js";
+import {
+  WIDGET_TYPES,
+  bindProviderOp,
+  editableTitle,
+  findNode,
+  insertContainerOp,
+  insertWidgetOp,
+  isClientOp,
+  isContainer,
+  moveNodeOp,
+  moveTargets,
+  nodeTitle,
+  providerHandles,
+  removeNodeOp,
+  setSpanOp,
+  setTitleOp,
+  unbindProviderOp,
+} from "../model.js";
 import { tokens } from "./tokens.js";
 
-const COMPONENTS = ["metric_card", "timeseries_chart", "bar_chart", "data_table", "status_card"];
-
-function nid(): string {
-  return `n_${crypto.randomUUID().replaceAll("-", "").slice(0, 8)}`;
-}
-
-// The operation palette. Every button emits a semantic Operation (never a state
-// diff) scoped to the selected node — the same closed vocabulary the server
-// validates and the merge/replay engine consumes.
+// The operation palette. Every button emits a loom-ui Operation (never a state diff) scoped to the
+// selected node: the closed vocabulary the server validates and the replay engine consumes. A
+// title edit is `setLabel` on a widget and `setTitle` on a container. This panel never builds a
+// `prompt` (refine mints it server-side and the route refuses one from a client), and `emit` is
+// the single door: it drops anything outside the client allowlist (reporting `op-refused`), so a
+// future control cannot quietly send one.
 @customElement("op-panel")
 export class OpPanel extends LitElement {
   static styles = [
@@ -36,13 +41,13 @@ export class OpPanel extends LitElement {
       label { font-size: 11px; color: var(--gx-text-dim); }
       input { width: 130px; }
       .full { flex: 1; min-width: 120px; }
+      .num { width: 56px; }
     `,
   ];
 
-  @property({ attribute: false }) head?: Blueprint;
+  @property({ attribute: false }) head?: Experience;
   @property() selectedId = "";
   @state() private widgetTitle = "";
-  @state() private handle = "";
   /** Live tools bindable to the selected widget (built-in = instant, else reshape). */
   @state() private tools: { name: string; description: string; builtin: boolean }[] = [];
   constructor() {
@@ -54,10 +59,10 @@ export class OpPanel extends LitElement {
 
   updated() {
     const sel = this.selected;
-    if (sel?.kind === "widget" && sel.component.name !== this.toolsFor) {
-      this.toolsFor = sel.component.name;
+    if (sel?.kind === "semantic" && sel.type !== this.toolsFor) {
+      this.toolsFor = sel.type;
       this.tools = [];
-      const forType = sel.component.name;
+      const forType = sel.type;
       void client
         .compatibleTools(forType)
         .then((r) => {
@@ -67,74 +72,50 @@ export class OpPanel extends LitElement {
     }
   }
 
-  private get selected(): LayoutNode | undefined {
-    if (!this.head) return undefined;
-    let found: LayoutNode | undefined;
-    walk(this.head.layout, (n) => {
-      if (n.id === this.selectedId) found = n;
-    });
-    return found;
-  }
-
-  private get containers(): ContainerNode[] {
-    const out: ContainerNode[] = [];
-    if (this.head) walk(this.head.layout, (n) => n.kind === "container" && out.push(n));
-    return out;
+  private get selected() {
+    return this.head === undefined ? undefined : findNode(this.head.root, this.selectedId);
   }
 
   private emit(op: Operation) {
+    // The single door. An operation outside the client allowlist (a `prompt`, a declassify, ...) is
+    // never sent: it is reported as `op-refused` for the host and dropped.
+    if (!isClientOp(op)) {
+      this.dispatchEvent(
+        new CustomEvent("op-refused", { detail: op, bubbles: true, composed: true })
+      );
+      return;
+    }
     this.dispatchEvent(new CustomEvent("apply-op", { detail: op, bubbles: true, composed: true }));
   }
 
-  private addWidget(component: string) {
+  private addWidget(type: string) {
     const parent = this.selected;
-    if (!parent || parent.kind !== "container") return;
-    const order = orderKeyAfterAll(parent.children);
-    this.emit({
-      type: "insertNode",
-      parentId: parent.id,
-      node: {
-        id: nid(),
-        order,
-        kind: "widget",
-        span: 6,
-        component: { name: component, version: "1.0.0" },
-        props: this.widgetTitle ? { title: this.widgetTitle } : {},
-      },
-    });
+    if (!parent || !isContainer(parent)) return;
+    this.emit(insertWidgetOp(parent, type, this.widgetTitle));
     this.widgetTitle = "";
   }
 
   private addContainer(direction: "row" | "column" | "grid") {
     const parent = this.selected;
-    if (!parent || parent.kind !== "container") return;
-    this.emit({
-      type: "insertNode",
-      parentId: parent.id,
-      node: {
-        id: nid(),
-        order: orderKeyAfterAll(parent.children),
-        kind: "container",
-        direction,
-        span: 12,
-        children: [],
-      },
-    });
+    if (!parent || !isContainer(parent)) return;
+    this.emit(insertContainerOp(parent, direction));
   }
 
   render() {
+    const head = this.head;
+    if (!head) return html`<p class="muted">${t("Load a blueprint to edit.")}</p>`;
     const sel = this.selected;
-    if (!this.head) return html`<p class="muted">${t("Load a blueprint to edit.")}</p>`;
     if (!sel) return html`<p class="muted">${t("Select a node in the tree to act on it.")}</p>`;
-    const isContainer = sel.kind === "container";
-    const isRoot = sel.id === this.head.layout.id;
+    const container = isContainer(sel);
+    const isRoot = sel.id === head.root.id;
+    const handles = providerHandles(head);
     return html`
       <div class="grp">
-        <label>${t("Selected:")} <span class="mono">${sel.id}</span> (${sel.kind})</label>
+        <label>${t("Selected:")} <span class="mono">${sel.id}</span> (${sel.kind === "semantic" ? sel.type : sel.kind})</label>
       </div>
 
       ${
-        isContainer
+        container
           ? html`
             <div class="grp">
               <h3>${t("Insert under this container")}</h3>
@@ -142,7 +123,7 @@ export class OpPanel extends LitElement {
                 <input class="full" placeholder=${t("widget title (optional)")} .value=${this.widgetTitle} @input=${(e: Event) => (this.widgetTitle = (e.target as HTMLInputElement).value)} />
               </div>
               <div class="row">
-                ${COMPONENTS.map((c) => html`<button @click=${() => this.addWidget(c)}>+ ${c}</button>`)}
+                ${WIDGET_TYPES.map((c) => html`<button @click=${() => this.addWidget(c)}>+ ${c}</button>`)}
               </div>
               <div class="row">
                 <label>${t("container:")}</label>
@@ -156,16 +137,36 @@ export class OpPanel extends LitElement {
       }
 
       ${
-        sel.kind === "widget"
+        !isRoot || container
           ? html`
             <div class="grp">
-              <h3>${t("Widget props & binding")}</h3>
+              <h3>${t("Title & placement")}</h3>
               <div class="row">
-                <input class="full" placeholder=${t("set title")} .value=${messageOf((sel.props.title as MessageLike | undefined) ?? "")} @change=${(e: Event) => this.emit({ type: "setProps", nodeId: sel.id, patch: { title: (e.target as HTMLInputElement).value } })} />
+                <input class="full" aria-label=${t("title")} placeholder=${t("set title")} .value=${editableTitle(sel)} @change=${(e: Event) => this.emit(setTitleOp(sel, (e.target as HTMLInputElement).value))} />
               </div>
+              ${
+                !isRoot
+                  ? html`<div class="row">
+                    <label>${t("span (1–12)")}</label>
+                    <input class="num" type="number" min="1" max="12" .value=${String(sel.span)} @change=${(e: Event) => this.emit(setSpanOp(sel.id, Number((e.target as HTMLInputElement).value)))} />
+                  </div>`
+                  : ""
+              }
+            </div>
+          `
+          : ""
+      }
+
+      ${
+        sel.kind === "semantic"
+          ? html`
+            <div class="grp">
+              <h3>${t("Live data")}</h3>
               <div class="row">
                 <label>${t("live data:")}</label>
-                <select ?disabled=${this.tools.length === 0} @change=${(e: Event) => {
+                <select aria-label=${t("bind to a live tool…")} ?disabled=${this.tools.length === 0} @change=${(
+                  e: Event
+                ) => {
                   const toolName = (e.target as HTMLSelectElement).value;
                   if (toolName)
                     this.dispatchEvent(
@@ -181,18 +182,29 @@ export class OpPanel extends LitElement {
                   ${this.tools.map((tool) => html`<option value=${tool.name} title=${tool.description}>${tool.name}${tool.builtin ? "" : t(" · reshape")}</option>`)}
                 </select>
               </div>
-              <div class="row">
-                <input placeholder=${t("or opaque handle e.g. OPQ_1")} .value=${this.handle} @input=${(e: Event) => (this.handle = (e.target as HTMLInputElement).value)} />
-                <button ?disabled=${this.handle.trim() === ""} @click=${() => {
-                  this.emit({
-                    type: "bindProvider",
-                    nodeId: sel.id,
-                    opaqueHandle: this.handle.trim(),
-                    priority: "P1",
-                  });
-                  this.handle = "";
-                }}>${t("bind provider")}</button>
-              </div>
+              ${
+                handles.length > 0
+                  ? html`<div class="row">
+                    <label>${t("or an existing provider:")}</label>
+                    <select aria-label=${t("bind to a provider…")} @change=${(e: Event) => {
+                      const handle = (e.target as HTMLSelectElement).value;
+                      if (handle) this.emit(bindProviderOp(sel.id, handle));
+                      (e.target as HTMLSelectElement).selectedIndex = 0;
+                    }}>
+                      <option value="">${t("bind to a provider…")}</option>
+                      ${handles.map((h) => html`<option value=${h}>${h}</option>`)}
+                    </select>
+                  </div>`
+                  : ""
+              }
+              ${
+                sel.binding
+                  ? html`<div class="row">
+                    <span class="muted">${t("bound to {handle}", { handle: sel.binding.handle })}</span>
+                    <button @click=${() => this.emit(unbindProviderOp(sel.id))}>${t("unbind")}</button>
+                  </div>`
+                  : ""
+              }
             </div>
           `
           : ""
@@ -205,22 +217,17 @@ export class OpPanel extends LitElement {
               <h3>${t("Structure")}</h3>
               <div class="row">
                 <label>${t("move to:")}</label>
-                <select @change=${(e: Event) => {
+                <select aria-label=${t("choose parent…")} @change=${(e: Event) => {
                   const pid = (e.target as HTMLSelectElement).value;
-                  const target = this.containers.find((c) => c.id === pid);
-                  if (!target || pid === sel.id) return;
-                  this.emit({
-                    type: "moveNode",
-                    nodeId: sel.id,
-                    newParentId: pid,
-                    newOrder: orderKeyBetween(orderKeyAfterAll(target.children), null),
-                  });
+                  const target = moveTargets(head.root, sel).find((c) => c.id === pid);
+                  if (!target) return;
+                  this.emit(moveNodeOp(sel.id, target));
                   (e.target as HTMLSelectElement).selectedIndex = 0;
                 }}>
                   <option value="">${t("choose parent…")}</option>
-                  ${this.containers.filter((c) => c.id !== sel.id).map((c) => html`<option value=${c.id}>${c.id} (${c.direction})</option>`)}
+                  ${moveTargets(head.root, sel).map((c) => html`<option value=${c.id}>${c.id} (${nodeTitle(c)})</option>`)}
                 </select>
-                <button style="border-color:var(--gx-red);color:var(--gx-red)" @click=${() => this.emit({ type: "removeNode", nodeId: sel.id })}>${t("remove node")}</button>
+                <button style="border-color:var(--gx-red);color:var(--gx-red)" @click=${() => this.emit(removeNodeOp(sel.id))}>${t("remove node")}</button>
               </div>
             </div>
           `

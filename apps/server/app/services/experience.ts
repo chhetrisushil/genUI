@@ -1,6 +1,7 @@
 import { createHmac } from "node:crypto";
 import { messageOf } from "@genui/i18n";
 import {
+  type CanonicalDataShape,
   type ExperienceWire,
   type LayoutOp,
   type PublicLayoutSchema,
@@ -36,6 +37,7 @@ import {
 import { EXPERIENCE_OP_ACTION, interpretAction, orphanedProviders } from "@loom-ui/planner";
 import type { ContentRef } from "@loom/plugin-content";
 import { authoringCatalogFor } from "../authoring/catalog";
+import { withPreviewBindings } from "../authoring/preview";
 import { widgetEntryFor } from "../compose/catalogue";
 import type { PrivateExecutionManifest } from "../compose/manifest";
 import { UserFacingError } from "../errors";
@@ -274,6 +276,29 @@ export function authoringWire(
   if (errors.some((f) => f.code === "tree-too-deep"))
     throw new UserFacingError("this page cannot be displayed", 500);
   return { blueprint, inventory: inventoryOf(exp), title: resolve(titleText) };
+}
+
+/**
+ * What the AUTHORING PREVIEW serves (slice 6.2 / A5): the same compile as the published page
+ * (`authoringWire`: anonymous audience, authoring catalogue, the lineage's title), over a COPY of
+ * the version whose unbound data nodes carry a preview-only synthetic binding, so the canvas can
+ * draw them with `samples`. The real inventory (the handles `POST …/hydrate` serves) is the
+ * version's own; a synthetic handle is in neither the inventory nor the stored artifact.
+ */
+export function authoringPreviewWire(
+  exp: Experience,
+  ownerId: string,
+  locale: string,
+  title: string
+): {
+  blueprint: CompileResult["blueprint"];
+  inventory: HandleInventory;
+  title: string;
+  samples: Record<string, CanonicalDataShape>;
+} {
+  const { experience, samples } = withPreviewBindings(exp, ownerId);
+  const wire = authoringWire(experience, ownerId, locale, title);
+  return { ...wire, inventory: inventoryOf(exp), samples };
 }
 
 /** The dashboard's title for a nav entry / listing: the checkpoint's own field, never a layout read. */

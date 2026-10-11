@@ -209,6 +209,7 @@ switch. The fix is operational: resolve the quarantine list, re-run `--confirm-l
 |---|---|---|
 | `GET/POST /blueprints`, `POST /ingest`, `GET /tools` | any signed-in principal; the OWNER is the principal | — |
 | `GET /blueprints/:id`, `POST …/op`, `…/refine`, `…/scrub`, `…/bind-tool`, `…/publish`, `GET …/governance` | the lineage's OWNER | `expectedHead` is only compared to the head |
+| `GET …/preview` | the lineage's OWNER | `?version=` in the history of THAT lineage's head (default: the head) |
 | `POST …/fork` | owner of the PARENT (read access) | `atVersion` in the history of the parent's head |
 | `POST …/rebase` | owner of the SOURCE | `ontoVersion` in the ancestry of the head of a lineage the caller owns |
 | `POST /merge` | any principal | BOTH operands in the ancestry of the head of a lineage the caller owns; the auto-title only names lineages the caller owns |
@@ -259,4 +260,36 @@ fields of a node an `insertNode` carries (`role`/`owner` on a container, `projec
   the stand-in model understands `add <thing>`, `remove <node id>`, `rename <node id> to <title>`.
 - **Ingest** keeps the IR pipeline (Figma stays deterministic); `authoring/ingest.ts` turns the IR into the
   genesis root (unbound semantic nodes, salted order keys).
-- The authoring web app (`apps/authoring`) still speaks the old DTOs until A5.
+- The authoring web app (`apps/authoring`) speaks these routes since A5 (below).
+
+## The authoring app (6.2 / A5) — `apps/authoring`
+
+The editor (`/`) and the chrome-less published page (`/a/:token`) are two entries of one Vite build. The
+browser carries NO compile: the server compiles, the client draws.
+
+- **`GET /api/authoring/blueprints/:id/preview?version&locale`** returns `{ versionHash, title, blueprint, inventory, samples }`:
+  the version compiled for the PUBLIC audience (what the published page will show) in `locale`, the handles
+  `POST …/hydrate` serves, and a deterministic sample for every unbound DATA node under a preview-only synthetic
+  handle (`preview_<nodeId>`, `authoring/preview.ts`). The synthetic binding lives in a copy that is never sealed,
+  stored or hashed, and no provider, tool or script is in the payload. A bound node is NOT sampled: its value
+  comes from `POST …/hydrate`.
+- **`preview-canvas`** mounts `renderBlueprintDom` with loom-ui's `litRegistry` (the five built-ins plus notes, no
+  widget frame) over a `HydrationStore` it fills from the host's values / errors / pending / empty handles. A new
+  revision (an op, a language change) lands with `handle.update`, so focus and typed input survive; a new `scope`
+  (another lineage) is a fresh tree. The published page uses the same element.
+- **`op-panel`** emits loom-ui `Operation`s through one door that drops anything off `CLIENT_OPS` (the server
+  allowlist minus `prompt`, which refine mints): a widget title edit is `setLabel`, a container's `setTitle`.
+- **`governance-panel`** shows the SERVER's presubmit report (no client re-computation: the gate holds the tool
+  registry and the deployed renderer registry). Two-person rule: approvers are chosen from everyone but the
+  asker, Submit waits for one other person, and the vote buttons go only to a listed approver who is not the
+  asker. An approver votes from outside the page (`POST /approvals/:id/vote`), so the panel has a refresh.
+- **Browser-safe imports only.** `@loom-ui/core` is `import type` only (its main entry reaches `node:crypto`);
+  the runtime pieces come from `@loom-ui/hydration/client` and `@loom-ui/renderer-lit`, and `@genui/shared`'s
+  ROOT barrel (never `@genui/shared/experience-governance`). `pnpm --filter @genui/authoring build` fails on a
+  Node builtin in the bundle (`vite.config.ts` `onwarn` + `scripts/assert-build.mjs`, which also greps for
+  provider content, as `bundle-privacy` does for the web bundle).
+- **Tests.** `apps/authoring` has a real `vitest` + happy-dom suite; `e2e/journeys/authoring.spec.ts` drives the
+  whole flow (prompt ingest, insert, rename, bind-tool, preview, presubmit, approval by a second user, promote,
+  public page in two languages). `e2e/boot-server.ts` serves `apps/authoring/dist` on `E2E_AUTHORING_PORT`
+  (default 18789) and forwards `/api` and `/locales` to the real server; the Playwright `authoring` project
+  targets that origin.

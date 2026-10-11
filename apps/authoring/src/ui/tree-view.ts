@@ -1,13 +1,13 @@
-import { type MessageLike, messageOf } from "@genui/i18n";
 import { t } from "@genui/i18n/browser";
 import { localized } from "@genui/i18n/lit";
-import type { LayoutNode } from "@genui/shared";
 import { LitElement, css, html } from "lit";
 import { customElement, property } from "lit/decorators.js";
+import type { ExperienceNode } from "../api.js";
+import { isContainer, nodeTitle } from "../model.js";
 import { tokens } from "./tokens.js";
 
-// Renders the blueprint's container/slot tree. Selecting a node scopes the
-// operation panel (insert-under, set-props, bind, move, remove).
+// Renders the Experience's container / widget tree. Selecting a node scopes the operation panel
+// (insert-under, title, bind, move, remove).
 @customElement("tree-view")
 export class TreeView extends LitElement {
   static styles = [
@@ -33,7 +33,7 @@ export class TreeView extends LitElement {
     `,
   ];
 
-  @property({ attribute: false }) root?: LayoutNode;
+  @property({ attribute: false }) root?: ExperienceNode;
   @property() selected = "";
   constructor() {
     super();
@@ -46,21 +46,20 @@ export class TreeView extends LitElement {
     );
   }
 
-  private renderNode(n: LayoutNode): unknown {
-    const label =
-      n.kind === "container"
-        ? html`<span class="kind">${n.direction}</span>`
-        : html`<span>${messageOf((n.props.title as MessageLike | undefined) ?? "") || n.component.name}</span>
-            ${n.binding ? html`<span class="tag bound">${n.binding.opaqueHandle}</span>` : html`<span class="tag muted">${t("unbound")}</span>`}`;
+  private renderNode(n: ExperienceNode): unknown {
+    const label = isContainer(n)
+      ? html`<span class="kind">${n.title !== undefined ? `${n.direction} · ${nodeTitle(n)}` : n.direction}</span>`
+      : html`<span>${nodeTitle(n)}</span>
+          ${n.binding ? html`<span class="tag bound">${n.binding.handle}</span>` : html`<span class="tag muted">${t("unbound")}</span>`}`;
     return html`
       <li>
         <span class="node ${this.selected === n.id ? "selected" : ""}" @click=${() => this.select(n.id)}>
-          <span class="kind">${n.kind === "container" ? "▣" : "◈"}</span>
+          <span class="kind">${isContainer(n) ? "▣" : "◈"}</span>
           <span class="id muted">${n.id}</span>
           ${label}
         </span>
         ${
-          n.kind === "container" && n.children.length > 0
+          isContainer(n) && n.children.length > 0
             ? html`<ul>${n.children.map((c) => this.renderNode(c))}</ul>`
             : ""
         }
@@ -69,7 +68,7 @@ export class TreeView extends LitElement {
   }
 
   render() {
-    if (!this.root) return html`<p class="muted">No blueprint loaded.</p>`;
+    if (!this.root) return html`<p class="muted">${t("No blueprint loaded.")}</p>`;
     return html`<ul>${this.renderNode(this.root)}</ul>`;
   }
 }

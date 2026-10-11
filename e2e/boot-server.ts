@@ -5,6 +5,7 @@
 
 import { execSync } from "node:child_process";
 import * as fs from "node:fs";
+import * as http from "node:http";
 import * as path from "node:path";
 import { migrateLoomDb, seedDomainDb } from "../apps/server/test/db";
 
@@ -95,7 +96,75 @@ function writeGeneratedLocales(): void {
   }
 }
 
+/**
+ * The authoring app, on its own origin (slice 6.2 / A5).
+ *
+ * `apps/authoring` is a separate deployable from the studio (its own Vite build, its own entries:
+ * the editor at `/` and the chrome-less published page at `/a/:token`), and the real server serves
+ * only `apps/web/dist`. So the e2e boot serves `apps/authoring/dist` here and forwards `/api/*` and
+ * `/locales/*` to the real server, which keeps the authoring app same-origin with its API exactly as
+ * the Vite dev proxy does. Static files are read per request, so the order against globalSetup's
+ * authoring build does not matter. Bound to the host the client dials (127.0.0.1).
+ */
+function startAuthoringServer(): void {
+  const port = Number(process.env.E2E_AUTHORING_PORT ?? 18789);
+  const upstream = Number(process.env.GENUI_HTTP_PORT ?? 18787);
+  const dist = path.resolve(__dirname, "../apps/authoring/dist");
+  const types: Record<string, string> = {
+    ".html": "text/html",
+    ".js": "text/javascript",
+    ".css": "text/css",
+    ".json": "application/json",
+    ".svg": "image/svg+xml",
+  };
+  const server = http.createServer((req, res) => {
+    const url = req.url ?? "/";
+    const pathname = url.split("?")[0] ?? "/";
+    if (pathname.startsWith("/api/") || pathname.startsWith("/locales/")) {
+      const up = http.request(
+        { host: "127.0.0.1", port: upstream, path: url, method: req.method, headers: req.headers },
+        (r) => {
+          res.writeHead(r.statusCode ?? 502, r.headers);
+          r.pipe(res);
+        }
+      );
+      up.on("error", () => {
+        if (!res.headersSent) res.writeHead(502, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: "upstream unavailable" }));
+      });
+      req.pipe(up);
+      return;
+    }
+    // /a/:token is the chrome-less published page; everything else is the editor shell.
+    const rel = pathname.startsWith("/a/")
+      ? "public.html"
+      : pathname === "/"
+        ? "index.html"
+        : pathname.replace(/^\/+/, "");
+    const file = path.join(dist, rel);
+    if (!file.startsWith(dist)) {
+      res.writeHead(403).end();
+      return;
+    }
+    fs.readFile(file, (err, data) => {
+      if (err) {
+        res.writeHead(404, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: "authoring app not built" }));
+        return;
+      }
+      res.writeHead(200, {
+        "content-type": types[path.extname(file)] ?? "application/octet-stream",
+      });
+      res.end(data);
+    });
+  });
+  server.listen(port, "127.0.0.1", () => {
+    console.log(`[e2e] authoring app on http://127.0.0.1:${port} -> API :${upstream}`);
+  });
+}
+
 async function main(): Promise<void> {
+  startAuthoringServer();
   writeGeneratedLocales();
   const [loom, domain] = await Promise.all([migrateLoomDb(), seedDomainDb()]);
   await Promise.all([loom.end(), domain.end()]);
