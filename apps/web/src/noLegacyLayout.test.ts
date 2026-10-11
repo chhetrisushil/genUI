@@ -16,7 +16,11 @@ import { describe, expect, it } from "vitest";
 // Tests are exempt: fixtures mimic the server's response, compat field included, precisely to
 // prove nothing reads it. Each rule has a negative case below, so the scan cannot pass vacuously.
 
-/** `blueprint.layout` is the loom Blueprint's own root layout node: a compiled-wire field, not legacy. */
+/**
+ * `blueprint.layout` is the loom Blueprint's own root layout node: a compiled-wire field, not legacy.
+ * The allow is by RECEIVER TEXT, so a legacy detail must never be named `blueprint` (or bound to
+ * `wire.blueprint` / `this.blueprint`): rename the variable instead of widening this set.
+ */
 const BLUEPRINT_RECEIVERS = new Set(["blueprint", "wire.blueprint", "this.blueprint"]);
 const BANNED_NAMES = new Set([
   "PublicLayoutSchema",
@@ -27,12 +31,24 @@ const BANNED_NAMES = new Set([
 ]);
 const BANNED_MODULES = new Set(["@genui/ui-sdk"]);
 
+/** The text of a property name, quotes stripped; a computed `["layout"]` counts as `layout`. */
+function keyText(name: ts.PropertyName | ts.BindingName, sf: ts.SourceFile): string {
+  if (ts.isComputedPropertyName(name)) {
+    return ts.isStringLiteralLike(name.expression) ? name.expression.text : name.getText(sf);
+  }
+  if (ts.isStringLiteralLike(name)) return name.text;
+  return name.getText(sf);
+}
+
 function legacyLayoutReads(source: string, fileName = "x.ts"): string[] {
   const sf = ts.createSourceFile(fileName, source, ts.ScriptTarget.ES2022, true);
   const out: string[] = [];
   const at = (n: ts.Node, what: string): void => {
     const { line } = sf.getLineAndCharacterOfPosition(n.getStart(sf));
     out.push(`${fileName}:${line + 1}: ${what}`);
+  };
+  const checkModule = (n: ts.Node, spec: string): void => {
+    if (BANNED_MODULES.has(spec)) at(n, `imports ${spec}`);
   };
   const visit = (n: ts.Node): void => {
     if (ts.isPropertyAccessExpression(n) && n.name.text === "layout") {
@@ -44,20 +60,55 @@ function legacyLayoutReads(source: string, fileName = "x.ts"): string[] {
     ) {
       if (!BLUEPRINT_RECEIVERS.has(n.expression.getText(sf))) at(n, 'reads ["layout"]');
     } else if (
-      (ts.isPropertyAssignment(n) || ts.isShorthandPropertyAssignment(n)) &&
-      n.name.getText(sf) === "layout"
+      (ts.isPropertyAssignment(n) ||
+        ts.isShorthandPropertyAssignment(n) ||
+        ts.isMethodDeclaration(n)) &&
+      keyText(n.name, sf) === "layout"
     ) {
       at(n, "binds a `layout` property");
-    } else if (ts.isBindingElement(n) && n.name.getText(sf) === "layout") {
-      at(n, "destructures `layout`");
+    } else if (ts.isBindingElement(n)) {
+      // `{ layout }`, `{ layout: l }` (the PROPERTY name), `{ "layout": l }`, `{ ["layout"]: l }`.
+      const prop = n.propertyName ? keyText(n.propertyName, sf) : undefined;
+      if (
+        prop === "layout" ||
+        (!n.propertyName && ts.isIdentifier(n.name) && n.name.text === "layout")
+      )
+        at(n, "destructures `layout`");
     } else if (ts.isImportDeclaration(n) && ts.isStringLiteral(n.moduleSpecifier)) {
-      if (BANNED_MODULES.has(n.moduleSpecifier.text)) at(n, `imports ${n.moduleSpecifier.text}`);
+      checkModule(n, n.moduleSpecifier.text);
       const bindings = n.importClause?.namedBindings;
       if (bindings && ts.isNamedImports(bindings)) {
         for (const el of bindings.elements) {
           const imported = (el.propertyName ?? el.name).text;
           if (BANNED_NAMES.has(imported)) at(el, `imports legacy ${imported}`);
         }
+      }
+    } else if (ts.isExportDeclaration(n)) {
+      // `export { X } from "@genui/ui-sdk"` / `export * from "…"`.
+      if (n.moduleSpecifier && ts.isStringLiteral(n.moduleSpecifier))
+        checkModule(n, n.moduleSpecifier.text);
+      if (n.exportClause && ts.isNamedExports(n.exportClause)) {
+        for (const el of n.exportClause.elements) {
+          const exported = (el.propertyName ?? el.name).text;
+          if (BANNED_NAMES.has(exported)) at(el, `exports legacy ${exported}`);
+        }
+      }
+    } else if (
+      ts.isCallExpression(n) &&
+      n.arguments.length > 0 &&
+      ts.isStringLiteralLike(n.arguments[0]) &&
+      (n.expression.kind === ts.SyntaxKind.ImportKeyword ||
+        (ts.isIdentifier(n.expression) && n.expression.text === "require"))
+    ) {
+      // `import("…")` and `require("…")`.
+      checkModule(n, n.arguments[0].text);
+    } else if (ts.isImportTypeNode(n)) {
+      // `import("@genui/shared").PublicLayout`.
+      if (ts.isLiteralTypeNode(n.argument) && ts.isStringLiteral(n.argument.literal))
+        checkModule(n, n.argument.literal.text);
+      if (n.qualifier) {
+        const q = n.qualifier.getText(sf).split(".")[0] ?? "";
+        if (BANNED_NAMES.has(q)) at(n, `imports legacy ${q}`);
       }
     }
     ts.forEachChild(n, visit);
@@ -83,6 +134,7 @@ describe("the web app does not read the legacy layout projection", () => {
   const files = [
     ...sources(path.join(root, "apps/web/src")),
     ...sources(path.join(root, "packages/client/src")),
+    ...sources(path.join(root, "apps/authoring/src")),
   ];
 
   it("scans the studio, the store, the pages and the client (not vacuous)", () => {
@@ -94,6 +146,7 @@ describe("the web app does not read the legacy layout projection", () => {
       "apps/web/src/genui-page.ts",
       "apps/web/src/studio/wire.ts",
       "packages/client/src/GenUIClient.ts",
+      "apps/authoring/src/main.ts",
     ])
       expect(names).toContain(must);
   });
@@ -134,6 +187,19 @@ describe("the web app does not read the legacy layout projection", () => {
       ["a signal write of it", "this.store.layout.set(res.layout);"],
       ["a bracket read", 'const l = res["layout"];'],
       ["a destructure", "const { layout } = res;"],
+      ["a renamed destructure", "const { layout: l } = x;"],
+      ["a quoted destructure", 'const { "layout": l } = x;'],
+      ["a computed destructure", 'const { ["layout"]: l } = x;'],
+      ["a quoted key", 'const o = { "layout": x };'],
+      ["a computed key", 'const o = { ["layout"]: x };'],
+      ["a `layout` method", "const o = { layout() {} };"],
+      ["a dynamic import of ui-sdk", 'const m = await import("@genui/ui-sdk");'],
+      ["a re-export from ui-sdk", 'export { GenUIClient } from "@genui/ui-sdk";'],
+      ["a star re-export from ui-sdk", 'export * from "@genui/ui-sdk";'],
+      ["a re-export of a legacy name", 'export type { PublicLayout } from "@genui/shared";'],
+      ["an import type of a legacy name", 'type T = import("@genui/shared").PublicLayout;'],
+      ["an import type of ui-sdk", 'type T = import("@genui/ui-sdk").Foo;'],
+      ["a require of ui-sdk", 'const m = require("@genui/ui-sdk");'],
       ["an object-literal binding", "const o = { layout: x };"],
       ["a shorthand binding", "const o = { layout };"],
       ["a legacy type import", 'import type { PublicLayoutSchema } from "@genui/shared";'],
@@ -148,6 +214,7 @@ describe("the web app does not read the legacy layout projection", () => {
     it("lets a compiled Blueprint's own `layout` through", () => {
       expect(legacyLayoutReads("walk(blueprint.layout); walk(wire.blueprint.layout);")).toEqual([]);
       expect(legacyLayoutReads("const x = wire.blueprint.layout;")).toEqual([]);
+      expect(legacyLayoutReads('import("@genui/shared").then((m) => m.ok);')).toEqual([]);
     });
 
     it("ignores a comment or string that merely says layout", () => {

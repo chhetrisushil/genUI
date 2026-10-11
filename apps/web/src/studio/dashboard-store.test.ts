@@ -1,5 +1,6 @@
 import { GenUIClient, WriteTimeoutError } from "@genui/client";
 import type { ExperienceWire, NotificationInfo } from "@genui/shared";
+import { blueprint$, flex } from "@loom/blueprint-runtime";
 import { describe, expect, it, vi } from "vitest";
 import { DashboardStore } from "./dashboard-store.js";
 
@@ -10,12 +11,17 @@ const LEGACY = { blueprintId: "legacy", title: "never read", components: [] };
 type Client = ConstructorParameters<typeof DashboardStore>[0];
 const asClient = (c: unknown): Client => c as Client;
 
-const wf = (v: string): ExperienceWire =>
-  ({
-    blueprint: { id: `d@${v}` },
-    inventory: { experienceId: "d", versionHash: v, handles: [] },
-    dashboard: { title: v },
-  }) as unknown as ExperienceWire;
+/** A minimally valid served wire: a real (empty) Blueprint, a real inventory, a titled dashboard. */
+const wf = (v: string): ExperienceWire => ({
+  blueprint: blueprint$({
+    id: `d@${v}`,
+    title: v,
+    projections: [],
+    layout: flex({ direction: "column", children: [] }),
+  }),
+  inventory: { experienceId: "d", versionHash: v, handles: [] },
+  dashboard: { title: v },
+});
 const wireFields = wf("v2");
 const ok = (v: string) => ({ layout: LEGACY, checkpointId: "c", ...wf(v) });
 const detail = (v: string) => ({ layout: LEGACY, meta: {}, access: "owner", ...wf(v) });
