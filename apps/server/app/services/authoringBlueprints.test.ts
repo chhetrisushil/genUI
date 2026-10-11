@@ -521,6 +521,21 @@ describe("rebase", () => {
       author: "alice",
     });
     expect(ok.ok).toBe(true);
+    // A FORK of the merge lineage is an ordinary fork: its barrier is replaced by `onto`.
+    const fm = await svc.forkBlueprint({ blueprintId: m.blueprintId as string, ownerId: "alice" });
+    await svc.applyOp({
+      blueprintId: fm.lineage.id,
+      op: insert("root", widget("nf", "X")),
+      author: "alice",
+    });
+    const fr = await svc.rebaseBlueprint({
+      blueprintId: fm.lineage.id,
+      ontoVersion: control.head.versionHash,
+      ownerId: "alice",
+      author: "alice",
+    });
+    expect(fr.ok).toBe(true);
+    expect(nodeIds(await headOf(svc, fr.blueprintId as string)).sort()).toEqual(["nf", "root"]);
   });
 
   it("an unknown source or target is a 404", async () => {

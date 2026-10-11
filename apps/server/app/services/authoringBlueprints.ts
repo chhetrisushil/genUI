@@ -419,14 +419,19 @@ export function createAuthoringService(deps: AuthoringDeps) {
     // The log replays operations, not content: a merge lineage (two parents) or one created with
     // a supplied genesis root holds content no operation produced, which replaying onto another
     // base would silently drop. Refuse; a fork's barrier is the parent's content and is meant
-    // to be replaced by `onto`.
+    // to be replaced by `onto` — also when the parent is a merge lineage (the fork inherits its
+    // sourceKind and its barrier is a two-parent version), so every check is on OWN genesis only.
     const gen = await store.getVersion(source.genesisVersion);
     if (!gen) throw new UserFacingError("genesis version missing", 500);
-    const ownGenesis = source.forkedFrom === undefined;
+    // A fork/rebase lineage starts AT its barrier (genesis === forkedFrom); a created or merge
+    // lineage starts at a version of its own.
+    const ownGenesis = source.forkedFrom !== source.genesisVersion;
     if (
-      source.sourceKind === "merge" ||
-      gen.parents.length > 1 ||
-      (ownGenesis && (!isDefaultRoot(gen.root) || Object.keys(gen.providers).length > 0))
+      ownGenesis &&
+      (source.sourceKind === "merge" ||
+        gen.parents.length > 1 ||
+        !isDefaultRoot(gen.root) ||
+        Object.keys(gen.providers).length > 0)
     )
       return {
         ok: false,
