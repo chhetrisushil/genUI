@@ -27,6 +27,15 @@ export const SCRATCH_NAME = /^genui_[a-z0-9]+_\d+_[a-z0-9]{6}$/;
 /** What a connection string dials; undefined when it is not a parseable URL. */
 export function targetFromUrl(url: string): Omit<TestDbTarget, "database"> & { database: string } {
   const u = new URL(url);
+  // libpq / pg-connection-string honour connection parameters in the query string, and `?host=`
+  // (or hostaddr / port / dbname / user) would dial somewhere other than the authority checked here.
+  const redirect = ["host", "hostaddr", "port", "dbname", "user", "service"].filter((k) =>
+    u.searchParams.has(k)
+  );
+  if (redirect.length > 0)
+    throw new Error(
+      `refusing to normalise the database: its connection string sets ${redirect.join(", ")} as a query parameter, which can redirect the connection`
+    );
   return {
     database: decodeURIComponent(u.pathname.replace(/^\//, "")),
     host: u.hostname,

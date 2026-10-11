@@ -60,6 +60,7 @@ export async function migrateLoomDb(): Promise<Pool> {
 
 /** The runtime bootstrap order on any pool (the shared test DB, or a scratch database a test made). */
 export async function bootstrapLoomDb(pool: Pool): Promise<void> {
+  await assertTestPool(pool); // before ANY schema is created: a wrongly pointed run touches nothing
   await migratePostgresStores(pool);
   await pool.query(readFileSync(APP_TABLES_SQL_PATH, "utf8"));
   await dropLegacyObjectsForTest(pool);
@@ -79,6 +80,15 @@ export async function bootstrapLoomDb(pool: Pool): Promise<void> {
  * DATABASE_URL_LOOM and the dev default, so without this a run pointed at a real database would drop data.
  */
 export async function dropLegacyObjectsForTest(pool: Pool): Promise<void> {
+  await assertTestPool(pool);
+  await pool.query("DROP TABLE IF EXISTS app.blueprint_versions");
+  await pool.query(
+    "ALTER TABLE IF EXISTS app.checkpoints DROP COLUMN IF EXISTS public_layout, DROP COLUMN IF EXISTS private_manifest"
+  );
+}
+
+/** The testDbGuard check for a pool: the database it is connected to must be an allowed test database. */
+async function assertTestPool(pool: Pool): Promise<void> {
   const opts =
     (
       pool as unknown as {
@@ -102,10 +112,6 @@ export async function dropLegacyObjectsForTest(pool: Pool): Promise<void> {
       ? { user: fromUrl?.user ?? opts.user }
       : {}),
   });
-  await pool.query("DROP TABLE IF EXISTS app.blueprint_versions");
-  await pool.query(
-    "ALTER TABLE IF EXISTS app.checkpoints DROP COLUMN IF EXISTS public_layout, DROP COLUMN IF EXISTS private_manifest"
-  );
 }
 
 /** The history the legacy drop left in a migrated database: never truncated by a suite. */

@@ -1,6 +1,6 @@
 import type { Pool } from "pg";
 import { describe, expect, it } from "vitest";
-import { dropLegacyObjectsForTest } from "./db";
+import { bootstrapLoomDb, dropLegacyObjectsForTest } from "./db";
 import { assertTestDbTarget, targetFromUrl } from "./testDbGuard";
 
 const T = { VITEST: "true" } as const;
@@ -81,6 +81,32 @@ describe("the test-DB guard in front of dropLegacyObjectsForTest", () => {
       port: 5433,
       user: "a",
     });
+  });
+
+  it("refuses a connection string whose query parameters could redirect the connection", () => {
+    for (const q of [
+      "host=remote.example",
+      "hostaddr=10.0.0.9",
+      "port=6543",
+      "dbname=prod",
+      "service=prod",
+    ])
+      expect(() => targetFromUrl(`postgres://a@localhost:5433/genui_loom?${q}`), q).toThrow(
+        /query parameter/
+      );
+  });
+
+  it("bootstrapLoomDb refuses BEFORE creating any schema on a pool aimed at a disallowed database", async () => {
+    const seen: string[] = [];
+    const pool = {
+      options: { connectionString: "postgres://u@127.0.0.1:5433/prod" },
+      query: async (sql: string) => {
+        seen.push(sql);
+        return { rows: [{ db: "prod" }] };
+      },
+    } as unknown as Pool;
+    await expect(bootstrapLoomDb(pool)).rejects.toThrow(/not allowed|refusing/);
+    expect(seen).toEqual(["SELECT current_database() AS db"]);
   });
 
   it("dropLegacyObjectsForTest throws BEFORE any DROP on a pool aimed at a disallowed database", async () => {
