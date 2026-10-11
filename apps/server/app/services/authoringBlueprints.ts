@@ -106,7 +106,14 @@ export interface GraphView {
   lineage: LineageRecord;
   versions: AuthoringVersionSummary[];
   operations: OperationRecord[];
-  head: Experience;
+  /** Absent when `headForeign` (a pre-flip head filed under another principal's lineage). */
+  head?: Experience;
+  /**
+   * The head is filed under a lineage someone else owns. The view is then REDACTED: no head
+   * content, and no graph entry (hash, author, parents) of any version that is not this
+   * lineage's own.
+   */
+  headForeign?: true;
   /** Node count, so the client can label the tree without loading it. */
   nodeCount: number;
 }
@@ -486,15 +493,48 @@ export function createAuthoringService(deps: AuthoringDeps) {
 
   // ── Merge (§6, three-way) ──────────────────────────────────────────────────
 
-  /** The nearest ancestor of `theirs` that `ours` also has — the 3-way merge base. */
-  async function mergeBase(ours: string, theirs: string): Promise<Experience | undefined> {
-    const oursAnc = await store.ancestry(ours);
-    const theirsAnc = await store.ancestry(theirs);
+  /**
+   * The nearest ancestor of `theirs` that `ours` also has — the 3-way merge base — walking ONLY
+   * versions filed under a lineage `ownerId` owns (the boundary `versionInHistoryOf` draws). A
+   * pre-flip history can run through a foreign-filed version; such an LCA must not become the base
+   * (it would copy another tenant's content into a merge), so a foreign or unreachable LCA is
+   * `undefined` and the caller uses the neutral base.
+   */
+  async function mergeBase(
+    ownerId: string,
+    ours: string,
+    theirs: string
+  ): Promise<Experience | undefined> {
+    const ownedMemo = new Map<string, boolean>();
+    const owned = async (h: string): Promise<boolean> => {
+      const hit = ownedMemo.get(h);
+      if (hit !== undefined) return hit;
+      const v = await store.getVersion(h);
+      const l = v === undefined ? undefined : await store.getLineage(v.experienceId);
+      const ok = l !== undefined && l.ownerId === ownerId;
+      ownedMemo.set(h, ok);
+      return ok;
+    };
+    // hash -> parents, restricted to owned versions (a foreign one is neither visited nor crossed)
+    const ownedAncestry = async (root: string): Promise<Map<string, string[]>> => {
+      const full = await store.ancestry(root);
+      const out = new Map<string, string[]>();
+      const stack = [root];
+      for (let top = stack.pop(); top !== undefined; top = stack.pop()) {
+        if (out.has(top) || !full.has(top) || !(await owned(top))) continue;
+        const parents = full.get(top) as string[];
+        out.set(top, parents);
+        stack.push(...parents);
+      }
+      return out;
+    };
+    const oursAnc = await ownedAncestry(ours);
+    const theirsAnc = await ownedAncestry(theirs);
     const queue = [theirs];
     const seen = new Set<string>();
     for (let i = 0; i < queue.length; i++) {
       const h = queue[i] as string;
-      if (seen.has(h)) continue;
+      if (seen.has(h) || !theirsAnc.has(h)) continue;
       seen.add(h);
       if (oursAnc.has(h)) return store.getVersion(h);
       queue.push(...(theirsAnc.get(h) ?? []));
@@ -519,7 +559,7 @@ export function createAuthoringService(deps: AuthoringDeps) {
     const ours = await store.getVersion(input.ourVersion);
     const theirs = await store.getVersion(input.theirVersion);
     if (!ours || !theirs) throw new UserFacingError("merge operands not found", 404);
-    const found = await mergeBase(input.ourVersion, input.theirVersion);
+    const found = await mergeBase(input.ownerId, input.ourVersion, input.theirVersion);
     // No ancestor: a neutral base (see neutralBase), so a root edit or intent field both sides
     // made differently is a conflict (the ours-biased partial is returned) and a one-sided one lands.
     const base: Experience = found ?? neutralBase(ours);
@@ -568,12 +608,32 @@ export function createAuthoringService(deps: AuthoringDeps) {
 
   async function graphOf(blueprintId: string): Promise<GraphView> {
     const { lineage, head } = await loadHead(blueprintId);
+    // A pre-flip cross-owner lineage can have a head filed under ANOTHER lineage. Whose? If its
+    // owner is not this lineage's, the view is redacted: nothing of a foreign version is returned.
+    const headFiling =
+      head.experienceId === lineage.id ? lineage : await store.getLineage(head.experienceId);
+    if (headFiling === undefined || headFiling.ownerId !== lineage.ownerId) {
+      const own = (await store.listVersions(blueprintId)).filter((v) => v.lineageId === lineage.id);
+      const ownHashes = new Set(own.map((v) => v.versionHash));
+      // an op naming a foreign version (as its base or result) would leak that hash: drop it
+      const operations = (await store.listOperations(blueprintId)).filter(
+        (o) => ownHashes.has(o.baseVersion) && ownHashes.has(o.resultVersion)
+      );
+      return {
+        lineage,
+        versions: own,
+        operations,
+        headForeign: true,
+        nodeCount: 0,
+      };
+    }
     const versions = await store.listVersions(blueprintId);
     // A fork's genesis belongs to its parent lineage — include it so the graph shows the branch
-    // point rather than a dangling parent hash.
+    // point rather than a dangling parent hash. Never a FOREIGN-owned one (no hash/author/parents).
     if (!versions.some((v) => v.versionHash === lineage.genesisVersion)) {
       const g = await store.getVersion(lineage.genesisVersion);
-      if (g)
+      const gl = g === undefined ? undefined : await store.getLineage(g.experienceId);
+      if (g && gl !== undefined && gl.ownerId === lineage.ownerId)
         versions.unshift({
           versionHash: g.versionHash,
           lineageId: g.experienceId,
