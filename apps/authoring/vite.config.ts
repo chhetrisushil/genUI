@@ -22,14 +22,10 @@ function publicDevRoute(): Plugin {
   };
 }
 
-// The browser bundle imports linked loom-family entries — @loom/projection-runtime (the
-// InMemoryProjectionRuntime behind the canvas's HydrationStore), @loom/blueprint-runtime and
-// loom-ui's renderer — that ship CommonJS and resolve OUTSIDE node_modules through pnpm `link:`.
-// So (a) esbuild must pre-bundle them in dev and (b) @rollup/plugin-commonjs's scope is widened
-// to the linked real path, exactly as apps/web does. Only browser-safe entries are imported
-// (`@loom-ui/core/browser`, `@loom-ui/hydration/client`); `scripts/assert-build.mjs` fails the
-// build if the output ever carries the main entry's `node:crypto`.
-const LOOM_LINKED_CJS = /loom(-ui)?[\\/]packages[\\/].*\.js$/;
+// The browser bundle imports only browser-safe linked entries (`@loom-ui/core/browser`,
+// `@loom-ui/hydration/client`); loom and loom-ui publish ESM builds for them, so they need no
+// CommonJS interop. `scripts/assert-build.mjs` fails the build if the output ever carries the main
+// entry's `node:crypto`.
 
 // The authoring app is a separate deployable from the end-user studio (apps/web).
 // It shares the same backend: /api/* is proxied to the server in dev. Distinct
@@ -39,14 +35,6 @@ export default defineConfig({
   plugins: [publicDevRoute()],
   // genUI's Lit and loom-ui's would otherwise both ship.
   resolve: { dedupe: ["lit"] },
-  optimizeDeps: {
-    include: [
-      "@loom/projection-runtime",
-      "@loom/blueprint-runtime",
-      "@loom-ui/core/browser",
-      "@loom-ui/hydration/client",
-    ],
-  },
   server: {
     port: 5174,
     proxy: {
@@ -58,7 +46,6 @@ export default defineConfig({
   },
   build: {
     target: "es2022",
-    commonjsOptions: { include: [/node_modules/, LOOM_LINKED_CJS] },
     rollupOptions: {
       // A Node builtin reaching the browser bundle (`node:crypto` through `@loom-ui/core`'s main
       // entry) is a Vite WARNING and a runtime failure: fail the build on it instead.

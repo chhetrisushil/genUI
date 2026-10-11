@@ -90,7 +90,13 @@ test("the provider-content patterns fire on a sample of each leak", () => {
 // pulled in whole), `@loom-ui/hydration/client` (CJS, so it also drags in its chat source and
 // `@loom-ui/core`'s chat/media/kind value modules, ~50 kB), the i18n runtime and Lit. The CJS
 // barrels cannot be shaken from genUI; fixing that is a loom-ui packaging change (ESM output).
-const EMBED_CEILING_BYTES = 292 * 1000;
+//
+// 2026-10-12 (ESM packaging, loom 0566dee1 #574 + loom-ui #82): 210,000 = 191,226 measured + ~10%.
+// loom and loom-ui now publish ESM builds of the browser-reachable packages, so the bundler
+// tree-shakes the barrels it used to inline whole (264,715 -> 191,226 B, -27.8%). The comment above
+// describes the CJS-era state it replaces. `src/bundle-single-copy.test.ts` (apps/web) guards that
+// the bundle never regresses to a CommonJS or duplicated copy of those packages.
+const EMBED_CEILING_BYTES = 210 * 1000;
 
 test("the distributable embed bundle stays under its size ceiling", () => {
   const size = fs.statSync(path.join(DIST, "genui-page.js")).size;
