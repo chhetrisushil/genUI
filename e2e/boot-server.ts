@@ -9,6 +9,10 @@ import * as http from "node:http";
 import * as path from "node:path";
 import { migrateLoomDb, seedDomainDb } from "../apps/server/test/db";
 
+// This entry legitimately uses the TEST bootstrap (migrateLoomDb -> dropLegacyObjectsForTest), which refuses
+// to run outside a test context; the e2e server is one. The target database must still be an allowed test DB.
+process.env.GENUI_E2E = "1";
+
 /**
  * A stand-in catalogue for the DYNAMIC-content journey.
  *

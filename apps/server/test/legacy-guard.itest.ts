@@ -1,4 +1,5 @@
-import { execFile, execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import * as net from "node:net";
 import * as path from "node:path";
 import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -36,28 +37,102 @@ afterAll(async () => {
 
 const ORPHAN = "sha256:orphan-legacy-guard";
 const ORPHAN_BLOB = "sha256:orphan-blob-legacy-guard";
-const boot = () =>
-  new Promise<{ code: number | null; out: string }>((resolve) => {
-    const child = execFile(
-      TSX,
-      ["app/main.ts"],
-      {
-        cwd: SERVER_DIR,
-        env: {
-          ...process.env,
-          DATABASE_URL_LOOM: scratch.url,
-          DATABASE_URL_DOMAIN: TEST_DOMAIN_URL,
-          GENUI_LLM_OFFLINE: "1",
-          // Ports the guard must never reach: if it did, these would be bound.
-          GENUI_HTTP_PORT: "18983",
-          GENUI_MCP_PORT: "18984",
-          GENUI_MCP_APPS_PORT: "0",
-        },
-        timeout: 90_000,
-      },
-      (_err, stdout, stderr) => resolve({ code: child.exitCode, out: `${stdout}\n${stderr}` })
-    );
+/** A port nothing is listening on right now (bound to 0, read, released). */
+const freePort = () =>
+  new Promise<number>((resolve, reject) => {
+    const srv = net.createServer();
+    srv.once("error", reject);
+    srv.listen(0, "127.0.0.1", () => {
+      const { port } = srv.address() as net.AddressInfo;
+      srv.close(() => resolve(port));
+    });
   });
+
+const portInUse = (port: number) =>
+  new Promise<boolean>((resolve) => {
+    const sock = net.connect({ port, host: "127.0.0.1" });
+    sock.once("connect", () => {
+      sock.destroy();
+      resolve(true);
+    });
+    sock.once("error", () => resolve(false));
+  });
+
+/** Whether any process of the group is still alive (signal 0 probes without sending). */
+const groupAlive = (pgid: number): boolean => {
+  try {
+    process.kill(-pgid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/** Every process group this file spawned, so afterAll can reap a leftover even if a test failed early. */
+const spawned = new Set<number>();
+afterAll(() => {
+  for (const pgid of spawned) {
+    try {
+      process.kill(-pgid, "SIGKILL");
+    } catch {
+      // already gone
+    }
+  }
+});
+
+/**
+ * Boot the real server as its OWN process group (`detached`) on free ports, wait for it to exit (or kill
+ * it at the timeout), and ALWAYS kill the whole group: `tsx` forks the node that runs main.ts, so killing
+ * only the direct child would leave that grandchild (and its listening ports) orphaned.
+ */
+const boot = async () => {
+  const [httpPort, mcpPort] = await Promise.all([freePort(), freePort()]);
+  const child = spawn(TSX, ["app/main.ts"], {
+    cwd: SERVER_DIR,
+    detached: true,
+    stdio: ["ignore", "pipe", "pipe"],
+    env: {
+      ...process.env,
+      DATABASE_URL_LOOM: scratch.url,
+      DATABASE_URL_DOMAIN: TEST_DOMAIN_URL,
+      GENUI_LLM_OFFLINE: "1",
+      // Ports the guard must never reach: if it did, these would be bound.
+      GENUI_HTTP_PORT: String(httpPort),
+      GENUI_MCP_PORT: String(mcpPort),
+      GENUI_MCP_APPS_PORT: "0",
+    },
+  });
+  const pgid = child.pid as number;
+  spawned.add(pgid);
+  let out = "";
+  child.stdout?.on("data", (d) => {
+    out += d;
+  });
+  child.stderr?.on("data", (d) => {
+    out += d;
+  });
+  try {
+    const code = await new Promise<number | null>((resolve) => {
+      const timer = setTimeout(() => resolve(null), 90_000); // timing-bound: a cold tsx start plus the guard query
+      child.once("exit", (c) => {
+        clearTimeout(timer);
+        resolve(c);
+      });
+    });
+    return { code, out, httpPort, mcpPort };
+  } finally {
+    try {
+      process.kill(-pgid, "SIGKILL");
+    } catch {
+      // the whole group already exited
+    }
+    // SIGKILL is delivered at once, but the kernel reaps the group a moment later.
+    const until = Date.now() + 10_000;
+    while (groupAlive(pgid) && Date.now() < until) await new Promise((r) => setTimeout(r, 25));
+    expect(groupAlive(pgid)).toBe(false); // no child (tsx, or the node it forked) survives
+    spawned.delete(pgid);
+  }
+};
 
 describe("the pre-6.3 boot guard", () => {
   it("a fresh baseline holds no legacy object and passes", async () => {
@@ -98,6 +173,9 @@ describe("the pre-6.3 boot guard", () => {
     try {
       const result = await boot();
       expect(result.code).toBe(1);
+      // nothing was ever bound on the ports it was given
+      for (const port of [result.httpPort, result.mcpPort])
+        expect(await portInUse(port)).toBe(false);
       expect(result.out).toContain("REFUSING TO START");
       expect(result.out).toContain(
         "this server cannot open a pre-6.3 database; restore it with a 6.3-era release and run the drop first"

@@ -104,7 +104,7 @@ non-vacuity assertions); `units.test.ts` — catalogue, order keys, intent, prov
 
 | File | What it does |
 |---|---|
-| `store/authoringVersions.ts` | Sealed authoring Experiences in `app.authoring_versions` (+ `app.authoring_version_refs`), NOT `experience_versions` (the dashboard orphan sweep would reap them). `lineage_id` is the `experienceId`, which is inside the hash. Also `authoringReady()` (the migrate-before-serve boot guard) and `recordLegacySidecar` (`app.authoring_hash_map`). |
+| `store/authoringVersions.ts` | Sealed authoring Experiences in `app.authoring_versions` (+ `app.authoring_version_refs`), NOT `experience_versions` (the dashboard orphan sweep would reap them). `lineage_id` is the `experienceId`, which is inside the hash. Also `recordLegacySidecar` (`app.authoring_hash_map`). |
 | `store/blueprintLineage.ts` | Lineage / operation accessors over the SAME tables as the old store (they hold hashes only); `op` is a loom-ui `Operation`; every accessor takes the `db` so a version, an op and the head move share one transaction. |
 | `services/authoringStore.ts` | The storage seam (`AuthoringStore`) and its Postgres implementation. Every write is ONE `land`: versions + refs + lineage + operations + head compare-and-set commit together, the bytes of a failed landing are deleted again (reference-aware). |
 | `services/authoringBlueprints.ts` | create / `applyOp` (loom-ui `applyAt`) / `landRefinement` / fork / scrub / rebase / merge (`mergeExperiences`) / graph. `createAuthoringService(deps)` is pure logic over the seam; the production instance reduces through the `apply-authoring-operation` flow (event-log tenet). |
@@ -135,13 +135,11 @@ The git history holds them.
 `apply-operation` flow and the dual copy of the transient interpreter in `services/hydrate.ts` are gone
 (the OLD TABLES were removed by the one-time 6.3 X1 drop).
 
-### Boot guard (U6, migrate-before-serve)
+### Boot guard
 
-`assertAuthoringReady` runs ONCE at the top of the router, before any ownership check and before the body
-is read, for every path under `/api/authoring/` - the public page (`GET /api/authoring/public/:token`,
-above the auth gate) takes the same gate. It answers `503 authoring data not migrated` while a legacy
-`blueprint_versions` row exists and no migration is recorded. Since F5 that state is unreachable: the pre-6.3 boot
-guard (`store/legacyGuard.ts`) refuses to start on a database that still has the table, so the gate is always open.
+There is no per-route readiness gate. The single gate is the pre-6.3 boot guard (`store/legacyGuard.ts`, run FIRST
+by `app/main.ts`): it refuses to start on a database that still has `app.blueprint_versions`, so every route serves a
+post-6.3 store.
 
 ### Authorization model, route by route
 

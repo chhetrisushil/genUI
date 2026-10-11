@@ -15,15 +15,13 @@ import * as ingest from "../services/ingest";
 import * as publish from "../services/publish";
 import { releaseManifest } from "../services/release-locales";
 import { foreignHeadLineages, scriptReferencedByOwner } from "../store/authoringAccess";
-import { assertAuthoringReady, getAuthoringVersion } from "../store/authoringVersions";
+import { getAuthoringVersion } from "../store/authoringVersions";
 
 // ── /api/authoring/* — the authoring platform's HTTP surface (slice 6.2 / A4b) ─
 // Version-controlled blueprints (the developer workflow) over the sealed-Experience store.
 //
-// EVERY route here is gated by `assertAuthoringReady` (migrate-before-serve, U6): until the rehash
-// migration is recorded — and while ANY lineage is quarantined, which keeps it unrecorded — the
-// answer is 503, before ownership, before the body is read. The public page (above the auth gate
-// in routes.ts) takes the same gate through `publicAuthoringPage`.
+// There is no per-route readiness gate: the pre-6.3 boot guard (store/legacyGuard.ts, run by main.ts)
+// refuses to start on any database that is not post-6.3, so every route here serves a migrated store.
 //
 // THE AUTHORIZATION MODEL (one place; the guards are in services/authoringAccess.ts):
 //   lineage id     the caller must OWN it; unknown and foreign are the SAME 404.
@@ -84,9 +82,7 @@ async function viewOf(
 }
 
 /**
- * The login-free public page of a published blueprint (mounted above the auth gate). Gated by the
- * boot guard: 503 while the authoring data is not migrated, so a public link never serves a
- * half-converted store.
+ * The login-free public page of a published blueprint (mounted above the auth gate).
  */
 export async function publicAuthoringPage(
   token: string,
@@ -99,14 +95,6 @@ export async function publicAuthoringPage(
 export async function routeAuthoring(h: AuthoringHttp): Promise<boolean> {
   const { req, res, url, path, method, userId, locale, json, parseBody, handle } = h;
   if (!path.startsWith("/api/authoring/")) return false;
-  // THE BOOT GUARD, once, before anything else: no route below can be reached while the authoring
-  // data is not migrated (or any lineage is quarantined). `handle` answers the 503 itself.
-  let open = false;
-  await handle(async () => {
-    await assertAuthoringReady();
-    open = true;
-  });
-  if (!open) return true;
   const route = handle;
 
   if (path === "/api/authoring/blueprints" && method === "GET") {

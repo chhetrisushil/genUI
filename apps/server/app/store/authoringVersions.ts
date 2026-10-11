@@ -259,37 +259,3 @@ export async function authoringAncestry(versionHash: string): Promise<Map<string
   );
   return new Map(rows.map((r) => [r.version_hash, r.parents]));
 }
-
-// ── The boot guard (plan 4.6, U6: migrate-before-serve) ──────────────────────
-
-/** The id the rehash migration (A3) records in `app.schema_migrations`. */
-export const AUTHORING_MIGRATION_ID = "2026-10-authoring-experience";
-/** The drop migration (6.3 X1): after it, there is nothing legacy left to migrate. */
-export const DROP_MIGRATION_ID = "2026-10-drop-legacy";
-
-/**
- * Whether the authoring store may be served: the rehash migration has run, the legacy drop has run,
- * or there is nothing legacy to migrate (no `blueprint_versions` table, or no row in it). Routes
- * answer 503 until it holds (A4b).
- *
- * After the 6.3 drop `app.blueprint_versions` does not exist, so it is asked about with
- * `to_regclass` FIRST and only queried when it is there (a statement that names a missing table
- * fails at parse time, whatever its OR short-circuits).
- */
-export async function authoringReady(db: Queryable = appDb): Promise<boolean> {
-  const { rows } = await db.query<{ done: boolean; legacy: boolean }>(
-    `SELECT EXISTS (SELECT 1 FROM app.schema_migrations WHERE id = ANY($1)) AS done,
-            to_regclass('app.blueprint_versions') IS NOT NULL AS legacy`,
-    [[AUTHORING_MIGRATION_ID, DROP_MIGRATION_ID]]
-  );
-  if (rows[0]?.done === true || rows[0]?.legacy !== true) return rows[0] !== undefined;
-  const left = await db.query<{ empty: boolean }>(
-    "SELECT NOT EXISTS (SELECT 1 FROM app.blueprint_versions) AS empty"
-  );
-  return left.rows[0]?.empty === true;
-}
-
-export async function assertAuthoringReady(db: Queryable = appDb): Promise<void> {
-  if (!(await authoringReady(db)))
-    throw new UserFacingError("authoring data not migrated — run migrate:authoring", 503);
-}

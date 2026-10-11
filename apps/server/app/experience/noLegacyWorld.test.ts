@@ -572,6 +572,32 @@ function migrationsImportViolations(source: string, fileRel: string): string[] {
     .map((spec) => `${fileRel} imports ${spec}`);
 }
 
+const E2E_BOOT_ENTRY = "e2e/boot-server.ts";
+
+/** Offset of the first code occurrence of an identifier (comments and string text do not count); -1 if none. */
+function firstIdentifierOffset(source: string, name: string): number {
+  const sf = ts.createSourceFile("x.ts", source, ts.ScriptTarget.Latest, true);
+  let found = -1;
+  const visit = (n: ts.Node): void => {
+    if (found !== -1) return;
+    if (ts.isIdentifier(n) && n.text === name) {
+      found = n.getStart(sf);
+      return;
+    }
+    ts.forEachChild(n, visit);
+  };
+  visit(sf);
+  return found;
+}
+
+/** Whether a source file names the test DB normaliser or imports the test DB harness that holds it. */
+function reachesTestNormaliser(source: string): boolean {
+  return (
+    /dropLegacyObjectsForTest/.test(source) ||
+    moduleSpecifiers(source).some((spec) => /(^|\/)test\/db(\.ts)?$/.test(spec))
+  );
+}
+
 describe("G-F / G-F2: store/migrations/** is gone and nothing imports it", () => {
   const scanned = (): string[] => [
     ...sourceRoots().flatMap((r) => walk(r)),
@@ -595,14 +621,25 @@ describe("G-F / G-F2: store/migrations/** is gone and nothing imports it", () =>
     expect(total).toBeGreaterThan(1000);
   });
 
-  it("the pre-6.3 boot guard exists and runs BEFORE the schema migrations", () => {
+  it("the pre-6.3 boot guard exists and runs BEFORE the schema migrations (by AST, comments ignored)", () => {
     const main = fs.readFileSync(path.join(REPO, "apps/server/app/main.ts"), "utf8");
-    const guard = main.indexOf("assertNoLegacyObjects");
-    const migrate = main.indexOf("migrateAppTables");
+    const guard = firstIdentifierOffset(main, "assertNoLegacyObjects");
+    const migrate = firstIdentifierOffset(main, "migrateAppTables");
     expect(guard).toBeGreaterThan(-1);
     expect(migrate).toBeGreaterThan(-1);
     expect(guard).toBeLessThan(migrate);
     expect(fs.existsSync(path.join(REPO, "apps/server/app/store/legacyGuard.ts"))).toBe(true);
+  });
+
+  it("firstIdentifierOffset ignores comments and strings (negative cases)", () => {
+    const src =
+      '// migrateAppTables\n/* migrateAppTables */\nconst s = "migrateAppTables";\nawait assertNoLegacyObjects();\nawait migrateAppTables();';
+    expect(firstIdentifierOffset(src, "migrateAppTables")).toBe(
+      src.lastIndexOf("migrateAppTables")
+    );
+    expect(
+      firstIdentifierOffset("// only a comment: assertNoLegacyObjects", "assertNoLegacyObjects")
+    ).toBe(-1);
   });
 
   it("production code never reaches the test DB normaliser (the boot guard must stay able to refuse)", () => {
@@ -612,14 +649,29 @@ describe("G-F / G-F2: store/migrations/** is gone and nothing imports it", () =>
       (f) => /\.tsx?$/.test(f) && !/\.(test|itest)\.tsx?$|\.test-support\.ts$/.test(f)
     );
     expect(app.length).toBeGreaterThan(150); // not vacuous
-    const bad = app.filter((f) => {
-      const src = fs.readFileSync(f, "utf8");
-      return (
-        /dropLegacyObjectsForTest/.test(src) ||
-        moduleSpecifiers(src).some((spec) => /(^|\/)test\/db(\.ts)?$/.test(spec))
-      );
-    });
+    // The server's operator scripts and the e2e harness are reachable from a real database too; the ONE
+    // legitimate user of the test bootstrap is the e2e server entry, which sets GENUI_E2E itself.
+    const outside = [
+      ...walk(path.join(REPO, "apps/server/scripts")),
+      ...walk(path.join(REPO, "e2e")),
+    ].filter((f) => /\.tsx?$/.test(f) && path.relative(REPO, f) !== E2E_BOOT_ENTRY);
+    expect(outside.length).toBeGreaterThan(5); // not vacuous
+    const scanned = [...app, ...outside];
+    const bad = scanned.filter((f) => reachesTestNormaliser(fs.readFileSync(f, "utf8")));
     expect(bad.map((f) => path.relative(REPO, f))).toEqual([]);
+    // the one exemption is real, and is the file that sets the e2e flag the normaliser requires
+    const boot = fs.readFileSync(path.join(REPO, E2E_BOOT_ENTRY), "utf8");
+    expect(boot).toMatch(/process\.env\.GENUI_E2E\s*=\s*"1"/);
+  });
+
+  it("the reach scan fires on each way of reaching the normaliser (negative cases)", () => {
+    expect(
+      reachesTestNormaliser('import { migrateLoomDb } from "../../apps/server/test/db";')
+    ).toBe(true);
+    expect(reachesTestNormaliser('import { x } from "./test/db.ts";')).toBe(true);
+    expect(reachesTestNormaliser('const m = await import("../test/db");')).toBe(true);
+    expect(reachesTestNormaliser("await dropLegacyObjectsForTest(pool);")).toBe(true);
+    expect(reachesTestNormaliser('import { a } from "./store/dashboards";')).toBe(false);
   });
 
   it("fires on each way of reaching the deleted directory (negative cases)", () => {

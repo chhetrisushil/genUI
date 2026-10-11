@@ -145,7 +145,6 @@ function tools(): McpServedTool[] {
       outputSchema: {
         type: "object",
         properties: {
-          degraded: { type: "string", enum: ["authoring-unavailable"] },
           dashboards: {
             type: "array",
             items: {

@@ -239,7 +239,7 @@ export function createBot(deps: BotDeps) {
       await client.post({
         channel,
         threadTs,
-        ...dashboardListMessage(listed.dashboards, listed.degraded),
+        ...dashboardListMessage(listed.dashboards),
       });
       return;
     }
@@ -259,16 +259,13 @@ export function createBot(deps: BotDeps) {
 
     try {
       if (command.kind === "open") {
-        const { dashboards, degraded } = await listPublishedDashboards(principal);
+        const { dashboards } = await listPublishedDashboards(principal);
         const match = findDashboard(dashboards, command.query);
         if (match === undefined) {
           await client.update({
             channel,
             ts: placeholder.ts,
-            text:
-              degraded === "authoring-unavailable"
-                ? `:warning: ${t("Some dashboards are unavailable right now (authoring data is not migrated yet).")} I couldn't find "${command.query}" among the others.`
-                : `I couldn't find a published dashboard matching "${command.query}". Say \`list\` to see them.`,
+            text: `I couldn't find a published dashboard matching "${command.query}". Say \`list\` to see them.`,
           });
           return;
         }
