@@ -33,9 +33,6 @@ importers:
       '@genui/shared':
         specifier: workspace:*
         version: link:../../packages/shared
-      '@genui/widgets-lit':
-        specifier: workspace:*
-        version: link:../../packages/widgets-lit
       '@loom-ui/core':
         specifier: link:../../../loom-ui/packages/core
         version: link:../../../loom-ui/packages/core
@@ -203,9 +200,6 @@ importers:
       '@genui/i18n':
         specifier: workspace:*
         version: link:../../packages/i18n
-      '@genui/renderer-terminal':
-        specifier: workspace:*
-        version: link:../../packages/renderer-terminal
       '@genui/shared':
         specifier: workspace:*
         version: link:../../packages/shared
@@ -320,28 +314,6 @@ importers:
         specifier: ^2.1.8
         version: 2.1.9(@types/node@22.20.1)(happy-dom@20.11.12)(jsdom@30.0.1)
 
-  packages/renderer-terminal:
-    dependencies:
-      '@genui/i18n':
-        specifier: workspace:*
-        version: link:../i18n
-      '@genui/shared':
-        specifier: workspace:*
-        version: link:../shared
-      '@genui/ui-sdk':
-        specifier: workspace:*
-        version: link:../ui-sdk
-    devDependencies:
-      '@types/node':
-        specifier: ^22.0.0
-        version: 22.20.1
-      typescript:
-        specifier: ^5.6.3
-        version: 5.9.3
-      vitest:
-        specifier: ^2.1.8
-        version: 2.1.9(@types/node@22.20.1)(happy-dom@20.11.12)(jsdom@30.0.1)
-
   packages/shared:
     dependencies:
       '@genui/i18n':
@@ -393,28 +365,6 @@ importers:
         version: 5.9.3
       vitest:
         specifier: ^2.1.8
-        version: 2.1.9(@types/node@22.20.1)(happy-dom@20.11.12)(jsdom@30.0.1)
-
-  packages/widgets-lit:
-    dependencies:
-      '@genui/i18n':
-        specifier: workspace:*
-        version: link:../i18n
-      '@genui/shared':
-        specifier: workspace:*
-        version: link:../shared
-      lit:
-        specifier: ^3.2.1
-        version: 3.3.3
-    devDependencies:
-      happy-dom:
-        specifier: ^20.11.12
-        version: 20.11.12
-      typescript:
-        specifier: ^5.6.3
-        version: 5.9.3
-      vitest:
-        specifier: ^2.1.9
         version: 2.1.9(@types/node@22.20.1)(happy-dom@20.11.12)(jsdom@30.0.1)
 
 packages:

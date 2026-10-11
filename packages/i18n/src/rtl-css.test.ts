@@ -4,8 +4,8 @@ import { describe, expect, it } from "vitest";
 
 // ── The regression guard for direction-agnostic CSS ─────────────────────────
 //
-// Lives here rather than beside the CSS it checks, because @genui/widgets-lit is
-// a browser package with no test runner — a guard that does not run is worse
+// Lives here rather than beside the CSS it checks, because the browser packages have
+// no test runner of their own — a guard that does not run is worse
 // than none, since it reads as coverage.
 //
 // Converting the CSS once is easy; keeping it converted is the hard part, and a
@@ -13,7 +13,7 @@ import { describe, expect, it } from "vitest";
 // reviewing an English screenshot would see it. So the rule is enforced rather
 // than documented.
 
-const ROOTS = ["packages/widgets-lit/src", "apps/web/src", "apps/authoring/src"];
+const ROOTS = ["apps/web/src", "apps/authoring/src"];
 
 /** Physical properties with a logical equivalent that should have been used. */
 const FORBIDDEN =

@@ -150,7 +150,7 @@ export const DASHBOARD_HOST_TEMPLATE = `<!DOCTYPE html>
   }
   function notify(method, params) { send({ jsonrpc: "2.0", method: method, params: params || {} }); }
 
-  // ── Formatting (mirrors @genui/widgets-lit formatValue/formatTime) ─────────
+  // ── Formatting (mirrors the former widgets-lit formatValue/formatTime) ─────────
   function trim(v) {
     var rounded = Math.round(v * 10) / 10;
     return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
