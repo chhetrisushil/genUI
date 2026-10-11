@@ -89,7 +89,6 @@ export function proveContentIdentity(
   }
 
   const done = new Set<string>();
-  const checked = new Set<string>();
   for (const c of comps) {
     const handle = c.opaqueHandle;
     if (handle === undefined || done.has(handle)) continue;
@@ -110,9 +109,20 @@ export function proveContentIdentity(
     // EVERY step the provider runs - its own and each inlined dependency - against the legacy
     // node of the same id. A dependency is run by legacy exactly as its node says; the Experience
     // must say the same (a changed tool, pin, argument or edge is a changed meaning).
+    // Per handle: a step another handle already checked is checked AGAIN in this graph (each
+    // provider runs its own copy), so a divergence in one graph is never masked by another.
+    const checked = new Set<string>();
+    const inGraph = new Set(p.executionGraph.map((s) => s.stepId));
     for (const step of p.executionGraph) {
       if (checked.has(step.stepId)) continue;
       checked.add(step.stepId);
+      // Every edge must land on a step this graph runs: an edge to an absent step is a dependency
+      // the Experience silently skips.
+      for (const d of step.dependsOn)
+        if (!inGraph.has(d))
+          out.push(
+            `handle ${handle} step ${step.stepId}: dependsOn ${d} is not a step in the graph`
+          );
       const isOwn = step === own;
       const sm = isOwn ? m : nodes.find((x) => x.id === step.stepId);
       const at = isOwn ? `handle ${handle}` : `handle ${handle} dependency ${step.stepId}`;

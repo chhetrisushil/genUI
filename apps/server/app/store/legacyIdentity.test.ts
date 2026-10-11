@@ -263,4 +263,17 @@ describe("judgeConversion - a dependency step cannot hide a meaning shift", () =
       })
     ).toMatch(/no output path/);
   });
+  it("an edge to a step the graph does not run is caught (the Experience would silently skip the dependency)", async () => {
+    const row = await withDependency("plain", true);
+    const c = convert(row);
+    const handle = row.public_layout.components.find((x) => x.id === "revenue_summary")
+      ?.opaqueHandle as string;
+    const e = structuredClone(c.experience);
+    const p = e.providers[handle];
+    if (p === undefined) throw new Error("no provider");
+    p.executionGraph = p.executionGraph.filter((x) => x.stepId !== "dep0");
+    expect(proveContentIdentity(row, e, c.scripts).join("; ")).toMatch(
+      /dependsOn dep0 is not a step in the graph/
+    );
+  });
 });
