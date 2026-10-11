@@ -4,13 +4,15 @@ import * as path from "node:path";
 import { Operation as LoomOperation } from "@loom-ui/core";
 import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { UserFacingError } from "../app/errors";
 import { reduceAuthoringOp } from "../app/flows/apply-authoring-operation/flow";
 import { createAuthoringService } from "../app/services/authoringBlueprints";
 import { PgAuthoringStore } from "../app/services/authoringStore";
+import { rollback } from "../app/services/governance";
 import { authoringReady, getAuthoringVersion } from "../app/store/authoringVersions";
 import { PgContentStore } from "../app/store/content";
 import { experienceBlobs } from "../app/store/experiences";
-import { getProduction } from "../app/store/governance";
+import { getProduction, setApprovalStatus } from "../app/store/governance";
 import {
   type AuthoringMigrationReport,
   MIGRATION_ID,
@@ -21,8 +23,11 @@ import {
 } from "../app/store/migrations/2026-10-authoring-experience";
 import { runAuthoringMigrationCli } from "../app/store/migrations/authoringCli";
 import {
+  type AuthorityWorld,
   LegacyWorld,
   type MainWorld,
+  scenarioHistory,
+  seedAuthorityWorld,
   seedMainWorld,
   seedQuarantineWorld,
 } from "../app/store/migrations/legacySeed.test-support";
@@ -278,6 +283,14 @@ describe("the authoring rehash — main world", () => {
     expect(p.migration_status).toBe("uncarried");
     expect(p.version_hash).toBe(m.new_hash);
     expect(await getProduction("bp_l4")).toBeUndefined(); // nothing is in production
+    // ...and ROLLBACK cannot put the unproven content back: the only promotion is uncarried
+    await expect(
+      rollback({ blueprintId: "bp_l4", versionHash: m.new_hash, actor: "alice" })
+    ).rejects.toMatchObject({ status: 422 });
+    expect(await getProduction("bp_l4")).toBeUndefined();
+    expect(
+      await count("SELECT count(*) AS n FROM app.blueprint_promotions WHERE blueprint_id = 'bp_l4'")
+    ).toBe(1);
     expect(live.unproven.find((u) => u.oldHash === v.versionHash)?.reasons.join()).toMatch(
       /tied-order-reorders/
     );
@@ -428,6 +441,276 @@ describe("the authoring rehash — main world", () => {
         () => undefined
       )
     ).toBe(0);
+  });
+});
+
+describe("the authoring rehash — audit rows are append-only per run", () => {
+  it("a second run that does work appends under its own run id and never rewrites an earlier run's evidence", async () => {
+    await resetAppTables(pool);
+    const w = new LegacyWorld(pool);
+    await seedMainWorld(w);
+    await migrateAuthoring(pool, { dryRun: false });
+    const first = (
+      await pool.query(
+        "SELECT id, kind, subject_id, old::text AS old, new::text AS new, run_id FROM app.authoring_migration_audit ORDER BY id"
+      )
+    ).rows;
+    expect(first.length).toBeGreaterThan(5);
+    const runs = new Set(first.map((r) => r.run_id as string));
+    expect(runs.size).toBe(1);
+    expect([...runs][0]).toMatch(/^run_/);
+    // new legacy work appears (a late lineage with a pending approval), then a second live run
+    const { genesis, ops } = scenarioHistory("bound-builtin-reshaper", "bp_late");
+    const v = await w.history({ id: "bp_late", title: "Late", owner: "alice", genesis, ops });
+    await w.approval({
+      id: "ap_late",
+      lineage: "bp_late",
+      version: (v[v.length - 1] as { versionHash: string }).versionHash,
+      status: "pending",
+    });
+    const again = await migrateAuthoring(pool, { dryRun: false });
+    expect(again.noop).toBe(false);
+    const after = (
+      await pool.query(
+        "SELECT id, kind, subject_id, old::text AS old, new::text AS new, run_id FROM app.authoring_migration_audit ORDER BY id"
+      )
+    ).rows;
+    // every earlier row is byte-identical; the new run only ADDED rows, under a different run id
+    const byId = new Map(after.map((r) => [r.id as string, r]));
+    for (const r of first) expect(byId.get(r.id as string), r.id as string).toEqual(r);
+    const added = after.filter((r) => !first.some((f) => f.id === r.id));
+    expect(added.length).toBeGreaterThan(0);
+    expect(added.every((r) => !runs.has(r.run_id as string))).toBe(true);
+    expect(
+      added.some((r) => r.kind === "approval-superseded-pending" && r.subject_id === "ap_late")
+    ).toBe(true);
+  }, 180_000);
+});
+
+describe("the authoring rehash — every carry gate is load-bearing (authority world)", () => {
+  let aw: AuthorityWorld;
+  let dry: AuthoringMigrationReport;
+  let live: AuthoringMigrationReport;
+  const auditNew = async (kind: string, subject: string) =>
+    (
+      await one<{ new: { reason?: string; status?: string } }>(
+        "SELECT new FROM app.authoring_migration_audit WHERE kind = $1 AND subject_id = $2",
+        [kind, subject]
+      )
+    ).new;
+  const promo = async (id: string) =>
+    one<{ migration_status: string | null; version_hash: string }>(
+      "SELECT migration_status, version_hash FROM app.blueprint_promotions WHERE id = $1",
+      [id]
+    );
+
+  beforeAll(async () => {
+    await resetAppTables(pool);
+    aw = await seedAuthorityWorld(new LegacyWorld(pool));
+    dry = await migrateAuthoring(pool, {});
+    live = await migrateAuthoring(pool, { dryRun: false });
+  }, 120_000);
+
+  it("the dry run flags the shared-old-hash loser lineage in a section of its own, and the CLI prints it loudly", async () => {
+    const head = (aw.v.bp_s1 as { versionHash: string }[])[1]?.versionHash as string;
+    expect(dry.sharedOldHashLosers).toEqual([{ lineage: "bp_s2", version: head, owner: "bp_s1" }]);
+    expect(live.sharedOldHashLosers).toEqual(dry.sharedOldHashLosers);
+    expect(dry.approvals).toEqual(live.approvals);
+    expect(dry.promotions).toEqual(live.promotions);
+    const lines: string[] = [];
+    await resetAppTables(pool);
+    await seedAuthorityWorld(new LegacyWorld(pool));
+    const rc = await runAuthoringMigrationCli([], { DATABASE_URL_LOOM: TEST_LOOM_URL }, (l) =>
+      lines.push(l)
+    );
+    expect(rc).toBe(1); // needs a look
+    const text = lines.join("\n");
+    expect(text).toContain("SHARED-OLD-HASH LOSER LINEAGES (1)");
+    expect(text).toContain("lineage bp_s2 reaches");
+    expect(text).toContain("blocks the 6.3 drop");
+    // restore the live state the following tests read
+    await resetAppTables(pool);
+    aw = await seedAuthorityWorld(new LegacyWorld(pool));
+    live = await migrateAuthoring(pool, { dryRun: false });
+  }, 180_000);
+
+  it("EVIDENCE gate: an approval whose report is missing, or is about another version, is superseded", async () => {
+    expect((await approval("ap_ev_missing")).status).toBe("superseded");
+    expect((await auditNew("approval-not-carried", "ap_ev_missing")).reason).toBe("report-missing");
+    expect((await approval("ap_ev_other")).status).toBe("superseded");
+    expect((await auditNew("approval-not-carried", "ap_ev_other")).reason).toBe(
+      "report-version-mismatch"
+    );
+    // the control with intact evidence is carried, so the two above are the evidence gate alone
+    expect((await approval("ap_ev_good")).status).toBe("approved");
+    expect((await promo("promo_ev_good")).migration_status).toBeNull();
+    expect(live.approvals.byReason["report-missing"]).toBe(1);
+    expect(live.approvals.byReason["report-version-mismatch"]).toBe(1);
+  });
+
+  it("LINEAGE-REPLAY gate: a shared-old-hash loser and a broken-chain lineage hold an approved, PROVEN version and a promotion — neither authority is carried", async () => {
+    const head = (aw.v.bp_s1 as { versionHash: string }[])[1]?.versionHash as string;
+    const m = await mapped(head);
+    expect(m.proven).toBe(true); // the version itself is fine
+    // the owner lineage keeps its authority
+    expect((await approval("ap_s1")).status).toBe("approved");
+    expect((await promo("promo_s1")).migration_status).toBeNull();
+    expect((await getProduction("bp_s1"))?.versionHash).toBe(m.new_hash);
+    // the loser keeps content and loses authority
+    expect((await approval("ap_s2")).status).toBe("superseded");
+    expect((await auditNew("approval-not-carried", "ap_s2")).reason).toBe(
+      "lineage-replay-mismatch"
+    );
+    expect((await promo("promo_s2")).migration_status).toBe("uncarried");
+    expect(await getProduction("bp_s2")).toBeUndefined();
+    expect(live.lineageDetails.find((l) => l.id === "bp_s2")?.replay).toBe("mismatch");
+    // the broken chain
+    const chainHead = (aw.v.bp_chain as { versionHash: string }[])[2]?.versionHash as string;
+    expect((await mapped(chainHead)).proven).toBe(true);
+    expect((await approval("ap_chain")).status).toBe("superseded");
+    expect((await promo("promo_chain")).migration_status).toBe("uncarried");
+    expect(await getProduction("bp_chain")).toBeUndefined();
+    expect(live.lineageDetails.find((l) => l.id === "bp_chain")?.replayReasons.join()).toMatch(
+      /op-chain-broken/
+    );
+  });
+
+  it("COLLISION gate: every member approved, but one is unproven (a tampered address) — NONE is carried", async () => {
+    const [good, twin] = aw.unprovenCollision;
+    expect((await mapped(good)).new_hash).toBe((await mapped(twin)).new_hash);
+    expect((await mapped(good)).proven).toBe(true);
+    expect((await mapped(twin)).proven).toBe(false);
+    expect((await approval("ap_cu_good")).status).toBe("superseded");
+    expect((await auditNew("approval-not-carried", "ap_cu_good")).reason).toBe(
+      "collision-member-unproven"
+    );
+    expect((await approval("ap_cu_twin")).status).toBe("superseded");
+    const k = live.collisions.find((c) => c.oldHashes.includes(good));
+    expect(k).toMatchObject({ decision: "carried-none", reason: "collision-member-unproven" });
+  });
+
+  it("VERSION-PROVEN gate: the unproven twin never carries on its own either", async () => {
+    const [, twin] = aw.unprovenCollision;
+    const e = await auditNew("approval-not-carried", "ap_cu_twin");
+    expect(["unproven", "collision-member-unproven"]).toContain(e.reason);
+    expect((await mapped(twin)).proven).toBe(false);
+  });
+
+  it("APPROVAL-CARRIED gate: a promotion on a proven version in a replaying lineage, whose cited approval was not carried, is not carried", async () => {
+    const e1 = (aw.v.bp_ev as { versionHash: string }[])[1]?.versionHash as string;
+    expect((await mapped(e1)).proven).toBe(true);
+    expect((await promo("promo_ev_gate")).migration_status).toBe("uncarried");
+    expect((await auditNew("promotion-not-carried", "promo_ev_gate")).reason).toBe(
+      "approval-not-carried"
+    );
+  });
+
+  it("APPROVAL-SAME-VERSION gate: a promotion citing a CARRIED approval of another version is not carried", async () => {
+    expect((await approval("ap_ev_good")).status).toBe("approved");
+    expect((await promo("promo_ev_xver")).migration_status).toBe("uncarried");
+    expect((await auditNew("promotion-not-carried", "promo_ev_xver")).reason).toBe(
+      "approval-version-mismatch"
+    );
+  });
+
+  it("dangling approvals and promotions (a version that was never stored) lose their authority, with audit rows", async () => {
+    expect((await approval("ap_ghost")).status).toBe("superseded");
+    expect((await approval("ap_ghost_pend")).status).toBe("superseded");
+    expect((await auditNew("approval-not-carried", "ap_ghost")).reason).toBe("dangling-version");
+    expect((await promo("promo_ghost")).migration_status).toBe("uncarried");
+    expect((await promo("promo_ghost")).version_hash).toBe(aw.ghost);
+    expect(await getProduction("bp_cu")).toBeUndefined();
+    expect(live.approvals.byReason["dangling-version"]).toBe(2);
+  });
+
+  it("--verify: a replay-mismatch lineage keeps convertedAll false (it blocks the 6.3 drop); an unproven version holding a CARRIED promotion is reported too", async () => {
+    const v = await verifyAuthoring(pool);
+    expect(v.convertedAll).toBe(false);
+    expect([...new Set(v.replayMismatches.map((m) => m.lineage))].sort()).toEqual([
+      "bp_chain",
+      "bp_s2",
+    ]);
+    expect(v.unprovenWithAuthority).toEqual([]);
+    // an unproven version whose promotion still counts is authority the migration must never leave
+    const [, twin] = aw.unprovenCollision;
+    const twinNew = (await mapped(twin)).new_hash;
+    await pool.query(
+      `INSERT INTO app.blueprint_promotions (id, blueprint_id, version_hash, report_hash, approval_id, action, actor)
+       VALUES ('promo_forged', 'bp_cu', $1, 'r_x', 'ap_cu_twin', 'promote', 'mallory')`,
+      [twinNew]
+    );
+    expect((await verifyAuthoring(pool)).unprovenWithAuthority).toContain(twin);
+    await pool.query("DELETE FROM app.blueprint_promotions WHERE id = 'promo_forged'");
+  });
+
+  it("ROLLBACK is an authority path: never to an uncarried promotion, never on a superseded approval", async () => {
+    const rb = aw.v.bp_rb as { versionHash: string }[];
+    const v1 = (await mapped((rb[1] as { versionHash: string }).versionHash)).new_hash;
+    const v2 = (await mapped((rb[2] as { versionHash: string }).versionHash)).new_hash;
+    expect((await getProduction("bp_rb"))?.versionHash).toBe(v2);
+    // an uncarried promotion is history
+    const refused = async (hash: string) =>
+      rollback({ blueprintId: "bp_rb", versionHash: hash, actor: "alice" }).then(
+        () => undefined,
+        (e: unknown) => e
+      );
+    await pool.query(
+      "UPDATE app.blueprint_promotions SET migration_status = 'uncarried' WHERE id = 'promo_rb1'"
+    );
+    const e1 = await refused(v1);
+    expect(e1).toBeInstanceOf(UserFacingError);
+    expect((e1 as UserFacingError).status).toBe(422);
+    await pool.query(
+      "UPDATE app.blueprint_promotions SET migration_status = NULL WHERE id = 'promo_rb1'"
+    );
+    // an approval no longer approved
+    await pool.query("UPDATE app.approvals SET status = 'superseded' WHERE id = 'ap_rb1'");
+    const e2 = await refused(v1);
+    expect(e2).toBeInstanceOf(UserFacingError);
+    expect((e2 as UserFacingError).status).toBe(422);
+    expect((await getProduction("bp_rb"))?.versionHash).toBe(v2); // nothing moved
+    expect(
+      await count("SELECT count(*) AS n FROM app.blueprint_promotions WHERE action = 'rollback'")
+    ).toBe(0);
+    // an approval about ANOTHER version does not authorise it either
+    await pool.query(
+      "UPDATE app.approvals SET status = 'approved', version_hash = $2 WHERE id = $1",
+      ["ap_rb1", v2]
+    );
+    expect(await refused(v1)).toBeInstanceOf(UserFacingError);
+    // with intact authority the rollback works, and lands as a carried (NULL) row that is served
+    await pool.query("UPDATE app.approvals SET version_hash = $2 WHERE id = $1", ["ap_rb1", v1]);
+    const ok = await rollback({ blueprintId: "bp_rb", versionHash: v1, actor: "alice" });
+    expect(ok.action).toBe("rollback");
+    expect((await getProduction("bp_rb"))?.versionHash).toBe(v1);
+    // and a loser lineage / uncarried-only lineage cannot be rolled back at all
+    const sHead = (
+      await mapped((aw.v.bp_s1 as { versionHash: string }[])[1]?.versionHash as string)
+    ).new_hash;
+    const e3 = await rollback({ blueprintId: "bp_s2", versionHash: sHead, actor: "alice" }).then(
+      () => undefined,
+      (e: unknown) => e
+    );
+    expect((e3 as UserFacingError).status).toBe(422);
+    expect(await getProduction("bp_s2")).toBeUndefined();
+  });
+
+  it("settling an approval is conditional on it still being PENDING (a vote racing the migration cannot write `approved` onto a superseded row)", async () => {
+    for (const [id, status] of [
+      ["ap_race_sup", "superseded"],
+      ["ap_race_pend", "pending"],
+    ] as const)
+      await pool.query(
+        `INSERT INTO app.approvals (id, blueprint_id, version_hash, report_hash, status, execution_id, created_by)
+         VALUES ($1, 'bp_rb', 'sha256:${"c".repeat(64)}', 'r_x', $2, $1, 'alice')`,
+        [id, status]
+      );
+    expect(await setApprovalStatus("ap_race_sup", "approved")).toBe(false);
+    expect((await approval("ap_race_sup")).status).toBe("superseded");
+    expect(await setApprovalStatus("ap_race_pend", "approved")).toBe(true);
+    expect((await approval("ap_race_pend")).status).toBe("approved");
+    expect(await setApprovalStatus("ap_race_pend", "rejected")).toBe(false); // settled once
+    expect((await approval("ap_race_pend")).status).toBe("approved");
   });
 });
 

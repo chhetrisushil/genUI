@@ -108,7 +108,7 @@ export async function runAuthoringMigrationCli(
       const v = await verifyAuthoring(pool);
       write(v);
       log(
-        `${MIGRATION_ID} VERIFY: recorded ${v.recorded}, legacy versions ${v.legacyVersions}, unmapped ${v.unmapped.length}, legacy pointers ${v.legacyPointers}, lineages replayed ${v.lineagesChecked}, replay mismatches ${v.replayMismatches.length}, unproven versions holding an approval ${v.unprovenWithAuthority.length}`
+        `${MIGRATION_ID} VERIFY: recorded ${v.recorded}, legacy versions ${v.legacyVersions}, unmapped ${v.unmapped.length}, legacy pointers ${v.legacyPointers}, lineages replayed ${v.lineagesChecked}, replay mismatches ${v.replayMismatches.length}, unproven versions holding an approval or promotion ${v.unprovenWithAuthority.length}`
       );
       log(`convertedAll: ${v.convertedAll}`);
       return v.convertedAll ? 0 : 1;
@@ -125,6 +125,17 @@ export async function runAuthoringMigrationCli(
     latest = report;
     write(report);
     log(summaryLine(report));
+    if (report.sharedOldHashLosers.length > 0) {
+      log(
+        `\n!!! SHARED-OLD-HASH LOSER LINEAGES (${report.sharedOldHashLosers.length}): each reached a version another lineage OWNS (the same old hash made twice).`
+      );
+      log(
+        "!!! Its head carries the OTHER lineage's experienceId, it does not replay, NO authority is carried for it, and it keeps `--verify` at convertedAll=false (it blocks the 6.3 drop) until an operator resolves it."
+      );
+      for (const k of report.sharedOldHashLosers)
+        log(`!!!   lineage ${k.lineage} reaches ${k.version} owned by ${k.owner}`);
+      log("");
+    }
     for (const l of report.lineageDetails.filter((x) => x.status === "quarantined"))
       log(`  QUARANTINED lineage ${l.id} (left legacy): ${l.reasons.join("; ")}`);
     for (const l of report.lineageDetails.filter((x) => x.replay === "mismatch"))
@@ -143,6 +154,7 @@ export async function runAuthoringMigrationCli(
     const needsALook =
       report.lineages.quarantined > 0 ||
       report.versions.unconvertible > 0 ||
+      report.sharedOldHashLosers.length > 0 ||
       report.lineages.replayMismatch > 0;
     return needsALook ? 1 : 0;
   } catch (e) {
@@ -159,5 +171,5 @@ export async function runAuthoringMigrationCli(
 
 function summaryLine(r: AuthoringMigrationReport): string {
   const v = r.versions;
-  return `\n${MIGRATION_ID} ${r.dryRun ? "DRY RUN (nothing written)" : "LIVE"}${r.noop ? " — nothing to do" : ""}: versions ${v.scanned} (already ${v.alreadyConverted}, ${r.dryRun ? `would convert ${v.wouldConvert}` : `converted ${v.converted}`}, unconvertible ${v.unconvertible}, proven ${v.proven}, unproven ${v.unproven}); lineages: legacy ${r.lineages.legacy}, ${r.dryRun ? "would migrate" : "migrated"} ${r.lineages.migrated}, quarantined ${r.lineages.quarantined}, replay mismatch ${r.lineages.replayMismatch}, new-world skipped ${r.lineages.newWorldSkipped}; approvals ${r.approvals.total} (carried ${r.approvals.carried}, not carried ${r.approvals.notCarried}, pending superseded ${r.approvals.pendingSuperseded}); promotions ${r.promotions.total} (carried ${r.promotions.carried}, not carried ${r.promotions.notCarried}); collisions ${r.collisions.length}; re-keyed order keys ${r.orderKeys.rekeyed}; recorded ${r.recorded}`;
+  return `\n${MIGRATION_ID} ${r.dryRun ? "DRY RUN (nothing written)" : "LIVE"}${r.noop ? " — nothing to do" : ""}: versions ${v.scanned} (already ${v.alreadyConverted}, ${r.dryRun ? `would convert ${v.wouldConvert}` : `converted ${v.converted}`}, unconvertible ${v.unconvertible}, proven ${v.proven}, unproven ${v.unproven}); lineages: legacy ${r.lineages.legacy}, ${r.dryRun ? "would migrate" : "migrated"} ${r.lineages.migrated}, quarantined ${r.lineages.quarantined}, replay mismatch ${r.lineages.replayMismatch}, new-world skipped ${r.lineages.newWorldSkipped}; approvals ${r.approvals.total} (carried ${r.approvals.carried}, not carried ${r.approvals.notCarried}, pending superseded ${r.approvals.pendingSuperseded}); promotions ${r.promotions.total} (carried ${r.promotions.carried}, not carried ${r.promotions.notCarried}); collisions ${r.collisions.length}; shared-old-hash losers ${r.sharedOldHashLosers.length}; re-keyed order keys ${r.orderKeys.rekeyed}; recorded ${r.recorded}`;
 }

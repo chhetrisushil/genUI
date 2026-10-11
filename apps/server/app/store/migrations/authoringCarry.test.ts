@@ -103,6 +103,7 @@ describe("decidePromotionCarry", () => {
     versionProven: true,
     lineageReplays: true,
     approvalCarried: true,
+    approvalSameVersion: true,
     collision: NO_COLLISION,
   };
   it("carries only with a proven version AND a carried approval", () => {
@@ -113,6 +114,12 @@ describe("decidePromotionCarry", () => {
       reason: "approval-not-carried",
     });
     expect(decidePromotionCarry({ ...p, lineageReplays: false }).carried).toBe(false);
+  });
+  it("a promotion citing an approval of ANOTHER version is not carried, even when that approval was", () => {
+    expect(decidePromotionCarry({ ...p, approvalSameVersion: false })).toEqual({
+      carried: false,
+      reason: "approval-version-mismatch",
+    });
   });
   it("does not carry across a disagreeing collision", () => {
     const c = collisionStateOf([

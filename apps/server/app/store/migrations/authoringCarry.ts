@@ -13,8 +13,8 @@ import { type PresubmitReport, canonicalReportString } from "@genui/shared";
 //      new hash): the colliding old versions share ONE new hash, so a carry would approve all of
 //      them. The group carries only if EVERY member was approved AND proven AND in a replaying
 //      lineage; if any member is not (they DISAGREE), NONE is carried.
-// A promotion is carried only if its version is proven, its lineage replays, the group agrees and
-// the approval it cites was itself carried.
+// A promotion is carried only if its version is proven, its lineage replays, the group agrees, the
+// approval it cites was itself carried AND is about the promotion's own version.
 
 export type ApprovalStatus = "pending" | "approved" | "rejected" | string;
 
@@ -83,6 +83,8 @@ export interface PromotionCarryInput {
   lineageReplays: boolean;
   /** The approval the promotion cites was carried. */
   approvalCarried: boolean;
+  /** The cited approval is about THIS promotion's version (compared on the OLD hashes). */
+  approvalSameVersion: boolean;
   collision: CollisionState;
 }
 export function decidePromotionCarry(i: PromotionCarryInput): {
@@ -94,6 +96,8 @@ export function decidePromotionCarry(i: PromotionCarryInput): {
   if (i.collision.collides && (!i.collision.allApproved || !i.collision.allEligible))
     return { carried: false, reason: "collision-disagree" };
   if (!i.approvalCarried) return { carried: false, reason: "approval-not-carried" };
+  // An approval of ANOTHER version carries its own authority to that version, not to this one.
+  if (!i.approvalSameVersion) return { carried: false, reason: "approval-version-mismatch" };
   return { carried: true };
 }
 

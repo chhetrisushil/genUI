@@ -147,6 +147,8 @@ export interface PromotionRecord {
   action: "promote" | "rollback";
   actor: string;
   createdAt: string;
+  /** `uncarried`: the migration could not prove it; history only, never a rollback target. */
+  migrationStatus?: "uncarried";
 }
 
 export interface GovernanceView {

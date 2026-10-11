@@ -177,8 +177,22 @@ export class GovernancePanel extends LitElement {
     const proms = this.view?.promotions ?? [];
     if (proms.length === 0) return "";
     const currentVersion = this.view?.production?.versionHash;
+    // Rollback targets: a promotion the rehash could not prove, or whose approval is no longer
+    // `approved`, is history only (the server refuses it too).
+    const approvedIds = new Set(
+      (this.view?.approvals ?? []).filter((a) => a.status === "approved").map((a) => a.id)
+    );
     const promotedVersions = [
-      ...new Set(proms.filter((p) => p.action === "promote").map((p) => p.versionHash)),
+      ...new Set(
+        proms
+          .filter(
+            (p) =>
+              p.action === "promote" &&
+              p.migrationStatus !== "uncarried" &&
+              approvedIds.has(p.approvalId)
+          )
+          .map((p) => p.versionHash)
+      ),
     ];
     return html`
       <details>

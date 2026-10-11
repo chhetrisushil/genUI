@@ -375,16 +375,23 @@ export function createAuthoringService(deps: AuthoringDeps) {
     let cur = g;
     let matchesStored = true;
     for (const rec of ops) {
-      // A record that made no version (the migration keeps a refine that changed nothing as an
-      // event whose base is its result) leaves the chain where it was.
-      if (rec.resultVersion === rec.baseVersion) continue;
+      // A record whose base IS its result (the migration keeps a refine that changed nothing as such
+      // an event) is NOT skipped unchecked: its op is applied and must reproduce that same hash (the
+      // base's content, below), so the chain stays where it was only if the op really changes nothing.
       const out = reduceAuthoringOp({ base: cur, op: rec.op, legacyBind: true });
       if (!out.ok)
         throw new UserFacingError(
           `scrub failed replaying op seq ${rec.seq}: ${out.finding.message}`,
           500
         );
-      const reduced: Experience = { ...out.experience, experienceId: lineage.id, meta: cur.meta };
+      // A no-op record's result IS its base, so the applied child must equal the base's CONTENT: it
+      // would otherwise differ only by `parents` (a child names its base as its parent).
+      const reduced: Experience = {
+        ...out.experience,
+        experienceId: lineage.id,
+        meta: cur.meta,
+        ...(rec.resultVersion === rec.baseVersion && { parents: cur.parents }),
+      };
       let reHash: string | undefined;
       try {
         reHash = mintVersionHash(reduced);

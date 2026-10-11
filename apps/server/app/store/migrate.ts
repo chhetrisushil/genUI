@@ -46,6 +46,8 @@ export const AUTHORING_REHASH_DDL = `
       migration_id text NOT NULL,
       created_at   timestamptz NOT NULL DEFAULT now()
     );
+    -- Append-only per RUN: the id carries the run, a clash does nothing.
+    ALTER TABLE app.authoring_migration_audit ADD COLUMN IF NOT EXISTS run_id text NOT NULL DEFAULT '';
     CREATE INDEX IF NOT EXISTS idx_authoring_audit_kind ON app.authoring_migration_audit (kind, subject_id);
     ALTER TABLE app.blueprint_promotions ADD COLUMN IF NOT EXISTS migration_status text;
 `;
