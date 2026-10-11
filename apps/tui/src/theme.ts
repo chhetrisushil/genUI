@@ -10,7 +10,7 @@ export const theme = {
   ok: "#34d399",
   warning: "#fbbf24",
   critical: "#f87171",
-  /** Series colors for multi-series timeseries (matches widgets-lit SERIES_COLORS intent). */
+  /** Series colors for multi-series timeseries. */
   series: ["#6366f1", "#34d399", "#fbbf24", "#f87171", "#22d3ee", "#a78bfa"],
 } as const;
 

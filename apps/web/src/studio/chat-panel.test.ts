@@ -22,6 +22,10 @@ describe("chat-panel agent answer panels", () => {
     expect(customElements.get("lu-a2ui-view")).toBeDefined();
     await (el as unknown as { updateComplete: Promise<unknown> }).updateComplete;
     expect(el.shadowRoot?.textContent).toContain("Answer: revenue is up");
-    expect(panel.shadowRoot?.querySelector("gx-a2ui-view")).toBeNull();
+    // No legacy gx-* element anywhere in the panel (the static guard G-C bans defining one).
+    const legacy = [...(panel.shadowRoot?.querySelectorAll("*") ?? [])].filter((e) =>
+      e.localName.startsWith("gx-")
+    );
+    expect(legacy).toEqual([]);
   });
 });
