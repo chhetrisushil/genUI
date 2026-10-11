@@ -166,6 +166,8 @@ function startAuthoringServer(): void {
 async function main(): Promise<void> {
   startAuthoringServer();
   writeGeneratedLocales();
+  // migrateLoomDb() normalises the shared test DB first (drops legacy objects an older branch's test
+  // infra may have recreated, restores the CHECKs) so the server's pre-6.3 boot guard sees a clean one.
   const [loom, domain] = await Promise.all([migrateLoomDb(), seedDomainDb()]);
   await Promise.all([loom.end(), domain.end()]);
   // main.ts auto-runs on import (starts HTTP on GENUI_HTTP_PORT, serving the SPA).

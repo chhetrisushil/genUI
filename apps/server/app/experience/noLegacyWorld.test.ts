@@ -605,6 +605,23 @@ describe("G-F / G-F2: store/migrations/** is gone and nothing imports it", () =>
     expect(fs.existsSync(path.join(REPO, "apps/server/app/store/legacyGuard.ts"))).toBe(true);
   });
 
+  it("production code never reaches the test DB normaliser (the boot guard must stay able to refuse)", () => {
+    const main = fs.readFileSync(path.join(REPO, "apps/server/app/main.ts"), "utf8");
+    expect(main).not.toMatch(/dropLegacyObjectsForTest/);
+    const app = walk(path.join(REPO, "apps/server/app")).filter(
+      (f) => /\.tsx?$/.test(f) && !/\.(test|itest)\.tsx?$|\.test-support\.ts$/.test(f)
+    );
+    expect(app.length).toBeGreaterThan(150); // not vacuous
+    const bad = app.filter((f) => {
+      const src = fs.readFileSync(f, "utf8");
+      return (
+        /dropLegacyObjectsForTest/.test(src) ||
+        moduleSpecifiers(src).some((spec) => /(^|\/)test\/db(\.ts)?$/.test(spec))
+      );
+    });
+    expect(bad.map((f) => path.relative(REPO, f))).toEqual([]);
+  });
+
   it("fires on each way of reaching the deleted directory (negative cases)", () => {
     const run = (src: string, file = "apps/server/app/services/x.ts") =>
       migrationsImportViolations(src, file);

@@ -7,7 +7,7 @@ import {
   assertNoLegacyObjects,
   readLegacyObjects,
 } from "../app/store/legacyGuard";
-import { TEST_DOMAIN_URL, bootstrapLoomDb } from "./db";
+import { TEST_DOMAIN_URL, bootstrapLoomDb, dropLegacyObjectsForTest } from "./db";
 
 // The pre-6.3 boot guard against Postgres, and at PROCESS level: the real `app/main.ts` exits 1 with
 // the fix when the database still holds a legacy object, before it migrates, sweeps or listens. It runs
@@ -112,4 +112,28 @@ describe("the pre-6.3 boot guard", () => {
       await pool.query("DROP TABLE app.blueprint_versions");
     }
   }, 120_000);
+
+  it("the TEST reset normalises a database an older branch polluted: legacy objects gone, CHECKs back", async () => {
+    // What an older branch's test infra does: recreate the legacy objects and remove the CHECKs.
+    await pool.query("CREATE TABLE app.blueprint_versions (version_hash text PRIMARY KEY)");
+    await pool.query(
+      "ALTER TABLE app.checkpoints ADD COLUMN public_layout jsonb, ADD COLUMN private_manifest jsonb"
+    );
+    const { rows: checks } = await pool.query<{ conname: string; t: string }>(
+      "SELECT conname, conrelid::regclass::text AS t FROM pg_constraint WHERE conname LIKE 'chk\\_%\\_new\\_hash'"
+    );
+    expect(checks.length).toBeGreaterThan(0);
+    for (const c of checks) await pool.query(`ALTER TABLE ${c.t} DROP CONSTRAINT ${c.conname}`);
+    expect(await readLegacyObjects(pool)).toHaveLength(3);
+
+    await bootstrapLoomDb(pool); // the step every itest runs first
+
+    expect(await readLegacyObjects(pool)).toEqual([]);
+    const after = await pool.query(
+      "SELECT conname FROM pg_constraint WHERE conname LIKE 'chk\\_%\\_new\\_hash'"
+    );
+    expect(after.rowCount).toBe(checks.length);
+    await dropLegacyObjectsForTest(pool); // idempotent on a clean database
+    expect(await readLegacyObjects(pool)).toEqual([]);
+  }, 60_000);
 });
