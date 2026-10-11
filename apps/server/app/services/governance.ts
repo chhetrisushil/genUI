@@ -43,7 +43,7 @@ import {
   setApprovalStatus,
 } from "../store/governance";
 import { listToolInfo } from "../wiring";
-import { hasSecondPersonApproval, mayVote, selfApprovalAllowed } from "./approvalPolicy";
+import { hasSecondPersonApproval, mayReview, mayVote, selfApprovalAllowed } from "./approvalPolicy";
 import { authoringPreviewWire } from "./experience";
 import { evaluateReleaseLocales, releasePolicy } from "./release-locales";
 
@@ -324,6 +324,13 @@ export interface InboxPage {
 }
 
 export const INBOX_MAX_LIMIT = 100;
+/** Rows fetched per SQL round trip, and the hard cap on rows scanned per request. */
+export const INBOX_BATCH = 100;
+export const INBOX_SCAN_CAP = 1000;
+
+// created_at::text from Postgres ("2026-10-11 00:00:59.123456+00") or its ISO spelling, then an id.
+const CURSOR_AT = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|[+-]\d{2}(:?\d{2})?)$/;
+const CURSOR_ID = /^[A-Za-z0-9_-]{1,64}$/;
 export const INBOX_DEFAULT_LIMIT = 25;
 
 const encodeCursor = (at: string, id: string): string =>
@@ -335,7 +342,12 @@ function decodeCursor(raw: string): { at: string; id: string } {
       at?: unknown;
       id?: unknown;
     };
-    if (typeof v.at === "string" && typeof v.id === "string" && !Number.isNaN(Date.parse(v.at)))
+    if (
+      typeof v.at === "string" &&
+      typeof v.id === "string" &&
+      CURSOR_AT.test(v.at) &&
+      CURSOR_ID.test(v.id)
+    )
       return { at: v.at, id: v.id };
   } catch {
     /* falls through */
@@ -344,8 +356,8 @@ function decodeCursor(raw: string): { at: string; id: string } {
 }
 
 /**
- * The PENDING approvals `userId` may vote on right now: EXACTLY `castVote`'s rule (the same
- * `mayVote` predicate), minus the ones they already voted on (nothing left to do there). The SQL
+ * The PENDING approvals `userId` may vote on right now: `castVote`'s rule (`mayVote`) narrowed by
+ * `mayReview` (listed or creator, so the opt-out's open list is not discoverable), minus the ones they already voted on (nothing left to do there). The SQL
  * is a coarse prefilter; the exact predicate runs here, over keyset batches, until the page is full.
  */
 export async function pendingApprovalsFor(
@@ -360,12 +372,19 @@ export async function pendingApprovalsFor(
   const items: InboxItem[] = [];
   let last: { at: string; id: string } | undefined;
   let more = false;
+  let scanned = 0;
   for (;;) {
-    const batch = await pendingApprovalCandidates(userId, cursor, limit + 1);
+    const batch = await pendingApprovalCandidates(
+      userId,
+      cursor,
+      INBOX_BATCH,
+      selfApprovalAllowed()
+    );
     for (const c of batch) {
       const a = c.approval;
       cursor = { at: c.cursorAt, id: a.id };
-      if (!mayVote(a.approvers, a.createdBy, userId)) continue;
+      scanned++;
+      if (!mayReview(a.approvers, a.createdBy, userId)) continue;
       if (items.length === limit) {
         more = true;
         break;
@@ -382,7 +401,11 @@ export async function pendingApprovalsFor(
       });
       last = cursor;
     }
-    if (more || batch.length < limit + 1) break;
+    if (more || batch.length < INBOX_BATCH) break;
+    if (scanned >= INBOX_SCAN_CAP) {
+      // Scan budget spent: hand back a cursor at the last row SCANNED so the client continues.
+      return { items, next: encodeCursor(cursor?.at ?? "", cursor?.id ?? "") };
+    }
   }
   return {
     items,
@@ -405,7 +428,7 @@ export async function previewForApprover(input: {
   if (
     !approval ||
     approval.status !== "pending" ||
-    !mayVote(approval.approvers, approval.createdBy, input.approver)
+    !mayReview(approval.approvers, approval.createdBy, input.approver)
   )
     throw new UserFacingError("approval not found", 404);
   const [lineage, version] = await Promise.all([

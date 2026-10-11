@@ -30,6 +30,22 @@ export function mayVote(
 }
 
 /**
+ * Whether `caller` may DISCOVER and READ an approval (the inbox listing and the approver preview).
+ * Strictly narrower than `mayVote`: in the opt-out an empty approver list lets anyone VOTE, but
+ * that must not become "anyone may list and read everyone's pending work", so reading also needs
+ * the caller to be a listed approver or the approval's creator. Default mode: unchanged.
+ */
+export function mayReview(
+  approvers: readonly string[],
+  createdBy: string,
+  caller: string
+): boolean {
+  return (
+    mayVote(approvers, createdBy, caller) && (approvers.includes(caller) || caller === createdBy)
+  );
+}
+
+/**
  * Two-person provenance of a SETTLED approval: at least one `approve` vote from a principal who is
  * a listed approver and is not the approval's creator. Re-checked at promote/rollback (not only at
  * vote time) so an approval minted under the opt-out era, or carried by the A3 migration, cannot

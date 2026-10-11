@@ -169,14 +169,15 @@ export interface InboxCandidate {
 /**
  * A keyset page of PENDING approvals that MAY concern `userId`, newest first: the caller is a
  * listed approver (or the list is empty, which only the opt-out lets anyone vote on), has not voted
- * yet, and the version the approval binds still exists. This is a COARSE, index-friendly prefilter
- * — the service applies the exact `mayVote` predicate on top, so the policy lives in one place.
+ * yet, and the version the approval binds still exists. This is a prefilter mirroring `mayReview` per policy
+ * — the service still applies the exact predicate on top (it is the authority), so the policy lives in one place.
  * Superseded / settled approvals never match (`status = 'pending'`).
  */
 export async function pendingApprovalCandidates(
   userId: string,
   after: { at: string; id: string } | undefined,
-  limit: number
+  limit: number,
+  selfApprovalAllowed = false
 ): Promise<InboxCandidate[]> {
   const { rows } = await appDb.query(
     `SELECT a.*, a.created_at::text AS cursor_at, l.title AS lineage_title,
@@ -189,12 +190,16 @@ export async function pendingApprovalCandidates(
        JOIN app.authoring_versions av ON av.version_hash = a.version_hash
        LEFT JOIN app.users u ON u.id = a.created_by
       WHERE a.status = 'pending'
-        AND (a.approvers @> to_jsonb($1::text) OR jsonb_array_length(a.approvers) = 0)
+        AND (
+          ($5::boolean AND (a.approvers @> to_jsonb($1::text)
+                            OR (jsonb_array_length(a.approvers) = 0 AND a.created_by = $1)))
+          OR (NOT $5::boolean AND a.approvers @> to_jsonb($1::text) AND a.created_by <> $1)
+        )
         AND NOT EXISTS (SELECT 1 FROM app.approval_votes v WHERE v.approval_id = a.id AND v.approver = $1)
         AND ($2::timestamptz IS NULL OR (a.created_at, a.id) < ($2::timestamptz, $3::text))
       ORDER BY a.created_at DESC, a.id DESC
       LIMIT $4`,
-    [userId, after?.at ?? null, after?.id ?? null, limit]
+    [userId, after?.at ?? null, after?.id ?? null, limit, selfApprovalAllowed]
   );
   return rows.map((r) => ({
     approval: toApproval(r),
