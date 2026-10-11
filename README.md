@@ -360,9 +360,13 @@ can restore the old behaviour (empty `approvers` means any signed-in user; self-
 `doctor` is the CI gate: every check that reads the composition runs against the
 real one, so a skipped check means an input genuinely is not wired, not that the
 config was never loaded. Two are skipped by design (no agent memory store, no
-encrypting store); the verify advisory names the step-factory targets loom's
-static reach analysis cannot resolve, which `capabilities/grants.test.ts` covers
-by import closure instead.
+encrypting store), which is what "2 could not run" means. Verify carries no
+coverage advisory: every flow's runner body is analysed, including the two pure
+ones (`apply-authoring-operation`, `presubmit`, whose runners never touch `ctx`),
+which loom's compiler reported as "no runner-body analysis" until loom #573 kept
+an empty reach for a runner it read. Its one warn is `tool-watch`'s `read`
+effect class over an effect that declares no class. What the reach analysis
+cannot follow, `capabilities/grants.test.ts` covers by import closure instead.
 
 Durable timer wakes are **lease-owned**: a replica claims an execution before
 resuming it, so under `GENUI_CLUSTER=1` a wake runs once rather than on every
