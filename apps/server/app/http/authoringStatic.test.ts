@@ -165,6 +165,9 @@ describe("authoring static serving", () => {
     expect(again.headers.etag).toBe(etag);
     const stale = await get("/authoring/", "GET", { "if-none-match": '"other"' });
     expect(stale.status).toBe(200);
+    // weak validators, a comma list and `*` match too (RFC 9110 weak comparison)
+    for (const inm of [`W/${etag}`, `"other", ${etag}`, "*"])
+      expect((await get("/authoring/", "GET", { "if-none-match": inm })).status, inm).toBe(304);
     // the immutable hashed asset needs no validator
     expect((await get("/authoring/assets/main-AbC123_x.js")).headers.etag).toBeUndefined();
   });
@@ -254,6 +257,8 @@ describe("authoring static serving with no dist", () => {
         expect(r.status, u).toBe(404);
         expect(r.headers["content-type"]).toContain("text/html");
         expect(r.body).toContain("not built");
+        expect(r.headers["content-security-policy"], u).toContain("frame-ancestors 'none'");
+        expect(r.headers["x-frame-options"], u).toBe("DENY");
       }
       expect((await get("/api/health")).body).toBe("outside");
       expect(warns).toHaveLength(1);
