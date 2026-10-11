@@ -1,12 +1,14 @@
+import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import type * as http from "node:http";
 import * as path from "node:path";
+import { realInside, resolveInside } from "./containment";
 import { CONTENT_TYPES } from "./contentTypes";
 
 // The built authoring app (apps/authoring/dist), served by the main server under /authoring/.
 //
 // Same shape as the web app's static serving in server.ts (read the file per request, so a rebuild
-// is picked up without a restart; no extra security headers beyond what that code sets), with the
+// is picked up without a restart), with the
 // production requirements the web app's version never needed:
 //   - the vite `base` is /authoring/, so every asset URL is emitted under the prefix and the app's
 //     API / locale requests stay absolute and same-origin (/api, /locales) — no proxy, no CORS;
@@ -16,7 +18,10 @@ import { CONTENT_TYPES } from "./contentTypes";
 //     page) for extension-less app routes UNDER THE PREFIX ONLY; a missing file with an extension is
 //     a plain 404, never an HTML document served as a script;
 //   - a resolved path must stay inside the dist root (raw `..`, encoded `%2e%2e`, NUL, backslash);
-//   - source maps are never served (the web app serves none either).
+//   - source maps and dotfiles (`.env`, `.vite/manifest.json`) are never served; a symlink that
+//     resolves outside the dist is a 404;
+//   - HTML carries a CSP (frame-ancestors 'none'), X-Frame-Options and Referrer-Policy; no-cache
+//     responses carry an ETag and answer If-None-Match with 304.
 
 export const AUTHORING_PREFIX = "/authoring";
 
@@ -28,7 +33,19 @@ const TYPES: Record<string, string> = {
   ".txt": "text/plain",
 };
 
-const HASHED_ASSET = /^assets\/[^/]+-[A-Za-z0-9_-]{8,}\.[A-Za-z0-9]+$/;
+// Rollup/vite emit an 8-character content hash (`name-AbC123_x.js`). Pinned to exactly 8 so an
+// ordinary hyphenated name (`my-component.js`) is not mistaken for a hashed, immutable asset.
+const HASHED_ASSET = /^assets\/[^/]+-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+$/;
+
+// HTML responses are never frameable and send no referrer: the published page carries a capability
+// token in its path. The CSP matches what the built app needs (no inline script; one inline style,
+// lit's style tags / adoptedStyleSheets; a data: favicon).
+const HTML_HEADERS = {
+  "content-security-policy":
+    "frame-ancestors 'none'; default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; object-src 'none'",
+  "x-frame-options": "DENY",
+  "referrer-policy": "no-referrer",
+} as const;
 
 export type AuthoringHandler = (
   req: http.IncomingMessage,
@@ -57,7 +74,21 @@ export function createAuthoringStatic(
     );
   }
 
+  const indexPath = path.join(root, "index.html");
+  const plain404 = (res: http.ServerResponse, method: string | undefined): void => {
+    res.writeHead(404, {
+      "content-type": "text/plain; charset=utf-8",
+      "cache-control": "no-cache",
+    });
+    res.end(method === "HEAD" ? undefined : "Not found");
+  };
+  // The "not built" page only when there is no index.html at all; a missing file on a built dist is
+  // a plain 404.
   const notFound = (res: http.ServerResponse, method: string | undefined): void => {
+    if (fs.existsSync(indexPath)) {
+      plain404(res, method);
+      return;
+    }
     res.writeHead(404, { "content-type": "text/html; charset=utf-8", "cache-control": "no-cache" });
     res.end(method === "HEAD" ? undefined : NOT_BUILT_HTML);
   };
@@ -84,14 +115,15 @@ export function createAuthoringStatic(
       res.writeHead(400).end();
       return true;
     }
-    const target = path.resolve(root, rel);
-    if (target !== root && !target.startsWith(root + path.sep)) {
+    const target = resolveInside(root, rel);
+    if (target === null) {
       res.writeHead(403).end();
       return true;
     }
     const relPosix = path.relative(root, target).split(path.sep).join("/");
     const ext = path.extname(relPosix);
-    if (ext === ".map") {
+    // Dotfiles (.env, .vite/manifest.json, .npmrc.bak) are never served, at any depth.
+    if (ext === ".map" || relPosix.split("/").some((seg) => seg.startsWith("."))) {
       notFound(res, req.method);
       return true;
     }
@@ -102,23 +134,37 @@ export function createAuthoringStatic(
     const wantsAsset = !isPublicPage && relPosix !== "" && ext !== "";
     const file = wantsAsset ? target : path.join(root, isPublicPage ? "public.html" : "index.html");
 
-    fs.readFile(file, (err, data) => {
-      if (err) {
-        notFound(res, req.method);
-        return;
+    void (async () => {
+      let data: Buffer;
+      try {
+        // realpath the root per request too, so a dist that appears (or is swapped) later is judged
+        // against where it really is; a symlink resolving outside it is a 404.
+        const real = await realInside(root, file);
+        if (real === null) return notFound(res, req.method);
+        data = await fs.promises.readFile(real);
+      } catch {
+        return notFound(res, req.method);
       }
       const served = path.basename(file);
-      res.writeHead(200, {
+      const immutable = wantsAsset && HASHED_ASSET.test(relPosix);
+      const headers: http.OutgoingHttpHeaders = {
         "content-type": contentType(served),
-        "content-length": data.length,
-        "cache-control":
-          wantsAsset && HASHED_ASSET.test(relPosix)
-            ? "public, max-age=31536000, immutable"
-            : "no-cache",
+        "cache-control": immutable ? "public, max-age=31536000, immutable" : "no-cache",
         "x-content-type-options": "nosniff",
-      });
+      };
+      if (served.endsWith(".html")) Object.assign(headers, HTML_HEADERS);
+      if (!immutable) {
+        const etag = `"${crypto.createHash("sha1").update(data).digest("base64url")}"`;
+        headers.etag = etag;
+        if (req.headers["if-none-match"] === etag) {
+          res.writeHead(304, headers).end();
+          return;
+        }
+      }
+      headers["content-length"] = data.length;
+      res.writeHead(200, headers);
       res.end(req.method === "HEAD" ? undefined : data);
-    });
+    })();
     return true;
   };
 }
