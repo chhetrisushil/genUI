@@ -611,6 +611,7 @@
   "move focused widget": "move focused widget",
   "move to:": "move to:",
   "move {id} → {parent}": "move {id} → {parent}",
+  "name at least one approver other than yourself (two-person rule; GENUI_ALLOW_SELF_APPROVAL=1 lifts it for single-user installs)": "name at least one approver other than yourself (two-person rule; GENUI_ALLOW_SELF_APPROVAL=1 lifts it for single-user installs)",
   "needs attention": "needs attention",
   "no data": "no data",
   "no data yet": "no data yet",

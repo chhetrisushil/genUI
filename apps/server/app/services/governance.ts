@@ -45,6 +45,7 @@ import {
   setApprovalStatus,
 } from "../store/governance";
 import { listToolInfo } from "../wiring";
+import { mayVote, selfApprovalAllowed } from "./approvalPolicy";
 import { evaluateReleaseLocales, releasePolicy } from "./release-locales";
 
 // ── Governance service: presubmit → approval → promote (design §7/§8) ────────
@@ -196,6 +197,11 @@ export async function submitForApproval(input: {
   }
   const requiredQuorum = Math.max(1, input.requiredQuorum ?? 1);
   const approvers = input.approvers ?? [];
+  if (!selfApprovalAllowed() && !approvers.some((a) => a !== input.createdBy))
+    throw new UserFacingError(
+      "name at least one approver other than yourself (two-person rule; GENUI_ALLOW_SELF_APPROVAL=1 lifts it for single-user installs)",
+      422
+    );
   const approvalId = newId("appr");
   const executionId = `approval-${approvalId}`;
   const gateInput: ApprovalGateInput = {
@@ -243,12 +249,13 @@ export async function castVote(input: {
   comment?: string;
 }): Promise<VoteResult> {
   const approval = await getApproval(input.approvalId);
-  if (!approval) throw new UserFacingError("approval not found", 404);
+  // A non-approver (and, under the two-person rule, the approval's own creator) gets the SAME 404
+  // as an unknown id, BEFORE any status is revealed: the vote route is not an oracle for which
+  // approvals exist or what state they are in.
+  if (!approval || !mayVote(approval.approvers, approval.createdBy, input.approver))
+    throw new UserFacingError("approval not found", 404);
   if (approval.status !== "pending")
     throw new UserFacingError(`approval already ${approval.status}`, 409);
-  if (approval.approvers.length > 0 && !approval.approvers.includes(input.approver)) {
-    throw new UserFacingError("you are not an approver for this request", 403);
-  }
   try {
     await recordVote({
       approvalId: input.approvalId,
