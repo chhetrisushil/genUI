@@ -14,19 +14,18 @@ import type {
   CreateWidgetExperimentRequest,
   DashboardDetail,
   DashboardSummary,
+  DisplayEditOp,
   ExperimentResults,
   ExperimentSummary,
   ForkResponse,
   GenerateResponse,
   HydrateRequest,
   HydrationResponse,
-  LayoutOp,
   LoginResponse,
   NavItem,
   NotificationInfo,
   PatchLayoutRequest,
   PatchLayoutResponse,
-  PublicLayoutSchema,
   PublicPageResponse,
   PublishResponse,
   RefineResponse,
@@ -210,7 +209,7 @@ export class GenUIClient {
   }
 
   /** Create a dashboard whose content is an interactive report-builder form. */
-  newReportForm(): Promise<{ dashboardId: string; layout: PublicLayoutSchema }> {
+  newReportForm(): Promise<{ dashboardId: string }> {
     return this.request("POST", "/api/forms/new");
   }
 
@@ -267,9 +266,9 @@ export class GenUIClient {
   deterministicEdit(
     dashboardId: string,
     instruction: string,
-    op: LayoutOp,
+    op: DisplayEditOp,
     summary: string
-  ): Promise<{ layout: PublicLayoutSchema; checkpointId: string }> {
+  ): Promise<{ checkpointId: string }> {
     return this.request(
       "POST",
       `/api/dashboards/${dashboardId}/edit`,
@@ -313,10 +312,7 @@ export class GenUIClient {
     return this.request("GET", `/api/dashboards/${dashboardId}/chat`);
   }
 
-  restoreCheckpoint(
-    dashboardId: string,
-    checkpointId: string
-  ): Promise<{ layout: PublicLayoutSchema; checkpointId: string }> {
+  restoreCheckpoint(dashboardId: string, checkpointId: string): Promise<{ checkpointId: string }> {
     return this.request(
       "POST",
       `/api/dashboards/${dashboardId}/checkpoints/${checkpointId}/restore`

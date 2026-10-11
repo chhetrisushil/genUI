@@ -2,8 +2,10 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { messageOf } from "@genui/i18n";
-import type { GenerateResponse, PublicLayoutSchema, RefineResponse } from "@genui/shared";
+import type { GenerateResponse, RefineResponse } from "@genui/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { getHead } from "../app/store/dashboards";
+import { expectNoLegacyLayout } from "./noLayout";
 import { type ApiClient, apiClient, login, startTestServer } from "./server";
 
 /**
@@ -107,11 +109,24 @@ afterAll(async () => {
   await close?.();
 });
 
-/** Every title in a layout — the text a viewer actually reads. */
-const titles = (layout: PublicLayoutSchema): string[] => [
-  messageOf(layout.title),
-  ...layout.components.map((c) => messageOf(c.title ?? "")),
-];
+/** Every title in a response's compiled Blueprint — the text a viewer actually reads. */
+const titles = (res: { blueprint?: unknown }): string[] => {
+  const out: string[] = [];
+  const walk = (v: unknown): void => {
+    if (Array.isArray(v)) {
+      v.forEach(walk);
+      return;
+    }
+    if (v === null || typeof v !== "object") return;
+    for (const [k, x] of Object.entries(v)) {
+      if (k === "title" && typeof x === "string") out.push(messageOf(x));
+      else walk(x);
+    }
+  };
+  walk(res.blueprint);
+  if (out.length === 0) throw new Error("the response carries no Blueprint titles"); // not vacuous
+  return out;
+};
 
 const allLocalized = (values: string[]): boolean =>
   values.filter((v) => v !== "").every((v) => v.startsWith("[de] "));
@@ -127,24 +142,21 @@ describe("a locale reaches every response that carries generated content", () =>
     );
     dashboardId = res.dashboardId;
 
-    expect(allLocalized(titles(res.layout))).toBe(true);
+    expectNoLegacyLayout(res, "POST /api/generate");
+    expect(allLocalized(titles(res))).toBe(true);
     // The agent's own words land in the chat panel next to the dashboard.
     expect(res.agentSummary).toMatch(/^\[de] /);
   });
 
   it("GET /api/dashboards/:id", async () => {
-    const res = await de.json<{ layout: PublicLayoutSchema }>(
-      "GET",
-      `/api/dashboards/${dashboardId}`
-    );
-    expect(allLocalized(titles(res.layout))).toBe(true);
+    const res = await de.json<{ blueprint?: unknown }>("GET", `/api/dashboards/${dashboardId}`);
+    expectNoLegacyLayout(res, "GET /api/dashboards/:id");
+    expect(allLocalized(titles(res))).toBe(true);
   });
 
   it("POST /api/hydrate — the measure names behind the labels and headers", async () => {
-    const { layout } = await alice.json<{ layout: PublicLayoutSchema }>(
-      "GET",
-      `/api/dashboards/${dashboardId}`
-    );
+    const layout = (await getHead(dashboardId))?.layout;
+    if (layout === undefined) throw new Error("no head");
     const requests = layout.components
       .filter((c) => c.opaqueHandle !== undefined)
       .map((c) => ({ componentId: c.id, opaqueHandle: c.opaqueHandle!, priority: "P0" as const }));
@@ -165,30 +177,33 @@ describe("a locale reaches every response that carries generated content", () =>
       prompt: "focus on EMEA",
       requestId: `i18n-refine-${Date.now()}`,
     });
-    expect(allLocalized(titles(res.layout))).toBe(true);
+    expectNoLegacyLayout(res, "POST refine");
+    // The refine answer carries its data and summary; the page text is the head's wire, re-read.
+    const head = await de.json<{ blueprint?: unknown }>("GET", `/api/dashboards/${dashboardId}`);
+    expect(allLocalized(titles(head))).toBe(true);
     expect(res.agentSummary).toMatch(/^\[de] /);
   });
 
   it("GET /api/dashboards/:id/checkpoints — the history drawer", async () => {
-    const res = await de.json<{ checkpoints: { layout: PublicLayoutSchema }[] }>(
+    const res = await de.json<{ checkpoints: { label: string }[] }>(
       "GET",
       `/api/dashboards/${dashboardId}/checkpoints`
     );
     expect(res.checkpoints.length).toBeGreaterThan(0);
-    for (const c of res.checkpoints) expect(c.layout.title).toMatch(/^\[de] /);
+    // The drawer lists labels; the stored layout (whose title it used to render) is not served.
+    expectNoLegacyLayout(res, "GET checkpoints");
   });
 
   it("PATCH /api/dashboards/:id/layout", async () => {
-    const { layout } = await alice.json<{ layout: PublicLayoutSchema }>(
-      "GET",
-      `/api/dashboards/${dashboardId}`
-    );
-    const res = await de.json<{ layout: PublicLayoutSchema }>(
+    const layout = (await getHead(dashboardId))?.layout;
+    if (layout === undefined) throw new Error("no head");
+    const res = await de.json<{ blueprint?: unknown }>(
       "PATCH",
       `/api/dashboards/${dashboardId}/layout`,
       { ops: [{ op: "move", componentId: layout.components[0].id, x: 0, y: 0 }] }
     );
-    expect(allLocalized(titles(res.layout))).toBe(true);
+    expectNoLegacyLayout(res, "PATCH layout");
+    expect(allLocalized(titles(res))).toBe(true);
   });
 
   it("never puts a raw localization key on the wire, in any locale", async () => {
@@ -209,11 +224,8 @@ describe("a locale reaches every response that carries generated content", () =>
   });
 
   it("leaves English alone when nothing asks for another language", async () => {
-    const res = await alice.json<{ layout: PublicLayoutSchema }>(
-      "GET",
-      `/api/dashboards/${dashboardId}`
-    );
-    expect(titles(res.layout).some((t) => t.startsWith("[de] "))).toBe(false);
+    const res = await alice.json<{ blueprint?: unknown }>("GET", `/api/dashboards/${dashboardId}`);
+    expect(titles(res).some((t) => t.startsWith("[de] "))).toBe(false);
   });
 });
 

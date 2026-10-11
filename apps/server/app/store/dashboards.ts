@@ -412,7 +412,7 @@ export async function listCheckpoints(
   dashboardId: string
 ): Promise<(CheckpointDetail & { fields?: DashboardFields; editorLabel?: string })[]> {
   const { rows } = await appDb.query(
-    `SELECT id, seq, kind, label, public_layout, created_at, version_hash, fields, editor_label
+    `SELECT id, seq, kind, label, created_at, version_hash, fields, editor_label
        FROM app.checkpoints WHERE dashboard_id = $1 AND kind <> 'variant' ORDER BY seq`,
     [dashboardId]
   );
@@ -421,7 +421,6 @@ export async function listCheckpoints(
     seq: r.seq,
     kind: r.kind,
     label: r.label,
-    layout: r.public_layout,
     createdAt: new Date(r.created_at).toISOString(),
     ...(r.version_hash != null && { versionHash: r.version_hash as string }),
     ...(r.fields != null && { fields: r.fields as DashboardFields }),

@@ -1,5 +1,6 @@
 import type { GenerateResponse, HydrationResponse, PublicLayoutSchema } from "@genui/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { getHead } from "../app/store/dashboards";
 import { type ApiClient, apiClient, login, startTestServer } from "./server";
 
 // Filter capture, end to end against the real tool schemas: generation records
@@ -21,7 +22,9 @@ beforeAll(async () => {
     requestId: "filters-gen",
   });
   dashboardId = gen.dashboardId;
-  layout = gen.layout;
+  // The stored head layout (the API no longer carries one, 6.3 D1a): the server-side fixture the
+  // filter-capture assertions read.
+  layout = (await getHead(dashboardId))?.layout as PublicLayoutSchema;
 }, 90_000);
 
 afterAll(async () => {

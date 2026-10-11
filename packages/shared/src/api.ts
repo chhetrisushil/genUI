@@ -4,13 +4,7 @@ import type { Blueprint } from "@loom/blueprint-runtime";
 import type { A2UIView } from "./a2ui.js";
 import type { CanonicalDataShape } from "./data.js";
 import type { FilterCatalogue, FilterValue } from "./filters.js";
-import type {
-  ComponentType,
-  HydrationPriority,
-  PublicLayoutSchema,
-  TimeRange,
-  View,
-} from "./layout.js";
+import type { ComponentType, HydrationPriority, TimeRange, View } from "./layout.js";
 
 /** Request/response contracts for every HTTP endpoint. */
 
@@ -74,8 +68,6 @@ export interface ServedExperience {
 }
 
 export interface DashboardDetail extends ServedExperience {
-  /** The head's legacy layout, for the studio (edit rights only; absent for a viewer). */
-  layout?: PublicLayoutSchema;
   meta: DashboardSummary & {
     currentCheckpointId: string;
     forkedFrom?: string;
@@ -107,7 +99,6 @@ export function formatTokens(n: number): string {
 
 export interface GenerateResponse extends ServedExperience {
   dashboardId: string;
-  layout: PublicLayoutSchema;
   agentSummary: string;
   /** Tokens this generation consumed, and the dashboard's cumulative total. */
   tokens?: TokenUsage;
@@ -179,7 +170,6 @@ export interface ControlsComponentConfig {
 /** Result of submitting a form output component. */
 export interface FormSubmitResponse {
   dashboardId: string;
-  layout: PublicLayoutSchema;
   agentSummary: string;
 }
 
@@ -211,7 +201,7 @@ export type WizardResponse =
   // The submitted values failed server-side validation — the same step is
   // re-presented with per-field errors; the workflow has NOT advanced.
   | { status: "invalid"; view: WizardStepView; errors: FieldError[] }
-  | { status: "done"; dashboardId: string; layout: PublicLayoutSchema; agentSummary: string }
+  | { status: "done"; dashboardId: string; agentSummary: string }
   | { status: "cancelled" };
 
 /** A durable conversation message (A2UI chat surface). */
@@ -257,7 +247,6 @@ export interface AskResponse {
   errors?: FieldError[];
 }
 export interface RefineResponse extends ServedExperience {
-  layout: PublicLayoutSchema;
   checkpointId: string;
   agentSummary: string;
   /** True when only the layout changed (no data re-fetch needed) — set by the
@@ -269,26 +258,23 @@ export interface RefineResponse extends ServedExperience {
   totalTokens?: TokenUsage;
 }
 
-/** LLM-free visual edits from the canvas editor. */
-export type LayoutOp =
-  | { op: "move"; componentId: string; x: number; y: number }
-  | { op: "resize"; componentId: string; x: number; y: number; w: number; h: number }
-  | {
-      op: "configure";
-      componentId: string;
-      config: Record<string, unknown>;
-      title?: string;
-      priority?: HydrationPriority;
-    }
-  | { op: "remove"; componentId: string };
+/**
+ * The one sub-widget display edit `POST /api/dashboards/:id/edit` admits: a config-only
+ * projection (hide a table column or chart series) of one semantic widget. The server refuses
+ * every other op, a title or a priority (400 `unsupported edit`).
+ */
+export interface DisplayEditOp {
+  op: "configure";
+  componentId: string;
+  config: Record<string, unknown>;
+}
 
 export interface PatchLayoutRequest {
-  /** Legacy layout ops or loom-ui Experience operations (spec §3.4). */
-  ops: (LayoutOp | Operation)[];
+  /** loom-ui Experience operations (spec §3.4). */
+  ops: Operation[];
   label: string;
 }
 export interface PatchLayoutResponse extends ServedExperience {
-  layout: PublicLayoutSchema;
   checkpointId: string;
 }
 
@@ -338,8 +324,6 @@ export interface CheckpointInfo {
 }
 
 export interface CheckpointDetail extends CheckpointInfo {
-  /** The legacy public layout (a compat field): sent to EDIT rights only, never to a viewer. */
-  layout?: PublicLayoutSchema;
   /** The sealed Experience version this checkpoint is; absent on an unmigrated legacy row. */
   versionHash?: string;
 }
@@ -418,7 +402,6 @@ export interface RemapRequest {
 }
 export interface RemapResponse extends ServedExperience {
   checkpointId: string;
-  layout: PublicLayoutSchema;
   /** The remapped handle's fresh data (first paint). */
   data: Record<string, CanonicalDataShape>;
   reshapeScript: string;

@@ -6,8 +6,8 @@ import { describe, expect, it } from "vitest";
 
 // ── Guard (6.3 C1 + C2): the web app and the TUI do not read the legacy layout projection ──────────────────────
 //
-// The server still sends `layout` (the legacy PublicLayout compat field) to edit rights until D1a
-// removes it. The studio, shared, experiment and embed surfaces, and the terminal studio (apps/tui),
+// The server no longer sends `layout` (6.3 D1a removed the legacy PublicLayout compat field from
+// the wire contract and from `GenUIClient`'s types). The studio, shared, experiment and embed surfaces, and the terminal studio (apps/tui),
 // draw the served WIRE (a compiled Blueprint) only. This fails when a non-test web/TUI/client source
 //   1. reads `.layout` / `["layout"]` off anything but a compiled Blueprint,
 //   2. binds or writes a `layout` property or destructured `layout`,
@@ -158,11 +158,9 @@ describe("the web app and the TUI do not read the legacy layout projection", () 
       expect(names).toContain(must);
   });
 
-  // The HTTP client's DTO return types still name the server's compat field until D1a removes
-  // the `layout` fields from api.ts; it only TYPES them, nothing reads one. Exact, with a reason.
-  const ALLOWED: Record<string, string[]> = {
-    "packages/client/src/GenUIClient.ts": ["imports legacy PublicLayoutSchema"],
-  };
+  // Empty since D1a: the one entry (GenUIClient importing PublicLayoutSchema "until D1a") is gone.
+  // An entry added here needs a reason and is checked for staleness below.
+  const ALLOWED: Record<string, string[]> = {};
 
   it("finds nothing (beyond the exact, reasoned allowlist)", () => {
     const seen: Record<string, string[]> = {};

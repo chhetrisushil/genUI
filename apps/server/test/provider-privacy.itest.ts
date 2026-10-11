@@ -113,7 +113,9 @@ beforeAll(async () => {
     requestId: "privacy-gen",
   });
   dashboardId = gen.dashboardId;
-  requests = gen.layout.components.flatMap((c) =>
+  const genLayout = (await getHead(dashboardId))?.layout;
+  if (genLayout === undefined) throw new Error("no head");
+  requests = genLayout.components.flatMap((c) =>
     c.opaqueHandle === undefined
       ? []
       : [{ componentId: c.id, opaqueHandle: c.opaqueHandle, priority: c.priority }]
@@ -962,7 +964,7 @@ describe("every viewer-reachable route, as a viewer (fix round 1)", () => {
         dashboardId: id,
         batchId: "covered",
         shareToken: snapToken,
-        requests: gen.layout.components
+        requests: ((await getHead(id))?.layout.components ?? [])
           .filter((c) => c.opaqueHandle !== undefined)
           .map((c) => ({ componentId: c.id, opaqueHandle: c.opaqueHandle, priority: c.priority })),
       }),

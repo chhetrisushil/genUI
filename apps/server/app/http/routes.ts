@@ -7,11 +7,11 @@ import type {
   CanonicalDataShape,
   CreateExperimentRequest,
   DashboardDetail,
+  DisplayEditOp,
   ExperienceWire,
   ForkResponse,
   GenerateRequest,
   HydrateRequest,
-  LayoutOp,
   LoginRequest,
   NavItem,
   PatchLayoutRequest,
@@ -41,7 +41,6 @@ import * as svc from "../services/dashboards";
 import { UserFacingError } from "../services/dashboards";
 import { checkpointTitle, experienceWire, servedWire } from "../services/experience";
 import * as experiments from "../services/experiments";
-import { compatLayout } from "../services/legacyWire";
 import { isSourceLocale } from "../services/translate";
 import {
   localizeChat,
@@ -1108,13 +1107,9 @@ export function createApiRouter(
               return json(res, 404, { error: msg("checkpoint not found") });
             served = ckpt;
           }
-          // `layout` (the head's legacy layout; the old studio reads it) goes to EDIT rights only —
-          // a viewer never gets the head's layout or the owner's user render defs. The wire — the
-          // compiled Blueprint for the viewer's locale, the handle inventory and the dashboard
-          // fields — is the served checkpoint's, and absent on a legacy row.
-          const layout = access.canEdit(level)
-            ? compatLayout(head.layout, meta.ownerId, locale)
-            : undefined;
+          // The wire — the compiled Blueprint for the viewer's locale, the handle inventory and the
+          // dashboard fields — is the served checkpoint's, and absent on a legacy row. There is NO
+          // `layout` beside it, for any rights (6.3 D1a).
           const wire = await experienceWire(served, meta.ownerId, locale);
           // A snapshot recipient sees the frozen checkpoint's title, not a later rename.
           const shownMeta =
@@ -1122,7 +1117,6 @@ export function createApiRouter(
               ? { ...meta, title: await checkpointTitle(served, meta.title) }
               : meta;
           json(res, 200, {
-            ...(layout !== undefined && { layout }),
             meta: shownMeta,
             access: level,
             ...wire,
@@ -1219,7 +1213,7 @@ export function createApiRouter(
           access.requireAccess(access.canEdit(level));
           const body = (await parseBody(req)) as {
             instruction?: string;
-            op?: LayoutOp;
+            op?: DisplayEditOp;
             summary?: string;
           };
           if (
@@ -1286,23 +1280,18 @@ export function createApiRouter(
         return handle(async () => {
           // A snapshot recipient sees only the frozen checkpoint in the history, not the others.
           const frozen = access.requireView(resolved, "frozen-aware");
-          const canEdit = access.canEdit(level);
           json(
             res,
             200,
             localizeGenerated(
               {
-                // `fields` is server-side state (untranslated MessageLike values, not part of
-                // CheckpointDetail) — the history drawer renders from the layout alone. The
-                // label is read at the caller's rights: the generate prompt (`editorLabel`) for
-                // the owner and editors only, and never a tool name (viewerText). `layout` (the
-                // legacy compat field, the head-era public layout) goes to EDIT rights only, as on
-                // the detail route.
+                // `fields` is server-side state (not part of CheckpointDetail): it does not ride the list. The label is read at the caller's
+                // rights: the generate prompt (`editorLabel`) for the owner and editors only, and
+                // never a tool name (viewerText).
                 checkpoints: (await store.listCheckpoints(dashboardId))
                   .filter((c) => frozen === undefined || c.id === frozen)
-                  .map(({ fields: _fields, editorLabel: _detail, layout, ...detail }) => ({
+                  .map(({ fields: _fields, editorLabel: _detail, ...detail }) => ({
                     ...detail,
-                    ...(canEdit && { layout }),
                     label: checkpointLabel(
                       { ...detail, ...(_detail !== undefined && { editorLabel: _detail }) },
                       access.canEdit(level)
