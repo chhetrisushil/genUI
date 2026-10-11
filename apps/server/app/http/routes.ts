@@ -89,6 +89,7 @@ import * as a2ui from "../surface/a2uiEgress";
 import { getAgentSurface } from "../surface/agentSurface";
 import { AUTH_MODE, hashPassword, isAdmin, login, revoke, tokenOf, userIdFor } from "./auth";
 import { healthCheck } from "./health";
+import { liveViewerData } from "./liveViewerData";
 import { addClient, pushEvent, removeClient } from "./sse";
 import { verifyViewerToken } from "./viewerToken";
 
@@ -176,17 +177,6 @@ function shareTokenOf(req: http.IncomingMessage, url: URL): string | undefined {
   const header = req.headers["x-share-token"];
   if (typeof header === "string" && header.length > 0) return header;
   return url.searchParams.get("share") ?? undefined;
-}
-
-/** The A2UI view's data for a LIVE viewer: the checkpoint's providers run as them. Kept out of the
- * route body on purpose — a frozen-aware route (snapshotGuard.test.ts) may name no hydrate call,
- * so a snapshot recipient (whose data is the stored snapshot's) cannot reach live data by editing
- * the route. The caller must not use this for a snapshot recipient. */
-function liveViewerData(
-  head: store.CheckpointRecord,
-  userId: string
-): Promise<Record<string, CanonicalDataShape>> {
-  return svc.hydrateAll(head, userId);
 }
 
 export function createApiRouter(
@@ -1058,16 +1048,18 @@ export function createApiRouter(
         // catalogue applies). The data: a live viewer's is hydrated for them; a snapshot
         // recipient's is the snapshot's STORED data (as /api/shared/:token serves it) — a frozen
         // view is never live, so no provider runs for them.
-        const wire = await servedWire(head, meta.ownerId, locale);
+        const share =
+          frozen !== undefined && shareToken !== undefined ? await getShare(shareToken) : undefined;
+        // Compiled for the same owner /api/shared/:token uses: the sharer for a snapshot link.
+        const wire = await servedWire(head, share?.createdBy ?? meta.ownerId, locale);
         let data: Record<string, CanonicalDataShape>;
         if (frozen !== undefined) {
-          const share = shareToken !== undefined ? await getShare(shareToken) : undefined;
           const snap =
             share?.snapshotId !== undefined ? await store.getSnapshot(share.snapshotId) : undefined;
           if (!snap) return json(res, 404, { error: msg("shared content missing") });
           data = localizeData(snap.data, locale);
         } else {
-          data = await liveViewerData(head, userId);
+          data = await liveViewerData(resolved, head, userId);
         }
         const message = a2ui.dashboardCreateSurface(wire.blueprint, data, {
           surfaceId: a2ui.dashboardSurfaceId(dashboardId),
@@ -1460,9 +1452,14 @@ export function createApiRouter(
             ? compatLayout(head.layout, meta.ownerId, locale)
             : undefined;
           const wire = await experienceWire(served, meta.ownerId, locale);
+          // A snapshot recipient sees the frozen checkpoint's title, not a later rename.
+          const shownMeta =
+            frozen !== undefined
+              ? { ...meta, title: await checkpointTitle(served, meta.title) }
+              : meta;
           json(res, 200, {
             ...(layout !== undefined && { layout }),
-            meta,
+            meta: shownMeta,
             access: level,
             ...wire,
           } satisfies DashboardDetail);

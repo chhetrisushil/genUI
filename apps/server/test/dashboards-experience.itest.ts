@@ -923,6 +923,30 @@ describe("a snapshot recipient never reaches the live head, whichever route or t
     }
   });
 
+  // Final round (P3-c): the detail's `meta.title` is the frozen checkpoint's, not a later rename of
+  // the live dashboard row.
+  it("GET /api/dashboards/:id serves the snapshot-time title, never a later rename", async () => {
+    const RENAMED = "RENAMED-AFTER-SNAPSHOT-7f3a";
+    const before = (
+      await pool.query<{ title: string }>("SELECT title FROM app.dashboards WHERE id = $1", [
+        dashboardId,
+      ])
+    ).rows[0].title;
+    await pool.query("UPDATE app.dashboards SET title = $2 WHERE id = $1", [dashboardId, RENAMED]);
+    try {
+      const frozenRes = await call("header", "GET", dashPath(""));
+      expect(frozenRes.status).toBe(200);
+      const detail = (await frozenRes.json()) as { meta: { title: string } };
+      expect(detail.meta.title).not.toBe(RENAMED);
+      expect(detail.meta.title).not.toBe(HEAD_ONLY);
+      expect(
+        ((await alice.json("GET", dashPath(""))) as { meta: { title: string } }).meta.title
+      ).toBe(RENAMED);
+    } finally {
+      await pool.query("UPDATE app.dashboards SET title = $2 WHERE id = $1", [dashboardId, before]);
+    }
+  });
+
   // Review round 3 (P2): a snapshot seat in the live SSE audience gets NO live frame (an
   // allowlist admits comment frames only; sse.test.ts covers the comment_added delivery, the route
   // itself tells only the owner). Bob holds a snapshot seat on `dashboardId` and a live review seat
