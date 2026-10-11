@@ -303,7 +303,7 @@ describe("G-A (D1c): the legacy artifact model is not declared; the planner spea
   const repoFiles = (): string[] =>
     sourceRoots()
       .flatMap((r) => walk(r))
-      .filter((f) => f.endsWith(".ts"));
+      .filter((f) => /\.tsx?$/.test(f));
 
   it("no declaration of PrivateExecutionManifest / ExecutionManifest / ManifestNode / PublicLayout*", () => {
     const files = repoFiles();
