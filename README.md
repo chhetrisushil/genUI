@@ -409,10 +409,51 @@ exit 0 only when none are left and the migration is recorded) and `migrate:autho
 every blocker by class (`checkpoint-unconverted`, `authoring-lineage-quarantined`,
 `authoring-unmapped-version`, `authoring-legacy-pointer`, `authoring-replay-mismatch`,
 `authoring-unproven-authority`, the two `*-unrecorded` classes, ...) and prints `readyToDrop`
-(exit 0 only when true). Resolve a blocker first; as a last resort sign a per-subject **waiver**
-(`--waive-file waivers.json`, one entry per subject, bound to the subject's content digest that
-`migrate:status` prints; a stale or void waiver is an error, and there is no blanket flag). V1
-validates and lists waivers; the drop migration (X1) applies them.
+(exit 0 only when true). Two more classes: `checkpoint-fields-missing` (a row with a version but no
+`fields` would lose its title, timeRange, filters and view kinds after the drop) and
+`migration-in-progress` (read from `pg_locks`: a dashboards or authoring run holds its advisory lock;
+status never takes the lock, it reports `readyToDrop: false`). Resolve a blocker first.
+
+**One snapshot, enforced read-only.** `migrateStatus(client)` runs every query on the client it is
+handed and opens no connection of its own. The CLI runs it inside
+`BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY` (so dashboards, authoring, the pointer census and
+the waiver digests describe one moment, and Postgres refuses any write); X1 calls the same function
+with its own client inside its drop transaction as the in-lock re-check.
+`authoring-census-disagrees` is kept as defence in depth: on one snapshot it can only fire if the
+snapshot is inconsistent, which should now be impossible. Cost: `verifyAuthoring` replays every
+migrated lineage's whole op chain (an `apply` plus a version hash per op), so it is CPU-bound and
+scales with total ops; `verifyDashboards` reads NULL-version rows in keyset batches of 200, never all
+the legacy JSON at once.
+
+**Unproven versions are always archived (not a blocker).** `migrate:status` prints the archive plan:
+every version with `authoring_hash_map.proven = false` has its original `blueprint_versions` row
+copied by X1 into the in-DB `app.legacy_archive` before the table is dropped, and the count per class
+(`archivePlan`: subjects, `legacy_archive` rows, source rows). V1 creates no table; the schema is the
+typed contract in `apps/server/app/store/migrations/archive.ts`.
+
+**Waivers need a real approver signature.** As a last resort a per-subject waiver is signed by an
+approver with `ssh-keygen -Y sign -n genui-waiver` and verified with
+`ssh-keygen -Y verify -n genui-waiver -f ops/waiver-allowed-signers -I <signedBy> -s <sig>`.
+`ops/waiver-allowed-signers` ships with a comment header and NO keys: an operator adds approver keys
+by PR. The signer (`signedBy`, which is the allowed_signers identity) must differ from the operator
+running the drop (`--operator ID` or `$GENUI_OPERATOR`).
+
+1. `migrate:status -- --report-dir DIR` writes each waivable subject as
+   `DIR/<kind>__<id>.subject.json`: the canonical JSON of EVERY row (all columns except
+   `updated_at`) of EVERY table X1 would archive or delete for it (for a lineage: versions, lineage,
+   operations, reports, approvals, votes, promotions and public links). Its sha256 is the waiver's
+   `contentSha256`; a vote cast or a link minted later voids the waiver.
+2. The approver, after reading that file, writes the canonical waiver JSON (`kind`, `id`, `reason`
+   of at least 20 characters, `signedBy`, `signedAt`, `contentSha256`; sorted keys, no whitespace)
+   to `waiver.json` and runs `ssh-keygen -Y sign -n genui-waiver -f <key> waiver.json`.
+3. **Waiver file format** (`--waive-file`, one file, signature embedded): a JSON array of
+   `{ "waiver": { ...the six fields... }, "signature": "<contents of waiver.json.sig>" }`.
+   The signed message is `canonicalJson(waiver)`, so the file's own formatting does not matter.
+
+A missing, invalid or unlisted-signer signature, a waiver signed by the operator, a stale waiver
+(names no current blocker) and a void waiver (subject changed since signing) are each an error
+(exit 2) and cover nothing. There is no blanket flag. V1 validates and lists waivers; the drop
+migration (X1) applies them.
 
 The dashboards migration no longer refuses a row merely because the legacy columns cannot carry it
 back. A reverse finding is lifted only when its code is on an explicit list

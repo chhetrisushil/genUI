@@ -31,6 +31,7 @@ import {
   seedMainWorld,
   seedQuarantineWorld,
 } from "../app/store/migrations/legacySeed.test-support";
+import { inSnapshot } from "../app/store/migrations/snapshot";
 import { TEST_LOOM_URL, migrateLoomDb, resetAppTables } from "./db";
 
 // Slice 6.2 / A3 against Postgres: the authoring rehash (`migrate:authoring`). The world is built
@@ -446,7 +447,7 @@ describe("the authoring rehash — main world", () => {
   });
 
   it("--verify: scrub on the new hashes, the census, and `convertedAll`", async () => {
-    const v = await verifyAuthoring(pool);
+    const v = await inSnapshot(pool, verifyAuthoring);
     expect(v.unmapped).toEqual([]);
     expect(v.legacyPointers).toBe(0);
     expect(v.replayMismatches).toEqual([]);
@@ -656,7 +657,7 @@ describe("the authoring rehash — every carry gate is load-bearing (authority w
   });
 
   it("--verify: a replay-mismatch lineage keeps convertedAll false (it blocks the 6.3 drop); an unproven version holding a CARRIED promotion is reported too", async () => {
-    const v = await verifyAuthoring(pool);
+    const v = await inSnapshot(pool, verifyAuthoring);
     expect(v.convertedAll).toBe(false);
     expect([...new Set(v.replayMismatches.map((m) => m.lineage))].sort()).toEqual([
       "bp_chain",
@@ -671,7 +672,7 @@ describe("the authoring rehash — every carry gate is load-bearing (authority w
        VALUES ('promo_forged', 'bp_cu', $1, 'r_x', 'ap_cu_twin', 'promote', 'mallory')`,
       [twinNew]
     );
-    expect((await verifyAuthoring(pool)).unprovenWithAuthority).toContain(twin);
+    expect((await inSnapshot(pool, verifyAuthoring)).unprovenWithAuthority).toContain(twin);
     await pool.query("DELETE FROM app.blueprint_promotions WHERE id = 'promo_forged'");
   });
 
@@ -820,7 +821,7 @@ describe("the authoring rehash — a lineage that cannot be converted", () => {
       )
     ).toBe(2);
     // verify says no
-    expect((await verifyAuthoring(pool)).convertedAll).toBe(false);
+    expect((await inSnapshot(pool, verifyAuthoring)).convertedAll).toBe(false);
     expect(
       await runAuthoringMigrationCli([], { DATABASE_URL_LOOM: TEST_LOOM_URL }, () => undefined)
     ).toBe(1);
@@ -850,7 +851,7 @@ describe("the authoring rehash — a crash mid-run", () => {
     const done = await migrateAuthoring(pool, { dryRun: false });
     expect(done.recorded).toBe(true);
     expect(done.versions.alreadyConverted).toBe(6);
-    expect((await verifyAuthoring(pool)).convertedAll).toBe(true);
+    expect((await inSnapshot(pool, verifyAuthoring)).convertedAll).toBe(true);
     expect(done.approvals.carried).toBeGreaterThanOrEqual(7);
   }, 120_000);
 });

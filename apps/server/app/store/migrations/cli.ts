@@ -7,6 +7,7 @@ import {
   migrateDashboards,
 } from "./2026-09-23-dashboards-experience";
 import { verifyDashboards } from "./dashboardsVerify";
+import { inSnapshot } from "./snapshot";
 
 // The CLI's logic lives under app/ so `pnpm typecheck` covers it (scripts/ is outside the
 // tsconfig include); scripts/migrate-dashboards.ts only calls this.
@@ -122,7 +123,7 @@ export async function runMigrationCli(
   if (verify) {
     const pool = new Pool({ connectionString: url, max: 2 });
     try {
-      const v = await verifyDashboards(pool);
+      const v = await inSnapshot(pool, verifyDashboards);
       if (out !== undefined) fs.writeFileSync(out, JSON.stringify(v, null, 2));
       log(
         `${MIGRATION_ID} VERIFY: recorded ${v.recorded}, checkpoints without a version ${v.unconverted.length}`

@@ -75,11 +75,6 @@ const ALLOWED: Record<string, { hits: number; why: Why; note: string }> = {
     why: "columns",
     note: "6.3 V1: `--verify` re-runs the conversion on the live legacy rows",
   },
-  "app/store/migrations/waivers.ts": {
-    hits: 2,
-    why: "columns",
-    note: "6.3 V1: the checkpoint-archive waiver digest reads the legacy columns it binds to",
-  },
   "app/store/migrations/2026-10-authoring-experience.ts": {
     hits: 1,
     why: "authoring",
