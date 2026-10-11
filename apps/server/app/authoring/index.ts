@@ -1,23 +1,5 @@
-// apps/server/app/authoring/index.ts — the A1 surface (pure; no runtime caller yet).
+// apps/server/app/authoring/index.ts — the authoring surface (the A1 proof machinery lives, frozen,
+// under store/migrations/legacy/ since 6.3 E1).
 export { authoringCatalogFor } from "./catalog";
-export {
-  type ConvertOptions,
-  type ForwardContext,
-  type ForwardResult,
-  type LegacySidecar,
-  type OpsResult,
-  blockingFindings,
-  blueprintToExperience,
-  opToOperations,
-} from "./forward";
 export { UNTITLED_OBJECTIVE, familyRootTitle, synthesizeIntent } from "./intent";
-export type { DroppedParams } from "./nodes";
-export {
-  type OrderKeyRemap,
-  buildOrderKeyRemap,
-  isValidOrderKey,
-  layoutOrderKeys,
-  operationOrderKeys,
-} from "./orderKeys";
-export { experienceToBlueprint, invertRemap } from "./reverse";
-export { NORMALISATIONS, canonBlueprint, proveIdentity } from "./roundtrip";
+export { isValidOrderKey } from "./orderKeys";

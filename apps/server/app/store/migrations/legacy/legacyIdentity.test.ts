@@ -1,8 +1,8 @@
-import type { PublicLayoutSchema } from "@genui/shared";
 import { describe, expect, it } from "vitest";
-import { experienceToIr } from "../experience/convert";
-import { legacyFixtures } from "../experience/fixtures.test-support";
-import type { PlanManifest } from "../planner/plan";
+import { experienceToIr } from "../../../experience/convert";
+import { legacyFixtures } from "../../../experience/fixtures.test-support";
+import type { PlanManifest } from "../../../planner/plan";
+import type { LegacyPublicLayoutSchema } from "./layout";
 import { type LegacyRow, convertLegacyRow, intentFor } from "./legacyConversion";
 import { LIFTABLE_REVERSE_CODES, judgeConversion, proveContentIdentity } from "./legacyIdentity";
 
@@ -14,7 +14,7 @@ async function base() {
   if (fx === undefined) throw new Error("fixture gone");
   return fx;
 }
-function rowOf(layout: PublicLayoutSchema, manifest: PlanManifest): LegacyRow {
+function rowOf(layout: LegacyPublicLayoutSchema, manifest: PlanManifest): LegacyRow {
   return {
     id: "cp1",
     dashboard_id: "d1",

@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 // `@loom-ui/core` main entry anywhere in its graph reaches `node:crypto` (via core's dist/alias.js),
 // which vite externalizes with a warning and which breaks at runtime if the code runs. The
 // Experience governance family needs such imports, so it lives behind the server-only subpath
-// `@genui/shared/experience-governance`; this test keeps it, and anything like it, out of the barrel.
+// `@genui/shared/governance`; this test keeps it, and anything like it, out of the barrel.
 
 const IMPORT_RE = /^\s*(import|export)\s+([^;]*?)\s+from\s+["']([^"']+)["']/gm;
 
@@ -78,7 +78,7 @@ describe("the @genui/shared root barrel stays browser-safe", () => {
 
   it("the server-only entry is the one place that reaches the value imports", () => {
     expect(
-      offenders(resolve(__dirname, "experience-governance-entry.ts"), "@loom-ui/core").length
+      offenders(resolve(__dirname, "governance-entry.ts"), "@loom-ui/core").length
     ).toBeGreaterThan(0);
   });
 });

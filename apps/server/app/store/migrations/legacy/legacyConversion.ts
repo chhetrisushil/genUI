@@ -1,13 +1,17 @@
 import { type MessageLike, messageOf } from "@genui/i18n";
-import type { PublicLayoutSchema } from "@genui/shared";
 import { type Experience, type Finding, compile, validateExperience } from "@loom-ui/core";
 import { putExperience, seal } from "@loom-ui/core/log";
 import { HYDRATION_PROJECTION_ID, HYDRATION_PROJECTION_VERSION } from "@loom-ui/hydration";
-import { catalogFor } from "../experience/catalog";
-import { type DashboardFields, blockingFindings, irToExperience } from "../experience/convert";
-import type { PlanManifest } from "../planner/plan";
-import { PgContentStore, type Queryable } from "./content";
-import { recordRefs, refsOf } from "./experiences";
+import { catalogFor } from "../../../experience/catalog";
+import {
+  type DashboardFields,
+  blockingFindings,
+  irToExperience,
+} from "../../../experience/convert";
+import type { PlanManifest } from "../../../planner/plan";
+import { PgContentStore, type Queryable } from "../../content";
+import { recordRefs, refsOf } from "../../experiences";
+import type { LegacyPublicLayoutSchema } from "./layout";
 
 // ── One legacy checkpoint → its sealed Experience ───────────────────────────
 // The ONE conversion a legacy row gets: the batch migration's (Part G; `migrate:dashboards`).
@@ -24,7 +28,7 @@ export interface LegacyRow {
   seq: number;
   kind: string;
   label: string;
-  public_layout: PublicLayoutSchema;
+  public_layout: LegacyPublicLayoutSchema;
   private_manifest: PlanManifest;
   parent_checkpoint_id: string | null;
   owner_id: string;

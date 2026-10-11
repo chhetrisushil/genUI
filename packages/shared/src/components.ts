@@ -1,5 +1,5 @@
 import type { A2UIView } from "./a2ui.js";
-import type { ViewKind } from "./layout.js";
+import type { ViewKind } from "./view-types.js";
 
 /**
  * User-registered components (the "bring your own component" catalogue). An owner

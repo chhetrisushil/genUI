@@ -2,12 +2,9 @@ import {
   type ClientFloor,
   type PresubmitReport,
   type RegistrySnapshot,
-  checkVocabularyFloor,
+  checkMigratedVocabularyFloor,
 } from "@genui/shared";
-import {
-  checkExperiencePinFreshness,
-  checkRendererCoverage,
-} from "@genui/shared/experience-governance";
+import { checkExperiencePinFreshness, checkRendererCoverage } from "@genui/shared/governance";
 import type { LoomApp } from "@loom/app";
 import type { WorkflowRuntime } from "@loom/workflow-runtime";
 import { authoringCatalogFor } from "../authoring/catalog";
@@ -68,16 +65,6 @@ let app: LoomApp;
 export function bindGovernanceApp(a: LoomApp): void {
   app = a;
 }
-
-/** A layout with nothing in it: `checkVocabularyFloor` also derives the required components from a layout, which the renderer-coverage check now does on the Experience. */
-const EMPTY_LAYOUT = {
-  id: "root",
-  order: "a0",
-  kind: "container",
-  direction: "grid",
-  span: 12,
-  children: [],
-};
 
 /** What the deployed authoring/web client can render (the vocabulary floor). The
  * built-in widget set at the SDK version the client ships. */
@@ -358,10 +345,8 @@ export async function promote(input: {
   // The migrated floor: the Experience's own floor is `{types: []}`, so the check that a version
   // still renders on the deployed client's SDK reads the floor the rehash recorded verbatim.
   for (const legacyFloor of await legacyFloorsOf(input.versionHash)) {
-    const floorCheck = checkVocabularyFloor(
-      { vocabularyFloor: legacyFloor, layout: EMPTY_LAYOUT } as unknown as Parameters<
-        typeof checkVocabularyFloor
-      >[0],
+    const floorCheck = checkMigratedVocabularyFloor(
+      legacyFloor as { minSdkVersion: string },
       DEPLOYED_CLIENT_FLOOR
     );
     if (floorCheck.status === "fail")

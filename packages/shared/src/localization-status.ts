@@ -1,8 +1,6 @@
 import { KeyRegistry, scopeFor } from "@genui/i18n";
 import type { ExperienceNode } from "@loom-ui/core";
-import type { LayoutNode } from "./blueprint.js";
-import { collectExperienceText } from "./experience-translatable.js";
-import { type TranslatableText, collectBlueprintText } from "./translatable.js";
+import { type TranslatableText, collectExperienceText } from "./translatable.js";
 
 // ── What an author needs to see, and a reader must not ───────────────────────
 //
@@ -45,20 +43,11 @@ export interface StringStatus {
 const EXPANSION_THRESHOLD = 1.4;
 
 /**
- * Classify every translatable string in a blueprint against a catalogue.
+ * Classify every translatable string in an Experience against a catalogue.
  *
- * Uses the SAME lookup order the server projects with — key first, then the
- * English text — so this cannot promise a translation the renderer will not use,
- * or report a fallback that will not happen.
+ * Uses the SAME lookup order the server projects with — key first, then the English text — so this
+ * cannot promise a translation the renderer will not use, or report a fallback that will not happen.
  */
-export function localizationStatus(
-  root: LayoutNode,
-  catalog: Readonly<Record<string, string>>
-): StringStatus[] {
-  return classify(collectBlueprintText(root), catalog);
-}
-
-/** `localizationStatus` over an Experience tree (6.2 / A4a). Same lookup, same rows. */
 export function experienceLocalizationStatus(
   root: ExperienceNode,
   catalog: Readonly<Record<string, string>>

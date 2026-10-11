@@ -1,8 +1,6 @@
 import { type MessageLike, isLocalizedValue, keyOf, messageOf, withMessage } from "@genui/i18n";
-import type { LayoutNode } from "./blueprint.js";
+import type { ContainerNode, ExperienceNode, SemanticNode } from "@loom-ui/core";
 import { type CanonicalDataShape, formatFromUnit } from "./data.js";
-import type { FilterSpec } from "./filters.js";
-import type { PublicLayoutSchema, UIComponent, View } from "./layout.js";
 
 /**
  * Which text in a dashboard is prose to be translated, and which is a VALUE that
@@ -236,156 +234,6 @@ export function walkConfig(
   return next;
 }
 
-function walkFilterSpec(spec: FilterSpec, visit: Visit, where = "Filters"): FilterSpec {
-  return {
-    ...spec,
-    label: visit(spec.label, "authored", { where: `${where} > ${spec.name} label` }),
-    ...(spec.description !== undefined && {
-      description: visit(spec.description, "authored", {
-        where: `${where} > ${spec.name} description`,
-      }),
-    }),
-    // `name` is a tool parameter and `options` are its accepted values: both go
-    // back on the wire, so neither is translatable.
-  };
-}
-
-function walkComponent(component: UIComponent, visit: Visit, where = "Dashboard"): UIComponent {
-  return {
-    ...component,
-    ...(component.title !== undefined && {
-      title: visitMessage(component.title, "authored", visit, `${where} > title`),
-    }),
-    ...(component.config !== undefined && {
-      config: walkConfig(component.config, visit, where) as Record<string, unknown>,
-    }),
-  };
-}
-
-function walkView(view: View, visit: Visit): View {
-  return view.title === undefined
-    ? view
-    : { ...view, title: visitMessage(view.title, "authored", visit, `View ${view.id} > title`) };
-}
-
-/** Rewrite every translatable slot in a layout. Returns a new object; never mutates. */
-export function walkLayout(layout: PublicLayoutSchema, visit: Visit): PublicLayoutSchema {
-  return {
-    ...layout,
-    title: visitMessage(layout.title, "authored", visit, "Dashboard > title"),
-    components: layout.components.map((c) =>
-      walkComponent(c, visit, `Dashboard > ${messageOf(c.title ?? c.id)}`)
-    ),
-    ...(layout.views !== undefined && { views: layout.views.map((v) => walkView(v, visit)) }),
-    ...(layout.filters !== undefined && {
-      filters: {
-        dashboard: layout.filters.dashboard.map((f) =>
-          walkFilterSpec(f, visit, "Dashboard filters")
-        ),
-        byComponent: Object.fromEntries(
-          Object.entries(layout.filters.byComponent).map(([id, specs]) => [
-            id,
-            specs.map((f) => walkFilterSpec(f, visit, `Widget ${id} filters`)),
-          ])
-        ),
-      },
-    }),
-  };
-}
-
-// ── Blueprint traversal (the authoring representation) ───────────────────────
-
-/**
- * The same projection over an authoring blueprint's node tree.
- *
- * A blueprint is a container/slot tree with text living in each widget's `props`,
- * not the flat `PublicLayoutSchema` the studio serves — so it needs its own walk.
- * It is the SAVED artifact, which makes this the path that matters most: a
- * blueprint written months ago in English renders in a new language because the
- * translation happens here, on the way out, and never touches the stored tree. Its
- * content-addressed versionHash is the same byte-for-byte in every locale.
- */
-export function walkBlueprintLayout<T extends LayoutNode>(
-  node: T,
-  visit: Visit,
-  where = "Blueprint"
-): T {
-  if (node.kind === "container") {
-    return {
-      ...node,
-      children: node.children.map((c) => walkBlueprintLayout(c, visit, where)),
-    };
-  }
-  // Named by the widget's own title where it has one, so a translator reads
-  // "Blueprint > Revenue > title" rather than a node id they cannot place.
-  const label =
-    typeof node.props.title === "string" && node.props.title.trim() !== ""
-      ? node.props.title
-      : node.component.name;
-  const at = `${where} > ${label}`;
-  // `props.title` is the widget's title here, where the studio representation
-  // keeps it as a sibling of `config`; the rest of the prop bag shares the same
-  // vocabulary (text, form, controls) and so the same walk.
-  const props = walkConfig(node.props, visit, at) as Record<string, unknown>;
-  return {
-    ...node,
-    props: {
-      ...props,
-      ...(typeof props.title === "string" && {
-        title: visitOptional(props.title, "authored", visit, `${at} > title`),
-      }),
-    },
-  };
-}
-
-export function collectBlueprintText(root: LayoutNode): TranslatableText[] {
-  const { visit, result } = collector();
-  walkBlueprintLayout(root, visit);
-  return result();
-}
-
-export function applyBlueprintText<T extends LayoutNode>(root: T, map: TranslationMap): T {
-  return walkBlueprintLayout(root, applier(map));
-}
-
-/**
- * Collapse every message in a layout to plain source text.
- *
- * Applied on the way OUT, so the wire never carries a { key, defaultMessage }
- * object. Two reasons that matters. A key is an internal name and must never
- * reach a reader (PRD Invariant 4), and every client that renders a title —
- * the studio, the TUI, the Slack renderer, the MCP payload, generated code —
- * would otherwise each need to understand the structured form, which is exactly
- * the kind of requirement that gets missed in one place and ships
- * "[object Object]".
- */
-export function flattenLayoutMessages<T extends PublicLayoutSchema>(layout: T): T {
-  // Returns the SAME object when there is nothing structured to collapse, which
-  // is every layout written before keys existed. So the guarantee costs nothing
-  // on the common path, and English stays a true no-op.
-  if (!hasStructuredMessage(layout)) return layout;
-  return {
-    ...layout,
-    title: messageOf(layout.title),
-    components: layout.components.map((c) =>
-      c.title === undefined ? c : { ...c, title: messageOf(c.title) }
-    ),
-    ...(layout.views !== undefined && {
-      views: layout.views.map((v) =>
-        v.title === undefined ? v : { ...v, title: messageOf(v.title) }
-      ),
-    }),
-  };
-}
-
-function hasStructuredMessage(layout: PublicLayoutSchema): boolean {
-  return (
-    isLocalizedValue(layout.title) ||
-    layout.components.some((c) => isLocalizedValue(c.title)) ||
-    (layout.views ?? []).some((v) => isLocalizedValue(v.title))
-  );
-}
-
 // ── Hydrated-data traversal ──────────────────────────────────────────────────
 
 /** Rewrite the measure names in one canonical shape. Values stay verbatim. */
@@ -520,13 +368,6 @@ export function mergeTranslatable(
   return [...seen.values()];
 }
 
-/** Every translatable string in a layout, deduped, in reading order. */
-export function collectLayoutText(layout: PublicLayoutSchema): TranslatableText[] {
-  const { visit, result } = collector();
-  walkLayout(layout, visit);
-  return result();
-}
-
 /** Every translatable string across a hydration payload, deduped. */
 export function collectDataText(
   data: Record<string, CanonicalDataShape | undefined>
@@ -534,13 +375,6 @@ export function collectDataText(
   const { visit, result } = collector();
   for (const shape of Object.values(data)) if (shape !== undefined) walkData(shape, visit);
   return result();
-}
-
-export function applyLayoutText(
-  layout: PublicLayoutSchema,
-  map: TranslationMap
-): PublicLayoutSchema {
-  return walkLayout(layout, applier(map));
 }
 
 export function applyDataText<T extends Record<string, CanonicalDataShape | undefined>>(
@@ -554,4 +388,94 @@ export function applyDataText<T extends Record<string, CanonicalDataShape | unde
       shape === undefined ? shape : walkData(shape, visit),
     ])
   ) as T;
+}
+
+// ── The translatable-text traversal over an Experience (6.2 / A4a) ───────────
+//
+// The traversal over loom-ui's `ExperienceNode` tree (the retired layout/blueprint walks are gone).
+// Same rule, same visitors: collection and application run ONE traversal, so a slot that is
+// collected is necessarily a slot that is rewritten.
+//
+// What changed with the model, and nothing else:
+//   - the title of a widget is its `label` (a `LocalizedText`), not `props.title`; a container's is
+//     its `title`;
+//   - a message is `{ key, fallback }`. A text whose key IS its fallback is the Experience's
+//     spelling of a bare string (spec 4.4), so it is visited KEYLESS: a catalogue keyed by a
+//     minted key (`widget.revenue`) or by the English still resolves it, exactly as before;
+//   - a prop that is itself a `{ key, fallback }` text is a message wherever it sits (the
+//     catalogue's `textProps`), not only under the names `walkConfig` knows.
+//
+// A keyed message keeps its key through translation (only the fallback is rewritten), and so does a
+// bare one: translating "Revenue" gives `{ key: "Revenue", fallback: "Umsatz" }`, whose key is the
+// message's identity, the same way `withMessage` keeps a localized value's.
+
+/** Top-level prop names `walkConfig` already handles; any OTHER prop holding a text is visited here. */
+const WALKED_PROPS = new Set([
+  "text",
+  "form",
+  "submit",
+  "controls",
+  "submitLabel",
+  "hiddenColumns",
+  "hiddenSeries",
+]);
+
+function visitText(
+  value: { key: string; fallback: string },
+  visit: Visit,
+  where: string
+): { key: string; fallback: string } {
+  if (value.fallback.trim() === "") return value;
+  const keyed = value.key !== value.fallback;
+  const next = visit(value.fallback, "authored", { ...(keyed && { key: value.key }), where });
+  return next === value.fallback ? value : { ...value, fallback: next };
+}
+
+function walkSemantic(node: SemanticNode, visit: Visit, where: string): SemanticNode {
+  // Named by the node's own label where it has one, so a translator reads
+  // "Blueprint > Revenue > title" rather than a node id they cannot place.
+  const label = node.label?.fallback.trim() ? node.label.fallback : node.type;
+  const at = `${where} > ${label}`;
+  const walked = walkConfig(node.props, visit, at, true) as Record<string, unknown>;
+  const props: Record<string, unknown> = { ...walked };
+  for (const [k, v] of Object.entries(walked)) {
+    if (!WALKED_PROPS.has(k) && isExperienceText(v)) props[k] = visitText(v, visit, `${at} > ${k}`);
+  }
+  return {
+    ...node,
+    props,
+    ...(node.label !== undefined && { label: visitText(node.label, visit, `${at} > title`) }),
+  };
+}
+
+/** Rewrite every translatable slot in an Experience tree. Returns a new tree; never mutates. */
+export function walkExperienceText<T extends ExperienceNode>(
+  node: T,
+  visit: Visit,
+  where = "Blueprint"
+): T {
+  if (node.kind === "container") {
+    const c = node as ContainerNode;
+    const title =
+      c.title === undefined
+        ? undefined
+        : visitText(c.title, visit, `${where} > ${c.title.fallback} > title`);
+    return {
+      ...c,
+      ...(title !== undefined && { title }),
+      children: c.children.map((child) => walkExperienceText(child, visit, where)),
+    } as T;
+  }
+  return walkSemantic(node as SemanticNode, visit, where) as T;
+}
+
+/** Every translatable string in an Experience, deduped, in first-encounter order. */
+export function collectExperienceText(root: ExperienceNode): TranslatableText[] {
+  const { visit, result } = collector();
+  walkExperienceText(root, visit);
+  return result();
+}
+
+export function applyExperienceText<T extends ExperienceNode>(root: T, map: TranslationMap): T {
+  return walkExperienceText(root, applier(map));
 }

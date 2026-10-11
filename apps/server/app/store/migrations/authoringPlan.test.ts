@@ -1,6 +1,4 @@
-import type { Blueprint } from "@genui/shared";
 import { describe, expect, it } from "vitest";
-import { container, draft, stamp, widget } from "../../authoring/fixtures.test-support";
 import {
   type LegacyData,
   type LineageRow,
@@ -10,12 +8,14 @@ import {
   isLegacyHash,
   legacyHashOf,
 } from "./authoringPlan";
+import { container, draft, stamp, widget } from "./legacy/fixtures.test-support";
+import type { LegacyBlueprint } from "./legacy/model";
 
 const T0 = Date.UTC(2026, 9, 1);
 let n = 0;
 const at = () => new Date(T0 + ++n * 1000);
 
-const row = (bp: Blueprint): VersionRow => ({
+const row = (bp: LegacyBlueprint): VersionRow => ({
   versionHash: bp.versionHash,
   blueprintId: bp.blueprintId,
   parents: bp.parents,
@@ -46,7 +46,7 @@ const op = (lineageId: string, seq: number, base: string, result: string): OpRow
   author: "alice",
   createdAt: at(),
 });
-const world = (vs: Blueprint[], ls: LineageRow[], ops: OpRow[] = []): LegacyData => ({
+const world = (vs: LegacyBlueprint[], ls: LineageRow[], ops: OpRow[] = []): LegacyData => ({
   versions: new Map(vs.map((v) => [v.versionHash, row(v)])),
   lineages: new Map(ls.map((l) => [l.id, l])),
   ops: ops.reduce(

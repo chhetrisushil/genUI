@@ -1,26 +1,11 @@
 import { describe, expect, it } from "vitest";
-import type { LayoutNode } from "./blueprint.js";
-import { coverageOf, localizationStatus } from "./localization-status.js";
+import { titled as tree } from "./experience.test-support.js";
+import {
+  coverageOf,
+  experienceLocalizationStatus as localizationStatus,
+} from "./localization-status.js";
 
-function tree(...titles: string[]): LayoutNode {
-  return {
-    id: "root",
-    order: "U",
-    kind: "container",
-    direction: "grid",
-    span: 12,
-    children: titles.map((title, i) => ({
-      id: `w${i}`,
-      order: "G",
-      kind: "widget" as const,
-      span: 6,
-      component: { name: "metric_card", version: "1.0.0" },
-      props: { title },
-    })),
-  } as LayoutNode;
-}
-
-describe("classifying a blueprint against a catalogue", () => {
+describe("classifying an Experience against a catalogue", () => {
   it("says which strings a reader will see translated", () => {
     const rows = localizationStatus(tree("Revenue", "Orders"), { "widget.revenue": "Umsatz" });
     expect(rows.find((r) => r.source === "Revenue")).toMatchObject({
@@ -88,7 +73,7 @@ describe("coverage", () => {
     expect(coverageOf(rows)).toEqual({ translated: 1, total: 3, percent: 33 });
   });
 
-  it("calls a blueprint with no text fully covered, not zero", () => {
+  it("calls an Experience with no text fully covered, not zero", () => {
     // Nothing is missing. Reporting 0% would read as an outage.
     expect(coverageOf([])).toEqual({ translated: 0, total: 0, percent: 100 });
   });

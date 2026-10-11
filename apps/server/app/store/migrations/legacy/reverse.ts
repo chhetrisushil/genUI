@@ -1,9 +1,11 @@
-// apps/server/app/authoring/reverse.ts
-import type { Blueprint, LayoutNode, ProviderSpec as OldSpec, SourceKind } from "@genui/shared";
+// apps/server/app/store/migrations/legacy/reverse.ts
+// FROZEN (6.3 E1): the A1 reverse converter, moved out of `authoring/`. Never extend.
+import type { SourceKind } from "@genui/shared";
 import type { Experience, ExperienceNode, Finding } from "@loom-ui/core";
-import { toMessageLike } from "../experience/text";
-import { isLocalizedText } from "../experience/text";
+import { toMessageLike } from "../../../experience/text";
+import { isLocalizedText } from "../../../experience/text";
 import { type LegacySidecar, typeInfoOf } from "./forward";
+import type { LegacyBlueprint, LegacyLayoutNode, LegacyProviderSpec } from "./model";
 import { err } from "./nodes";
 import { providerBack } from "./provider";
 
@@ -23,7 +25,7 @@ export interface ReverseContext {
 }
 
 export interface ReverseResult {
-  blueprint: Blueprint | undefined;
+  blueprint: LegacyBlueprint | undefined;
   findings: Finding[];
 }
 
@@ -36,7 +38,7 @@ export function experienceToBlueprint(exp: Experience, ctx: ReverseContext): Rev
   try {
     const types = typeInfoOf(ctx.ownerId);
     const unorder = (o: string): string => ctx.orderKeysBack?.get(o) ?? o;
-    const node = (n: ExperienceNode): LayoutNode => {
+    const node = (n: ExperienceNode): LegacyLayoutNode => {
       if (n.kind === "container") {
         for (const k of ["title", "role", "owner", "row", "rowSpan", "column"] as const)
           if (n[k] !== undefined)
@@ -78,7 +80,7 @@ export function experienceToBlueprint(exp: Experience, ctx: ReverseContext): Rev
       };
     };
     const layout = node(exp.root);
-    const providers: Record<string, OldSpec> = {};
+    const providers: Record<string, LegacyProviderSpec> = {};
     for (const [handle, spec] of Object.entries(exp.providers)) {
       const back = providerBack(spec, ctx.scripts);
       findings.push(...back.findings);

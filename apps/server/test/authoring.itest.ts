@@ -15,7 +15,7 @@ import {
   seedAuthorityWorld,
   seedMainWorld,
   seedQuarantineWorld,
-} from "../app/store/migrations/legacySeed.test-support";
+} from "../app/store/migrations/legacy/legacySeed.test-support";
 import { migrateLoomDb, resetAppTables } from "./db";
 import { type ApiClient, apiClient, login, startTestServer } from "./server";
 

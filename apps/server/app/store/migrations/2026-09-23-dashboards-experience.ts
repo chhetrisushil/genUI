@@ -7,8 +7,8 @@ import {
   convertLegacyRow,
   intentFor,
   persistConversion,
-} from "../legacyConversion";
-import { judgeConversion } from "../legacyIdentity";
+} from "./legacy/legacyConversion";
+import { judgeConversion } from "./legacy/legacyIdentity";
 
 // ── Every legacy checkpoint → a sealed Experience (spec §3.8) ────────────────
 // Versioned (MIGRATION_ID in app.schema_migrations), idempotent (only `version_hash IS NULL`

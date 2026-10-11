@@ -1,12 +1,3 @@
-// apps/server/app/authoring/forward.ts
-import {
-  Blueprint,
-  type VocabularyFloor as OldFloor,
-  type Operation as OldOperation,
-  applyOperation,
-  stableStringify,
-  walk,
-} from "@genui/shared";
 import {
   Experience,
   type Finding,
@@ -17,7 +8,17 @@ import {
   treeDepth,
 } from "@loom-ui/core";
 import { seal } from "@loom-ui/core/log";
-import { authoringCatalogFor } from "./catalog";
+import { authoringCatalogFor } from "../../../authoring/catalog";
+// apps/server/app/store/migrations/legacy/forward.ts
+// FROZEN (6.3 E1): the A1 forward converter (legacy Blueprint -> Experience), moved out of `authoring/`. Never extend.
+import { applyLegacyOperation } from "./apply";
+import {
+  LegacyBlueprint,
+  type LegacyOperation,
+  type LegacyVocabularyFloor,
+  legacyStableStringify,
+  walkLegacy,
+} from "./model";
 import {
   type DroppedParams,
   type NodeEnv,
@@ -65,7 +66,7 @@ export interface LegacySidecar {
   /** The OLD parents (as stored). */
   parents: string[];
   /** The old `{minSdkVersion, components}` floor, verbatim (U7: the Experience gets `{types: []}`). */
-  vocabularyFloor: OldFloor;
+  vocabularyFloor: LegacyVocabularyFloor;
 }
 
 export interface ForwardResult {
@@ -123,7 +124,7 @@ export function blueprintToExperience(input: unknown, ctx: ForwardContext): Forw
   const scripts = new Map<string, string>();
   const droppedParams: DroppedParams[] = [];
   try {
-    const parsedBp = Blueprint.safeParse(input);
+    const parsedBp = LegacyBlueprint.safeParse(input);
     if (!parsedBp.success) {
       findings.push(
         err(
@@ -198,19 +199,21 @@ export interface OpsResult {
 }
 
 const same = (a: unknown, b: unknown): boolean =>
-  a === undefined || b === undefined ? a === b : stableStringify(a) === stableStringify(b);
+  a === undefined || b === undefined
+    ? a === b
+    : legacyStableStringify(a) === legacyStableStringify(b);
 
 /** The `type` of node `id` in a layout (the allow-list `setProps` is checked against). */
-function typeOfNode(layout: Blueprint["layout"], id: string): string | undefined {
+function typeOfNode(layout: LegacyBlueprint["layout"], id: string): string | undefined {
   let found: string | undefined;
-  walk(layout, (n) => {
+  walkLegacy(layout, (n) => {
     if (n.id === id && n.kind === "widget") found = n.component.name;
   });
   return found;
 }
 
 /** One op's STRUCTURAL conversion (no provider reconciliation). `remapProvider` converts to nothing: reconciliation covers it. */
-function structural(op: OldOperation, state: Blueprint, env: NodeEnv): Operation[] {
+function structural(op: LegacyOperation, state: LegacyBlueprint, env: NodeEnv): Operation[] {
   switch (op.type) {
     case "insertNode":
       return [{ type: "insertNode", parentId: op.parentId, node: convertNode(op.node, env) }];
@@ -254,13 +257,17 @@ function structural(op: OldOperation, state: Blueprint, env: NodeEnv): Operation
 }
 
 /** Structural conversion of a prompt's primitives, tracking old state so each `setProps` sees its target's type. */
-function structuralAll(ops: readonly OldOperation[], state: Blueprint, env: NodeEnv): Operation[] {
+function structuralAll(
+  ops: readonly LegacyOperation[],
+  state: LegacyBlueprint,
+  env: NodeEnv
+): Operation[] {
   const out: Operation[] = [];
   let cur = state;
   for (const op of ops) {
     if (op.type === "prompt") out.push(...structuralAll(op.materialized, cur, env));
     else out.push(...structural(op, cur, env));
-    const next = applyOperation(cur, op);
+    const next = applyLegacyOperation(cur, op);
     if (!next.ok) break;
     cur = next.value;
   }
@@ -281,7 +288,7 @@ export function opToOperations(op: unknown, state: unknown, o: ConvertOptions = 
   const scripts = new Map<string, string>();
   const droppedParams: DroppedParams[] = [];
   try {
-    const bpParsed = Blueprint.safeParse(state);
+    const bpParsed = LegacyBlueprint.safeParse(state);
     if (!bpParsed.success) {
       findings.push(
         err("malformed-blueprint", "the state the op was recorded against is not a Blueprint")
@@ -290,8 +297,8 @@ export function opToOperations(op: unknown, state: unknown, o: ConvertOptions = 
     }
     const before = bpParsed.data;
     const env = envOf(o, findings, droppedParams);
-    const old = op as OldOperation;
-    const after = applyOperation(before, old);
+    const old = op as LegacyOperation;
+    const after = applyLegacyOperation(before, old);
     if (!after.ok) {
       findings.push(
         err("old-op-failed", `the recorded op does not apply to its base: ${after.error}`)

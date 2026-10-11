@@ -14,11 +14,11 @@
       "require": "./dist/index.js",
       "default": "./dist/index.js"
     },
-    "./experience-governance": {
-      "types": "./dist/experience-governance-entry.d.ts",
-      "import": "./dist/experience-governance-entry.js",
-      "require": "./dist/experience-governance-entry.js",
-      "default": "./dist/experience-governance-entry.js"
+    "./governance": {
+      "types": "./dist/governance-entry.d.ts",
+      "import": "./dist/governance-entry.js",
+      "require": "./dist/governance-entry.js",
+      "default": "./dist/governance-entry.js"
     }
   },
   "scripts": {
@@ -40,7 +40,7 @@
   },
   "typesVersions": {
     "*": {
-      "experience-governance": ["./dist/experience-governance-entry.d.ts"]
+      "governance": ["./dist/governance-entry.d.ts"]
     }
   }
 }

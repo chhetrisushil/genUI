@@ -1,9 +1,10 @@
-// apps/server/app/authoring/nodes.ts
-import type { LayoutNode } from "@genui/shared";
 import type { ExperienceNode, Finding, LocalizedText, SemanticNode } from "@loom-ui/core";
-import { TYPE_VERSION } from "../experience/catalog";
-import { isValidOrderKey } from "./orderKeys";
-import { messageToText } from "./text";
+import { isValidOrderKey } from "../../../authoring/orderKeys";
+import { messageToText } from "../../../authoring/text";
+import { TYPE_VERSION } from "../../../experience/catalog";
+// apps/server/app/store/migrations/legacy/nodes.ts
+// FROZEN (6.3 E1): the A1 node converter, moved out of `authoring/`. Never extend.
+import type { LegacyLayoutNode } from "./model";
 
 // ── LayoutNode → ExperienceNode (shared by a snapshot's tree and an op's `insertNode` subtree) ──
 // Renames: widget → semantic, component{name,version} → type/typeVersion, binding.opaqueHandle →
@@ -115,7 +116,7 @@ export function convertProps(
  * the same way and fail closed with `sibling-order-reorders` — the old fold key-sorts, so only a
  * hand-built blueprint has that shape.
  */
-function checkTiedOrder(n: Extract<LayoutNode, { kind: "container" }>, env: NodeEnv): void {
+function checkTiedOrder(n: Extract<LegacyLayoutNode, { kind: "container" }>, env: NodeEnv): void {
   let prev: { key: string; id: string } | undefined;
   for (const c of n.children) {
     const key = env.orderKeys?.get(c.order) ?? c.order;
@@ -136,7 +137,7 @@ function checkTiedOrder(n: Extract<LayoutNode, { kind: "container" }>, env: Node
   }
 }
 
-export function convertNode(n: LayoutNode, env: NodeEnv): ExperienceNode {
+export function convertNode(n: LegacyLayoutNode, env: NodeEnv): ExperienceNode {
   const order = mapOrderKey(n.order, env, n.id);
   if (n.kind === "container") {
     checkTiedOrder(n, env);

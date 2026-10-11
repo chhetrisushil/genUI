@@ -1,12 +1,11 @@
-import { createHash } from "node:crypto";
-import { type Blueprint, blueprintArtifact, stableStringify } from "@genui/shared";
 import { type FamilyLookup, familyRootTitle } from "../../authoring/intent";
+import { type LegacyBlueprint, hashLegacyBlueprint } from "./legacy/model";
 import {
   type OrderKeyRemap,
   buildOrderKeyRemap,
   layoutOrderKeys,
   operationOrderKeys,
-} from "../../authoring/orderKeys";
+} from "./legacy/orderKeys";
 
 // ── The rehash migration's PURE analysis (plan 4.2 - 4.5, A3) ─────────────────
 // Everything the migration decides BEFORE it touches a row: which lineages are still legacy,
@@ -72,14 +71,11 @@ export const blueprintOf = (v: VersionRow): unknown => ({
 });
 
 /**
- * The OLD content address of a blueprint, recomputed (store/blueprints.ts `hashBlueprint`). A stored
+ * The OLD content address of a blueprint, recomputed (`hashLegacyBlueprint`, `legacy/model.ts`). A stored
  * row whose recomputed address differs from its key was changed after it was addressed: tampered.
  */
-export function legacyHashOf(bp: Blueprint): string {
-  return `v_${createHash("sha256")
-    .update(stableStringify(blueprintArtifact({ ...bp, versionHash: "" })))
-    .digest("hex")
-    .slice(0, 40)}`;
+export function legacyHashOf(bp: LegacyBlueprint): string {
+  return hashLegacyBlueprint({ ...bp, versionHash: "" });
 }
 
 export interface Unresolved {

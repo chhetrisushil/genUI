@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { Blueprint, type Operation as OldOperation, stableStringify } from "@genui/shared";
+import { stableStringify } from "@genui/shared";
 import {
   type Experience,
   type Finding,
@@ -10,14 +10,7 @@ import {
 import { getExperience, mintVersionHash, putExperience } from "@loom-ui/core/log";
 import type { Pool, PoolClient } from "pg";
 import { authoringCatalogFor } from "../../authoring/catalog";
-import {
-  type ForwardContext,
-  blueprintToExperience,
-  opToOperations,
-  blockingFindings as proofBlocking,
-} from "../../authoring/forward";
 import { synthesizeIntent } from "../../authoring/intent";
-import { proveIdentity } from "../../authoring/roundtrip";
 import { blockingFindings as validationBlocking } from "../../experience/convert";
 import { hasSecondPersonApproval } from "../../services/approvalPolicy";
 import { loadUserComponentsIntoRegistry } from "../../services/userComponents";
@@ -46,6 +39,14 @@ import {
   isLegacyHash,
   legacyHashOf,
 } from "./authoringPlan";
+import {
+  type ForwardContext,
+  blueprintToExperience,
+  opToOperations,
+  blockingFindings as proofBlocking,
+} from "./legacy/forward";
+import { LegacyBlueprint, type LegacyOperation } from "./legacy/model";
+import { proveIdentity } from "./legacy/roundtrip";
 
 // ── The authoring rehash (slice 6.2 / A3, plan Part 4) ───────────────────────
 // Every `v_<40 hex>` authoring version becomes a sealed `sha256:` Experience and every pointer to
@@ -451,7 +452,7 @@ async function convertVersion(env: Env, row: VersionRow): Promise<VersionOutcome
     const bytes = await store.get({ __loomContent: spec.reshaping.scriptRef });
     if (bytes !== null) readBack.set(spec.reshaping.scriptRef, dec.decode(bytes));
   }
-  const bp = Blueprint.parse(input);
+  const bp = LegacyBlueprint.parse(input);
   const proof = proveIdentity(bp, ctx, (a) => readBack.get(a));
   findings.push(...proof.findings);
 
@@ -636,12 +637,12 @@ async function replayLineage(env: Env, l: LineageRow): Promise<LineageReplay> {
     }
     const stored: Operation =
       conv.ops.length === 0
-        ? { type: "prompt", text: `no-op ${(rec.op as OldOperation).type}`, materialized: [] }
+        ? { type: "prompt", text: `no-op ${(rec.op as LegacyOperation).type}`, materialized: [] }
         : conv.ops.length === 1
           ? (conv.ops[0] as Operation)
           : {
               type: "prompt",
-              text: `migrated ${(rec.op as OldOperation).type}`,
+              text: `migrated ${(rec.op as LegacyOperation).type}`,
               materialized: conv.ops,
             };
     out.ops.push({ id: rec.id, op: stored, base: rec.baseVersion, result: rec.resultVersion });

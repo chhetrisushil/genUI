@@ -2,8 +2,8 @@ import type { Experience } from "@loom-ui/core";
 import { putExperience, seal } from "@loom-ui/core/log";
 import { InMemoryContentStore } from "@loom/plugin-content";
 import { describe, expect, it } from "vitest";
-import { blockingFindings, irToExperience } from "../experience/convert";
-import { legacyFixtures } from "../experience/fixtures.test-support";
+import { blockingFindings, irToExperience } from "../../../experience/convert";
+import { legacyFixtures } from "../../../experience/fixtures.test-support";
 import { type Conversion, persistConversion } from "./legacyConversion";
 
 /** Every object's keys in REVERSE order at every depth: what a JSONB round trip does to a record. */

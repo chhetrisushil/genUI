@@ -1,13 +1,13 @@
 import type { PoolClient } from "pg";
 import { loadUserComponentsIntoRegistry } from "../../services/userComponents";
+import { MIGRATION_ID } from "./2026-09-23-dashboards-experience";
 import {
   LEGACY_ROW_COLUMNS,
   type LegacyRow,
   convertLegacyRow,
   intentFor,
-} from "../legacyConversion";
-import { judgeConversion } from "../legacyIdentity";
-import { MIGRATION_ID } from "./2026-09-23-dashboards-experience";
+} from "./legacy/legacyConversion";
+import { judgeConversion } from "./legacy/legacyIdentity";
 
 // `migrate:dashboards --verify` (V1). READ-ONLY: the unconverted set comes from the LIVE table
 // (`version_hash IS NULL`), never from a stored report, and each row's reason is a fresh in-memory

@@ -1,7 +1,6 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { PublicLayoutSchema } from "@genui/shared";
 import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { legacyFixtures } from "../app/experience/fixtures.test-support";
@@ -17,12 +16,13 @@ import {
   MIGRATION_ID as AUTHORING_ID,
   migrateAuthoring,
 } from "../app/store/migrations/2026-10-authoring-experience";
+import type { LegacyPublicLayoutSchema } from "../app/store/migrations/legacy/layout";
 import {
   LegacyWorld,
   seedAuthorityWorld,
   seedMainWorld,
   seedQuarantineWorld,
-} from "../app/store/migrations/legacySeed.test-support";
+} from "../app/store/migrations/legacy/legacySeed.test-support";
 import { inSnapshot } from "../app/store/migrations/snapshot";
 import {
   type StatusOptions,
@@ -86,7 +86,7 @@ const OPEN = (s: StatusReport) => s.blockers.filter((b) => !b.waived);
 async function legacyCheckpoint(
   dashboardId: string,
   seq: number,
-  layout: PublicLayoutSchema,
+  layout: LegacyPublicLayoutSchema,
   manifest: PlanManifest,
   parent: string | null
 ): Promise<string> {
