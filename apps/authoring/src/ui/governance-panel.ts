@@ -4,6 +4,7 @@ import type { CheckResult } from "@genui/shared";
 import { LitElement, css, html } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { type GovernanceView, type StoredReport, type UserInfo, client } from "../api.js";
+import { publicPagePath } from "../base.js";
 import { approverChoices, canVote, clampQuorum, hasOtherApprover } from "../model.js";
 import { shortHash, tokens } from "./tokens.js";
 
@@ -233,7 +234,7 @@ export class GovernancePanel extends LitElement {
     if (!token) {
       return html`<div class="row"><button ?disabled=${this.busy} @click=${() => this.run(() => client.publish(this.blueprintId))}>${t("Publish a public link →")}</button></div>`;
     }
-    const url = `${location.origin}/a/${token}`;
+    const url = `${location.origin}${publicPagePath(token)}`;
     return html`<div class="publink">
       <span>🔗</span>
       <a class="mono" href=${url} target="_blank" rel="noopener">${url}</a>

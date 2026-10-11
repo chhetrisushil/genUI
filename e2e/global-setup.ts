@@ -2,8 +2,8 @@ import { execSync } from "node:child_process";
 import * as path from "node:path";
 
 // Build the web app once before the suite — the server serves apps/web/dist as the
-// single-origin SPA — and the authoring app, which boot-server.ts serves from
-// apps/authoring/dist on its own origin (its build also asserts the bundle is browser-clean).
+// single-origin SPA — and the authoring app, which the server serves from
+// apps/authoring/dist under /authoring/ (the production path) (its build also asserts the bundle is browser-clean).
 //
 // Nothing locale-related happens here. Both generated catalogues are written by
 // e2e/boot-server.ts, because globalSetup is not guaranteed to complete before the

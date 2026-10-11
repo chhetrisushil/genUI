@@ -1,8 +1,8 @@
 import { type Page, expect, test } from "@playwright/test";
 
 // ── The authoring app, end to end (slice 6.2 / A5) ───────────────────────────
-// apps/authoring against the REAL server and database, in a real browser, on its own origin
-// (e2e/boot-server.ts serves apps/authoring/dist and forwards /api to the server).
+// apps/authoring against the REAL server and database, in a real browser, served by the real server under /authoring/
+// (the production static path, same origin as /api).
 //
 // create (ingest a prompt) -> insert a widget -> rename it -> bind it to a live tool -> preview ->
 // presubmit -> submit for approval naming a SECOND user -> that user approves -> promote -> publish
@@ -16,7 +16,7 @@ import { type Page, expect, test } from "@playwright/test";
 // authoring component uses.
 
 const login = async (page: Page, who: RegExp): Promise<void> => {
-  await page.goto("/");
+  await page.goto("./");
   await page.getByRole("button", { name: who }).click();
   await expect(page.getByRole("heading", { name: "Blueprints" })).toBeVisible();
 };

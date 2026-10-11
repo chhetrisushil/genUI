@@ -1,16 +1,21 @@
 import { resolve } from "node:path";
 import { type Plugin, defineConfig } from "vite";
 
-// A published dashboard lives at /a/:token — a chrome-less, login-free page
-// (public.html). Vite's dev server would SPA-fall-back /a/* to index.html (the
+// The main server serves the built app under this prefix (apps/server/app/http/authoringStatic.ts),
+// so every asset URL is emitted under it. API and locale requests stay absolute and same-origin.
+const BASE = "/authoring/";
+
+// A published dashboard lives at /authoring/a/:token — a chrome-less, login-free page
+// (public.html). Vite's dev server would SPA-fall-back /authoring/a/* to index.html (the
 // authoring shell); this middleware serves the public entry instead, while the
-// browser URL stays /a/:token so the page can read the token from the path.
+// browser URL stays /authoring/a/:token so the page can read the token from the path.
 function publicDevRoute(): Plugin {
   return {
     name: "authoring-public-dev-route",
     configureServer(server) {
       server.middlewares.use((req, _res, next) => {
-        if (req.url && /^\/a\/[^/?]+/.test(req.url.split("?")[0])) req.url = "/public.html";
+        if (req.url && /^\/authoring\/a\/[^/?]+/.test(req.url.split("?")[0]))
+          req.url = `${BASE}public.html`;
         next();
       });
     },
@@ -30,6 +35,7 @@ const LOOM_LINKED_CJS = /loom(-ui)?[\\/]packages[\\/].*\.js$/;
 // It shares the same backend: /api/* is proxied to the server in dev. Distinct
 // port (5174) so both apps can run side by side.
 export default defineConfig({
+  base: BASE,
   plugins: [publicDevRoute()],
   // genUI's Lit and loom-ui's would otherwise both ship.
   resolve: { dedupe: ["lit"] },

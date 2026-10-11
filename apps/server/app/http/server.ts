@@ -4,6 +4,8 @@ import * as http from "node:http";
 import * as path from "node:path";
 import { serverI18n } from "../i18n";
 import { HTTP_PORT } from "../wiring";
+import { createAuthoringStatic } from "./authoringStatic";
+import { CONTENT_TYPES } from "./contentTypes";
 import { type RouteContext, createApiRouter } from "./routes";
 
 // node:http server (the db-command-center-server pattern): /api/* to the
@@ -11,14 +13,7 @@ import { type RouteContext, createApiRouter } from "./routes";
 // an index.html fallback for the SPA's hash routes.
 
 const distDir = path.resolve(__dirname, "../../../web/dist");
-const CONTENT_TYPES: Record<string, string> = {
-  ".html": "text/html",
-  ".js": "text/javascript",
-  ".css": "text/css",
-  ".json": "application/json",
-  ".svg": "image/svg+xml",
-  ".woff2": "font/woff2",
-};
+const authoringDistDir = path.resolve(__dirname, "../../../authoring/dist");
 
 /**
  * `/locales/*` — the catalogue files every client fetches at runtime.
@@ -157,12 +152,14 @@ function serveStatic(res: http.ServerResponse, urlPath: string): void {
 
 export function startHttpServer(ctx: RouteContext): http.Server {
   const route = createApiRouter(ctx);
+  const serveAuthoring = createAuthoringStatic(authoringDistDir);
   const server = http.createServer((req, res) => {
     void (async () => {
       try {
         const handled = await route(req, res);
         if (handled) return;
         const urlPath = (req.url ?? "/").split("?")[0];
+        if (serveAuthoring(req, res, urlPath)) return;
         if (!serveLocales(req, res, urlPath)) serveStatic(res, urlPath);
       } catch (err) {
         console.error("[http] fatal:", err);
