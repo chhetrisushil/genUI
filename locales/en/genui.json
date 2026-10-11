@@ -390,6 +390,7 @@
   "Sign in as {who}": "Sign in as {who}",
   "Signing secret (write-only — leave blank to keep current)": "Signing secret (write-only — leave blank to keep current)",
   "Skus": "Skus",
+  "Some dashboards are unavailable right now (authoring data is not migrated yet).": "Some dashboards are unavailable right now (authoring data is not migrated yet).",
   "Something went wrong building that. The server log has the details.": "Something went wrong building that. The server log has the details.",
   "Source hash": "Source hash",
   "Standalone HTML": "Standalone HTML",

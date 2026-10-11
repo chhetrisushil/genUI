@@ -439,12 +439,19 @@ export function dashboardListMessage(
   // A not-migrated authoring store omits its entries; say so, so a short list never reads as "none".
   const note =
     degraded === "authoring-unavailable"
-      ? [context(t("Some dashboards are unavailable right now (authoring data is not migrated yet)."))]
+      ? [
+          context(
+            t("Some dashboards are unavailable right now (authoring data is not migrated yet).")
+          ),
+        ]
       : [];
   if (dashboards.length === 0) {
     return {
       text: t("No published dashboards yet."),
-      blocks: [section(t("No published dashboards yet — describe one and I'll build it.")), ...note],
+      blocks: [
+        section(t("No published dashboards yet — describe one and I'll build it.")),
+        ...note,
+      ],
     };
   }
   const lines = dashboards.slice(0, 20).map((d) => `• *${escapeMrkdwn(d.title)}*  \`${d.token}\``);

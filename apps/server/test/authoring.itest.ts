@@ -1076,15 +1076,27 @@ describe("the boot guard: 503 before the migration is recorded, and while anythi
     const refused = { status: 503, message: expect.stringContaining(NOT_MIGRATED) };
     await expect(resolveDashboardPayload(token)).rejects.toMatchObject(refused); // MCP resolve
     await expect(resolveDashboardPayload(token, "en")).rejects.toMatchObject(refused); // Slack's call
-    await expect(listPublishedDashboards("alice")).rejects.toMatchObject(refused); // MCP list
+    // MCP list: a healthy STUDIO dashboard is still listed; only the authoring entries are omitted
+    // and the result says so (never a silent short list).
+    await sql(
+      "INSERT INTO app.dashboards (id, owner_id, title, published_checkpoint_id) VALUES ('d_studio', 'alice', 'Studio board', 'ck_x') ON CONFLICT DO NOTHING"
+    );
+    await sql(
+      "INSERT INTO app.published_links (token, dashboard_id, publisher_id) VALUES ('tok_studio', 'd_studio', 'alice') ON CONFLICT DO NOTHING"
+    );
+    const listed = await listPublishedDashboards("alice");
+    expect(listed.degraded).toBe("authoring-unavailable");
+    expect(listed.dashboards.map((d) => [d.token, d.source])).toEqual([["tok_studio", "studio"]]);
     const { createBot } = await import("../app/slack/bot");
     const sent: string[] = [];
+    const blocks: string[] = [];
     const slack = {
       async botUserId() {
         return "UBOT";
       },
-      async post(m: { channel: string; text: string }) {
+      async post(m: { channel: string; text: string; blocks?: unknown }) {
         sent.push(m.text);
+        blocks.push(JSON.stringify(m.blocks ?? []));
         return { channel: m.channel, ts: `${sent.length}.0001` };
       },
       async update(m: { text: string }) {
@@ -1104,8 +1116,11 @@ describe("the boot guard: 503 before the migration is recorded, and while anythi
         "UBOT"
       );
     expect(sent.length).toBeGreaterThanOrEqual(2);
-    expect(sent.filter((m) => m.includes(NOT_MIGRATED))).toHaveLength(2); // one warning per command
-    expect(sent.join("\n")).not.toMatch(/Published dashboards/); // no listing was produced
+    // `list` still shows the studio board plus the degraded note; `open` of a missing one warns.
+    const listBlocks = blocks.join("\n");
+    expect(listBlocks).toContain("Studio board");
+    expect(listBlocks).toContain("authoring data is not migrated");
+    expect(sent.join("\n")).toContain("authoring data is not migrated");
   };
 
   let main: Awaited<ReturnType<typeof seedMainWorld>>;
@@ -1158,6 +1173,8 @@ describe("the boot guard: 503 before the migration is recorded, and while anythi
 
     // the guard opened
     expect((await alice("GET", "/api/authoring/blueprints")).status).toBe(200);
+    const { listPublishedDashboards } = await import("../app/mcp/resolve");
+    expect((await listPublishedDashboards("alice")).degraded).toBeUndefined(); // ready: no marker
     const l1 = await alice.json<View>("GET", "/api/authoring/blueprints/bp_l1");
     expect(l1.head.versionHash).toMatch(/^sha256:/);
     // a migrated, CARRIED promotion + its public link serve the compiled page
@@ -1411,6 +1428,73 @@ describe("the two-person rule (default) and its GENUI_ALLOW_SELF_APPROVAL opt-ou
     expect((await vote(bob, approvalId, "approve")).status).toBe(200);
   });
 
+  // An approval can be `approved` with NO second person behind it: minted under the opt-out era,
+  // or carried by the A3 migration. promote/rollback re-check the votes, they do not trust status.
+  const selfApprove = async (id: string, approvalId: string): Promise<void> => {
+    await sql("DELETE FROM app.approval_votes WHERE approval_id = $1", [approvalId]);
+    await sql(
+      "INSERT INTO app.approval_votes (id, approval_id, approver, decision) VALUES ($1, $2, 'alice', 'approve')",
+      [`vote_self_${approvalId}`, approvalId]
+    );
+    void id;
+  };
+  const approveAsBob = async (id: string): Promise<string> => {
+    const made = await submit(id, { approvers: ["alice", "bob"] });
+    expect(made.status).toBe(200);
+    const approvalId = ((await made.json()) as { approval: { id: string } }).approval.id;
+    expect((await vote(bob, approvalId, "approve")).status).toBe(200);
+    return approvalId;
+  };
+  const promote = (id: string) => alice("POST", `/api/authoring/blueprints/${id}/promote`, {});
+
+  it("default: promote refuses a self-voted approved approval (422), and allows one with a second person's vote", async () => {
+    await resetAppTables(pool);
+    const id = await board("Promote provenance");
+    const approvalId = await approveAsBob(id);
+    await selfApprove(id, approvalId); // only the creator's own approve is left on the record
+    const refused = await promote(id);
+    expect(refused.status).toBe(422);
+    expect(await refused.text()).toContain("two-person rule");
+    expect(await count("SELECT count(*) AS n FROM app.blueprint_promotions")).toBe(0);
+    // the second person's vote restores it
+    await sql(
+      "INSERT INTO app.approval_votes (id, approval_id, approver, decision) VALUES ('vote_bob_x', $1, 'bob', 'approve')",
+      [approvalId]
+    );
+    expect((await promote(id)).status).toBe(200);
+  }, 120_000);
+
+  it("default: rollback refuses to re-spend a promotion whose approval has no second-person vote (422)", async () => {
+    await resetAppTables(pool);
+    const id = await board("Rollback provenance");
+    const a1 = await approveAsBob(id);
+    expect((await promote(id)).status).toBe(200);
+    const v1 = (
+      await alice.json<{ production: { versionHash: string } }>(
+        "GET",
+        `/api/authoring/blueprints/${id}/governance`
+      )
+    ).production.versionHash;
+    await op(alice, id, { op: insertOp("kpi2", "a1", "Costs") });
+    await alice.json("POST", `/api/authoring/blueprints/${id}/bind-tool`, {
+      nodeId: "kpi2",
+      toolName: "sales.summary",
+    });
+    await approveAsBob(id);
+    expect((await promote(id)).status).toBe(200);
+    const rollback = () =>
+      alice("POST", `/api/authoring/blueprints/${id}/rollback`, { versionHash: v1 });
+    await selfApprove(id, a1);
+    const refused = await rollback();
+    expect(refused.status).toBe(422);
+    expect(await refused.text()).toContain("two-person rule");
+    await sql(
+      "INSERT INTO app.approval_votes (id, approval_id, approver, decision) VALUES ('vote_bob_y', $1, 'bob', 'approve')",
+      [a1]
+    );
+    expect((await rollback()).status).toBe(200);
+  }, 120_000);
+
   it("opt-out (GENUI_ALLOW_SELF_APPROVAL=1): empty approvers means any signed-in user, self-votes count, and the boot logs it", async () => {
     await close();
     process.env.GENUI_ALLOW_SELF_APPROVAL = "1";
@@ -1424,6 +1508,8 @@ describe("the two-person rule (default) and its GENUI_ALLOW_SELF_APPROVAL opt-ou
       const own = await vote(alice, approvalId, "approve");
       expect(own.status).toBe(200);
       expect(((await own.json()) as { status: string }).status).toBe("approved");
+      // and the promote re-check is moot while the opt-out is on: the self-voted approval promotes
+      expect((await promote(id)).status).toBe(200);
     } finally {
       await close();
       // biome-ignore lint/performance/noDelete: an env var set to undefined becomes the string "undefined"

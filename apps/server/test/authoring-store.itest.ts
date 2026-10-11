@@ -181,11 +181,11 @@ describe("the service on Postgres", () => {
       op: ins("root", "p1", "V"),
       author: "alice",
     });
-    const fork = await s.forkBlueprint({ blueprintId: parent.lineage.id, ownerId: "bob" });
+    const fork = await s.forkBlueprint({ blueprintId: parent.lineage.id, ownerId: "alice" });
     const edit = await s.applyOp({
       blueprintId: fork.lineage.id,
       op: ins("root", "c1", "W"),
-      author: "bob",
+      author: "alice",
     });
     expect(edit.head?.experienceId).toBe(fork.lineage.id);
     const rows = await listAuthoringVersions(fork.lineage.id);
