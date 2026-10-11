@@ -118,15 +118,26 @@ export function isExperienceText(value: unknown): value is ExperienceText {
   return typeof v.key === "string" && v.key !== "" && typeof v.fallback === "string";
 }
 
-/**
- * Rewrite `value` when it is a non-blank string, or a `{ key, fallback }` text whose fallback is
- * non-blank (the key survives translation, as `visitMessage` keeps a localized value's); otherwise
- * leave it alone. A text whose key IS its fallback is the Experience's spelling of a bare string
- * (spec 4.4: a bare string becomes `key = text`), so it is visited as keyless.
- */
+/** Rewrite `value` when it is a non-blank string; otherwise leave it alone. */
 function visitOptional(value: unknown, origin: TextOrigin, visit: Visit, where?: string): unknown {
-  if (typeof value === "string" && value.trim() !== "")
-    return visit(value, origin, where === undefined ? undefined : { where });
+  return typeof value === "string" && value.trim() !== ""
+    ? visit(value, origin, where === undefined ? undefined : { where })
+    : value;
+}
+
+/**
+ * The Experience path's `visitOptional`: also rewrites a `{ key, fallback }` text whose fallback is
+ * non-blank (the key survives translation, as `visitMessage` keeps a localized value's). A text
+ * whose key IS its fallback is the Experience's spelling of a bare string (spec 4.4: a bare string
+ * becomes `key = text`), so it is visited as keyless. Opt-in (`walkConfig`'s `experience` flag):
+ * the Blueprint path is unchanged and leaves such an object alone.
+ */
+function visitOptionalExperience(
+  value: unknown,
+  origin: TextOrigin,
+  visit: Visit,
+  where?: string
+): unknown {
   if (isExperienceText(value) && value.fallback.trim() !== "") {
     const keyed = value.key !== value.fallback;
     const next = visit(value.fallback, origin, {
@@ -135,21 +146,28 @@ function visitOptional(value: unknown, origin: TextOrigin, visit: Visit, where?:
     });
     return next === value.fallback ? value : { ...value, fallback: next };
   }
-  return value;
+  return visitOptional(value, origin, visit, where);
 }
+
+type VisitOptional = typeof visitOptional;
 
 // ── Layout traversal ─────────────────────────────────────────────────────────
 
-function walkFormFields(fields: unknown, visit: Visit, where = "Form"): unknown {
+function walkFormFields(
+  fields: unknown,
+  visit: Visit,
+  where = "Form",
+  vo: VisitOptional = visitOptional
+): unknown {
   if (!Array.isArray(fields)) return fields;
   return fields.map((f) => {
     if (f === null || typeof f !== "object") return f;
     const field = f as Record<string, unknown>;
     return {
       ...field,
-      label: visitOptional(field.label, "authored", visit, `${where} > field label`),
+      label: vo(field.label, "authored", visit, `${where} > field label`),
       ...(field.placeholder !== undefined && {
-        placeholder: visitOptional(field.placeholder, "authored", visit, `${where} > placeholder`),
+        placeholder: vo(field.placeholder, "authored", visit, `${where} > placeholder`),
       }),
       // `options` and `default` are VALUES the viewer submits back — not prose.
     };
@@ -159,22 +177,24 @@ function walkFormFields(fields: unknown, visit: Visit, where = "Form"): unknown 
 export function walkConfig(
   config: Record<string, unknown> | undefined,
   visit: Visit,
-  where = "Dashboard"
+  where = "Dashboard",
+  experience = false
 ): typeof config {
   if (config === undefined) return config;
+  const vo: VisitOptional = experience ? visitOptionalExperience : visitOptional;
   const next: Record<string, unknown> = { ...config };
 
   // A note/text_block's inline prose — the composer's own writing.
-  if (typeof next.text === "string" || isExperienceText(next.text))
-    next.text = visitOptional(next.text, "authored", visit, `${where} > text`);
+  if (typeof next.text === "string" || (experience && isExperienceText(next.text)))
+    next.text = vo(next.text, "authored", visit, `${where} > text`);
 
   if (next.form !== null && typeof next.form === "object") {
     const form = next.form as Record<string, unknown>;
     next.form = {
       ...form,
-      fields: walkFormFields(form.fields, visit, `${where} > form`),
+      fields: walkFormFields(form.fields, visit, `${where} > form`, vo),
       ...(form.submitLabel !== undefined && {
-        submitLabel: visitOptional(form.submitLabel, "authored", visit, `${where} > submit`),
+        submitLabel: vo(form.submitLabel, "authored", visit, `${where} > submit`),
       }),
     };
   }
@@ -184,7 +204,7 @@ export function walkConfig(
     next.submit = {
       ...submit,
       ...(submit.label !== undefined && {
-        label: visitOptional(submit.label, "authored", visit, `${where} > submit`),
+        label: vo(submit.label, "authored", visit, `${where} > submit`),
       }),
     };
   }
@@ -192,19 +212,14 @@ export function walkConfig(
     const controls = next.controls as Record<string, unknown>;
     next.controls = {
       ...controls,
-      fields: walkFormFields(controls.fields, visit, `${where} > controls`),
+      fields: walkFormFields(controls.fields, visit, `${where} > controls`, vo),
       ...(controls.submitLabel !== undefined && {
-        submitLabel: visitOptional(
-          controls.submitLabel,
-          "authored",
-          visit,
-          `${where} > controls submit`
-        ),
+        submitLabel: vo(controls.submitLabel, "authored", visit, `${where} > controls submit`),
       }),
     };
   }
   if (next.submitLabel !== undefined) {
-    next.submitLabel = visitOptional(next.submitLabel, "authored", visit, `${where} > submit`);
+    next.submitLabel = vo(next.submitLabel, "authored", visit, `${where} > submit`);
   }
 
   // hiddenColumns / hiddenSeries hold DATA labels and are matched against the

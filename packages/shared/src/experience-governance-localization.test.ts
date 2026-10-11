@@ -65,6 +65,14 @@ describe("keys", () => {
     // key === fallback ("Revenue by region" has spaces): it is a bare string, not a bad key.
     expect(checkExperienceLocalization(exp(bare("Revenue by region"))).status).toBe("pass");
   });
+  it("fails a minted key whose fallback is the key itself (the old 'defaultMessage is the key')", () => {
+    const r = checkExperienceLocalization(exp(text("widget.revenue", "widget.revenue")));
+    expect(r.status).toBe("fail");
+    expect(r.detail).toContain('defaultMessage is the key ("widget.revenue")');
+  });
+  it("keeps a single English word whose key is its text bare", () => {
+    expect(checkExperienceLocalization(exp(text("Revenue", "Revenue"))).status).toBe("pass");
+  });
   it("fails two different strings sharing one key", () => {
     const check = checkExperienceLocalization(
       exp(text("widget.x", "Revenue"), text("widget.x", "Orders"))

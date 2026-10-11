@@ -7,6 +7,7 @@ import {
   collectDataText,
   collectLayoutText,
   mergeTranslatable,
+  walkConfig,
 } from "./translatable.js";
 
 const layout: PublicLayoutSchema = {
@@ -281,5 +282,33 @@ describe("mergeTranslatable", () => {
 
   it("handles no input at all", () => {
     expect(mergeTranslatable()).toEqual([]);
+  });
+});
+
+describe("walkConfig: the Blueprint path leaves a { key, fallback } object alone", () => {
+  // The Experience path opts in (`walkConfig(..., true)`); without it the walk is exactly what it
+  // was before the Experience existed, so a config object shaped like a loom-ui text is DATA here.
+  const config = {
+    text: { key: "widget.note", fallback: "EMEA is down" },
+    submitLabel: { key: "go", fallback: "Go" },
+    form: { fields: [{ label: { key: "f.region", fallback: "Region" } }] },
+  };
+  const seen: string[] = [];
+  const visit = (t: string): string => {
+    seen.push(t);
+    return `<${t}>`;
+  };
+
+  it("visits none of it and returns it unchanged", () => {
+    seen.length = 0;
+    expect(walkConfig(config, visit, "W")).toEqual(config);
+    expect(seen).toEqual([]);
+  });
+
+  it("opts in for the Experience path, which does visit and keep the key", () => {
+    seen.length = 0;
+    const out = walkConfig(config, visit, "W", true) as typeof config;
+    expect(seen).toEqual(expect.arrayContaining(["EMEA is down", "Go", "Region"]));
+    expect(out.text).toEqual({ key: "widget.note", fallback: "<EMEA is down>" });
   });
 });

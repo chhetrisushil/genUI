@@ -13,6 +13,12 @@
       "import": "./dist/index.js",
       "require": "./dist/index.js",
       "default": "./dist/index.js"
+    },
+    "./experience-governance": {
+      "types": "./dist/experience-governance-entry.d.ts",
+      "import": "./dist/experience-governance-entry.js",
+      "require": "./dist/experience-governance-entry.js",
+      "default": "./dist/experience-governance-entry.js"
     }
   },
   "scripts": {
@@ -31,5 +37,10 @@
   "devDependencies": {
     "typescript": "^5.6.3",
     "vitest": "^2.1.8"
+  },
+  "typesVersions": {
+    "*": {
+      "experience-governance": ["./dist/experience-governance-entry.d.ts"]
+    }
   }
 }
