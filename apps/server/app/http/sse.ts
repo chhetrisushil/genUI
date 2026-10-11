@@ -1,6 +1,6 @@
 import type * as http from "node:http";
-import type { AccessLevel, ServerEvent } from "@genui/shared";
-import { audienceOf } from "../store/shareVisits";
+import type { ServerEvent } from "@genui/shared";
+import { type Seat, audienceOf } from "../store/shareVisits";
 import { type BusEnvelope, publish } from "./bus";
 
 // Per-user SSE fan-out. Flows and the tool watcher push ServerEvents here;
@@ -122,10 +122,15 @@ function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
   return Promise.race([p, timeout]).finally(() => clearTimeout(timer));
 }
 
+/** The ONLY frame kinds a snapshot seat (a frozen view) receives: user-authored review comments.
+ * An allowlist, so a new live frame kind (agent surface, chat, checkpoint, ...) is withheld from
+ * snapshot recipients by default. */
+const FROZEN_FRAMES: ReadonlySet<ServerEvent["kind"]> = new Set(["comment_added"]);
+
 async function deliverDashboard(e: DashboardEvent): Promise<void> {
   const users = [...clientsByUser.keys()];
   if (users.length === 0) return;
-  let audience: Map<string, AccessLevel>;
+  let audience: Map<string, Seat>;
   try {
     audience = await withTimeout(audienceOf(e.dashboardId, users), AUDIENCE_TIMEOUT_MS);
   } catch (err) {
@@ -134,7 +139,14 @@ async function deliverDashboard(e: DashboardEvent): Promise<void> {
   }
   const editorLine = `data: ${JSON.stringify(e.editor)}\n\n`;
   const viewerLine = e.viewer === e.editor ? editorLine : `data: ${JSON.stringify(e.viewer)}\n\n`;
-  for (const [uid, level] of audience) {
+  const frozenLine = FROZEN_FRAMES.has(e.viewer.kind) ? viewerLine : undefined;
+  for (const [uid, { level, frozen }] of audience) {
+    // A snapshot seat is a frozen view: it receives only the allowlisted frame kinds.
+    if (frozen) {
+      if (frozenLine === undefined) continue;
+      for (const res of [...(clientsByUser.get(uid) ?? [])]) writeTo(uid, res, frozenLine);
+      continue;
+    }
     // Edit rights (services/access `canEdit`, not imported: access → dashboards → sse).
     const line = level === "owner" || level === "edit" ? editorLine : viewerLine;
     for (const res of [...(clientsByUser.get(uid) ?? [])]) writeTo(uid, res, line);

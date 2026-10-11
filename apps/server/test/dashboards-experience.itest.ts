@@ -890,6 +890,117 @@ describe("a snapshot recipient never reaches the live head, whichever route or t
     });
   }
 
+  // Review round 3 (P1): a frozen view is never live. The snapshot's STORED data is replaced by a
+  // value the providers would never produce; the A2UI view must carry it (the stored data) and the
+  // live owner's view must not (it hydrates the providers).
+  it("GET /api/a2ui/dashboards/:id serves the snapshot's STORED data, never live provider output", async () => {
+    const row = (
+      await pool.query<{ snapshot_id: string; data: Record<string, unknown> }>(
+        "SELECT l.snapshot_id, s.data FROM app.share_links l JOIN app.snapshots s ON s.id = l.snapshot_id WHERE l.token = $1",
+        [snapToken]
+      )
+    ).rows[0];
+    const handles = Object.keys(row.data);
+    expect(handles.length).toBeGreaterThan(0);
+    const tampered = Object.fromEntries(
+      handles.map((h) => [h, { type: "metric", value: 3133731337, unit: "u", label: "frozen" }])
+    );
+    await pool.query("UPDATE app.snapshots SET data = $2 WHERE id = $1", [
+      row.snapshot_id,
+      JSON.stringify(tampered),
+    ]);
+    try {
+      const frozenRes = await call("header", "GET", `/api/a2ui/dashboards/${dashboardId}`);
+      expect(frozenRes.status).toBe(200);
+      expect(await bodyOf(frozenRes)).toContain("3133731337");
+      const live = await bodyOf(await alice("GET", `/api/a2ui/dashboards/${dashboardId}`));
+      expect(live).not.toContain("3133731337");
+    } finally {
+      await pool.query("UPDATE app.snapshots SET data = $2 WHERE id = $1", [
+        row.snapshot_id,
+        JSON.stringify(row.data),
+      ]);
+    }
+  });
+
+  // Review round 3 (P2): a snapshot seat in the live SSE audience gets NO live frame (an
+  // allowlist admits comment frames only; sse.test.ts covers the comment_added delivery, the route
+  // itself tells only the owner). Bob holds a snapshot seat on `dashboardId` and a live review seat
+  // on a second dashboard: ONE stream, the same frames pushed on both.
+  it("SSE /api/events: a snapshot seat receives no live frame; a live review seat on another dashboard does", async () => {
+    const liveDash = (
+      await alice.json<GenerateResponse>("POST", "/api/generate", {
+        prompt: "a live dashboard bob reviews",
+        requestId: "dx-snapshot-sse-live",
+      })
+    ).dashboardId;
+    const liveTok = (
+      await alice.json<{ token: string }>("POST", `/api/dashboards/${liveDash}/share`, {
+        mode: "live",
+        access: "review",
+      })
+    ).token;
+    const asBobLive = await fetch(`${serverUrl}/api/dashboards/${liveDash}`, {
+      headers: { authorization: `Bearer ${bobToken}`, "x-share-token": liveTok },
+    });
+    expect(asBobLive.status).toBe(200);
+    expect((await call("header", "GET", dashPath("/checkpoints"))).status).toBe(200); // seated
+
+    const ctrl = new AbortController();
+    let buf = "";
+    void (async () => {
+      try {
+        const r = await fetch(`${serverUrl}/api/events?token=${bobToken}`, { signal: ctrl.signal });
+        const reader = (r.body as ReadableStream<Uint8Array>).getReader();
+        const dec = new TextDecoder();
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buf += dec.decode(value, { stream: true });
+        }
+      } catch {
+        // aborted
+      }
+    })();
+    const until = async (cond: () => boolean) => {
+      const deadline = Date.now() + 15_000;
+      while (!cond() && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
+    };
+    const kindsOf = (id: string) =>
+      buf
+        .split("\n\n")
+        .filter((f) => f.includes(`"dashboardId":"${id}"`))
+        .map((f) => /"kind":"(\w+)"/.exec(f)?.[1]);
+    try {
+      await until(() => buf.includes('"hello"'));
+      // the snapshot dashboard first, the live one last: the live frames arriving means the
+      // snapshot dashboard's (absent) ones had every chance to arrive before.
+      for (const id of [dashboardId, liveDash]) {
+        const moved = await alice("PATCH", `/api/dashboards/${id}/layout`, {
+          ops: [{ op: "move", componentId: "revenue_summary", x: 0, y: 41 }],
+          label: "move for sse",
+        });
+        expect(moved.status).toBe(200);
+        const refined = await alice("POST", `/api/dashboards/${id}/refine`, {
+          prompt: "focus on the EMEA region",
+          requestId: `sse-refine-${id}`,
+        });
+        expect(refined.status, await refined.clone().text()).toBe(200);
+      }
+      await until(
+        () =>
+          kindsOf(liveDash).includes("checkpoint_created") &&
+          kindsOf(liveDash).includes("chat_message")
+      );
+      expect(kindsOf(liveDash)).toContain("checkpoint_created"); // not vacuous
+      expect(kindsOf(liveDash)).toContain("chat_message");
+      for (const kind of ["checkpoint_created", "chat_message", "agent_surface"])
+        expect(kindsOf(dashboardId), kind).not.toContain(kind);
+    } finally {
+      ctrl.abort();
+    }
+  }, 90_000);
+
   it("the owner and an editor keep the head, the history and `layout`", async () => {
     const history = await alice.json<{ checkpoints: CheckpointDetail[] }>(
       "GET",

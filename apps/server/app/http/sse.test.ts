@@ -8,7 +8,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../store/shareVisits", () => ({ audienceOf: vi.fn() }));
 vi.mock("./bus", () => ({ publish: vi.fn(async () => {}) }));
 
-import { audienceOf } from "../store/shareVisits";
+import { type Seat, audienceOf } from "../store/shareVisits";
+
+const seat = (level: AccessLevel, frozen = false): Seat => ({ level, frozen });
 import { publish } from "./bus";
 import { AUDIENCE_TIMEOUT_MS, addClient, closeAllClients, pushDashboardEvent } from "./sse";
 
@@ -50,8 +52,8 @@ describe("pushDashboardEvent", () => {
     addClient("bob", bob);
     vi.mocked(audienceOf).mockImplementation(async (dashboardId: string) =>
       dashboardId === "dash_hung"
-        ? new Promise<Map<string, AccessLevel>>(() => {}) // never settles
-        : new Map<string, AccessLevel>([["bob", "review"]])
+        ? new Promise<Map<string, Seat>>(() => {}) // never settles
+        : new Map<string, Seat>([["bob", seat("review")]])
     );
     pushDashboardEvent({
       dashboardId: "dash_hung",
@@ -68,7 +70,7 @@ describe("pushDashboardEvent", () => {
 
     // The hung lookup is abandoned after the bound, and that dashboard's NEXT frame flows.
     await vi.advanceTimersByTimeAsync(AUDIENCE_TIMEOUT_MS + 1);
-    vi.mocked(audienceOf).mockImplementation(async () => new Map([["bob", "review"]]));
+    vi.mocked(audienceOf).mockImplementation(async () => new Map([["bob", seat("review")]]));
     pushDashboardEvent({
       dashboardId: "dash_hung",
       editor: chat("dash_hung", "c"),
@@ -92,9 +94,9 @@ describe("pushDashboardEvent", () => {
     vi.mocked(audienceOf).mockImplementation(async () => {
       calls += 1;
       if (calls === 1) await slow; // the FIRST lookup is the slow one
-      return new Map<string, AccessLevel>([
-        ["alice", "owner"],
-        ["bob", "review"],
+      return new Map<string, Seat>([
+        ["alice", seat("owner")],
+        ["bob", seat("review")],
       ]);
     });
     pushDashboardEvent({
@@ -130,12 +132,12 @@ describe("pushDashboardEvent", () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
       // An audience whose iteration throws: the throw escapes the lookup's own try/catch.
-      const poisoned = new Map<string, AccessLevel>([["bob", "review"]]);
+      const poisoned = new Map<string, Seat>([["bob", seat("review")]]);
       poisoned[Symbol.iterator] = () => {
         throw new Error("boom");
       };
       vi.mocked(audienceOf).mockResolvedValueOnce(poisoned);
-      vi.mocked(audienceOf).mockResolvedValue(new Map([["bob", "review"]]));
+      vi.mocked(audienceOf).mockResolvedValue(new Map([["bob", seat("review")]]));
       pushDashboardEvent({ dashboardId: "t", editor: chat("t", "x1"), viewer: chat("t", "x1") });
       pushDashboardEvent({ dashboardId: "t", editor: chat("t", "x2"), viewer: chat("t", "x2") });
       await vi.advanceTimersByTimeAsync(0);
@@ -147,6 +149,33 @@ describe("pushDashboardEvent", () => {
       process.off("unhandledRejection", onUnhandled);
       error.mockRestore();
     }
+  });
+
+  it("a snapshot seat receives only the allowlisted frame kinds (comment_added); a live review seat all", async () => {
+    const snap = fakeRes();
+    const live = fakeRes();
+    addClient("snap", snap);
+    addClient("live", live);
+    vi.mocked(audienceOf).mockImplementation(
+      async () =>
+        new Map([
+          ["snap", seat("review", true)],
+          ["live", seat("review")],
+        ])
+    );
+    const comment: ServerEvent = {
+      kind: "comment_added",
+      dashboardId: "d",
+      comment: { id: "c1", body: "hi" } as never,
+    };
+    pushDashboardEvent({ dashboardId: "d", editor: chat("d", "m"), viewer: chat("d", "m") });
+    pushDashboardEvent({ dashboardId: "d", editor: comment, viewer: comment });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(snap.frames.map((f) => /"kind":"(\w+)"/.exec(f)?.[1])).toEqual(["comment_added"]);
+    expect(live.frames.map((f) => /"kind":"(\w+)"/.exec(f)?.[1])).toEqual([
+      "chat_message",
+      "comment_added",
+    ]);
   });
 
   it("the bus frame carries `viewer` only when it differs from `editor`", () => {

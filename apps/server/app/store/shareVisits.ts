@@ -44,16 +44,23 @@ function levelOf(mode: ShareMode, access: ShareAccess): AccessLevel {
 
 const RANK: Record<AccessLevel, number> = { none: 0, review: 1, edit: 2, owner: 3 };
 
+/** One audience member: its level and whether EVERY seat it holds is a snapshot link's (a frozen
+ * recipient: it may receive no live frame; a live link of any level lifts that). */
+export interface Seat {
+  level: AccessLevel;
+  frozen: boolean;
+}
+
 /**
  * Each of `userIds` that may see `dashboardId`'s live events, with its level: the owner, and a
  * user who reached it through a share link that is still live — at the most privileged such
- * link. Anyone else is absent.
+ * link. Anyone else is absent. A seat held ONLY through snapshot links is marked `frozen`.
  */
 export async function audienceOf(
   dashboardId: string,
   userIds: readonly string[]
-): Promise<Map<string, AccessLevel>> {
-  const out = new Map<string, AccessLevel>();
+): Promise<Map<string, Seat>> {
+  const out = new Map<string, Seat>();
   if (userIds.length === 0) return out;
   const { rows: owners } = await appDb.query<{ owner_id: string }>(
     "SELECT owner_id FROM app.dashboards WHERE id = $1",
@@ -79,9 +86,15 @@ export async function audienceOf(
   );
   for (const r of rows) {
     const level = levelOf(r.mode, r.access ?? "review");
+    const frozen = r.mode === "snapshot";
     const held = out.get(r.user_id);
-    if (held === undefined || RANK[level] > RANK[held]) out.set(r.user_id, level);
+    if (held === undefined) out.set(r.user_id, { level, frozen });
+    else
+      out.set(r.user_id, {
+        level: RANK[level] > RANK[held.level] ? level : held.level,
+        frozen: held.frozen && frozen,
+      });
   }
-  if (userIds.includes(owner)) out.set(owner, "owner");
+  if (userIds.includes(owner)) out.set(owner, { level: "owner", frozen: false });
   return out;
 }

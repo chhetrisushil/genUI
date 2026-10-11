@@ -8,17 +8,74 @@ import { describe, expect, it } from "vitest";
 // link has — so the level alone cannot tell the two apart. `access.resolveShareAccess` carries the
 // constraint (`frozenCheckpointId`) and `access.requireView(resolved, policy)` is the only view
 // gate: it forces a route to say how it treats a snapshot recipient (serve only the frozen
-// checkpoint, refuse, or the comment exemption). This guard reads the router's source and fails
-// when a route reaches dashboard content any other way: a bare `canView`, a missing/unknown policy,
-// a view-gated route that is not in the reviewed table, or a table entry that is no longer a route.
+// checkpoint, refuse, or the comment exemption). This guard reads the source and fails when:
+//  - a route reaches dashboard content any other way: a bare `canView`, a missing/unknown policy,
+//    a view-gated route that is not in the reviewed table, or a table entry that is no longer a
+//    route (routes.ts);
+//  - the same call rules are broken in ANY other file under app/http/ (the SSE fan-out included);
+//  - a "frozen-aware" route calls a live-data entry point (hydrate*, serveDashboard,
+//    transientHydrate): a frozen view serves STORED data and never runs a provider (this check is
+//    syntactic: the behavioural proof is the integration test that tampers the stored snapshot);
+//  - a file under app/http/ other than the router, or under app/mcp/, touches the share-token
+//    machinery (getShare, resolveShareAccess, `shareToken`, ...) without being in the reviewed list.
 
-const ROUTER = path.resolve(__dirname, "routes.ts");
+const HTTP_DIR = __dirname;
+const MCP_DIR = path.resolve(__dirname, "..", "mcp");
+const ROUTER = path.resolve(HTTP_DIR, "routes.ts");
+
+/** Non-test source files directly under `dir`. */
+const sourcesIn = (dir: string): string[] =>
+  fs
+    .readdirSync(dir)
+    .filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts"))
+    .map((f) => path.join(dir, f));
+
+/** The live-data entry points a frozen view must never call. */
+const LIVE_DATA_CALL = /^(hydrate\w*|serveDashboard|transientHydrate)$/;
+
+function liveDataCalls(node: ts.Node, sf: ts.SourceFile): string[] {
+  const found: string[] = [];
+  const walk = (n: ts.Node): void => {
+    if (ts.isCallExpression(n)) {
+      const callee = ts.isPropertyAccessExpression(n.expression)
+        ? n.expression.name.text
+        : ts.isIdentifier(n.expression)
+          ? n.expression.text
+          : "";
+      if (LIVE_DATA_CALL.test(callee)) found.push(callee);
+    }
+    ts.forEachChild(n, walk);
+  };
+  walk(node);
+  return found;
+}
+
+/** Bare `canView` / unpoliced `requireView` anywhere in a source file (not only the router). */
+function gateProblems(source: string, name: string): string[] {
+  return routeGates(source, name).problems;
+}
+
+/** The share-token entry points: a file naming one resolves access from a share link. */
+const SHARE_ENTRY =
+  /\b(resolveShareAccess|resolveAccess|getShare|listShares|shareToken|share_links|share_recipients)\b|x-share-token/;
+/** Files outside the router reviewed to touch the share-token machinery (with why). */
+const REVIEWED_SHARE_FILES: Record<string, string> = {};
+
+function shareEntryFiles(): string[] {
+  return [...sourcesIn(HTTP_DIR), ...sourcesIn(MCP_DIR)]
+    .filter((f) => f !== ROUTER)
+    .filter((f) => SHARE_ENTRY.test(fs.readFileSync(f, "utf8")))
+    .map((f) => path.relative(path.resolve(__dirname, ".."), f));
+}
 
 type Gate = string; // "view:<policy>" | "edit" | "manage" | "comment"
 
 /** The access gates each router branch (`if (method === ... )`) takes, keyed by its condition. */
-function routeGates(source: string): { gates: Record<string, Gate[]>; problems: string[] } {
-  const sf = ts.createSourceFile("routes.ts", source, ts.ScriptTarget.Latest, true);
+function routeGates(
+  source: string,
+  name = "routes.ts"
+): { gates: Record<string, Gate[]>; problems: string[] } {
+  const sf = ts.createSourceFile(name, source, ts.ScriptTarget.Latest, true);
   const gates: Record<string, Gate[]> = {};
   const problems: string[] = [];
   const POLICIES = new Set(["frozen-aware", "refuse-frozen", "exempt-comments"]);
@@ -45,6 +102,9 @@ function routeGates(source: string): { gates: Record<string, Gate[]>; problems: 
         ))
           found.push(m[1] !== undefined ? `view:${m[1]}` : (m[2] as string).slice(3).toLowerCase());
         if (found.length > 0) gates[cond] = [...new Set(found)].sort();
+        if (found.includes("view:frozen-aware"))
+          for (const callee of liveDataCalls(node.thenStatement, sf))
+            problems.push(`frozen-aware route (${cond}) calls ${callee}`);
         return; // a route's own nested ifs are not routes
       }
     }
@@ -80,6 +140,33 @@ const EXPECTED_COMMENT_ROUTES = [
   'method === "POST" && commentOpMatch',
   'method === "DELETE" && commentDelMatch',
 ];
+
+describe("every file under app/http/ obeys the gate rules", () => {
+  for (const f of sourcesIn(HTTP_DIR))
+    it(`${path.basename(f)}: no bare canView, no unpoliced requireView, no live call in a frozen-aware route`, () => {
+      expect(gateProblems(fs.readFileSync(f, "utf8"), f)).toEqual([]);
+    });
+  it("the file walk is not vacuous: the router and the SSE fan-out are both scanned", () => {
+    const names = sourcesIn(HTTP_DIR).map((f) => path.basename(f));
+    expect(names).toContain("routes.ts");
+    expect(names).toContain("sse.ts");
+  });
+});
+
+describe("share-token entry points outside the router are reviewed", () => {
+  it("only the reviewed files (none in app/mcp/) touch the share-token machinery", () => {
+    const reviewedOnly = shareEntryFiles().filter((f) => !(f in REVIEWED_SHARE_FILES));
+    expect(reviewedOnly).toEqual([]);
+  });
+  it("fires: a new file under app/http or app/mcp naming a share-token entry point is flagged", () => {
+    expect(SHARE_ENTRY.test("const r = await resolveShareAccess(u, d, t);")).toBe(true);
+    expect(SHARE_ENTRY.test('req.headers["x-share-token"]')).toBe(true);
+    expect(SHARE_ENTRY.test("const x = 1;")).toBe(false);
+  });
+  it("the MCP surface serves published links only: no share-token machinery in app/mcp/", () => {
+    expect(shareEntryFiles().filter((f) => f.startsWith("mcp/"))).toEqual([]);
+  });
+});
 
 describe("dashboard routes consult the snapshot constraint", () => {
   const { gates, problems } = routeGates(fs.readFileSync(ROUTER, "utf8"));
@@ -133,5 +220,25 @@ describe("dashboard routes consult the snapshot constraint", () => {
     );
     expect(Object.keys(routeGates(src).gates)).toEqual(['method === "GET" && rest === "/new"']);
     expect(EXPECTED_VIEW_ROUTES['method === "GET" && rest === "/new"']).toBeUndefined();
+  });
+  it("fires on a frozen-aware route that calls a live-data entry point", () => {
+    for (const call of [
+      "svc.hydrateAll(head, userId)",
+      "hydrateThing()",
+      "serveDashboard({})",
+      "transientHydrate({})",
+    ]) {
+      const src = wrap('method === "GET" && rest === "/new"').replace(
+        "BODY",
+        `access.requireView(resolved, "frozen-aware"); await ${call};`
+      );
+      expect(routeGates(src).problems.length, call).toBe(1);
+    }
+    // a refuse-frozen route may hydrate: a snapshot recipient never reaches it
+    const live = wrap('method === "POST" && rest === "/new"').replace(
+      "BODY",
+      'access.requireView(resolved, "refuse-frozen"); await svc.hydrateAll(head, u);'
+    );
+    expect(routeGates(live).problems).toEqual([]);
   });
 });
