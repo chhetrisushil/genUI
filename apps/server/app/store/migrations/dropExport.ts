@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import type { PoolClient } from "pg";
 import { z } from "zod";
-import { type LoadedWaivers, partParams, subjectPlan } from "./waivers";
+import { type LoadedWaivers, partQuery, subjectPlan } from "./waivers";
 
 // ── The forensic export of the legacy world (X1, `--export DIR`) ──────────────
 // What the drop is about to delete, written to disk BEFORE it runs: every `blueprint_versions` row,
@@ -198,9 +198,10 @@ async function produceExport(
     const file = waivedPath(waiver.kind, waiver.id);
     const f = open(file);
     for (const part of plan.parts) {
+      const q = partQuery(plan, part);
       const { rows } = await c.query<{ j: string }>(
-        `SELECT jsonb_build_object('table', '${part.table}'::text, 'row', to_jsonb(x))::text AS j FROM (${part.sql}) x`,
-        partParams(plan, part)
+        `SELECT jsonb_build_object('table', '${part.table}'::text, 'row', to_jsonb(x))::text AS j FROM (${q.sql}) x`,
+        q.params
       );
       for (const r of rows) f.write(r.j);
     }

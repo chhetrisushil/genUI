@@ -272,9 +272,20 @@ export const subjectPayloadSql = (plan: SubjectPlan): string =>
     )
     .join(", ")})`;
 
-/** The params to bind for one part: a statement that never mentions `$2` must not be handed it. */
-export const partParams = (plan: SubjectPlan, part: SubjectPart): unknown[] =>
-  part.sql.includes("$2") ? plan.params : plan.params.slice(0, 1);
+/**
+ * One part as a self-contained statement: Postgres cannot type a parameter the statement never
+ * mentions, so a part that uses only `$2` is renumbered to `$1` and bound to the new hash alone.
+ */
+export function partQuery(
+  plan: SubjectPlan,
+  part: SubjectPart
+): { sql: string; params: unknown[] } {
+  const uses1 = /\$1(?!\d)/.test(part.sql);
+  const uses2 = /\$2(?!\d)/.test(part.sql);
+  if (uses1 && uses2) return { sql: part.sql, params: plan.params };
+  if (uses2) return { sql: part.sql.replace(/\$2(?!\d)/g, "$1"), params: [plan.params[1]] };
+  return { sql: part.sql, params: [plan.params[0]] };
+}
 
 export async function waiverSubject(
   db: Db,
@@ -285,9 +296,8 @@ export async function waiverSubject(
   if (plan === undefined) return undefined;
   const rows: WaiverRows = {};
   for (const [i, part] of plan.parts.entries()) {
-    rows[part.table] = stable(
-      (await db.query(part.sql, partParams(plan, part))).rows as Record<string, unknown>[]
-    );
+    const q = partQuery(plan, part);
+    rows[part.table] = stable((await db.query(q.sql, q.params)).rows as Record<string, unknown>[]);
     if (i === 0 && rows[part.table]?.length === 0) return undefined;
   }
   return { kind, id, rows };

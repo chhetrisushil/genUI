@@ -1350,6 +1350,7 @@ describe.skipIf(!haveSsh)(
       const s = await status();
       const waivable = s.blockers.filter((b) => b.waiver !== undefined).filter(uniqueSubjects());
       expect(waivable.map((b) => b.waiver?.kind)).toContain("authoring-replay-acknowledged");
+
       const file = waiverFile(waivable.map((b) => sign(b)));
       const ready = await statusWith(file);
       expect(
@@ -1371,6 +1372,76 @@ describe.skipIf(!haveSsh)(
             [b.waiver?.kind, b.waiver?.id]
           )
         ).toBe(1);
+    }, 300_000);
+
+    it("an authority-dropped waiver (queries keyed on the NEW hash only) is exported, archived byte-faithfully, and changes nothing else", async () => {
+      await reset();
+      const aw = await seedAuthorityWorld(new LegacyWorld(pool));
+      await migrateAuthoring(pool, { dryRun: false });
+      await migrateDashboards(pool, { dryRun: false });
+      const [, twin] = aw.unprovenCollision;
+      const twinNew = (
+        await pool.query("SELECT new_hash FROM app.authoring_hash_map WHERE old_hash = $1", [twin])
+      ).rows[0].new_hash as string;
+      await pool.query(
+        `INSERT INTO app.blueprint_promotions (id, blueprint_id, version_hash, report_hash, approval_id, action, actor)
+         VALUES ('promo_forged', 'bp_cu', $1, 'r_x', 'ap_cu_twin', 'promote', 'mallory')`,
+        [twinNew]
+      );
+      // bp_cu's rows keep v_ pointers (the world's deliberately-unprovable collision, not waivable):
+      // re-point them at the twin's new hash, which is exactly the authority the waiver drops
+      for (const t of ["approvals", "blueprint_promotions", "presubmit_reports"])
+        await pool.query(
+          `UPDATE app.${t} SET version_hash = $1 WHERE blueprint_id = 'bp_cu' AND version_hash ~ '^v_'`,
+          [twinNew]
+        );
+      await pool.query(
+        "INSERT INTO app.schema_migrations (id, report) VALUES ($1, '{}') ON CONFLICT DO NOTHING",
+        [SCHEMA_GENERATION_ID]
+      );
+      const s = await status();
+      const authority = s.blockers.find((b) => b.waiver?.kind === "authoring-authority-dropped");
+      expect(authority?.waiver?.id).toBe(twin);
+      // every other waivable blocker, too, so the world becomes ready
+      const file = waiverFile(
+        s.blockers
+          .filter((b) => b.waiver !== undefined)
+          .filter(uniqueSubjects())
+          .map((b) => sign(b))
+      );
+      const ready = await statusWith(file);
+      expect(
+        ready.blockers.filter((b) => !b.waived).map((b) => `${b.class} ${b.subject}`),
+        ready.waiverErrors.join(";")
+      ).toEqual([]);
+      const plan = await subjectPlan(pool, "authoring-authority-dropped", twin);
+      if (plan === undefined) throw new Error("subject gone");
+      const expected = (
+        await pool.query(`SELECT (${subjectPayloadSql(plan)})::text AS j`, plan.params)
+      ).rows[0].j as string;
+      expect(expected).toContain("promo_forged");
+      const approvals = await count("SELECT count(*) AS n FROM app.approvals");
+      const { manifest, dir } = await takeExport(waiveArgs(file));
+      const waivedFile = fs
+        .readdirSync(path.join(dir, "waived"))
+        .find((f) => f.startsWith("authoring-authority-dropped__"));
+      expect(waivedFile).toBeDefined();
+      expect(
+        fs
+          .readFileSync(path.join(dir, "waived", waivedFile as string), "utf8")
+          .trim()
+          .split("\n").length
+      ).toBeGreaterThan(1);
+      const out = await cli(liveArgs(manifest, waiveArgs(file)));
+      expect(out.code, out.out).toBe(0);
+      const row = (
+        await pool.query(
+          "SELECT payload::text AS p FROM app.legacy_archive WHERE kind = 'authoring-authority-dropped' AND subject_id = $1",
+          [twin]
+        )
+      ).rows[0];
+      expect(row.p).toBe(expected);
+      expect(await count("SELECT count(*) AS n FROM app.approvals")).toBe(approvals);
     }, 300_000);
 
     it("the export's waived subjects must equal this run's waivers: an export taken WITHOUT the waivers (or with others) is refused", async () => {
