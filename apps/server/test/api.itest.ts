@@ -1,6 +1,8 @@
 import type { DashboardSummary, GenerateResponse } from "@genui/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { experienceOf } from "../app/services/experience";
 import { getHead, saveCheckpoint } from "../app/store/dashboards";
+import { headView } from "./headView";
 import { expectNoLegacyLayout } from "./noLayout";
 import { type ApiClient, apiClient, login, startTestServer } from "./server";
 
@@ -54,7 +56,7 @@ describe("generate + dashboards + RBAC", () => {
     });
     expect(out.dashboardId).toBeTruthy();
     expectNoLegacyLayout(out, "POST /api/generate");
-    expect((await getHead(out.dashboardId))?.layout.components).toHaveLength(6);
+    expect((await headView(out.dashboardId)).widgets).toHaveLength(6);
     expect(out.agentSummary).toMatch(/Offline fallback/i);
     dashboardId = out.dashboardId;
   });
@@ -99,12 +101,13 @@ describe("generate + dashboards + RBAC", () => {
     // layout) and is not part of CheckpointDetail: the route must strip it.
     const head = await getHead(dashboardId);
     if (!head) throw new Error("no head checkpoint");
+    const ce = await experienceOf(head);
+    if (!ce) throw new Error("head has no Experience");
     const detached = await saveCheckpoint({
       dashboardId,
       kind: "prompt",
       label: "with fields",
-      layout: head.layout,
-      manifest: head.manifest,
+      experience: { ...ce.experience, versionHash: "", parents: [ce.versionHash] },
       fields: { title: "Untranslated" },
       advanceHead: false,
     });
@@ -283,13 +286,7 @@ describe("interactive control-panel filters (hydrate param overrides)", () => {
       prompt: "sales overview",
       requestId: `req-controls-${Date.now()}`,
     });
-    const requests = ((await getHead(gen.dashboardId))?.layout.components ?? [])
-      .filter((c) => c.opaqueHandle)
-      .map((c) => ({
-        componentId: c.id,
-        opaqueHandle: c.opaqueHandle as string,
-        priority: c.priority ?? "P0",
-      }));
+    const { requests } = await headView(gen.dashboardId);
 
     const hydrate = (params?: Record<string, unknown>) =>
       alice.json<Res>("POST", "/api/hydrate", {
@@ -324,13 +321,7 @@ describe("interactive control-panel filters (hydrate param overrides)", () => {
       prompt: "sales overview",
       requestId: `req-controls-noop-${Date.now()}`,
     });
-    const requests = ((await getHead(gen.dashboardId))?.layout.components ?? [])
-      .filter((c) => c.opaqueHandle)
-      .map((c) => ({
-        componentId: c.id,
-        opaqueHandle: c.opaqueHandle as string,
-        priority: c.priority ?? "P0",
-      }));
+    const { requests } = await headView(gen.dashboardId);
     const res = await alice.json<Res>("POST", "/api/hydrate", {
       dashboardId: gen.dashboardId,
       batchId: `b-noop-${Date.now()}`,

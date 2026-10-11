@@ -1,9 +1,7 @@
-import type { PublicLayoutSchema } from "@genui/shared";
 import { genesis } from "@loom-ui/core";
 import { seal } from "@loom-ui/core/log";
 import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { PrivateExecutionManifest } from "../app/compose/manifest";
 import { PgContentStore } from "../app/store/content";
 import {
   addTokenUsage,
@@ -32,12 +30,20 @@ import { migrateLoomDb } from "./db";
 // modules use the appDb singleton, so we only migrate to ensure the schema +
 // seeded users exist. alice is a seeded owner (FK target).
 
-const layout: PublicLayoutSchema = { blueprintId: "bp", title: "T", components: [] };
-const manifest: PrivateExecutionManifest = { nodes: [] };
+/** A sealed one-version Experience for dashboard `id` (a checkpoint IS this since 6.3 D1b). */
+const experienceFor = (id: string) =>
+  seal(
+    genesis({
+      experienceId: id,
+      intent: { objective: "p", source: "user" },
+      meta: { author: "alice", createdAt: "2026-09-23T00:00:00Z", sourceKind: "genui.dashboard" },
+    })
+  );
 
 let pool: Pool;
 beforeAll(async () => {
   pool = await migrateLoomDb();
+  experienceBlobs.attach(new PgContentStore(pool));
 });
 afterAll(async () => {
   await pool?.end();
@@ -84,15 +90,16 @@ describe("checkpoints store", () => {
       dashboardId: dashId,
       kind: "generate",
       label: "initial",
-      layout,
-      manifest,
+      experience: experienceFor(dashId),
+      fields: { title: "T" },
       expectedHeadId: null, // fresh dashboard, no head yet
     });
 
     expect((await getHead(dashId))?.id).toBe(ckpt.id); // head advanced to it
     expect((await listCheckpoints(dashId)).map((c) => c.id)).toContain(ckpt.id);
     const detail = await getCheckpoint(ckpt.id);
-    expect(detail?.layout.blueprintId).toBe("bp");
+    expect(detail?.versionHash).toBeDefined();
+    expect(detail?.fields).toEqual({ title: "T" });
 
     // published pointer round-trips
     await setPublished(dashId, ckpt.id);
@@ -109,8 +116,8 @@ describe("shares store", () => {
       dashboardId: dashId,
       kind: "generate",
       label: "s",
-      layout,
-      manifest,
+      experience: experienceFor(dashId),
+      fields: { title: "T" },
       expectedHeadId: null,
     });
 
@@ -164,7 +171,6 @@ describe("toolBaselines store (tool-watch persistence)", () => {
 
 describe("checkpoints carry a sealed Experience", () => {
   it("round-trips a version through the content store with loom-ui's tamper check", async () => {
-    experienceBlobs.attach(new PgContentStore(pool));
     const id = await createDashboard({ ownerId: "alice", title: "Exp board" });
     const exp = seal(
       genesis({
@@ -182,8 +188,6 @@ describe("checkpoints carry a sealed Experience", () => {
       dashboardId: id,
       kind: "generate",
       label: "p",
-      layout,
-      manifest,
       experience: exp,
       fields: { title: "Exp board" },
       expectedHeadId: null,
@@ -202,18 +206,25 @@ describe("checkpoints carry a sealed Experience", () => {
     // An unsealed experience is sealed on the way in.
     expect((await putVersion(id, { ...exp, versionHash: "" })).versionHash).toBe(exp.versionHash);
 
-    // A legacy write (no experience) leaves the unmigrated marker: version_hash IS NULL.
-    const legacy = await saveCheckpoint({
-      dashboardId: id,
-      kind: "prompt",
-      label: "legacy",
-      layout,
-      manifest,
-      expectedHeadId: ckpt.id,
-    });
-    const legacyRow = await getCheckpoint(legacy.id);
+    // A row from before the Experience model (legacy columns only, no version) is ARCHIVED to the
+    // code: it has no version and no fields, and NOTHING of its legacy columns is read back.
+    const legacyId = "ckpt_legacy_store_itest";
+    await pool.query(
+      `INSERT INTO app.checkpoints (id, dashboard_id, seq, kind, label, public_layout, private_manifest)
+       VALUES ($1, $2, 99, 'prompt', 'legacy', $3, $4)`,
+      [
+        legacyId,
+        id,
+        JSON.stringify({ blueprintId: "bp", title: "Legacy title", components: [] }),
+        JSON.stringify({ nodes: [] }),
+      ]
+    );
+    const legacyRow = await getCheckpoint(legacyId);
     expect(legacyRow?.versionHash).toBeUndefined();
     expect(legacyRow?.fields).toBeUndefined();
+    expect(legacyRow).not.toHaveProperty("layout");
+    expect(legacyRow).not.toHaveProperty("manifest");
+    await pool.query("DELETE FROM app.checkpoints WHERE id = $1", [legacyId]);
 
     await expect(getVersion("sha256:nope")).rejects.toMatchObject({ status: 404 });
 

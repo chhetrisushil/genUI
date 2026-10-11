@@ -290,7 +290,7 @@ describe("genUI's readings of loom 1P hand-offs (declared by loom L34; genUI nam
       };
       visit(sf);
     }
-    expect(seen.length).toBeGreaterThanOrEqual(3); // not vacuous: hydrate-blueprint x2 + executor x2
+    expect(seen.length).toBeGreaterThanOrEqual(2); // not vacuous: the durable executor's two (hydrate-blueprint's two went with the flow in 6.3 D1b)
     for (const factory of seen) expect(["mcpInvoke$", "sandboxEval$"]).toContain(factory);
   });
 

@@ -7,7 +7,6 @@ import { GenerateDashboardFlow } from "../flows/generate-dashboard/flow";
 import { RefineDashboardFlow } from "../flows/refine-dashboard/flow";
 import { RemapComponentFlow } from "../flows/remap-component/flow";
 import { RepairExperienceFlow } from "../flows/repair-experience/flow";
-import { RepairManifestFlow } from "../flows/repair-manifest/flow";
 import { llm } from "../wiring";
 
 // ── Capability registry — the composable authoring layer ─────────────────────
@@ -63,17 +62,6 @@ const CAPABILITIES: GenuiCapability[] = [
       tags: ["remap", "repoint", "data source", "rebind", "tool"],
       inputSchema: z.object({}).passthrough(),
       flow: RemapComponentFlow,
-    }),
-  },
-  {
-    produces: "dashboard",
-    definition: capability$({
-      id: "repair-manifest",
-      name: "Repair data mapping",
-      intent: "Repair a widget's reshape script after a backend tool changed shape (schema drift).",
-      tags: ["repair", "drift", "reshape", "heal", "fix"],
-      inputSchema: z.object({}).passthrough(),
-      flow: RepairManifestFlow,
     }),
   },
   {

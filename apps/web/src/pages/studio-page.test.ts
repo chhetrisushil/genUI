@@ -256,7 +256,7 @@ describe("studio-page legacy rows", () => {
       detail("v1", { blueprint: undefined, inventory: undefined, dashboard: undefined })
     );
     const page = await mount();
-    expect(await noticeText(page)).toContain("has not been upgraded yet");
+    expect(await noticeText(page)).toContain("is archived and read-only");
   });
 
   it("previewing an unconverted CHECKPOINT shows the same notice, not a blank canvas", async () => {
@@ -272,6 +272,6 @@ describe("studio-page legacy rows", () => {
     const page = await mount();
     expect(page.shadowRoot?.querySelector("legacy-notice")).toBeNull(); // the head is fine
     (page as unknown as { viewCheckpoint(c: unknown): void }).viewCheckpoint({ id: "c0", seq: 1 });
-    expect(await noticeText(page)).toContain("has not been upgraded yet");
+    expect(await noticeText(page)).toContain("is archived and read-only");
   });
 });

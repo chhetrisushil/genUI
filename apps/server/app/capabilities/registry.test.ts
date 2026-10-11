@@ -14,7 +14,6 @@ describe("capability registry", () => {
       "refine-dashboard",
       "remap-component",
       "repair-experience",
-      "repair-manifest",
     ]);
   });
 

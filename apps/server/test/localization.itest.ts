@@ -4,7 +4,7 @@ import * as path from "node:path";
 import { messageOf } from "@genui/i18n";
 import type { GenerateResponse, RefineResponse } from "@genui/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { getHead } from "../app/store/dashboards";
+import { headView } from "./headView";
 import { expectNoLegacyLayout } from "./noLayout";
 import { type ApiClient, apiClient, login, startTestServer } from "./server";
 
@@ -155,11 +155,10 @@ describe("a locale reaches every response that carries generated content", () =>
   });
 
   it("POST /api/hydrate — the measure names behind the labels and headers", async () => {
-    const layout = (await getHead(dashboardId))?.layout;
-    if (layout === undefined) throw new Error("no head");
-    const requests = layout.components
-      .filter((c) => c.opaqueHandle !== undefined)
-      .map((c) => ({ componentId: c.id, opaqueHandle: c.opaqueHandle!, priority: "P0" as const }));
+    const requests = (await headView(dashboardId)).requests.map((r) => ({
+      ...r,
+      priority: "P0" as const,
+    }));
 
     const res = await de.json<{ results: { data?: Record<string, unknown> }[] }>(
       "POST",
@@ -195,12 +194,12 @@ describe("a locale reaches every response that carries generated content", () =>
   });
 
   it("PATCH /api/dashboards/:id/layout", async () => {
-    const layout = (await getHead(dashboardId))?.layout;
-    if (layout === undefined) throw new Error("no head");
+    const first = (await headView(dashboardId)).widgets[0];
+    if (first === undefined) throw new Error("no widget");
     const res = await de.json<{ blueprint?: unknown }>(
       "PATCH",
       `/api/dashboards/${dashboardId}/layout`,
-      { ops: [{ op: "move", componentId: layout.components[0].id, x: 0, y: 0 }] }
+      { ops: [{ type: "setPlacement", nodeId: first.id, row: 1, column: 1 }] }
     );
     expectNoLegacyLayout(res, "PATCH layout");
     expect(allLocalized(titles(res))).toBe(true);

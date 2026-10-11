@@ -1,7 +1,6 @@
 import { messageOf } from "@genui/i18n";
 import type { FilterSource, PublicLayoutSchema, UIComponent } from "@genui/shared";
 import { deriveFilterCatalogue, filterableParams } from "@genui/shared";
-import type { CheckpointRecord } from "../store/dashboards";
 import { widgetEntryFor } from "./catalogue";
 import type { ManifestNode, PrivateExecutionManifest } from "./manifest";
 import type { ComposePlan, PlannedComponent } from "./validate";
@@ -155,11 +154,17 @@ export function planToArtifacts(
   };
 }
 
-/** Rebuild the composer-contract plan from a stored checkpoint (for refine). */
-export function planFromCheckpoint(
-  ckpt: Pick<CheckpointRecord, "label" | "layout" | "manifest"> &
-    Partial<Pick<CheckpointRecord, "editorLabel">>
-): ComposePlan {
+/**
+ * Rebuild the composer-contract plan from a layout + manifest pair (the planner's revise prompt).
+ * Not a stored checkpoint any more (6.3 D1b: nothing persists a layout/manifest); the planner
+ * projects the head's Experience to artifacts and back (D1c retires this with the artifact model).
+ */
+export function planFromCheckpoint(ckpt: {
+  label: string;
+  editorLabel?: string;
+  layout: PublicLayoutSchema;
+  manifest: PrivateExecutionManifest;
+}): ComposePlan {
   const nodeByComponent = new Map(ckpt.manifest.nodes.map((n) => [n.componentId, n]));
   return {
     // The instruction/prompt that made this checkpoint (editor-only since the privacy rulings;

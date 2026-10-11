@@ -112,9 +112,9 @@ describe("a planner's calls run as the deciding flow (L30), not as the read path
 
   it("DENIES a planner call from a flow lacking the grant, naming that flow", async () => {
     const fx = ring();
-    const inv = plannerInvoker(fx, scopeOf(fx, "repair-manifest"));
+    const inv = plannerInvoker(fx, scopeOf(fx, "repair-experience"));
     await expect(inv.invokeTransient(LLM_GENERATE, {})).rejects.toThrow(
-      /not granted to "repair-manifest"/
+      /not granted to "repair-experience"/
     );
   });
 
@@ -174,15 +174,15 @@ describe("delegation (K12.4)", () => {
 
   it("admits an effect inside both the token and the flow's row", async () => {
     await expect(
-      invoke(ring(), LLM_REPAIR, ctx("repair-manifest", held([LLM_REPAIR, SANDBOX_TOOL_ID])))
+      invoke(ring(), LLM_REPAIR, ctx("repair-experience", held([LLM_REPAIR, SANDBOX_TOOL_ID])))
     ).resolves.toBe("ok");
   });
 
   it("refuses an effect the parent did not confer", async () => {
-    // The attenuation itself: repair-manifest's row allows sandbox.eval, but this
+    // The attenuation itself: repair-experience's row allows sandbox.eval, but this
     // child was handed only llm.repair.
     await expect(
-      invoke(ring(), SANDBOX_TOOL_ID, ctx("repair-manifest", held([LLM_REPAIR])))
+      invoke(ring(), SANDBOX_TOOL_ID, ctx("repair-experience", held([LLM_REPAIR])))
     ).rejects.toThrow(/not in the delegated grant set/);
   });
 
@@ -190,7 +190,7 @@ describe("delegation (K12.4)", () => {
     // A token naming more than the callee's own authority must not escalate. This
     // is the property that makes delegation safe to mint at all.
     await expect(
-      invoke(ring(), LLM_GENERATE, ctx("repair-manifest", held([LLM_GENERATE])))
+      invoke(ring(), LLM_GENERATE, ctx("repair-experience", held([LLM_GENERATE])))
     ).rejects.toThrow(/the callee itself lacks/);
   });
 
@@ -199,7 +199,7 @@ describe("delegation (K12.4)", () => {
       invoke(
         ring(),
         LLM_REPAIR,
-        ctx("repair-manifest", {
+        ctx("repair-experience", {
           actor: child,
           delegation: signDelegation("a-secret-we-did-not-issue", child, [LLM_REPAIR]),
         })
@@ -213,7 +213,7 @@ describe("delegation (K12.4)", () => {
       invoke(
         ring(),
         LLM_REPAIR,
-        ctx("repair-manifest", { ...held([LLM_REPAIR]), actor: "someone-else" })
+        ctx("repair-experience", { ...held([LLM_REPAIR]), actor: "someone-else" })
       )
     ).rejects.toThrow(/issued to/);
   });

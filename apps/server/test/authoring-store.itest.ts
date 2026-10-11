@@ -1,9 +1,7 @@
-import type { PublicLayoutSchema } from "@genui/shared";
 import { type Experience, type Operation, genesis } from "@loom-ui/core";
 import { seal } from "@loom-ui/core/log";
 import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { PrivateExecutionManifest } from "../app/compose/manifest";
 import { reduceAuthoringOp } from "../app/flows/apply-authoring-operation/flow";
 import { createAuthoringService } from "../app/services/authoringBlueprints";
 import { quickJsSpec, widget } from "../app/services/authoringFixtures.test-support";
@@ -43,8 +41,6 @@ afterAll(async () => {
   await pool?.end();
 });
 
-const layout: PublicLayoutSchema = { blueprintId: "bp", title: "T", components: [] };
-const manifest: PrivateExecutionManifest = { nodes: [] };
 const RUN = Date.now().toString(36);
 
 const count = async (sql: string, params: unknown[] = []): Promise<number> =>
@@ -299,8 +295,6 @@ describe("retention (regressions): authoring versions and the blobs they share",
       dashboardId,
       kind: "generate",
       label: "x",
-      layout,
-      manifest,
       experience: dashExp,
       fields: { title: "t" },
       expectedHeadId: null,

@@ -458,6 +458,23 @@ export async function migrateAppTables(pool: Pool): Promise<void> {
     -- the owner and editors, never to a viewer (user ruling, provider privacy). NULL on rows
     -- written before it existed — those labels are redacted on the way out instead.
     ALTER TABLE app.checkpoints ADD COLUMN IF NOT EXISTS editor_label text;
+    -- 6.3 D1b: the server no longer WRITES the legacy projection, so a new checkpoint carries
+    -- neither column. Made nullable only while they exist and are still NOT NULL (the information_schema
+    -- guard makes this a no-op — and takes no lock — on every later boot and on a baseline that
+    -- never had the columns; the drop migration removes them for good).
+    DO $$
+    DECLARE col text;
+    BEGIN
+      FOREACH col IN ARRAY ARRAY['public_layout', 'private_manifest'] LOOP
+        IF EXISTS (
+          SELECT 1 FROM information_schema.columns
+           WHERE table_schema = 'app' AND table_name = 'checkpoints'
+             AND column_name = col AND is_nullable = 'NO'
+        ) THEN
+          EXECUTE format('ALTER TABLE app.checkpoints ALTER COLUMN %I DROP NOT NULL', col);
+        END IF;
+      END LOOP;
+    END $$;
     -- Who has opened a dashboard through which share link: the audience its live SSE events
     -- reach, beside the owner, at the MOST privileged of that user's live links (a co-author
     -- revisiting an old review link stays a co-author; revoking one link leaves the others).

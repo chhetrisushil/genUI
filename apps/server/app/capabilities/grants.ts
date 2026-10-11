@@ -86,7 +86,6 @@ export const FLOW_GRANTS: Record<string, readonly string[]> = {
   "generate-dashboard": [LLM_GENERATE, MCP_INVOKE_TOOL_ID, SANDBOX_TOOL_ID],
   "refine-dashboard": [LLM_REFINE, MCP_INVOKE_TOOL_ID, SANDBOX_TOOL_ID],
   "remap-component": [LLM_RESHAPE, MCP_INVOKE_TOOL_ID, SANDBOX_TOOL_ID],
-  "repair-manifest": [LLM_REPAIR, SANDBOX_TOOL_ID],
   // The planner's repair: the model call, its sample/proof calls and the script proofs run
   // transiently inside one ctx.decide, AS this flow (loom L30: the decide scope carries the real
   // workflowId), so THIS row applies — not as journaled steps.
@@ -103,7 +102,6 @@ export const FLOW_GRANTS: Record<string, readonly string[]> = {
   "run-workflow": [MCP_INVOKE_TOOL_ID, ...AGENT_EFFECT_IDS],
 
   // Authoring / hydration.
-  "hydrate-blueprint": [MCP_INVOKE_TOOL_ID, SANDBOX_TOOL_ID],
   "ingest-blueprint": [LLM_INGEST],
   "refine-blueprint": [LLM_REFINE_BP],
 

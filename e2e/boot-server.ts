@@ -7,6 +7,7 @@ import { execSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as http from "node:http";
 import * as path from "node:path";
+import { migrateDashboards } from "../apps/server/app/store/migrations/2026-09-23-dashboards-experience";
 import { migrateLoomDb, seedDomainDb } from "../apps/server/test/db";
 
 /**
@@ -167,6 +168,13 @@ async function main(): Promise<void> {
   startAuthoringServer();
   writeGeneratedLocales();
   const [loom, domain] = await Promise.all([migrateLoomDb(), seedDomainDb()]);
+  // The server refuses to start on an unconverted dashboard checkpoint (6.3 D1b boot guard), and
+  // this e2e database is the shared dev/test one: anything an earlier run left unconverted is
+  // converted here, by the very migration the guard's message tells an operator to run. A row the
+  // migration cannot convert is NOT hidden - the guard then refuses, loudly, and the run fails.
+  const converted = await migrateDashboards(loom, { dryRun: false });
+  if (converted.converted > 0)
+    console.log(`[e2e] converted ${converted.converted} leftover legacy checkpoint(s) before boot`);
   await Promise.all([loom.end(), domain.end()]);
   // main.ts auto-runs on import (starts HTTP on GENUI_HTTP_PORT, serving the SPA).
   await import("../apps/server/app/main");

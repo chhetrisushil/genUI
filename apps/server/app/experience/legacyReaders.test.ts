@@ -3,19 +3,19 @@ import * as path from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
-// ── The remaining readers of the legacy projection (slice 6.2, R1) ───────────
-// `checkpoint.layout` / `private_manifest` / `public_layout` and the 6.1 dual-write bridge
-// (`experienceToArtifacts`) are kept until 6.3 — but after R1 only the modules below may touch
-// them, each for a reason that dies with 6.3. Every dashboard-path reader that SERVES a viewer
-// (public page, share, embed, experiments, MCP App, A2UI, codegen, the content-extraction scripts)
-// reads the compiled Blueprint / the Experience instead and is NOT on this list. A new reader
-// fails here; a reader that is deleted must come off the list (the counts are exact).
+// ── The remaining readers of the legacy projection (slice 6.2 R1; shrunk by 6.3 D1b) ─────────────
+// `public_layout` / `private_manifest` and the artifact model (`planToArtifacts`, `planFromCheckpoint`,
+// `experienceToArtifacts`) were kept until 6.3. D1b made the SERVER stop reading and writing the
+// columns: services/, http/, store/dashboards.ts and main.ts are no longer on this list (zero hits,
+// asserted below), and the lazy conversion and dual-write bridge are gone. What is left is the
+// planner's INTERNAL artifact model (the composer; D1c) and the files that own or migrate the
+// columns. A new reader fails here; a reader that is deleted must come off the list (the counts are
+// exact, and only ever go down).
 
 type Why =
-  | "bridge" // the dual-write projection itself (Experience <-> layout/manifest), deleted in 6.3
-  | "legacy-fallback" // the pre-6.1 path for a head the converter refuses (refineLegacyHead, legacyHydrate, ...)
-  | "columns" // the checkpoint store / migration that own the columns
-  | "composer" // the generate/refine composer still works in artifacts and the bridge converts
+  | "bridge" // the planner's artifact <-> Experience conversion (the composer's internal model), deleted in D1c
+  | "columns" // the schema/migration code that owns the legacy columns
+  | "composer" // the generate/refine composer still works in artifacts and the bridge converts (D1c)
   | "authoring"; // the AUTHORING model's own `version.layout` (the A3 rehash, the old lineage store), not a checkpoint
 
 const ALLOWED: Record<string, { hits: number; why: Why; note: string }> = {
@@ -39,26 +39,16 @@ const ALLOWED: Record<string, { hits: number; why: Why; note: string }> = {
     why: "composer",
     note: "the planner composes artifacts, then materialises an Experience",
   },
-  "app/services/dashboards.ts": {
-    hits: 47,
-    why: "legacy-fallback",
-    note: "refineLegacyHead, applyLayoutOpsLegacy, legacyHydrate, *Legacy remap/variant/view, bridge copies (restore/fork/publish pass the source's columns)",
-  },
-  "app/services/experience.ts": {
-    hits: 5,
-    why: "bridge",
-    note: "writeCheckpoint's projection, experienceOf's title fallback, convertInMemory",
-  },
   "app/store/blueprints.ts": { hits: 1, why: "authoring", note: "authoring lineage store" },
-  "app/store/dashboards.ts": {
-    hits: 4,
+  "app/store/migrate.ts": {
+    hits: 2,
     why: "columns",
-    note: "the checkpoint store: toCheckpointRecord / saveCheckpoint (listCheckpoints no longer selects the layout)",
+    note: "the guarded ALTER that makes public_layout / private_manifest nullable (D1b); the drop migration (X1) removes them",
   },
   "app/store/legacyConversion.ts": {
     hits: 6,
     why: "columns",
-    note: "the one legacy-row conversion",
+    note: "the one legacy-row conversion, now the batch migration's only (D1b removed the lazy dashboard path)",
   },
   "app/store/legacyIdentity.ts": {
     hits: 9,
@@ -159,6 +149,20 @@ describe("legacy projection readers", () => {
     expect(actual).toEqual(expected);
   });
 
+  it("the dashboard runtime reads no legacy projection at all (6.3 D1b)", () => {
+    const runtime = [...found.keys()].filter(
+      (f) =>
+        f.startsWith("app/services/") ||
+        f.startsWith("app/http/") ||
+        f === "app/store/dashboards.ts" ||
+        f === "app/main.ts" ||
+        f === "app/store/schemaGeneration.ts"
+    );
+    expect(runtime).toEqual([]);
+    // Not vacuous: the scan does see a reader in a services/ path (it is the same regex).
+    expect("saveArtifacts(x); legacyHydrate(y);".match(READER)?.length).toBe(2);
+  });
+
   it("viewer-facing directories touch NO legacy-named property, bar the listed non-checkpoint reads", () => {
     const actual: Record<string, number> = {};
     const files = [
@@ -201,10 +205,6 @@ describe("legacy projection readers", () => {
     "app/experience/blueprintWidgets.ts": {
       hits: 1,
       note: "blueprint.layout: the compiled Blueprint's own layout node",
-    },
-    "app/flows/refine-dashboard/flow.ts": {
-      hits: 2,
-      note: "the refine flow's own result artifacts, handed to the composer (legacy-fallback path)",
     },
     "app/http/server.ts": { hits: 1, note: "serverI18n.manifest(): the i18n manifest, not a plan" },
   };

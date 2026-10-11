@@ -1,24 +1,15 @@
-import { messageOf } from "@genui/i18n";
-import type { PublicLayoutSchema } from "@genui/shared";
 import { type Experience, type Operation, walk } from "@loom-ui/core";
 import { toLocalizedText } from "../experience/text";
-import type { LayoutOp } from "../services/layoutOp";
 
 // ── Deterministic (no-LLM) refine ────────────────────────────────────────────
 // Many refine instructions are mechanical — resize, move, remove, rename,
-// re-prioritize a widget. These map to the same layout ops the visual editor
-// emits, so we can apply them WITHOUT an LLM call. tryDeterministicRefine
+// re-prioritize a widget. These map to the same loom-ui operations the visual editor
+// emits, so we can apply them WITHOUT an LLM call. deterministicRefine
 // returns ops + a human summary when it is CONFIDENT; otherwise null, and the
 // caller falls back to the LLM refine flow. Conservative by design: anything
 // that adds widgets, changes data/filters, or is ambiguous → null.
 
-/** The legacy form: layout ops over a `PublicLayoutSchema` (a head that has not converted yet). */
-export interface DeterministicRefine {
-  ops: LayoutOp[];
-  summary: string;
-}
-
-/** The Experience form: loom-ui operations over a sealed Experience's semantic nodes. */
+/** Loom-ui operations over a sealed Experience's semantic nodes. */
 export interface DeterministicOperations {
   ops: Operation[];
   summary: string;
@@ -277,35 +268,6 @@ function planMechanical(
   }
 
   return null;
-}
-
-/** The legacy spelling: layout ops over a `PublicLayoutSchema` (a head the converter refused). */
-export function tryDeterministicRefine(
-  layout: PublicLayoutSchema,
-  instruction: string,
-  targetComponentId?: string
-): DeterministicRefine | null {
-  const widgets: Widget[] = layout.components.map((c) => ({
-    id: c.id,
-    type: c.type,
-    title: messageOf(c.title ?? c.id),
-    position: c.position,
-    priority: c.priority,
-  }));
-  const m = planMechanical(widgets, instruction, targetComponentId);
-  if (m === null) return null;
-  const id = m.widget.id;
-  const op: LayoutOp =
-    m.kind === "remove"
-      ? { op: "remove", componentId: id }
-      : m.kind === "rename"
-        ? { op: "configure", componentId: id, config: {}, title: m.title }
-        : m.kind === "priority"
-          ? { op: "configure", componentId: id, config: {}, priority: m.priority }
-          : m.kind === "resize"
-            ? { op: "resize", componentId: id, x: m.x, y: m.y, w: m.w, h: m.h }
-            : { op: "move", componentId: id, x: m.x, y: m.y };
-  return { ops: [op], summary: m.summary };
 }
 
 /** The widgets of an Experience: its semantic nodes, placed ones with their 0-based grid cell. */

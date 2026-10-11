@@ -1,6 +1,6 @@
-import type { GenerateResponse, HydrationResponse, PublicLayoutSchema } from "@genui/shared";
+import type { GenerateResponse, HydrationResponse } from "@genui/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { getHead } from "../app/store/dashboards";
+import { type HeadView, headView } from "./headView";
 import { type ApiClient, apiClient, login, startTestServer } from "./server";
 
 // Filter capture, end to end against the real tool schemas: generation records
@@ -11,7 +11,8 @@ import { type ApiClient, apiClient, login, startTestServer } from "./server";
 let close: () => Promise<void>;
 let alice: ApiClient;
 let dashboardId: string;
-let layout: PublicLayoutSchema;
+/** The head, read off its Experience: its widgets and the filter catalogue beside it. */
+let layout: { components: HeadView["widgets"]; filters: HeadView["fields"]["filters"] };
 
 beforeAll(async () => {
   const server = await startTestServer();
@@ -22,9 +23,10 @@ beforeAll(async () => {
     requestId: "filters-gen",
   });
   dashboardId = gen.dashboardId;
-  // The stored head layout (the API no longer carries one, 6.3 D1a): the server-side fixture the
-  // filter-capture assertions read.
-  layout = (await getHead(dashboardId))?.layout as PublicLayoutSchema;
+  // The API carries no layout (6.3 D1a) and the server stores none (D1b): the head's widgets and
+  // filter catalogue come from its Experience, the fixture the filter-capture assertions read.
+  const head = await headView(dashboardId);
+  layout = { components: head.widgets, filters: head.fields.filters };
 }, 90_000);
 
 afterAll(async () => {

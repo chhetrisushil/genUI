@@ -5,10 +5,16 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { unregisterUserWidget, widgetEntryFor } from "../app/compose/catalogue";
 import type { PrivateExecutionManifest } from "../app/compose/manifest";
 import { legacyFixtures } from "../app/experience/fixtures.test-support";
-import { ensureExperience } from "../app/services/experience";
 import { PgContentStore } from "../app/store/content";
 import { createDashboard, getCheckpoint, getHead } from "../app/store/dashboards";
 import { experienceBlobs, getVersion } from "../app/store/experiences";
+import {
+  LEGACY_ROW_COLUMNS,
+  type LegacyRow,
+  convertLegacyRow,
+  intentForDashboard,
+  persistConversion,
+} from "../app/store/legacyConversion";
 import {
   MIGRATION_ID,
   MIGRATION_LOCK_KEY,
@@ -66,6 +72,9 @@ beforeAll(async () => {
   scripts.attach(durable);
 }, 90_000);
 afterAll(async () => {
+  // This suite leaves legacy (unconverted) rows behind by design; the dashboard boot guard (6.3 D1b)
+  // refuses to start on any, and the dev/e2e databases are this same one - so leave it clean.
+  if (pool !== undefined) await resetAppTables(pool);
   await pool?.end();
 });
 afterEach(() => {
@@ -75,7 +84,7 @@ afterEach(() => {
 });
 
 /** One legacy checkpoint row exactly as a pre-6.1 server wrote it: legacy columns only. `saveCheckpoint`
- * dual-writes since D5, so a legacy row is inserted directly. */
+ * writes no legacy column any more (6.3 D1b), so a legacy row is inserted directly. */
 async function legacyCheckpoint(
   dashboardId: string,
   seq: number,
@@ -107,6 +116,42 @@ async function legacyCheckpoint(
     [dashboardId, id]
   );
   return id;
+}
+
+/**
+ * Convert ONE legacy row ahead of the batch, exactly as the migration converts it (the stored
+ * parent hash is cited, the same `convertLegacyRow` + `persistConversion`). This stands in for the
+ * lazy dashboard path that used to do it on a head's first write (`ensureExperience`, deleted in
+ * 6.3 D1b): the "a parent was converted BEFORE the run" setups still need a converted parent.
+ */
+async function convertAhead(checkpointId: string): Promise<string | undefined> {
+  const { rows } = await pool.query<LegacyRow & { parent_hash: string | null }>(
+    `SELECT ${LEGACY_ROW_COLUMNS}, p.version_hash AS parent_hash
+       FROM app.checkpoints c JOIN app.dashboards d ON d.id = c.dashboard_id
+       LEFT JOIN app.checkpoints p ON p.id = c.parent_checkpoint_id
+      WHERE c.id = $1`,
+    [checkpointId]
+  );
+  const row = rows[0];
+  if (row === undefined) return undefined;
+  const conversion = convertLegacyRow(
+    row,
+    await intentForDashboard(pool, row.dashboard_id, row.public_layout.title),
+    row.parent_hash ?? undefined
+  );
+  if (!conversion.ok) return undefined;
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await persistConversion(client, row, conversion);
+    await client.query("COMMIT");
+  } catch (e) {
+    await client.query("ROLLBACK");
+    throw e;
+  } finally {
+    client.release();
+  }
+  return conversion.experience.versionHash;
 }
 
 /** A legacy dashboard: a generate then a visual edit that moves the first widget. */
@@ -372,14 +417,13 @@ describe(MIGRATION_ID, () => {
     expect(live.failed).toBe(0);
   });
 
-  it("a parent converted BEFORE the run is read, never re-derived (the lazy dashboard path, then the migration)", async () => {
+  it("a parent converted BEFORE the run is read, never re-derived", async () => {
     await resetAppTables(pool);
     const fx = await fixture("offline-plan");
     const d = await legacyChain(fx, GHV);
     const [g, h, x] = d.cps as [string, string, string];
-    // H converts lazily on its first write (G is still legacy, so H has no version parent).
-    const ensured = await ensureExperience((await getCheckpoint(h)) as never);
-    const hHash = ensured?.versionHash as string;
+    // H is converted ahead of the run (G is still legacy, so H has no version parent).
+    const hHash = (await convertAhead(h)) as string;
     expect(hHash).toMatch(/^sha256:/);
     const live = await migrateDashboards(pool, { dryRun: false });
     expect(live.scanned).toBe(2); // G and X; H is already converted
@@ -720,8 +764,8 @@ describe(MIGRATION_ID, () => {
     expect(await unreferencedVersions()).toBe(0);
   });
 
-  // ── P3: intent parity with the lazy path ─────────────────────────────────────────────────
-  it("no generate row (a fork): each row's intent is its OWN title, and every hash equals what the lazy path produces", async () => {
+  // ── P3: intent parity between converting a row ahead of the run and in it ────────────────
+  it("no generate row (a fork): each row's intent is its OWN title, and every hash equals converting the row ahead of the run", async () => {
     await resetAppTables(pool);
     const fx = await fixture("offline-plan");
     const titled = (t: string): PublicLayoutSchema => ({ ...fx.layout, title: t });
@@ -730,11 +774,9 @@ describe(MIGRATION_ID, () => {
       { kind: "visual", label: "renamed", parent: 0, layout: moved(titled("Beta")) },
     ]);
     const [c0, c1] = d.cps as [string, string];
-    // What the dashboard path makes of the two rows, in order.
-    const lazy0 = (await ensureExperience((await getCheckpoint(c0)) as never))
-      ?.versionHash as string;
-    const lazy1 = (await ensureExperience((await getCheckpoint(c1)) as never))
-      ?.versionHash as string;
+    // What converting the two rows one by one, in order, makes of them.
+    const lazy0 = (await convertAhead(c0)) as string;
+    const lazy1 = (await convertAhead(c1)) as string;
     expect((await getVersion(lazy0)).intent.objective).toBe("Alpha");
     expect((await getVersion(lazy1)).intent.objective).toBe("Beta");
     // Back to legacy, then the migration.

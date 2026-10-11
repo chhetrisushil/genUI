@@ -11,6 +11,13 @@ import { describe, expect, it } from "vitest";
 //      `publicLayout` or `privateManifest`; no import or export of `PublicLayoutSchema` / `LayoutOp`.
 //   2. `app/http/routes.ts` and `app/services/translate.ts`: no `layout` property, access or
 //      binding, no `compatLayout` / `localizeLayout` identifier, and `services/legacyWire.ts` gone.
+//   3. (D1b) every other channel that builds a response from a checkpoint - `http/sse.ts`,
+//      `http/authoringRoutes.ts`, `mcp/`, `surface/`, `slack/`, `codegen/`, and the services that
+//      shape those responses (`services/dashboards.ts`, `services/experience.ts`,
+//      `services/codegen.ts`, `services/experiments.ts`) - is scanned WHOLE with the same rule. Whole
+//      files, not just their exported response shapes: since the server stopped reading the columns
+//      none of them has a legitimate `layout`/`manifest` access, so the stricter scan costs nothing.
+//      The itests cover the same ground over real responses (`test/noLayout.ts`).
 // The itests assert the same over real responses (`test/noLayout.ts`); this half fails at unit
 // time, before a server is booted. Each rule has a negative case, so the scan cannot pass vacuously.
 
@@ -100,6 +107,49 @@ describe("the wire contract carries no legacy layout (6.3 D1a)", () => {
       expect(serverLayoutUses(src)).toEqual([]);
     }
   );
+
+  /** Every non-test `.ts` under a directory of `app/`. */
+  const walk = (rel: string, out: string[] = []): string[] => {
+    for (const e of fs.readdirSync(path.join(serverRoot, rel), { withFileTypes: true })) {
+      const r = `${rel}/${e.name}`;
+      if (e.isDirectory()) walk(r, out);
+      else if (
+        r.endsWith(".ts") &&
+        !/\.(test|itest)\.ts$/.test(r) &&
+        !r.endsWith(".test-support.ts")
+      )
+        out.push(r);
+    }
+    return out;
+  };
+  const CHANNEL_FILES = [
+    "app/http/sse.ts",
+    "app/http/authoringRoutes.ts",
+    "app/services/dashboards.ts",
+    "app/services/experience.ts",
+    "app/services/codegen.ts",
+    "app/services/experiments.ts",
+  ];
+  const CHANNEL_DIRS = ["app/mcp", "app/surface", "app/slack", "app/codegen"];
+  const channelFiles = [...CHANNEL_FILES, ...CHANNEL_DIRS.flatMap((d) => walk(d))];
+
+  it("the channel files (sse, authoring routes, mcp/, surface/, slack/, codegen/, the dashboard services) have no layout property / access / binding", () => {
+    // Not vacuous: the list resolves to real, sizeable files across every named directory.
+    expect(channelFiles.length).toBeGreaterThan(20);
+    for (const d of CHANNEL_DIRS)
+      expect(
+        channelFiles.some((f) => f.startsWith(`${d}/`)),
+        d
+      ).toBe(true);
+    const leaks: Record<string, string[]> = {};
+    for (const rel of channelFiles) {
+      const file = path.join(serverRoot, rel);
+      expect(fs.existsSync(file), `${rel} exists`).toBe(true);
+      const found = serverLayoutUses(read(file));
+      if (found.length > 0) leaks[rel] = found;
+    }
+    expect(leaks).toEqual({});
+  });
 
   it("services/legacyWire.ts (the compat-field producer) is gone", () => {
     expect(fs.existsSync(path.join(serverRoot, "app/services/legacyWire.ts"))).toBe(false);

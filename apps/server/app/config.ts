@@ -37,8 +37,8 @@ import { SANDBOX_LIMITS, SANDBOX_WORKERS, agentLlm, llm, mcpClient, scripts } fr
 //
 // The registered EffectRuntime, captured so the read path (hydration) can invoke
 // mcp.invoke / sandbox.eval effects TRANSIENTLY — outside a durable execution,
-// with no event-log writes (loom's prescribed pattern for reads; see
-// hydrate/transient.ts). Set synchronously inside defineConfig's execution.registerEffects.
+// with no event-log writes (loom's prescribed pattern for reads; see serveDashboard in
+// hydrate/split.ts). Set synchronously inside defineConfig's execution.registerEffects.
 export let effectRuntime: EffectRuntime | undefined;
 
 // The sandbox executor, captured for its lifecycle: `warm()` at boot spawns the
