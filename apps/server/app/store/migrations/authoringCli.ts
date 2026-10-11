@@ -168,6 +168,16 @@ export async function runAuthoringMigrationCli(
         );
       log("");
     }
+    if (report.approvals.needsReapprovalIds.length > 0) {
+      log(
+        `\nNEEDS RE-APPROVAL UNDER THE TWO-PERSON RULE (${report.approvals.needsReapprovalIds.length}): carried approvals with no \`approve\` vote from a listed approver other than their creator.`
+      );
+      log(
+        "They stay `approved` (history is kept), but promote and rollback refuse them (422) while GENUI_ALLOW_SELF_APPROVAL is off. Ask a second person to approve the version again."
+      );
+      for (const id of report.approvals.needsReapprovalIds) log(`  needs re-approval: approval ${id}`);
+      log("");
+    }
     for (const l of report.lineageDetails.filter((x) => x.status === "quarantined"))
       log(`  QUARANTINED lineage ${l.id} (left legacy): ${l.reasons.join("; ")}`);
     for (const l of report.lineageDetails.filter((x) => x.replay === "mismatch"))
@@ -205,5 +215,5 @@ export async function runAuthoringMigrationCli(
 
 function summaryLine(r: AuthoringMigrationReport): string {
   const v = r.versions;
-  return `\n${MIGRATION_ID} ${r.dryRun ? "DRY RUN (nothing written)" : "LIVE"}${r.noop ? " — nothing to do" : ""}: versions ${v.scanned} (already ${v.alreadyConverted}, ${r.dryRun ? `would convert ${v.wouldConvert}` : `converted ${v.converted}`}, unconvertible ${v.unconvertible}, proven ${v.proven}, unproven ${v.unproven}); lineages: legacy ${r.lineages.legacy}, ${r.dryRun ? "would migrate" : "migrated"} ${r.lineages.migrated}, quarantined ${r.lineages.quarantined}, replay mismatch ${r.lineages.replayMismatch}, new-world skipped ${r.lineages.newWorldSkipped}; approvals ${r.approvals.total} (carried ${r.approvals.carried}, not carried ${r.approvals.notCarried}, pending superseded ${r.approvals.pendingSuperseded}); promotions ${r.promotions.total} (carried ${r.promotions.carried}, not carried ${r.promotions.notCarried}); collisions ${r.collisions.length}; shared-old-hash losers ${r.sharedOldHashLosers.length}; cross-owner edges ${r.crossOwnerEdges.length}; re-keyed order keys ${r.orderKeys.rekeyed}; recorded ${r.recorded}`;
+  return `\n${MIGRATION_ID} ${r.dryRun ? "DRY RUN (nothing written)" : "LIVE"}${r.noop ? " — nothing to do" : ""}: versions ${v.scanned} (already ${v.alreadyConverted}, ${r.dryRun ? `would convert ${v.wouldConvert}` : `converted ${v.converted}`}, unconvertible ${v.unconvertible}, proven ${v.proven}, unproven ${v.unproven}); lineages: legacy ${r.lineages.legacy}, ${r.dryRun ? "would migrate" : "migrated"} ${r.lineages.migrated}, quarantined ${r.lineages.quarantined}, replay mismatch ${r.lineages.replayMismatch}, new-world skipped ${r.lineages.newWorldSkipped}; approvals ${r.approvals.total} (carried ${r.approvals.carried}, not carried ${r.approvals.notCarried}, pending superseded ${r.approvals.pendingSuperseded}); promotions ${r.promotions.total} (carried ${r.promotions.carried}, not carried ${r.promotions.notCarried}); needs re-approval ${r.approvals.needsReapproval}; collisions ${r.collisions.length}; shared-old-hash losers ${r.sharedOldHashLosers.length}; cross-owner edges ${r.crossOwnerEdges.length}; re-keyed order keys ${r.orderKeys.rekeyed}; recorded ${r.recorded}`;
 }

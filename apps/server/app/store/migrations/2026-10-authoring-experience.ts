@@ -1,3 +1,4 @@
+import { hasSecondPersonApproval } from "../../services/approvalPolicy";
 import { randomBytes } from "node:crypto";
 import { Blueprint, type Operation as OldOperation, stableStringify } from "@genui/shared";
 import {
@@ -188,6 +189,13 @@ export interface AuthoringMigrationReport {
     pendingSuperseded: number;
     rejectedKept: number;
     byReason: Record<string, number>;
+    /**
+     * CARRIED approvals that fail the two-person rule (no `approve` vote from a listed approver
+     * other than the creator): the carry keeps them `approved`, but promote/rollback refuse them
+     * (422) until the version is re-approved by a second person. Counted, never rewritten.
+     */
+    needsReapproval: number;
+    needsReapprovalIds: string[];
   };
   promotions: { total: number; carried: number; notCarried: number };
   reports: { rewritten: number; merged: number };
@@ -770,7 +778,7 @@ async function phase2(p: Phase2Input): Promise<Phase2Result> {
   // Every approval row still in the old form (the group states look at all lineages).
   const allApprovals = (
     await c.query(
-      "SELECT id, blueprint_id, version_hash, report_hash, status FROM app.approvals WHERE version_hash ~ $1 ORDER BY created_at, id",
+      "SELECT id, blueprint_id, version_hash, report_hash, status, approvers, created_by FROM app.approvals WHERE version_hash ~ $1 ORDER BY created_at, id",
       [LEGACY_SQL]
     )
   ).rows as {
@@ -779,6 +787,8 @@ async function phase2(p: Phase2Input): Promise<Phase2Result> {
     version_hash: string;
     report_hash: string;
     status: string;
+    approvers: string[] | null;
+    created_by: string;
   }[];
   const approvedOld = new Set(
     allApprovals.filter((a) => a.status === "approved").map((a) => a.version_hash)
@@ -884,6 +894,8 @@ async function phase2(p: Phase2Input): Promise<Phase2Result> {
     pendingSuperseded: 0,
     rejectedKept: 0,
     byReason: {},
+    needsReapproval: 0,
+    needsReapprovalIds: [],
   };
   const approvalCarried = new Map<string, boolean>();
   /** approval id -> the OLD version it is about (a promotion may only cite an approval of ITS version). */
@@ -937,6 +949,16 @@ async function phase2(p: Phase2Input): Promise<Phase2Result> {
     );
     if (d.carried) {
       approvals.carried += 1;
+      // The two-person rule is judged on the durable votes, which the rehash never touches.
+      const votes = (
+        await c.query("SELECT approver, decision FROM app.approval_votes WHERE approval_id = $1", [
+          a.id,
+        ])
+      ).rows as { approver: string; decision: string }[];
+      if (!hasSecondPersonApproval({ approvers: a.approvers ?? [], createdBy: a.created_by }, votes)) {
+        approvals.needsReapproval += 1;
+        approvals.needsReapprovalIds.push(a.id);
+      }
       await audit(
         c,
         runId,
@@ -1272,6 +1294,8 @@ const emptyReport = (
     pendingSuperseded: 0,
     rejectedKept: 0,
     byReason: {},
+    needsReapproval: 0,
+    needsReapprovalIds: [],
   },
   promotions: { total: 0, carried: 0, notCarried: 0 },
   reports: { rewritten: 0, merged: 0 },
