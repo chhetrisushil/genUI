@@ -31,20 +31,31 @@ const sourcesIn = (dir: string): string[] =>
     .map((f) => path.join(dir, f));
 
 /** The live-data entry points a frozen view must never call. */
-const LIVE_DATA_CALL = /^(hydrate\w*|serveDashboard|transientHydrate)$/;
+const LIVE_DATA_CALL = /^(hydrate\w*|serveDashboard|transientHydrate|liveViewerData)$/;
+/** The one wrapper allowed inside a frozen-aware route, and only in the ELSE branch of an
+ * `if (frozen !== undefined)` (the live viewer's branch). It also throws for a frozen access. */
+const LIVE_WRAPPER = "liveViewerData";
+const FROZEN_TEST = /^frozen !== undefined$/;
 
 function liveDataCalls(node: ts.Node, sf: ts.SourceFile): string[] {
   const found: string[] = [];
-  const walk = (n: ts.Node): void => {
+  const walk = (n: ts.Node, inLiveBranch = false): void => {
+    if (ts.isIfStatement(n) && FROZEN_TEST.test(n.expression.getText(sf).replace(/\s+/g, " "))) {
+      walk(n.expression, inLiveBranch);
+      walk(n.thenStatement, false);
+      if (n.elseStatement) walk(n.elseStatement, true);
+      return;
+    }
     if (ts.isCallExpression(n)) {
       const callee = ts.isPropertyAccessExpression(n.expression)
         ? n.expression.name.text
         : ts.isIdentifier(n.expression)
           ? n.expression.text
           : "";
-      if (LIVE_DATA_CALL.test(callee)) found.push(callee);
+      if (LIVE_DATA_CALL.test(callee) && !(callee === LIVE_WRAPPER && inLiveBranch))
+        found.push(callee);
     }
-    ts.forEachChild(n, walk);
+    ts.forEachChild(n, (c) => walk(c, inLiveBranch));
   };
   walk(node);
   return found;
@@ -234,6 +245,23 @@ describe("dashboard routes consult the snapshot constraint", () => {
       );
       expect(routeGates(src).problems.length, call).toBe(1);
     }
+    // liveViewerData: allowed only in the else branch of `if (frozen !== undefined)`
+    const body = (inner: string) =>
+      wrap('method === "GET" && rest === "/new"').replace(
+        "BODY",
+        `const frozen = access.requireView(resolved, "frozen-aware"); ${inner}`
+      );
+    const okSrc = body(
+      "if (frozen !== undefined) { data = 1; } else { data = await liveViewerData(resolved, h, u); }"
+    );
+    expect(routeGates(okSrc).problems).toEqual([]);
+    for (const bad of [
+      "const d = await liveViewerData(resolved, h, u);",
+      "if (frozen !== undefined) { await liveViewerData(resolved, h, u); }",
+    ])
+      expect(routeGates(body(bad)).problems, bad).toEqual([
+        'frozen-aware route (method === "GET" && rest === "/new") calls liveViewerData',
+      ]);
     // a refuse-frozen route may hydrate: a snapshot recipient never reaches it
     const live = wrap('method === "POST" && rest === "/new"').replace(
       "BODY",
