@@ -17,7 +17,7 @@ import { STYLE_TOKEN_VARS } from "@genui/shared";
 import { type DashboardHydration, createDashboardHydration } from "@genui/ui-sdk";
 import { LitElement, css, html } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
-import "@loom-ui/renderer-lit/register"; // register the lu-* widget elements (standalone use)
+import "./lib/register-elements.js"; // register the lu-* elements genUI draws (not the whole set)
 import "./studio/dashboard-canvas.js";
 import "./studio/legacy-notice.js";
 import { bridgeLoomUiLocale } from "./lib/loom-ui-locale.js";

@@ -48,7 +48,17 @@ test("no browser bundle contains provider content, and none ships a wasm sandbox
 // schemas) and 228,216 bytes after, on 2026-10-01; the ceiling is that plus ~15%: headroom, not a
 // license to grow. Zod is gone from the embed entirely, so that IS assertable: `ZodError` is a
 // string zod always carries, and its return means a schema module is being pulled in again.
-const EMBED_CEILING_BYTES = 262 * 1000;
+//
+// 2026-10-11 (6.3 S0, loom-ui 7442532): 292,000 = 264,715 measured + ~10%. The pin bump took the
+// embed from 228 kB to 333,443 B because `@loom-ui/renderer-lit/register` defines EVERY `lu-*`
+// element, including chat, media, inputs and data-table, which no genUI blueprint kind draws.
+// `lib/register-elements.ts` now registers only the eight elements genUI uses, which cut 68.7 kB
+// (333,443 -> 264,715 B). What is left is needed: the renderer's DOM tree/reconcile core, the
+// seven widgets above, `@loom/blueprint-runtime` + `projection-runtime` + `core` (CJS, so they are
+// pulled in whole), `@loom-ui/hydration/client` (CJS, so it also drags in its chat source and
+// `@loom-ui/core`'s chat/media/kind value modules, ~50 kB), the i18n runtime and Lit. The CJS
+// barrels cannot be shaken from genUI; fixing that is a loom-ui packaging change (ESM output).
+const EMBED_CEILING_BYTES = 292 * 1000;
 
 test("the distributable embed bundle stays under its size ceiling", () => {
   const size = fs.statSync(path.join(DIST, "genui-page.js")).size;
