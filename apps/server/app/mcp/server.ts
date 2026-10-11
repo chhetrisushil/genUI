@@ -145,6 +145,7 @@ function tools(): McpServedTool[] {
       outputSchema: {
         type: "object",
         properties: {
+          degraded: { type: "string", enum: ["authoring-unavailable"] },
           dashboards: {
             type: "array",
             items: {
@@ -163,7 +164,7 @@ function tools(): McpServedTool[] {
       },
       mode: "ambient",
       async handler() {
-        return { dashboards: await listPublishedDashboards(requirePrincipal()) };
+        return { ...(await listPublishedDashboards(requirePrincipal())) };
       },
     },
 

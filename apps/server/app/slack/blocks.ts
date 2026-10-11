@@ -433,12 +433,18 @@ function describeWidget(widget: DashboardWidget): string {
 
 /** The published dashboards, as a pickable list. */
 export function dashboardListMessage(
-  dashboards: readonly { token: string; title: string; source: string }[]
+  dashboards: readonly { token: string; title: string; source: string }[],
+  degraded?: "authoring-unavailable"
 ): { text: string; blocks: SlackBlock[] } {
+  // A not-migrated authoring store omits its entries; say so, so a short list never reads as "none".
+  const note =
+    degraded === "authoring-unavailable"
+      ? [context(t("Some dashboards are unavailable right now (authoring data is not migrated yet)."))]
+      : [];
   if (dashboards.length === 0) {
     return {
       text: t("No published dashboards yet."),
-      blocks: [section(t("No published dashboards yet — describe one and I'll build it."))],
+      blocks: [section(t("No published dashboards yet — describe one and I'll build it.")), ...note],
     };
   }
   const lines = dashboards.slice(0, 20).map((d) => `• *${escapeMrkdwn(d.title)}*  \`${d.token}\``);
@@ -449,6 +455,7 @@ export function dashboardListMessage(
     blocks: [
       section(`*${t("Published dashboards")}*\n${lines.join("\n")}`),
       context(t("Say `open <name or token>` to render one here.")),
+      ...note,
     ],
   };
 }

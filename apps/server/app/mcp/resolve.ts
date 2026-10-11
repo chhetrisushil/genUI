@@ -6,7 +6,7 @@ import { authoritativeProduction } from "../services/governance";
 import * as publishService from "../services/publish";
 import { localizeData } from "../services/translate";
 import { getLinkByBlueprint, getLinkByToken } from "../store/authoringPublic";
-import { assertAuthoringReady } from "../store/authoringVersions";
+import { authoringReady } from "../store/authoringVersions";
 import { listLineages } from "../store/blueprintLineage";
 import * as store from "../store/dashboards";
 import { getPublishedLink, getPublishedLinkByDashboard } from "../store/published-links";
@@ -144,20 +144,27 @@ async function authoringPayload(token: string, locale: string): Promise<Dashboar
   };
 }
 
+export interface DashboardListResult {
+  dashboards: DashboardListing[];
+  /**
+   * Present when the authoring store is not served yet (migrate-before-serve): the authoring
+   * entries are OMITTED, and this says so, so a short list never reads as "you have none".
+   * Studio dashboards are unaffected by the quarantine and are always listed.
+   */
+  degraded?: "authoring-unavailable";
+}
+
 /**
  * The published dashboards a principal owns, across both workflows. Scoped to
  * the owner rather than "every public link": a token is unguessable precisely so
  * that holding one is the grant, and enumerating other people's would hand out
  * grants nobody issued.
  */
-export async function listPublishedDashboards(ownerId: string): Promise<DashboardListing[]> {
-  // FAIL CLOSED while the authoring store is not served (migrate-before-serve): a list that
-  // silently omitted authoring pages would read as "you have none". 503, like every other entry.
-  await assertAuthoringReady();
-
+export async function listPublishedDashboards(ownerId: string): Promise<DashboardListResult> {
+  const ready = await authoringReady();
   const [dashboards, lineages] = await Promise.all([
     store.listDashboards(ownerId),
-    listLineages(ownerId),
+    ready ? listLineages(ownerId) : Promise.resolve([]),
   ]);
 
   const listings: DashboardListing[] = [];
@@ -183,5 +190,5 @@ export async function listPublishedDashboards(ownerId: string): Promise<Dashboar
     listings.push({ token: link.token, title: lineage.title, source: "authoring" });
   }
 
-  return listings;
+  return ready ? { dashboards: listings } : { dashboards: listings, degraded: "authoring-unavailable" };
 }

@@ -45,7 +45,7 @@ import {
   setApprovalStatus,
 } from "../store/governance";
 import { listToolInfo } from "../wiring";
-import { mayVote, selfApprovalAllowed } from "./approvalPolicy";
+import { hasSecondPersonApproval, mayVote, selfApprovalAllowed } from "./approvalPolicy";
 import { evaluateReleaseLocales, releasePolicy } from "./release-locales";
 
 // ── Governance service: presubmit → approval → promote (design §7/§8) ────────
@@ -312,6 +312,15 @@ export async function castVote(input: {
   return { status: final ?? "pending", votes };
 }
 
+const TWO_PERSON_MESSAGE =
+  "this approval has no vote from a listed approver other than its creator — it needs re-approval under the two-person rule";
+
+/** Whether `a` satisfies the two-person rule (always, while the opt-out is on). */
+async function twoPersonOk(a: ApprovalRecord): Promise<boolean> {
+  if (selfApprovalAllowed()) return true;
+  return hasSecondPersonApproval(a, await listVotes(a.id));
+}
+
 /**
  * Promote an approved version to production. Requires an APPROVED approval bound
  * to this version, and RE-VERIFIES the vocabulary floor and pin freshness against
@@ -324,14 +333,24 @@ export async function promote(input: {
   actor: string;
 }): Promise<PromotionRecord> {
   const approvals = await listApprovals(input.blueprintId);
-  const approved = approvals.find(
+  const forVersion = approvals.filter(
     (a) => a.versionHash === input.versionHash && a.status === "approved"
   );
-  if (!approved)
+  if (forVersion.length === 0)
     throw new UserFacingError(
       "this version has no approved approval — submit and get it approved first",
       422
     );
+  // Two-person provenance is re-checked HERE, not only at vote time: an approval created in the
+  // opt-out era (or carried by the A3 migration) is not grandfathered.
+  let approved: ApprovalRecord | undefined;
+  for (const a of forVersion) {
+    if (await twoPersonOk(a)) {
+      approved = a;
+      break;
+    }
+  }
+  if (!approved) throw new UserFacingError(TWO_PERSON_MESSAGE, 422);
 
   const { lineage, version } = await subjectOf(input.blueprintId, input.versionHash);
   if (isForeignVersion(lineage.id, version)) throw new UserFacingError(FOREIGN_MESSAGE, 422);
@@ -416,13 +435,18 @@ export async function rollback(input: {
   // The first promote whose cited approval is still approved FOR THIS VERSION; an earlier one whose
   // approval was superseded must not shadow a later valid one.
   let prior: PromotionRecord | undefined;
+  let twoPersonRefused = false;
   for (const c of candidates) {
     const cited = await getApproval(c.approvalId);
     if (cited && cited.status === "approved" && cited.versionHash === input.versionHash) {
-      prior = c;
-      break;
+      if (await twoPersonOk(cited)) {
+        prior = c;
+        break;
+      }
+      twoPersonRefused = true;
     }
   }
+  if (!prior && twoPersonRefused) throw new UserFacingError(TWO_PERSON_MESSAGE, 422);
   if (!prior)
     throw new UserFacingError(
       "cannot roll back: the approval behind that promotion is no longer approved for this version",
