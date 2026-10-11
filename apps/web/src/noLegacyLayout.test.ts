@@ -4,11 +4,11 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
-// ── Guard (6.3 C1): the web app does not read the legacy layout projection ──────────────────────
+// ── Guard (6.3 C1 + C2): the web app and the TUI do not read the legacy layout projection ──────────────────────
 //
 // The server still sends `layout` (the legacy PublicLayout compat field) to edit rights until D1a
-// removes it. The studio, shared, experiment and embed surfaces draw the served WIRE (a compiled
-// Blueprint) only. This fails when a non-test web source
+// removes it. The studio, shared, experiment and embed surfaces, and the terminal studio (apps/tui),
+// draw the served WIRE (a compiled Blueprint) only. This fails when a non-test web/TUI/client source
 //   1. reads `.layout` / `["layout"]` off anything but a compiled Blueprint,
 //   2. binds or writes a `layout` property or destructured `layout`,
 //   3. imports a legacy layout TYPE or the optimistic layout fold from `@genui/shared`/ui-sdk, or
@@ -125,16 +125,18 @@ function sources(dir: string): string[] {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
     const p = path.join(dir, e.name);
     if (e.isDirectory()) out.push(...sources(p));
-    else if (/\.ts$/.test(e.name) && !/\.(test|spec)\.ts$/.test(e.name)) out.push(p);
+    else if (/\.tsx?$/.test(e.name) && !/\.(test|spec|test-support)\.tsx?$/.test(e.name))
+      out.push(p);
   }
   return out;
 }
 
-describe("the web app does not read the legacy layout projection", () => {
+describe("the web app and the TUI do not read the legacy layout projection", () => {
   const files = [
     ...sources(path.join(root, "apps/web/src")),
     ...sources(path.join(root, "packages/client/src")),
     ...sources(path.join(root, "apps/authoring/src")),
+    ...sources(path.join(root, "apps/tui/src")),
   ];
 
   it("scans the studio, the store, the pages and the client (not vacuous)", () => {
@@ -147,6 +149,9 @@ describe("the web app does not read the legacy layout projection", () => {
       "apps/web/src/studio/wire.ts",
       "packages/client/src/GenUIClient.ts",
       "apps/authoring/src/main.ts",
+      "apps/tui/src/screens/StudioScreen.tsx",
+      "apps/tui/src/studio/DashboardStore.ts",
+      "apps/tui/src/studio/cells.ts",
     ])
       expect(names).toContain(must);
   });
@@ -175,9 +180,15 @@ describe("the web app does not read the legacy layout projection", () => {
     expect(seen).toEqual(ALLOWED);
   });
 
-  it("@genui/web does not depend on @genui/ui-sdk", () => {
-    const pkg = JSON.parse(fs.readFileSync(path.join(root, "apps/web/package.json"), "utf8"));
+  it.each(["web", "tui", "authoring"])("@genui/%s does not depend on @genui/ui-sdk", (app) => {
+    const pkg = JSON.parse(fs.readFileSync(path.join(root, `apps/${app}/package.json`), "utf8"));
     expect({ ...pkg.dependencies, ...pkg.devDependencies }).not.toHaveProperty("@genui/ui-sdk");
+  });
+
+  it("scans .tsx too (the TUI is Ink/React): a read inside JSX is found", () => {
+    expect(
+      legacyLayoutReads("const T = () => <b>{res.layout.title}</b>;", "x.tsx").length
+    ).toBeGreaterThan(0);
   });
 
   describe("fires on each violation (negative cases)", () => {

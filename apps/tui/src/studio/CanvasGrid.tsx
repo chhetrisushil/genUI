@@ -1,5 +1,5 @@
+import type { DashboardHydration } from "@genui/client";
 import { messageOf } from "@genui/i18n";
-import type { DashboardHydration } from "@genui/ui-sdk";
 import { Box, Text } from "ink";
 import { useEffect, useMemo } from "react";
 import { t } from "../i18n.js";

@@ -1,5 +1,5 @@
+import { type GenUIClient, createSignal } from "@genui/client";
 import type { CanonicalDataShape, UserInfo } from "@genui/shared";
-import { type GenUIClient, createSignal } from "@genui/ui-sdk";
 import { useApp } from "ink";
 import { useMemo } from "react";
 import { type Screen, type Services, ServicesContext } from "./context.js";

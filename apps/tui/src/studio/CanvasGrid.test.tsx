@@ -1,4 +1,4 @@
-import { createDashboardHydration } from "@genui/ui-sdk";
+import { createDashboardHydration } from "@genui/client";
 import { render } from "ink-testing-library";
 import { describe, expect, it } from "vitest";
 import { CanvasGrid } from "./CanvasGrid.js";

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { GenUIClient } from "@genui/ui-sdk";
+import { GenUIClient } from "@genui/client";
 import { render } from "ink";
 import { App } from "./app.js";
 import { locale } from "./i18n.js";

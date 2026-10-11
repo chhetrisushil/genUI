@@ -200,15 +200,15 @@ importers:
 
   apps/tui:
     dependencies:
+      '@genui/client':
+        specifier: workspace:*
+        version: link:../../packages/client
       '@genui/i18n':
         specifier: workspace:*
         version: link:../../packages/i18n
       '@genui/shared':
         specifier: workspace:*
         version: link:../../packages/shared
-      '@genui/ui-sdk':
-        specifier: workspace:*
-        version: link:../../packages/ui-sdk
       '@loom-ui/core':
         specifier: link:../../../loom-ui/packages/core
         version: link:../../../loom-ui/packages/core
@@ -365,37 +365,6 @@ importers:
       zod:
         specifier: ^3.23.8
         version: 3.25.76
-    devDependencies:
-      typescript:
-        specifier: ^5.6.3
-        version: 5.9.3
-      vitest:
-        specifier: ^2.1.8
-        version: 2.1.9(@types/node@22.20.1)(happy-dom@20.11.12)(jsdom@30.0.1)
-
-  packages/ui-sdk:
-    dependencies:
-      '@genui/client':
-        specifier: workspace:*
-        version: link:../client
-      '@genui/shared':
-        specifier: workspace:*
-        version: link:../shared
-      '@loom-ui/core':
-        specifier: link:../../../loom-ui/packages/core
-        version: link:../../../loom-ui/packages/core
-      '@loom-ui/hydration':
-        specifier: link:../../../loom-ui/packages/hydration
-        version: link:../../../loom-ui/packages/hydration
-      '@loom/blueprint-runtime':
-        specifier: link:../../../loom/packages/blueprint-runtime
-        version: link:../../../loom/packages/blueprint-runtime
-      '@loom/core':
-        specifier: link:../../../loom/packages/core
-        version: link:../../../loom/packages/core
-      '@loom/projection-runtime':
-        specifier: link:../../../loom/packages/projection-runtime
-        version: link:../../../loom/packages/projection-runtime
     devDependencies:
       typescript:
         specifier: ^5.6.3

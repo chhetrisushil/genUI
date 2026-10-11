@@ -1,13 +1,12 @@
+import { type GenUIClient, WriteTimeoutError } from "@genui/client";
 import type {
   CheckpointDetail,
   DashboardDetail,
   ExperienceWire,
   HydrateRequest,
-  PublicLayoutSchema,
   ServerEvent,
   UserInfo,
 } from "@genui/shared";
-import { type GenUIClient, WriteTimeoutError } from "@genui/ui-sdk";
 import type { Widget } from "@loom/blueprint-runtime";
 import { render } from "ink-testing-library";
 import { describe, expect, it, vi } from "vitest";
@@ -18,11 +17,6 @@ import { widgetOf } from "../studio/wire.test-support.js";
 // through the split facade, edits as loom-ui Operations.
 
 const BOB: UserInfo = { id: "bob", name: "Bob", allowedRegions: ["EMEA"] };
-const layout = {
-  blueprintId: "d1",
-  title: "Board",
-  components: [],
-} as unknown as PublicLayoutSchema;
 const note = (id: string, text: string): Widget =>
   widgetOf({ id, title: id, kind: "Note", props: { text } });
 
@@ -105,7 +99,6 @@ const ckpt = (seq: number): CheckpointDetail =>
     kind: "prompt",
     label: `v${seq}`,
     createdAt: new Date().toISOString(),
-    layout,
   }) as CheckpointDetail;
 
 function stub(
@@ -130,7 +123,6 @@ function stub(
   const getDashboard = vi.fn(
     async (_id: string, o?: { checkpointId?: string }): Promise<DashboardDetail> => {
       const head = {
-        layout,
         meta: { title: "Board" },
         access: "owner",
       } as unknown as DashboardDetail;
@@ -147,9 +139,7 @@ function stub(
       };
     }
   );
-  const patchLayout = vi.fn(
-    opts.patch ?? (async () => ({ layout, checkpointId: "c9", ...wireOf("v2") }))
-  );
+  const patchLayout = vi.fn(opts.patch ?? (async () => ({ checkpointId: "c9", ...wireOf("v2") })));
   const client = {
     closeEvents: () => {},
     onEvent: (l: (e: ServerEvent) => void) => {

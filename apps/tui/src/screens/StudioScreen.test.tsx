@@ -1,5 +1,5 @@
-import type { AccessLevel, CheckpointDetail, PublicLayoutSchema, UserInfo } from "@genui/shared";
-import type { GenUIClient } from "@genui/ui-sdk";
+import type { GenUIClient } from "@genui/client";
+import type { AccessLevel, CheckpointDetail, UserInfo } from "@genui/shared";
 import { render } from "ink-testing-library";
 import { describe, expect, it, vi } from "vitest";
 import { App } from "../app.js";
@@ -8,11 +8,6 @@ import { App } from "../app.js";
 // owns; the server answers a viewer's fork with 403): the history rail's R / F keys and their
 // hint follow the caller's access from the dashboard response.
 
-const layout = {
-  blueprintId: "d1",
-  title: "Board",
-  components: [],
-} as unknown as PublicLayoutSchema;
 const ckpt = (seq: number): CheckpointDetail =>
   ({
     id: `c${seq}`,
@@ -20,17 +15,16 @@ const ckpt = (seq: number): CheckpointDetail =>
     kind: seq === 0 ? "generate" : "prompt",
     label: seq === 0 ? "Generated dashboard" : "Refined dashboard",
     createdAt: new Date().toISOString(),
-    layout,
   }) as CheckpointDetail;
 const BOB: UserInfo = { id: "bob", name: "Bob", allowedRegions: ["EMEA"] };
 
 function stub(access: AccessLevel) {
   const forkCheckpoint = vi.fn(async () => ({ dashboardId: "d2" }));
-  const restoreCheckpoint = vi.fn(async () => ({ layout, checkpointId: "c2" }));
+  const restoreCheckpoint = vi.fn(async () => ({ checkpointId: "c2" }));
   const client = {
     closeEvents: () => {},
     onEvent: () => () => {},
-    getDashboard: async () => ({ layout, meta: { title: "Board" }, access }),
+    getDashboard: async () => ({ meta: { title: "Board" }, access }),
     listCheckpoints: async () => ({ checkpoints: [ckpt(0), ckpt(1)] }),
     getChat: async () => ({ messages: [] }),
     listNotifications: async () => ({ notifications: [] }),

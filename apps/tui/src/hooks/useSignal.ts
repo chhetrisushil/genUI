@@ -1,4 +1,4 @@
-import type { Signal } from "@genui/ui-sdk";
+import type { Signal } from "@genui/client";
 import { useSyncExternalStore } from "react";
 
 // Bridge a framework-free `createSignal` value into React. The signal's get()
