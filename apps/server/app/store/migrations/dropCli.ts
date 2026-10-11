@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
+import * as path from "node:path";
 import { Pool } from "pg";
 import {
   DROP_SQL,
@@ -12,7 +13,15 @@ import {
   dropLegacy,
 } from "./2026-10-drop-legacy";
 import { redactTarget } from "./cli";
-import { ManifestError, assertExportDirUsable, exportLegacy, verifyManifest } from "./dropExport";
+import {
+  MANIFEST_NAME,
+  ManifestError,
+  assertExportDirUsable,
+  bindNonceToManifest,
+  exportLegacy,
+  recordExportNonce,
+  verifyManifest,
+} from "./dropExport";
 import { inSnapshot } from "./snapshot";
 import { DEFAULT_ALLOWED_SIGNERS } from "./statusCli";
 import {
@@ -25,7 +34,8 @@ import {
 // `migrate:drop-legacy` (6.3 X1): the IRREVERSIBLE drop of the pre-6.2 world.
 //
 //   (no mode flag) | --dry-run        runs EVERY step inside the transaction, then ROLLS BACK: writes nothing
-//   --export DIR                      READ-ONLY: DIR/*.jsonl + DIR/MANIFEST.json (a new or empty directory)
+//   --export DIR                      DIR/*.jsonl + DIR/MANIFEST.json (a new or empty directory). Read-only
+//                                     except ONE write: the freshness nonce row in app.drop_state
 //   --confirm-irreversible --export-manifest DIR/MANIFEST.json --pgdump-file FILE --pgdump-sha256 HEX
 //                          --operator ID                  the live run: one transaction, COMMIT
 // Options: [--waive-file FILE --operator ID [--allowed-signers FILE]]
@@ -35,8 +45,9 @@ import {
 // names THIS database (name, cluster system_identifier and database oid), and every export file
 // recomputed from the live rows INSIDE the locked transaction hashes the same (an UPDATE, not just an
 // INSERT, is caught), (2) the `pg_dump -Fc` file hashes to the operator's `--pgdump-sha256` AND is
-// VERIFIED by `pg_restore -l` (non-empty, custom format, a dump of this database, taken after the
-// export, holding app.blueprint_versions; this tool does not take the dump), and (3) `migrateStatus`
+// VERIFIED by `pg_restore` (non-empty, custom format, a dump of this database, holding
+// app.blueprint_versions AND the export's nonce row, i.e. taken after the export; this tool does not
+// take the dump), and (3) `migrateStatus`
 // says ready under the locks.
 //
 // Exit codes: 0 done (dry run: would drop; live: dropped; or already dropped, a no-op)
@@ -209,8 +220,18 @@ export async function runDropCli(
     }
     const pool = new Pool({ connectionString: url, max: 2 });
     try {
+      // The export's ONE write, committed first: the freshness nonce the manifest records and the
+      // pg_dump must contain (see dropExport.ts).
+      const nonce = await recordExportNonce(pool);
       const m = await inSnapshot(pool, (c) =>
-        exportLegacy(c, exportDir, { ...(waivers !== undefined && { waivers }) })
+        exportLegacy(c, exportDir, { nonce, ...(waivers !== undefined && { waivers }) })
+      );
+      await bindNonceToManifest(
+        pool,
+        nonce,
+        createHash("sha256")
+          .update(fs.readFileSync(path.join(exportDir, MANIFEST_NAME)))
+          .digest("hex")
       );
       for (const f of m.files)
         log(`  ${f.path}: ${f.rows} row(s), ${f.bytes} bytes, sha256 ${f.sha256}`);
@@ -234,7 +255,7 @@ export async function runDropCli(
     const dumpFile = values.get("--pgdump-file");
     if (mpath === undefined || sha === undefined || dumpFile === undefined) {
       log(
-        "--confirm-irreversible needs --export-manifest DIR/MANIFEST.json (from --export), --pgdump-file FILE (a `pg_dump -Fc` taken AFTER the export) and --pgdump-sha256 HEX (its sha256)"
+        "--confirm-irreversible needs --export-manifest DIR/MANIFEST.json (from --export), --pgdump-file FILE (a `pg_dump -Fc` taken AFTER the export: it must contain the export's nonce) and --pgdump-sha256 HEX (its sha256)"
       );
       return 2;
     }

@@ -472,8 +472,10 @@ must match `^sha256:[0-9a-f]{64}$`; every element of `authoring_versions.parents
 `old_hash` / `old_version` / `old_report` columns are deliberately unchecked). Before it deletes anything
 it copies into the in-database `app.legacy_archive` (payload JSON, `payload_sha256`, the signed waiver):
 EVERY unproven authoring version (always, no waiver needed), and every waived checkpoint, lineage,
-replay-acknowledgement and authority drop. **The archive is byte-faithful**: the payload is
-`to_jsonb(row)` built by Postgres in an `INSERT ... SELECT` (a row never becomes a JS value, so a big
+replay-acknowledgement and authority drop. **The archive is Postgres's canonical jsonb rendering of the row** (the exact stored values; jsonb columns are
+already normalized by Postgres; float8 renders shortest-round-trip, NaN/Infinity as strings, bytea as hex;
+the session timezone is pinned to UTC so a timestamptz renders the same whatever the connection's zone is):
+the payload is `to_jsonb(row)` built by Postgres in an `INSERT ... SELECT` (a row never becomes a JS value, so a big
 integer, a long decimal, `1e400` or a microsecond timestamp is kept exactly), a waived subject is archived
 as its FULL rows (`updated_at` included; the signed digest still ignores `updated_at`, as in V1), and
 `payload_sha256` is `sha256` of the UTF-8 bytes of `payload::text`, lower-case hex, computed by Postgres
@@ -482,7 +484,7 @@ A fresh database never has the old objects at all (`store/migrate.ts` and `scrip
 stopped creating them) and gets the same CHECKs from `migrateAppTables` (gated on there being no
 `app.blueprint_versions`; idempotent by name), so a fresh database and a dropped one have the SAME schema
 (compared with `pg_dump -s` in the integration suite) except `app.legacy_archive`, which only the drop
-creates. The migrations' own tests recreate the old objects through `store/migrations/legacy/ddl.ts`,
+creates, and `app.drop_state`, which only `--export` creates (the freshness nonce, below). The migrations' own tests recreate the old objects through `store/migrations/legacy/ddl.ts`,
 which also removes the CHECKs.
 
 **State plainly: after COMMIT nothing in genUI can undo this.** Rollback is: restore the `pg_dump` you
@@ -506,27 +508,32 @@ Runbook (every step is yours; `DATABASE_URL_LOOM` or `--database-url` names the 
    [-- --waive-file waivers.json --operator YOU]`. Read the plan it prints. **A dry run takes ACCESS
    EXCLUSIVE locks on 14 tables, 15 with `app.legacy_archive` (and `lock_timeout` is 15 s): do not run it under live traffic.** Stop the
    servers first, as in step 1.
-5. **Export** (read-only): `... migrate:drop-legacy -- --export ~/.genui/exports/pre-drop
+5. **Export** (read-only except ONE write, the freshness nonce): `... migrate:drop-legacy -- --export ~/.genui/exports/pre-drop
    [--waive-file waivers.json --operator YOU]` writes `blueprint_versions.jsonl`,
    `checkpoints.legacy.jsonl`, `waived/*.jsonl` (each line is `to_jsonb(row)::text` verbatim, in primary-key
-   order) and `MANIFEST.json` (row count + sha256 of each file, the database name, cluster
+   order, Postgres's canonical jsonb rendering of the row) and `MANIFEST.json` (row count + sha256 of each file, the database name, cluster
    `system_identifier` and database oid, the live counts, the waived subjects). The directory must be new
    or empty. If you use waivers, export WITH the same `--waive-file` you will run live with.
-6. **Back up LAST**, after the export and right before the live run (the dump must be newer than the
-   export, and nothing may write in between): `pg_dump -Fc genui_loom > ~/.genui/backups/pre-drop-$(date +%F).dump`
+   **The freshness nonce**: the export generates a random nonce (32 bytes, hex), commits it as a row of
+   `app.drop_state` (`nonce, exported_at, manifest_sha256`; created IF NOT EXISTS) and records it in the
+   manifest. That is the export's only write; the row is kept after the drop as an audit record and the
+   drop report names it.
+6. **Back up LAST**, AFTER `--export` and right before the live run (the dump must CONTAIN the export's
+   nonce row, so a dump taken before the export is refused; nothing may write in between): `pg_dump -Fc genui_loom > ~/.genui/backups/pre-drop-$(date +%F).dump`
    (custom format; a plain-SQL dump is refused), then `shasum -a 256` of the file. Keep both.
 7. **Live**: `... migrate:drop-legacy -- --confirm-irreversible --export-manifest
    ~/.genui/exports/pre-drop/MANIFEST.json --pgdump-file <the dump> --pgdump-sha256 <its sha> --operator YOU
    [--waive-file waivers.json]`. **`--pgdump-file` is required** and is VERIFIED, not just hashed: the CLI
    refuses unless it hashes to the attested sha, and the run refuses (before it takes a table lock) unless
    `pg_restore -l` reads it as a non-empty custom-format dump of THIS database (header `dbname` equals
-   `current_database()`) created at or after the manifest's `exportedAt` (whole seconds, read in the
-   timezone of the machine running the drop: take the dump there) that holds a
-   `TABLE DATA app blueprint_versions` entry. It also refuses unless the manifest verifies (every file's
+   `current_database()`) that holds a `TABLE DATA app blueprint_versions` entry AND whose `app.drop_state`
+   data (`pg_restore --data-only -n app -t drop_state -f -`) contains the manifest's nonce. No timestamp is
+   compared (the dump header's time is the dumper's clock shown in the reader's zone), so the dump may come
+   from any machine in any timezone. It also refuses unless the manifest verifies (every file's
    sha256, size and row count) and names this database (name, cluster `system_identifier`, database oid),
-   and, INSIDE the locked transaction, every export file recomputed from the live rows hashes the same
+   and, INSIDE the locked transaction, the nonce row still exists and names this manifest's sha256, every export file recomputed from the live rows hashes the same
    (an UPDATE is caught, not just an INSERT) and the manifest's waived subjects equal this run's waivers.
-   The sha is recorded in `schema_migrations.report` with the dump's header facts and who ran it (the
+   The sha is recorded in `schema_migrations.report` with the dump's database, the nonce it held and who ran it (the
    database `current_user` / `session_user` and the OS user).
 8. **Verify**: `migrate:status` now says the drop already ran; start the server. A second
    `migrate:drop-legacy` is a no-op (exit 0, "already dropped").

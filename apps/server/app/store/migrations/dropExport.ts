@@ -1,7 +1,7 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { PoolClient } from "pg";
+import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import { type LoadedWaivers, partQuery, subjectPlan } from "./waivers";
 
@@ -14,15 +14,72 @@ import { type LoadedWaivers, partQuery, subjectPlan } from "./waivers";
 // live counts inside its transaction still equal the manifest's, so an export that predates a write
 // can never be the one the operator attested.
 //
-// BYTE-FAITHFUL: every line is `to_jsonb(row)::text` as Postgres rendered it, written verbatim (never
-// parsed into a JS value and re-serialised, which would round a big integer, a long decimal or a
-// microsecond timestamp). Rows are in primary-key order, so the export is DETERMINISTIC: the live run
+// POSTGRES'S CANONICAL RENDERING: every line is `to_jsonb(row)::text` as Postgres rendered it, written
+// verbatim (never parsed into a JS value and re-serialised, which would round a big integer, a long
+// decimal or a microsecond timestamp). That is the exact stored values, not the original bytes of the
+// original input: jsonb columns are already normalized by Postgres, float8 renders shortest-round-trip,
+// NaN/Infinity as strings, bytea as hex. The session timezone is pinned to UTC, so a timestamptz renders
+// the same whatever zone the connection or the role defaults to. Rows are in primary-key order, so the export is DETERMINISTIC: the live run
 // recomputes every file's sha256 from the live rows, inside its lock, and refuses on any difference.
+//
+// FRESHNESS NONCE. `--export` makes ONE write: a random nonce committed as a row of `app.drop_state`
+// (created IF NOT EXISTS), recorded in the manifest. Everything else it does is read-only. The live
+// run requires the `pg_dump` to CONTAIN that row (so the dump postdates the export, with no clock
+// involved) and, in its lock, that the row still exists and names this manifest. The row is kept after
+// the drop as an audit record; the drop report names the nonce.
 //
 // This is NOT a restore path (6.3 has no legacy readers; the restore path is the verified
 // `pg_dump`). It is the readable record of what existed.
 
 export const MANIFEST_NAME = "MANIFEST.json";
+
+/** The freshness-nonce table. Created by `--export` (never by the baseline); kept after the drop. */
+export const DROP_STATE_DDL = `
+CREATE TABLE IF NOT EXISTS app.drop_state (
+  nonce           text PRIMARY KEY,
+  exported_at     timestamptz NOT NULL DEFAULT now(),
+  manifest_sha256 text
+)` as const;
+
+/** Commit a fresh nonce (the export's one write). Autocommit: it is durable before the export reads. */
+export async function recordExportNonce(pool: Pool): Promise<string> {
+  const nonce = randomBytes(32).toString("hex");
+  await pool.query(DROP_STATE_DDL);
+  await pool.query("INSERT INTO app.drop_state (nonce) VALUES ($1)", [nonce]);
+  return nonce;
+}
+
+/** Bind the nonce to the manifest file's sha256 once the manifest is written. */
+export async function bindNonceToManifest(
+  pool: Pool,
+  nonce: string,
+  manifestSha256: string
+): Promise<void> {
+  await pool.query("UPDATE app.drop_state SET manifest_sha256 = $2 WHERE nonce = $1", [
+    nonce,
+    manifestSha256,
+  ]);
+}
+
+/** In the drop's lock: the nonce row still exists and names this manifest. Returns the problem, if any. */
+export async function nonceProblem(
+  c: Pick<PoolClient, "query">,
+  nonce: string,
+  manifestSha256: string
+): Promise<string | undefined> {
+  const t = await c.query<{ t: string | null }>("SELECT to_regclass('app.drop_state')::text AS t");
+  if (t.rows[0]?.t == null)
+    return "app.drop_state does not exist: the export's freshness nonce is gone. Re-export, re-take the pg_dump, re-run";
+  const r = await c.query<{ manifest_sha256: string | null }>(
+    "SELECT manifest_sha256 FROM app.drop_state WHERE nonce = $1",
+    [nonce]
+  );
+  if (r.rows.length === 0)
+    return "the export's freshness nonce is no longer in app.drop_state (deleted): re-export, re-take the pg_dump, re-run";
+  if (r.rows[0]?.manifest_sha256 !== manifestSha256)
+    return "the nonce row names a different manifest than the one supplied: re-export, re-take the pg_dump, re-run";
+  return undefined;
+}
 const BATCH = 200;
 
 const FileEntry = z
@@ -35,7 +92,9 @@ const FileEntry = z
   .strict();
 export const ExportManifestSchema = z
   .object({
-    version: z.literal(2),
+    version: z.literal(3),
+    /** The freshness nonce `--export` committed to `app.drop_state`: the `pg_dump` must contain it. */
+    nonce: z.string().regex(/^[0-9a-f]{64}$/),
     database: z.string().min(1),
     /** `pg_control_system().system_identifier`: which CLUSTER (a restored copy has the same name, not this). */
     systemIdentifier: z.string().regex(/^\d+$/),
@@ -162,6 +221,9 @@ async function produceExport(
   waivers: LoadedWaivers | undefined,
   open: (relPath: string) => LineSink
 ): Promise<{ waived: ExportManifest["waived"] }> {
+  // timestamptz text in to_jsonb follows the session zone: pin it, so the export (and the in-lock
+  // recomputation) is the same text whatever zone the connection defaults to.
+  await c.query("SET LOCAL timezone = 'UTC'");
   const versions = open("blueprint_versions.jsonl");
   let after = "";
   for (;;) {
@@ -211,14 +273,14 @@ async function produceExport(
 }
 
 /**
- * Write the export. READ-ONLY on the database: the caller hands a client inside
+ * Write the export. READ-ONLY on the database (the nonce is committed by the caller, before): the caller hands a client inside
  * `BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY` (the CLI uses `inSnapshot`), so the files and
  * the counts in the manifest describe one moment.
  */
 export async function exportLegacy(
   c: PoolClient,
   dir: string,
-  opts: { waivers?: LoadedWaivers } = {}
+  opts: { nonce: string; waivers?: LoadedWaivers }
 ): Promise<ExportManifest> {
   assertExportDirUsable(dir);
   fs.mkdirSync(path.join(dir, "waived"), { recursive: true });
@@ -231,7 +293,8 @@ export async function exportLegacy(
   const files = sinks.map(({ path: p, sink }) => ({ path: p, ...sink.entry() }));
   const id = await readIdentity(c);
   const manifest: ExportManifest = {
-    version: 2,
+    version: 3,
+    nonce: opts.nonce,
     database: id.database,
     systemIdentifier: id.systemIdentifier,
     databaseOid: id.databaseOid,

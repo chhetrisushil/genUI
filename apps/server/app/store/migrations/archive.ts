@@ -1,11 +1,13 @@
 // ── The `app.legacy_archive` contract (V1 defined it; X1 creates and fills it) ──
-// X1 copies bytes into this table before it deletes them, so the drop is lossy only where an
+// X1 copies the rows into this table before it deletes them (as Postgres's canonical jsonb rendering of
+// the row: the exact stored values; jsonb columns are already normalized by Postgres; float8 renders
+// shortest-round-trip, NaN/Infinity as strings, bytea as hex), so the drop is lossy only where an
 // operator signed for it and lossless everywhere else. `migrate:status` stays read-only and reports
 // against this contract, so the plan an operator reads before the drop is the plan the drop executes.
 //
 // USER RULING (V1 review): an UNPROVEN authoring version (`authoring_hash_map.proven = false`) is
-// ALWAYS archived: X1 copies its original `blueprint_versions` row into `legacy_archive` before it
-// drops that table. It is neither a blocker nor a waiver - the bytes are simply kept, in the DB.
+// ALWAYS archived: X1 copies its `blueprint_versions` row (canonical jsonb rendering) into `legacy_archive` before it
+// drops that table. It is neither a blocker nor a waiver - the row is simply kept, in the DB.
 // A waived subject (a signed waiver) is archived the same way, before its rows are deleted.
 
 /** The archive table's DDL: `2026-10-drop-legacy` runs it inside its transaction. */
@@ -68,7 +70,7 @@ export interface ArchivePlanClass {
 export interface ArchivePlan {
   classes: ArchivePlanClass[];
   totalArchiveRows: number;
-  /** The unproven versions, named, so the operator sees exactly which bytes are kept. */
+  /** The unproven versions, named, so the operator sees exactly which rows are kept. */
   unprovenVersions: { oldHash: string; newHash: string; lineage: string }[];
 }
 
