@@ -72,7 +72,7 @@ export async function insertAuthoringVersion(
   opts: InsertOptions = {}
 ): Promise<void> {
   const exp = p.experience;
-  await db.query(
+  const ins = await db.query(
     `INSERT INTO app.authoring_versions
        (version_hash, lineage_id, parents, author, source_kind, created_at, content_ref)
      VALUES ($1, $2, $3, $4, $5, COALESCE($6::timestamptz, clock_timestamp()), $7)
@@ -87,11 +87,22 @@ export async function insertAuthoringVersion(
       p.ref.__loomContent,
     ]
   );
-  await db.query(
-    `INSERT INTO app.authoring_version_refs (version_hash, blob_address)
-     SELECT $1, unnest($2::text[]) ON CONFLICT DO NOTHING`,
-    [exp.versionHash, refsOf(exp, p.ref.__loomContent)]
-  );
+  if ((ins.rowCount ?? 0) === 0) {
+    // The version already existed. Its row may name a DIFFERENT blob (the same hash stored under
+    // another encoding): pinning this call's blob would leak it for good, so record nothing for
+    // it and drop the bytes just written (reference-aware: the existing version's own stay).
+    const { rows } = await db.query<{ content_ref: string }>(
+      "SELECT content_ref FROM app.authoring_versions WHERE version_hash = $1",
+      [exp.versionHash]
+    );
+    if (rows[0]?.content_ref !== p.ref.__loomContent) await discardPrepared([p]);
+  } else {
+    await db.query(
+      `INSERT INTO app.authoring_version_refs (version_hash, blob_address)
+       SELECT $1, unnest($2::text[]) ON CONFLICT DO NOTHING`,
+      [exp.versionHash, refsOf(exp, p.ref.__loomContent)]
+    );
+  }
   if (opts.legacy !== undefined) await recordLegacySidecar(db, exp, opts.legacy);
 }
 

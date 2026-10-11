@@ -84,6 +84,8 @@ export interface ScrubResult {
 export interface RebaseResult {
   ok: boolean;
   error?: string;
+  /** `rebase-unsupported`: the lineage's genesis carries content its op log cannot replay. */
+  code?: "rebase-unsupported";
   conflictOpSeq?: number;
   blueprintId?: string;
   headVersion?: string;
@@ -118,9 +120,25 @@ const unstorable = (e: unknown): UserFacingError =>
     422
   );
 
-/** The Experience with no content: one empty root a fork's or merge's no-ancestor base is built on. */
-function rootOnly(exp: Experience): Experience {
-  const { handleClasses, toolClasses, projectionClasses, ...rest } = exp;
+/** The empty root `genesis` mints: what every lineage created without a supplied root starts from. */
+const defaultRoot = (): Experience["root"] =>
+  genesis({
+    experienceId: "x",
+    intent: { objective: "x", source: "user" },
+    meta: { author: "x", createdAt: "x", sourceKind: "x" },
+  }).root;
+
+/**
+ * The base of a merge whose operands share no ancestor: the VIRTUAL ancestor both lineages were
+ * created from. Its root is the default empty root (what `genesis` mints), with no children,
+ * providers or intent. A base copied from ours would make "ours changed nothing" and let theirs
+ * win every root field silently; against the default root, a root edit only ONE side made lands
+ * (the other still has the default), and an edit both sides made differently conflicts (node
+ * content is merged atomically, as for any node). The intent base is empty, so every intent
+ * field that differs is an `intent/intent` conflict instead of ours' silently winning.
+ */
+function neutralBase(ours: Experience): Experience {
+  const { handleClasses, toolClasses, projectionClasses, ...rest } = ours;
   void handleClasses;
   void toolClasses;
   void projectionClasses;
@@ -128,9 +146,21 @@ function rootOnly(exp: Experience): Experience {
     ...rest,
     versionHash: "",
     parents: [],
-    root: exp.root.kind === "container" ? { ...exp.root, children: [] } : exp.root,
+    intent: {} as Experience["intent"],
+    root: defaultRoot(),
     providers: {},
   };
+}
+
+/** True when `root` is exactly the empty default root. */
+function isDefaultRoot(root: Experience["root"]): boolean {
+  const d = defaultRoot() as unknown as Record<string, unknown>;
+  const r = root as unknown as Record<string, unknown>;
+  const keys = Object.keys(d);
+  return (
+    Object.keys(r).length === keys.length &&
+    keys.every((k) => JSON.stringify(r[k]) === JSON.stringify(d[k]))
+  );
 }
 
 export function createAuthoringService(deps: AuthoringDeps) {
@@ -386,6 +416,24 @@ export function createAuthoringService(deps: AuthoringDeps) {
     if (!source) throw new UserFacingError(`blueprint "${input.blueprintId}" not found`, 404);
     const onto = await store.getVersion(input.ontoVersion);
     if (!onto) throw new UserFacingError(`rebase target "${input.ontoVersion}" not found`, 404);
+    // The log replays operations, not content: a merge lineage (two parents) or one created with
+    // a supplied genesis root holds content no operation produced, which replaying onto another
+    // base would silently drop. Refuse; a fork's barrier is the parent's content and is meant
+    // to be replaced by `onto`.
+    const gen = await store.getVersion(source.genesisVersion);
+    if (!gen) throw new UserFacingError("genesis version missing", 500);
+    const ownGenesis = source.forkedFrom === undefined;
+    if (
+      source.sourceKind === "merge" ||
+      gen.parents.length > 1 ||
+      (ownGenesis && (!isDefaultRoot(gen.root) || Object.keys(gen.providers).length > 0))
+    )
+      return {
+        ok: false,
+        code: "rebase-unsupported",
+        error:
+          "rebase-unsupported: this lineage's genesis holds content its operation log cannot replay",
+      };
     const ops = await store.listOperations(input.blueprintId);
     const id = mint("bp");
     const steps: Array<{
@@ -394,7 +442,9 @@ export function createAuthoringService(deps: AuthoringDeps) {
     }> = [];
     let cur = onto;
     for (const rec of ops) {
-      const out = await reduce({ base: cur, op: rec.op, legacyBind: true });
+      // Strict: a rebase is a NEW write, so an op that no longer validates (e.g. a bind to a
+      // provider the target lacks) is a rebase conflict, never a legacy replay.
+      const out = await reduce({ base: cur, op: rec.op });
       if (!out.ok) return { ok: false, error: out.finding.message, conflictOpSeq: rec.seq };
       const next = sealFor(out.experience, id, input.author, source.sourceKind);
       await assertScripts(next);
@@ -442,7 +492,8 @@ export function createAuthoringService(deps: AuthoringDeps) {
    * True merge: a three-way merge (`mergeExperiences`) of two versions over their common
    * ancestor. A clean merge lands a 2-parent version as the genesis of a NEW lineage; conflicts
    * (including a localization KEY conflict) are returned and NOTHING lands. With no common
-   * ancestor the base is the empty root, so every real node merges as an addition.
+   * ancestor the base is neutral (no root fields, empty intent): every real node merges as an
+   * addition, a root or intent field both sides set differently conflicts, a one-sided one lands.
    */
   async function mergeBlueprints(input: {
     ourVersion: string;
@@ -455,9 +506,9 @@ export function createAuthoringService(deps: AuthoringDeps) {
     const theirs = await store.getVersion(input.theirVersion);
     if (!ours || !theirs) throw new UserFacingError("merge operands not found", 404);
     const found = await mergeBase(input.ourVersion, input.theirVersion);
-    // No ancestor: an empty-root base. Its intent is THEIRS', so only ours counts as having
-    // changed it (a merge keeps ours' intent; plan 4.4).
-    const base: Experience = found ?? { ...rootOnly(ours), intent: theirs.intent };
+    // No ancestor: a neutral base (see neutralBase), so a root edit or intent field both sides
+    // made differently is a conflict (the ours-biased partial is returned) and a one-sided one lands.
+    const base: Experience = found ?? neutralBase(ours);
     const { experience, conflicts } = mergeExperiences(base, ours, theirs);
     if (conflicts.length > 0) return { ok: false, conflicts, partial: experience };
 

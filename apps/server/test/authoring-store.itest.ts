@@ -320,7 +320,10 @@ describe("retention (regressions): authoring versions and the blobs they share",
       ])
     ).toBe(1);
 
-    await deleteDashboard(dashboardId);
+    // The foreign keys make a delete of a referenced blob ERROR rather than lose data, so the
+    // reference predicate is what decides liveness: the dashboard delete must SUCCEED (a predicate
+    // that dropped the authoring refs would make it throw) while the shared blob survives.
+    await expect(deleteDashboard(dashboardId)).resolves.toBeUndefined();
 
     // Not vacuous: the dashboard's OWN script went with it…
     expect(await blobExists(dashOnly)).toBe(false);
@@ -342,8 +345,9 @@ describe("retention (regressions): authoring versions and the blobs they share",
       op: { type: "remapProvider", handle: "h", spec: quickJsSpec("h", script) },
       author: "alice",
     });
-    await experienceBlobs.delete({ __loomContent: script });
-    await experienceBlobs.delete({ __loomContent: loose });
+    // Both deletes SUCCEED: the predicate (not an FK error) is what keeps the referenced one.
+    await expect(experienceBlobs.delete({ __loomContent: script })).resolves.toBeUndefined();
+    await expect(experienceBlobs.delete({ __loomContent: loose })).resolves.toBeUndefined();
     expect(await blobExists(script)).toBe(true);
     expect(await blobExists(loose)).toBe(false); // the control: an unreferenced blob IS deleted
   });
@@ -363,7 +367,13 @@ describe("retention (regressions): authoring versions and the blobs they share",
     // Everything is "old" now: only the reference rules may save the authoring side.
     await pool.query("UPDATE app.authoring_versions SET created_at = now() - interval '3 hours'");
 
-    const reaped = await sweepOrphanVersions(0);
+    // The sweep must SUCCEED (a dropped authoring predicate would hit the FK and throw).
+    let reaped: string[] = [];
+    await expect(
+      sweepOrphanVersions(0).then((r) => {
+        reaped = r;
+      })
+    ).resolves.toBeUndefined();
     expect(
       await count("SELECT count(*) AS n FROM app.experience_versions WHERE version_hash = $1", [
         orphan.versionHash,
@@ -380,6 +390,46 @@ describe("retention (regressions): authoring versions and the blobs they share",
     expect((await getAuthoringVersion(applied.versionHash as string))?.versionHash).toBe(
       applied.versionHash
     );
+  });
+});
+
+describe("insertAuthoringVersion on an existing hash", () => {
+  it("does not pin a second blob under it: the new bytes are deleted, no refs row is added", async () => {
+    const e = seal(
+      genesis({
+        experienceId: `bp_dup_${RUN}`,
+        intent: { objective: `dup ${RUN}`, source: "user" },
+        meta: { author: "alice", createdAt: "2026-10-11T00:00:00Z", sourceKind: "test" },
+      })
+    );
+    // The hash already exists, filed under a DIFFERENT blob than the one this write puts.
+    const other = await putScript("dup-other");
+    await pool.query(
+      `INSERT INTO app.authoring_versions (version_hash, lineage_id, parents, author, source_kind, content_ref)
+       VALUES ($1, $2, '[]', 'alice', 'test', $3)`,
+      [e.versionHash, e.experienceId, other]
+    );
+    try {
+      const { ref } = await putAuthoringVersion(e);
+      expect(ref.__loomContent).not.toBe(other);
+      expect(await blobExists(ref.__loomContent)).toBe(false); // the newly written blob is gone
+      expect(
+        await count(
+          "SELECT count(*) AS n FROM app.authoring_version_refs WHERE blob_address = $1",
+          [ref.__loomContent]
+        )
+      ).toBe(0);
+      expect(await blobExists(other)).toBe(true); // the existing version's blob stays
+      expect(
+        await count("SELECT count(*) AS n FROM app.authoring_versions WHERE version_hash = $1", [
+          e.versionHash,
+        ])
+      ).toBe(1);
+    } finally {
+      await pool.query("DELETE FROM app.authoring_versions WHERE version_hash = $1", [
+        e.versionHash,
+      ]);
+    }
   });
 });
 
