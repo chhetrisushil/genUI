@@ -175,7 +175,8 @@ export async function runAuthoringMigrationCli(
       log(
         "They stay `approved` (history is kept), but promote and rollback refuse them (422) while GENUI_ALLOW_SELF_APPROVAL is off. Ask a second person to approve the version again."
       );
-      for (const id of report.approvals.needsReapprovalIds) log(`  needs re-approval: approval ${id}`);
+      for (const id of report.approvals.needsReapprovalIds)
+        log(`  needs re-approval: approval ${id}`);
       log("");
     }
     for (const l of report.lineageDetails.filter((x) => x.status === "quarantined"))

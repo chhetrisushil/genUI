@@ -268,6 +268,25 @@ describe("the authoring rehash — main world", () => {
     expect(live.approvals.carried).toBeGreaterThanOrEqual(7);
   });
 
+  it("counts the CARRIED approvals that fail the two-person rule (the 'needs re-approval' section)", async () => {
+    // After the rehash every `approved` row was carried; judge them on the durable votes.
+    const failing = (
+      await pool.query<{ id: string }>(
+        `SELECT a.id FROM app.approvals a
+          WHERE a.status = 'approved'
+            AND a.id IN (SELECT subject_id FROM app.authoring_migration_audit WHERE kind = 'approval-carried')
+            AND NOT EXISTS (
+            SELECT 1 FROM app.approval_votes v
+             WHERE v.approval_id = a.id AND v.decision = 'approve'
+               AND v.approver <> a.created_by AND a.approvers ? v.approver)`
+      )
+    ).rows.map((r) => r.id);
+    expect(failing.length).toBeGreaterThan(0); // the legacy seeds are self-created: not vacuous
+    expect(live.approvals.needsReapprovalIds.slice().sort()).toEqual(failing.slice().sort());
+    expect(live.approvals.needsReapproval).toBe(failing.length);
+    expect(live.approvals.needsReapproval).toBeLessThanOrEqual(live.approvals.carried);
+  });
+
   it("NO authority is carried for a REORDERED version (tied order keys stored out of id order): content kept, approval superseded, promotion not carried", async () => {
     const v = (world.versions.bp_l4 as { versionHash: string }[])[0] as { versionHash: string };
     const m = await mapped(v.versionHash);
@@ -709,6 +728,18 @@ describe("the authoring rehash — every carry gate is load-bearing (authority w
     expect(await refused(v1)).toBeInstanceOf(UserFacingError); // ap_rb1 still points at v2 here
     // with intact authority the rollback works, and lands as a carried (NULL) row that is served
     await pool.query("UPDATE app.approvals SET version_hash = $2 WHERE id = $1", ["ap_rb1", v1]);
+    // The legacy approval was self-created with no listed approver: the two-person rule refuses to
+    // re-spend it until a second person has approved (it is NOT grandfathered).
+    const e4 = await refused(v1);
+    expect(e4).toBeInstanceOf(UserFacingError);
+    expect((e4 as UserFacingError).status).toBe(422);
+    expect((e4 as UserFacingError).message).toContain("two-person rule");
+    await pool.query(
+      "UPDATE app.approvals SET approvers = '[\"alice\",\"bob\"]' WHERE id = 'ap_rb1'"
+    );
+    await pool.query(
+      "INSERT INTO app.approval_votes (id, approval_id, approver, decision) VALUES ('vote_rb1_bob', 'ap_rb1', 'bob', 'approve') ON CONFLICT DO NOTHING"
+    );
     const ok = await rollback({ blueprintId: "bp_rb", versionHash: v1, actor: "alice" });
     expect(ok.action).toBe("rollback");
     expect(ok.approvalId).toBe("ap_rb1"); // the older, still-approved promotion, not the shadow
