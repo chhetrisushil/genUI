@@ -233,6 +233,12 @@ async function main(): Promise<void> {
   const { bindHydrateApp } = await import("./services/hydrate");
   bindHydrateApp(app);
 
+  const { selfApprovalAllowed } = await import("./services/approvalPolicy");
+  if (selfApprovalAllowed())
+    console.warn(
+      "[genui] GENUI_ALLOW_SELF_APPROVAL=1 — the two-person rule is OFF: an approval may name no approver (any signed-in user votes) and its creator may vote on it. Single-user/dev installs only."
+    );
+
   // The authoring boot guard (slice 6.2, user ruling U6: migrate-before-serve). Until the rehash
   // is recorded — or while ANY lineage is quarantined, which keeps it unrecorded — every
   // /api/authoring/* route and the public authoring page answer 503. Said loudly here, because a

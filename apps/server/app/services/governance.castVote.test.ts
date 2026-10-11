@@ -23,6 +23,7 @@ vi.mock("../http/settle", () => ({ waitForExecutionChange: async () => undefined
 vi.mock("../human/approvalGrant", () => ({ mintApprovalGrant: () => ({}) }));
 vi.mock("../wiring", () => ({ listToolInfo: async () => [] }));
 
+import { setSelfApprovalAllowed } from "./approvalPolicy";
 import { bindGovernanceApp, castVote } from "./governance";
 
 const resume = vi.fn(async () => {
@@ -31,6 +32,7 @@ const resume = vi.fn(async () => {
 
 describe("castVote ordering", () => {
   beforeEach(() => {
+    setSelfApprovalAllowed(true); // these cases are about settle ordering, not who may vote
     state.order.length = 0;
     resume.mockClear();
     bindGovernanceApp({ runtime: { resume } } as never);

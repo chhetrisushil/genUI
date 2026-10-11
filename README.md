@@ -353,6 +353,12 @@ pnpm loom:recover                # dry run: what a recovery pass WOULD re-drive
 pnpm loom:recover -- --apply     # re-drive executions whose lease expired
 ```
 
+**Two-person rule.** An approval needs a second pair of eyes: creating one with no approver
+other than its creator is refused (422), the creator's own vote is refused with the same 404 a
+non-approver gets, and only a listed approver can vote or reject. Single-user and dev installs
+can restore the old behaviour (empty `approvers` means any signed-in user; self-votes count) with
+`GENUI_ALLOW_SELF_APPROVAL=1`, read once at boot and logged as a warning when on.
+
 `doctor` is the CI gate: every check that reads the composition runs against the
 real one, so a skipped check means an input genuinely is not wired, not that the
 config was never loaded. Two are skipped by design (no agent memory store, no
