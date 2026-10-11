@@ -1,6 +1,5 @@
 import { UserFacingError } from "../errors";
-import { versionReadableBy } from "../store/authoringAccess";
-import { authoringAncestry } from "../store/authoringVersions";
+import { versionInHistoryOf, versionReadableBy } from "../store/authoringAccess";
 import { type LineageRecord, getLineage } from "../store/blueprintLineage";
 
 // ── The authorization model of the authoring routes (slice 6.2 / A4b) ────────
@@ -15,14 +14,17 @@ import { type LineageRecord, getLineage } from "../store/blueprintLineage";
 //                    "stored", never merely "owned by a lineage the caller owns"
 //                    (`authoring_versions.lineage_id` is not enough: a fork's genesis is its
 //                    parent's). A version outside it is the SAME 404 ("version not found").
+//                    The walk NEVER crosses into a version filed under another owner's lineage
+//                    (store/authoringAccess.ts): a pre-flip unchecked fork/rebase may have left
+//                    such an edge, and it must not make the victim's history readable.
 //   author, owner    the authenticated principal, never a request field.
 //
 // `AccessDeps` is the storage seam so the guards unit-test against a fake.
 
 export interface AccessDeps {
   getLineage(id: string): Promise<LineageRecord | undefined>;
-  /** `versionHash` and every ancestor, as hash -> parents (empty when unknown). */
-  ancestry(versionHash: string): Promise<Map<string, string[]>>;
+  /** Whether `hash` is in the history of `headHash`, inside `ownerId`'s boundary (no foreign-owner version). */
+  inHistory(ownerId: string, headHash: string, hash: string): Promise<boolean>;
   /** Whether the hash is in the ancestry of the head of some lineage `ownerId` owns. */
   versionReadableBy(ownerId: string, versionHash: string): Promise<boolean>;
 }
@@ -58,7 +60,7 @@ export function createAuthoringAccess(deps: AccessDeps) {
     if (
       typeof hash !== "string" ||
       hash === "" ||
-      !(await deps.ancestry(lineage.headVersion)).has(hash)
+      !(await deps.inHistory(userId, lineage.headVersion, hash))
     )
       throw new UserFacingError(NO_SUCH_VERSION, 404);
     return lineage;
@@ -71,6 +73,6 @@ export type AuthoringAccess = ReturnType<typeof createAuthoringAccess>;
 
 export const authoringAccess = createAuthoringAccess({
   getLineage: (id) => getLineage(id),
-  ancestry: authoringAncestry,
+  inHistory: (o, head, h) => versionInHistoryOf(o, head, h),
   versionReadableBy: (o, h) => versionReadableBy(o, h),
 });

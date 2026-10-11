@@ -12,7 +12,7 @@ import * as authhydrate from "../services/hydrate";
 import * as ingest from "../services/ingest";
 import * as publish from "../services/publish";
 import { releaseManifest } from "../services/release-locales";
-import { foreignHeadLineages } from "../store/authoringAccess";
+import { foreignHeadLineages, scriptReferencedByOwner } from "../store/authoringAccess";
 import { assertAuthoringReady, getAuthoringVersion } from "../store/authoringVersions";
 
 // ── /api/authoring/* — the authoring platform's HTTP surface (slice 6.2 / A4b) ─
@@ -79,8 +79,7 @@ export async function publicAuthoringPage(
   token: string,
   locale: string
 ): Promise<publish.PublicPayload> {
-  await assertAuthoringReady();
-  return publish.publicPayload(token, locale);
+  return publish.publicPayload(token, locale); // asserts the boot guard itself
 }
 
 /** Handle one `/api/authoring/*` request; false when no route matches (the router 404s). */
@@ -264,6 +263,26 @@ export async function routeAuthoring(h: AuthoringHttp): Promise<boolean> {
       const refusal = authorOpRefusal(parsed.data);
       if (refusal !== undefined)
         return json(res, 422, { ok: false, code: refusal.code, error: refusal.message });
+      // A `prompt` is minted SERVER-SIDE by refine, with the ops it materialised from a model
+      // call. A client-sent one would carry its own `materialized` under a "prompt" label and forge
+      // history, so the route refuses it (nested refusals above keep their own codes).
+      if (parsed.data.type === "prompt")
+        return json(res, 422, {
+          ok: false,
+          code: "op-not-allowed",
+          error: 'operation "prompt" is produced by refine, not sent by a client',
+        });
+      // A client-supplied QuickJS script must already be one of THIS caller's (a blob named by a
+      // version of a lineage they own); otherwise it is the same 422 as a missing blob, so a known
+      // content address cannot be probed for or reused across tenants.
+      if (parsed.data.type === "remapProvider" && parsed.data.spec.reshaping.engine === "QuickJS") {
+        const ref = parsed.data.spec.reshaping.scriptRef;
+        if (!(await scriptReferencedByOwner(userId, ref)))
+          return json(res, 422, {
+            ok: false,
+            error: `provider script ${ref} is not in the content store`,
+          });
+      }
       const result = await authoring.applyOp({
         blueprintId: id,
         op: parsed.data,
