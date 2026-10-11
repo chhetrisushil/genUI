@@ -527,6 +527,12 @@ describe("G-A (D1c): the legacy artifact model is not declared; the planner spea
 // `store/migrations/legacy/` is importable ONLY from `store/migrations/**` and from the migration
 // integration tests. A runtime module that imports it would keep the old model alive in production
 // code; the frozen directory exists so that nothing live can name it (ruling U-M).
+//
+// SCOPE: the fence is DIRECT-import only. Live boot code reaches the legacy model TRANSITIVELY:
+// `store/schemaGeneration.ts` -> `migrations/dashboardsVerify` -> `legacy/legacyConversion`. That is
+// allowed; it is removed at X1 with the legacy model. The second fence below (G-F2) is what keeps
+// that transitive reach from growing: only `schemaGeneration.ts`, the migration CLIs/scripts and tests
+// may import `store/migrations/**` from outside it.
 
 const FENCED_DIR = "apps/server/app/store/migrations/legacy";
 const FENCE_INSIDE = "apps/server/app/store/migrations/";
@@ -714,5 +720,82 @@ describe("G-H (code): `v_` hashes are minted only by legacy/model.ts", () => {
     // Not a minter: a comment, or a literal that merely mentions the prefix.
     expect(stripComments("// `v_${x}` in prose\nconst a = 1;").match(V_MINTER)).toBeNull();
     expect("const a = 'v_0000';".match(V_MINTER)).toBeNull();
+  });
+});
+
+// ── G-F2: who may import store/migrations/** at all ───────────────────────────────────────────────
+// Everything the live app reaches in `store/migrations/**` reaches the legacy model with it, so the
+// set of outside importers is pinned: the boot guard `store/schemaGeneration.ts`, the migration
+// CLIs/scripts (`apps/server/scripts/**`), and tests. A new live importer widens the transitive reach.
+
+const MIGRATIONS_DIR = "apps/server/app/store/migrations";
+const F2_ALLOWED = (rel: string): boolean =>
+  rel === "apps/server/app/store/schemaGeneration.ts" ||
+  rel.startsWith("apps/server/scripts/") ||
+  rel.startsWith("apps/server/test/") ||
+  rel === "e2e/boot-server.ts" || // the e2e harness migrates its scratch database before serving
+  TEST_FILE.test(rel);
+
+/** Specifiers in `source` (at repo-relative `fileRel`) that resolve into `store/migrations/**`, when `fileRel` may not. */
+function migrationsImportViolations(source: string, fileRel: string): string[] {
+  if (fileRel.startsWith(`${MIGRATIONS_DIR}/`) || F2_ALLOWED(fileRel)) return [];
+  const dir = path.posix.dirname(fileRel);
+  return moduleSpecifiers(source)
+    .filter((spec) => {
+      if (!spec.startsWith(".")) return /(^|\/)store\/migrations(\/|$)/.test(spec);
+      const resolved = path.posix.normalize(path.posix.join(dir, spec));
+      return resolved === MIGRATIONS_DIR || resolved.startsWith(`${MIGRATIONS_DIR}/`);
+    })
+    .map((spec) => `${fileRel} imports ${spec}`);
+}
+
+describe("G-F2: only schemaGeneration.ts, the migration scripts and tests import store/migrations/**", () => {
+  it("no other module outside the directory imports it", () => {
+    const files = [
+      ...sourceRoots().flatMap((r) => walk(r)),
+      ...walk(path.join(REPO, "apps/server/scripts")),
+    ].filter((f) => /\.tsx?$/.test(f));
+    expect(files.length).toBeGreaterThan(200); // not vacuous
+    const bad = files.flatMap((f) =>
+      migrationsImportViolations(fs.readFileSync(f, "utf8"), path.relative(REPO, f))
+    );
+    expect(bad).toEqual([]);
+  });
+
+  it("is not vacuous: schemaGeneration.ts and the scripts really import it", () => {
+    const imports = (rel: string): boolean =>
+      moduleSpecifiers(fs.readFileSync(path.join(REPO, rel), "utf8")).some((s) =>
+        /migrations/.test(s)
+      );
+    expect(imports("apps/server/app/store/schemaGeneration.ts")).toBe(true);
+    expect(imports("apps/server/scripts/migrate-authoring.ts")).toBe(true);
+  });
+
+  it("fires on a live module importing it, however it spells the import", () => {
+    const run = (src: string, file = "apps/server/app/services/x.ts") =>
+      migrationsImportViolations(src, file);
+    expect(run('import { a } from "../store/migrations/dashboardsVerify";')).toEqual([
+      "apps/server/app/services/x.ts imports ../store/migrations/dashboardsVerify",
+    ]);
+    expect(run('const m = await import("../store/migrations/waivers");')).toHaveLength(1);
+    expect(
+      run('export * from "./migrations/statusCli";', "apps/server/app/store/y.ts")
+    ).toHaveLength(1);
+    expect(run('import { a } from "@genui/server/app/store/migrations/waivers";')).toHaveLength(1);
+    // Allowed: the boot guard, a script, a test, a test-support file, the directory itself.
+    expect(
+      run('import { a } from "./migrations/waivers";', "apps/server/app/store/schemaGeneration.ts")
+    ).toEqual([]);
+    expect(
+      run('import { a } from "../app/store/migrations/waivers";', "apps/server/scripts/x.ts")
+    ).toEqual([]);
+    expect(
+      run('import { a } from "../store/migrations/waivers";', "apps/server/app/services/x.test.ts")
+    ).toEqual([]);
+    expect(run('import { a } from "./waivers";', "apps/server/app/store/migrations/y.ts")).toEqual(
+      []
+    );
+    // A sibling that merely shares a prefix is not the directory.
+    expect(run('import { a } from "../store/migrationsX/y";')).toEqual([]);
   });
 });
