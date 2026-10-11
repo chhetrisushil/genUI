@@ -172,7 +172,7 @@ dashboard can be filtered by a dimension the composer never touched:
 ```
 
 Hydration enforces this per node against the schema captured at compose time
-(`ManifestNode.filterable`, pinned by the same `expectedSchemaHash`), so a filter
+(`PlanStep.filterable`, pinned by the same `expectedSchemaHash`), so a filter
 can never send a tool an argument it does not accept.
 
 ### The controls a viewer actually sees

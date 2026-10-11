@@ -195,7 +195,7 @@ after a served (replayed) `compose` call, not just after the first one.
 2) inside the decision: build the prompt from `ComposeContext` and the offered
 tools, call the model, on a parse failure retry once, run `validatePlan`
 (`transientExecutor`) against the plan's tool calls, and on success convert the
-validated layout+manifest into loom-ui ops via `artifactsToExperience`
+validated layout+manifest into loom-ui ops via `irToExperience`
 (`../experience/convert.ts`) — from **genesis**, so the ops apply cleanly to
 any base sharing that root. The converted `Experience` is then re-validated
 with `validateExperience(experience, input.catalog, surface)`. The gate for
@@ -227,7 +227,7 @@ read for whatever's missing). If the base can't be shown to the model at all
 silently drop what it couldn't show. Otherwise: genUI's refine loop (parse
 retry as its own attempt), `validatePlan` (tools not touched by the refine are
 marked `preexisting`, so pre-existing backend drift on an untouched widget
-isn't blamed on this revision), `diffArtifacts` against the base, then the
+isn't blamed on this revision), `diffIr` against the base, then the
 same replay + `validateExperience` + `blockingFindings` gate `compose` uses.
 An empty diff still returns a `prompt` op (with nothing materialised) plus a
 `no-change` warning, rather than treating "the model agreed nothing should

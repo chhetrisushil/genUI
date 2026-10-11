@@ -1,44 +1,32 @@
-import type { PublicLayoutSchema } from "@genui/shared";
 import { describe, expect, it } from "vitest";
-import { CRITERIA, describeLayout, judgeDashboard, judgePrompt, scoreVerdict } from "./judge";
+import {
+  CRITERIA,
+  type JudgeWire,
+  describeWire,
+  judgeDashboard,
+  judgePrompt,
+  scoreVerdict,
+} from "./judge";
 
 // The judge is a model grading a model, so the only parts that can be pinned
 // down are the ones around it: what it is shown, and how its reply becomes a
 // number. Both are here; neither needs a token.
 
-const layout: PublicLayoutSchema = {
-  blueprintId: "bp",
+const layout: JudgeWire = {
   title: "Revenue overview",
-  components: [
-    {
-      id: "trend",
-      type: "timeseries_chart",
-      title: "Revenue — daily",
-      role: "what",
-      position: { x: 0, y: 0, w: 12, h: 4 },
-      priority: "P0",
-      opaqueHandle: "OPQ_001",
-      config: {},
-    },
-    {
-      id: "note",
-      type: "note",
-      title: "Caveat",
-      role: "why",
-      position: { x: 0, y: 4, w: 12, h: 2 },
-      priority: "P2",
-      config: { text: "gross" },
-    },
+  widgets: [
+    { type: "timeseries_chart", title: "Revenue — daily", role: "what" },
+    { type: "note", title: "Caveat", role: "why" },
   ],
 };
 
 const allYes = Object.fromEntries(CRITERIA.map((c) => [c.id, "yes" as const]));
 
-describe("describeLayout", () => {
-  // A judge shown raw layout JSON comments on grid coordinates instead of
+describe("describeWire", () => {
+  // A judge shown the raw tree comments on grid coordinates instead of
   // reading the titles. It sees what a reader would see.
   it("shows titles and types, not handles or geometry", () => {
-    const text = describeLayout(layout);
+    const text = describeWire(layout);
     expect(text).toContain("Revenue — daily");
     expect(text).toContain("timeseries_chart");
     expect(text).not.toContain("OPQ_001");
@@ -46,8 +34,8 @@ describe("describeLayout", () => {
   });
 
   it("names every widget, static ones included", () => {
-    expect(describeLayout(layout)).toContain("Caveat");
-    expect(describeLayout(layout)).toMatch(/Widgets \(2\)/);
+    expect(describeWire(layout)).toContain("Caveat");
+    expect(describeWire(layout)).toMatch(/Widgets \(2\)/);
   });
 });
 

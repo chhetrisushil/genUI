@@ -1,10 +1,10 @@
 import { z } from "zod";
-import { resolvePath } from "./manifest";
+import { resolvePath } from "./paths";
 
 // ── WorkflowSpec — the outer "task DAG" (vision: declarative spine) ───────────
 // The planner emits a WorkflowSpec: an ordered graph of steps the deterministic
 // runtime executes. It is a SUPERSET of a capability plan and a SIBLING of the
-// PrivateExecutionManifest — NOT a replacement. The manifest stays the inner
+// the plan manifest (planner/plan.ts) — NOT a replacement. The manifest stays the inner
 // "data DAG" the planner composes (a dashboard's providers serve it LLM-free on every reload); a WorkflowSpec
 // step (e.g. build-dashboard) is what PRODUCES a layout + manifest in the first
 // place. Today's whole product is a single-step spec whose one step builds a

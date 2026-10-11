@@ -1,12 +1,11 @@
-import type { PublicLayoutSchema } from "@genui/shared";
 import { type Experience, apply } from "@loom-ui/core";
 import { describe, expect, it } from "vitest";
-import type { PrivateExecutionManifest } from "../compose/manifest";
-import { artifactsToExperience, blockingFindings } from "../experience/convert";
+import { blockingFindings, irToExperience } from "../experience/convert";
 import { legacyFixtures } from "../experience/fixtures.test-support";
+import type { PlanLayout, PlanManifest } from "../planner/plan";
 import { deterministicRefine } from "./deterministic";
 
-const layout: PublicLayoutSchema = {
+const layout: PlanLayout = {
   blueprintId: "d",
   title: "T",
   components: [
@@ -35,7 +34,7 @@ const layout: PublicLayoutSchema = {
 };
 
 /** A node for each widget with a built-in-reshaped tool, so a priority change has a binding to re-pin. */
-const manifest: PrivateExecutionManifest = {
+const manifest: PlanManifest = {
   nodes: layout.components.map((c) => ({
     id: `n_${c.id}`,
     componentId: c.id,
@@ -47,12 +46,12 @@ const manifest: PrivateExecutionManifest = {
     expectedSchemaHash: "h",
     reshape: {},
     priority: c.priority ?? "P1",
-  })) as PrivateExecutionManifest["nodes"],
+  })) as PlanManifest["nodes"],
 };
 
 /** The three-widget dashboard as the sealed Experience a stored checkpoint is. */
 function expOf(): Experience {
-  const r = artifactsToExperience({
+  const r = irToExperience({
     dashboardId: "d",
     ownerId: "alice",
     layout: {
@@ -190,7 +189,7 @@ describe("deterministic refine — whole-widget ops still fast-path", () => {
 describe("deterministic refine — over the Experience", () => {
   async function head(): Promise<{ exp: Experience }> {
     const fx = (await legacyFixtures()).find((f) => f.name === "offline-plan")!;
-    const r = artifactsToExperience({
+    const r = irToExperience({
       dashboardId: "dash_1",
       ownerId: "alice",
       layout: fx.layout,

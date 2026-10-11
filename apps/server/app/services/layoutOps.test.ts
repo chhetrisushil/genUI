@@ -2,11 +2,11 @@ import type { FilterSpec } from "@genui/shared";
 // apps/server/app/services/layoutOps.test.ts
 import { type Experience, type Finding, type Operation, findNode } from "@loom-ui/core";
 import { describe, expect, it } from "vitest";
-import { artifactsToExperience, blockingFindings } from "../experience/convert";
+import { blockingFindings, irToExperience } from "../experience/convert";
 import { legacyFixtures } from "../experience/fixtures.test-support";
 import { applyOperations, prunedFields } from "./experience";
 
-// `artifactsToExperience` never throws and is already sealed when `experience` is present; it's
+// `irToExperience` never throws and is already sealed when `experience` is present; it's
 // undefined iff the ops didn't replay or conversion failed. This fixture is known-good.
 function mustConvert(r: { experience: Experience | undefined; findings: Finding[] }): Experience {
   if (r.experience === undefined || blockingFindings(r.findings).length > 0)
@@ -17,7 +17,7 @@ function mustConvert(r: { experience: Experience | undefined; findings: Finding[
 async function offline(): Promise<Experience> {
   const fx = (await legacyFixtures()).find((f) => f.name === "offline-plan")!;
   return mustConvert(
-    artifactsToExperience({
+    irToExperience({
       dashboardId: "d",
       ownerId: "alice",
       layout: fx.layout,

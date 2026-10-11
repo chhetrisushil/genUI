@@ -1,14 +1,7 @@
 // apps/server/app/experience/convert.ts
 import type { MessageLike } from "@genui/i18n";
 import { isLocalizedValue } from "@genui/i18n";
-import type {
-  FilterCatalogue,
-  PublicLayoutSchema,
-  TimeRange,
-  UIComponent,
-  View,
-  ViewKind,
-} from "@genui/shared";
+import type { FilterCatalogue } from "@genui/shared";
 import {
   type ContainerNode,
   type Experience,
@@ -30,13 +23,21 @@ import {
 import { seal } from "@loom-ui/core/log";
 import { canonicalJson } from "@loom/core";
 import { contentAddress } from "@loom/plugin-content";
-import type { ManifestNode, PrivateExecutionManifest } from "../compose/manifest";
-import { hasBuiltin } from "../compose/reshapers";
+import type {
+  PlanComponent,
+  PlanLayout,
+  PlanManifest,
+  PlanStep,
+  PlanTimeRange,
+  PlanView,
+  PlanViewKind,
+} from "../planner/plan";
 import { TYPE_VERSION, catalogFor } from "./catalog";
+import { hasBuiltin } from "./reshapers";
 import { isLocalizedText, toLocalizedText, toMessageLike } from "./text";
 
-// ── PublicLayout + manifest → Experience ────────────────────────────────────
-// The mapping the migration (Part G), the dual-write bridge (Part D) and the planner's
+// ── Plan IR (layout + steps) → Experience ───────────────────────────────────
+// The mapping the migration (Part G), the planner's
 // materialisation (Part C) all share, so a stored legacy row, a freshly generated plan and a
 // refine diff all land as the SAME Experience shape. Node ids and opaque handles are
 // preserved (comment pins, experiment variants and share links key on them); a view becomes a
@@ -53,16 +54,16 @@ import { isLocalizedText, toLocalizedText, toMessageLike } from "./text";
 // A result with ANY error finding (incl. `unresolved-template`) may still carry an experience;
 // callers must not run it without gating. The gate is ONE rule, `blockingFindings` below.
 //
-// Dropped on purpose: `UIComponent.actions` (no genUI surface reads it; nothing to carry).
+// Dropped on purpose: `PlanComponent.actions` (no genUI surface reads it; nothing to carry).
 
 export interface DashboardFields {
   title: MessageLike;
-  timeRange?: TimeRange;
+  timeRange?: PlanTimeRange;
   filters?: FilterCatalogue;
-  views?: View[];
+  views?: PlanView[];
 }
 
-export function fieldsOf(layout: PublicLayoutSchema): DashboardFields {
+export function fieldsOf(layout: PlanLayout): DashboardFields {
   return {
     title: layout.title,
     ...(layout.timeRange !== undefined && { timeRange: layout.timeRange }),
@@ -83,7 +84,7 @@ const NON_BLOCKING_ERRORS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * THE gate — the single rule every caller (the dual-write bridge D5, the migration G) applies to
+ * THE gate — the single rule every caller (the planner, the migration G) applies to
  * a conversion's findings: the result is usable iff this returns `[]`. It is every `error`
  * except the spec §3.8.6 exemptions `unresolved-template` / `provider-template-unknown-step` — a latent template bug the legacy row
  * already has (legacy resolved it to `undefined`); the row converts and hydration reports it
@@ -96,8 +97,8 @@ export function blockingFindings(findings: readonly Finding[]): Finding[] {
 export interface ConvertInput {
   dashboardId: string;
   ownerId: string;
-  layout: PublicLayoutSchema;
-  manifest: PrivateExecutionManifest;
+  layout: PlanLayout;
+  manifest: PlanManifest;
 }
 export interface ConvertResult {
   ops: Operation[];
@@ -119,7 +120,7 @@ export function viewContainerId(viewId: string): string {
 export const WIZARD_ROLE = "wizard";
 
 /**
- * Legacy's dependency template, EXACTLY (`compose/manifest.ts` `DEP_TEMPLATE`): a path after
+ * Legacy's dependency template, EXACTLY (`compose/steps.ts` `DEP_TEMPLATE`): a path after
  * `.output` is required. Anything else — including a bare `{{nodes.<id>.output}}` — legacy
  * passes to the tool as a literal string, and so does the converter (`bare-node-template` warn).
  */
@@ -170,7 +171,7 @@ const isTemplated = (v: unknown): boolean => {
  * argument fed by another node breaks the graph; legacy excludes such nodes when it captures
  * `filterable`, so the filter is applied consistently here) and never `__user`.
  */
-export function overridableOf(node: ManifestNode): string[] {
+export function overridableOf(node: PlanStep): string[] {
   const names = new Set<string>();
   const templated = new Set<string>();
   for (const [k, v] of Object.entries(node.params)) {
@@ -242,7 +243,7 @@ function componentProblem(c: unknown): string | undefined {
   return undefined;
 }
 
-function stepFor(node: ManifestNode, dependsOn: string[]): MCPToolNode {
+function stepFor(node: PlanStep, dependsOn: string[]): MCPToolNode {
   const overridable = overridableOf(node);
   return {
     stepId: node.id,
@@ -265,8 +266,8 @@ function stepFor(node: ManifestNode, dependsOn: string[]): MCPToolNode {
  * providers of one dashboard (one per unpinned tool, one per cycle).
  */
 export function providerFor(
-  node: ManifestNode,
-  byId: Map<string, ManifestNode>,
+  node: PlanStep,
+  byId: Map<string, PlanStep>,
   reported: Set<string> = new Set()
 ): { spec?: ProviderSpec; findings: Finding[]; script?: string } {
   const findings: Finding[] = [];
@@ -279,7 +280,7 @@ export function providerFor(
   const visiting = new Set<string>();
   const path: string[] = [];
   let refused = false;
-  const visit = (n: ManifestNode): void => {
+  const visit = (n: PlanStep): void => {
     if (steps.has(n.id)) return;
     if (visiting.has(n.id)) {
       // A back edge: the cycle is the path from `n` to here. Rotate it to start at its least
@@ -419,7 +420,7 @@ const INJECTED_CONFIG = new Set(["a2uiView", "a2uiCode"]);
 const CONFIG_TO_PROP: Readonly<Record<string, string>> = { a2uiData: "data" };
 
 function propsOf(
-  c: UIComponent,
+  c: PlanComponent,
   allowed: ReadonlySet<string>,
   findings: Finding[]
 ): Record<string, unknown> {
@@ -473,7 +474,7 @@ const GRID_COLUMNS = 12;
 
 /** The stored position inside the 12-column grid: integers, `0 ≤ x < 12`, `1 ≤ w ≤ 12 − x`, `y ≥ 0`, `h ≥ 1`; a warn when that changed anything. */
 function geometryOf(
-  c: UIComponent,
+  c: PlanComponent,
   findings: Finding[]
 ): { x: number; y: number; w: number; h: number } {
   const p = c.position;
@@ -497,7 +498,7 @@ function geometryOf(
  * never a failed replay. P1 is what legacy's HydrationController did with it (not P0, not P2 ⇒
  * batched).
  */
-function bindingOf(c: UIComponent, findings: Finding[]): NonNullable<SemanticNode["binding"]> {
+function bindingOf(c: PlanComponent, findings: Finding[]): NonNullable<SemanticNode["binding"]> {
   const handle = c.opaqueHandle as string;
   if (PRIORITIES.has(c.priority as string)) return { handle, priority: c.priority };
   findings.push(
@@ -511,7 +512,7 @@ function bindingOf(c: UIComponent, findings: Finding[]): NonNullable<SemanticNod
 }
 
 function semanticNode(
-  c: UIComponent,
+  c: PlanComponent,
   order: string,
   placed: boolean,
   allowed: ReadonlySet<string>,
@@ -538,7 +539,7 @@ function semanticNode(
 function readInput(
   input: ConvertInput,
   findings: Finding[]
-): { components: UIComponent[]; nodes: ManifestNode[]; views: View[]; handles: Set<string> } {
+): { components: PlanComponent[]; nodes: PlanStep[]; views: PlanView[]; handles: Set<string> } {
   const rawComponents: unknown = (input.layout as { components?: unknown }).components;
   const rawNodes: unknown = (input.manifest as { nodes?: unknown } | undefined)?.nodes;
   const rawViews: unknown = (input.layout as { views?: unknown }).views;
@@ -548,10 +549,10 @@ function readInput(
     findings.push(err("malformed-manifest", `manifest "nodes" is not an array`));
   if (rawViews !== undefined && !Array.isArray(rawViews))
     findings.push(err("malformed-layout", `layout "views" is not an array`));
-  const components: UIComponent[] = [];
+  const components: PlanComponent[] = [];
   for (const c of Array.isArray(rawComponents) ? rawComponents : []) {
     const why = componentProblem(c);
-    if (why === undefined) components.push(c as UIComponent);
+    if (why === undefined) components.push(c as PlanComponent);
     else
       findings.push(
         err(
@@ -561,14 +562,14 @@ function readInput(
         )
       );
   }
-  const nodes: ManifestNode[] = [];
+  const nodes: PlanStep[] = [];
   // Every handle a stored node names, readable or not: a malformed node is reported once, as
   // itself, not again as an unbound handle on its component.
   const handles = new Set<string>();
   for (const n of Array.isArray(rawNodes) ? rawNodes : []) {
     if (isRecord(n) && isStr(n.outputHandle)) handles.add(n.outputHandle);
     const why = nodeProblem(n);
-    if (why === undefined) nodes.push(n as ManifestNode);
+    if (why === undefined) nodes.push(n as PlanStep);
     else
       findings.push(
         err(
@@ -577,7 +578,7 @@ function readInput(
         )
       );
   }
-  const views: View[] = [];
+  const views: PlanView[] = [];
   for (const v of Array.isArray(rawViews) ? rawViews : []) {
     if (
       isRecord(v) &&
@@ -585,7 +586,7 @@ function readInput(
       isStr(v.kind) &&
       (v.title === undefined || isMessage(v.title))
     )
-      views.push(v as unknown as View);
+      views.push(v as unknown as PlanView);
     else
       findings.push(
         err(
@@ -599,7 +600,7 @@ function readInput(
 
 /**
  * The tree the artifacts describe: a container per view; a grid view's children placed where
- * they are stored (no normalisation — stored rows were normalised by `planToArtifacts`, and later
+ * they are stored (no normalisation — stored rows were normalised by `planToIr`, and later
  * edits are what the legacy web drew) in reading (y, x) order; a flow view's children unplaced,
  * in the ARRAY order `renderStack` draws them. A component whose `viewId` names no declared view
  * is never dropped: it is appended, unplaced, to the first view (`orphan-view-component` warn).
@@ -607,17 +608,17 @@ function readInput(
  */
 function treeOf(
   input: ConvertInput,
-  components: UIComponent[],
-  views: View[],
+  components: PlanComponent[],
+  views: PlanView[],
   findings: Finding[]
 ): ContainerNode {
   const catalog = catalogFor(input.ownerId);
   const byName = new Map(catalog.entries.map((e) => [e.name, e]));
   const allowedFor = (type: string): ReadonlySet<string> => new Set(byName.get(type)?.props ?? []);
-  const byReading = (a: UIComponent, b: UIComponent) =>
+  const byReading = (a: PlanComponent, b: PlanComponent) =>
     a.position.y - b.position.y || a.position.x - b.position.x;
   const children = (
-    cs: UIComponent[],
+    cs: PlanComponent[],
     placed: boolean,
     siblings: { order: string }[] = []
   ): SemanticNode[] =>
@@ -652,7 +653,7 @@ function treeOf(
     root.children = children(components, true);
     return root;
   }
-  const firstId = (views[0] as View).id;
+  const firstId = (views[0] as PlanView).id;
   const declared = new Set(views.map((v) => v.id));
   const orphans = components.filter((c) => c.viewId !== undefined && !declared.has(c.viewId));
   for (const c of orphans)
@@ -700,7 +701,7 @@ function treeOf(
  * inlines (no finding), or else is skipped with an `unbound-node` warn.
  */
 function providersOf(
-  nodes: ManifestNode[],
+  nodes: PlanStep[],
   bound: ReadonlySet<string>,
   findings: Finding[],
   scripts: Map<string, string>
@@ -709,7 +710,7 @@ function providersOf(
   const providers: Record<string, ProviderSpec> = {};
   const handles = new Map<string, string>();
   const reported = new Set<string>();
-  const unbound: ManifestNode[] = [];
+  const unbound: PlanStep[] = [];
   for (const node of nodes) {
     // Legacy resolves a handle with `nodeByHandle` = the FIRST node carrying it; later ones
     // were never served. Keep that, and say so.
@@ -740,7 +741,7 @@ function providersOf(
   const reached = new Set<string>();
   const stack = nodes.filter((n) => bound.has(n.outputHandle));
   while (stack.length > 0) {
-    const n = stack.pop() as ManifestNode;
+    const n = stack.pop() as PlanStep;
     if (reached.has(n.id)) continue;
     reached.add(n.id);
     const next = new Set(n.dependsOn);
@@ -951,7 +952,7 @@ function diffCore(base: Experience, input: ConvertInput): ConvertResult & { afte
  * The ops that take `base` to the tree + providers the artifacts describe. Node ids are the join
  * key. O(n): one index of the base, one walk of the target. Never throws (see the CONTRACT above).
  */
-export function diffArtifacts(base: Experience, input: ConvertInput): ConvertResult {
+export function diffIr(base: Experience, input: ConvertInput): ConvertResult {
   try {
     const { after: _after, ...d } = diffCore(base, input);
     return d;
@@ -966,7 +967,7 @@ export function diffArtifacts(base: Experience, input: ConvertInput): ConvertRes
  * per-row errors found earlier precede it); an outright failure is the single `convert-failed`. Callers gate on error findings (see the CONTRACT above), never on the presence of
  * an experience alone.
  */
-export function artifactsToExperience(
+export function irToExperience(
   input: ConvertInput & { intent: Intent; meta: Experience["meta"] }
 ): ConvertResult & { experience: Experience | undefined; fields: DashboardFields } {
   let fields: DashboardFields;
@@ -985,9 +986,13 @@ export function artifactsToExperience(
   }
 }
 
-// ── Experience → PublicLayout + manifest (the 6.1 dual-write bridge; deleted in 6.3) ─────
-// Keeps the legacy `layout`/`manifest` columns populated while the Experience is the source of
-// truth. It inverts `artifactsToExperience`; what it cannot carry back is a documented loss,
+// ── Experience → plan IR (6.3 D1c: was the 6.1 dual-write bridge) ─────────────────────────
+// Nothing writes the legacy `layout`/`manifest` columns any more (D1b). What is left of this half
+// is LIVE in two places: the planner's revise prompt shows the model the current dashboard as a
+// plan (`planner/genuiPlanner.ts` `planFromExperience`), and the V1 identity proof
+// (`store/legacyIdentity.ts`, deleted with the legacy model in X1/E1) re-projects a converted row.
+// The refusals below are therefore the planner's too: a dashboard the IR cannot say faithfully is
+// not offered to the model as one. It inverts `irToExperience`; what it cannot carry back is a documented loss,
 // asserted by roundTrip.test.ts:
 // - a component in a NON-grid view has no placement in the Experience (a flow container places
 //   nothing), so it is written at `{x: 0, y: <running>, h: 2}`; its `w` is its span. The web
@@ -1059,19 +1064,19 @@ export function unrewriteTemplates(value: unknown): unknown {
 }
 
 /** The view kind a container IS: a grid, a wizard-roled column, or a plain column (a stack). */
-function kindOfContainer(c: ContainerNode): ViewKind {
+function kindOfContainer(c: ContainerNode): PlanViewKind {
   if (c.direction === "grid") return "grid";
   return c.role === WIZARD_ROLE ? "wizard" : "stack";
 }
 /** A stored kind agrees with the container when they draw the same: the flow kinds form/doc/stack ARE the plain column. */
-const agrees = (stored: ViewKind, c: ContainerNode): boolean => {
+const agrees = (stored: PlanViewKind, c: ContainerNode): boolean => {
   const is = kindOfContainer(c);
   return stored === is || (is === "stack" && (stored === "form" || stored === "doc"));
 };
 
-export interface ArtifactsResult {
-  layout: PublicLayoutSchema;
-  manifest: PrivateExecutionManifest;
+export interface IrResult {
+  layout: PlanLayout;
+  manifest: PlanManifest;
   findings: Finding[];
 }
 
@@ -1089,10 +1094,10 @@ function projectCore(
   exp: Experience,
   fields: DashboardFields,
   scriptSource: (ref: string) => string | undefined
-): ArtifactsResult {
+): IrResult {
   const findings: Finding[] = [];
-  const components: UIComponent[] = [];
-  const nodes: ManifestNode[] = [];
+  const components: PlanComponent[] = [];
+  const nodes: PlanStep[] = [];
   /** stepId → the step written as that node's own; handles already written. */
   const ownStep = new Map<string, MCPToolNode>();
   /** handle → the component whose node was written for it (legacy has one node per handle). */
@@ -1140,7 +1145,7 @@ function projectCore(
       );
       return;
     }
-    let reshape: ManifestNode["reshape"] | undefined;
+    let reshape: PlanStep["reshape"] | undefined;
     let reshaperOnly = false;
     const { engine, scriptRef } = spec.reshaping;
     if (engine === "QuickJS") {
@@ -1297,7 +1302,7 @@ function projectCore(
   };
 
   const root = normalize(exp.root);
-  const views: View[] = [];
+  const views: PlanView[] = [];
   if (!isContainer(root)) section([{ node: root, placed: true }], undefined, true);
   else {
     const loose = root.children.filter((c): c is SemanticNode => c.kind === "semantic");
@@ -1381,7 +1386,7 @@ function projectCore(
       nodes.push({
         id: step.stepId,
         // Reserved (`:` is outside the component-id alphabet): readers index nodes by
-        // componentId (authoringView, planFromCheckpoint), so a kept node must never share a
+        // componentId (authoringView, irToPlan), so a kept node must never share a
         // live widget's id — a planner's step ids need not be its node ids.
         componentId: `${KEPT_NODE_PREFIX}${step.stepId}`,
         componentType: "",
@@ -1421,16 +1426,16 @@ function projectCore(
 }
 
 /**
- * The legacy `layout` + `manifest` an Experience projects to — the 6.1 dual-write bridge. `fields`
+ * The plan IR (`layout` + `manifest`) an Experience projects to. `fields`
  * carries what the Experience has no slot for (title, time range, filter catalogue, the stored
  * view kinds); `scriptSource` resolves a QuickJS `scriptRef` from the content store. Never throws;
  * callers gate on error findings (see the header above).
  */
-export function experienceToArtifacts(
+export function experienceToIr(
   exp: Experience,
   fields: DashboardFields,
   scriptSource: (ref: string) => string | undefined
-): ArtifactsResult {
+): IrResult {
   try {
     return projectCore(exp, fields, scriptSource);
   } catch (e) {

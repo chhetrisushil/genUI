@@ -1,8 +1,10 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
-// ── Slice 6.3 fitness guards: deleted packages stay deleted (G-B), no gx-* elements (G-C) ──────────
+// ── Slice 6.3 fitness guards: deleted packages stay deleted (G-B), no gx-* elements (G-C), the legacy
+// artifact model is gone from the planner (G-A, D1c slice) ──────────────────────────────────────────
 // `widgets-lit` and `renderer-terminal` were deleted in G1a, `ui-sdk` in C2. The loom-ui renderers own drawing now;
 // genUI defines no `gx-*` custom element. Deleted names must not creep back as a directory, a
 // dependency, a lockfile entry, or an element definition.
@@ -203,5 +205,208 @@ describe("G-C: no gx-* custom element", () => {
     expect(
       gxElementViolations("a { color: var(--gx-accent); --gx-bg: #000 } <div data-gx-tooltip>")
     ).toEqual([]);
+  });
+});
+
+// ── G-A (D1c slice): the legacy artifact model is not declared, and the planner does not import it ──
+// D1c turned the planner's artifact model into an INTERNAL plan IR (`planner/plan.ts`: PlanLayout,
+// PlanManifest, PlanStep). `PrivateExecutionManifest`, `ExecutionManifest` and `ManifestNode` are
+// declared nowhere any more; `PublicLayout`/`PublicLayoutSchema` survive only in packages/shared's
+// layout.ts (E1 deletes it and this allowance). Imports are not flagged, only DECLARATIONS.
+
+/** Declarations (interface / type / class / enum / variable) named in `banned`, in a source string. */
+function bannedDeclarations(source: string, banned: ReadonlySet<string>): string[] {
+  const sf = ts.createSourceFile("x.ts", source, ts.ScriptTarget.Latest, true);
+  const out: string[] = [];
+  const visit = (n: ts.Node): void => {
+    if (
+      (ts.isInterfaceDeclaration(n) ||
+        ts.isTypeAliasDeclaration(n) ||
+        ts.isClassDeclaration(n) ||
+        ts.isEnumDeclaration(n)) &&
+      n.name !== undefined &&
+      banned.has(n.name.text)
+    )
+      out.push(n.name.text);
+    else if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && banned.has(n.name.text))
+      out.push(n.name.text);
+    ts.forEachChild(n, visit);
+  };
+  visit(sf);
+  return out;
+}
+
+const LEGACY_DECLS: ReadonlySet<string> = new Set([
+  "PrivateExecutionManifest",
+  "ExecutionManifest",
+  "ManifestNode",
+  "PublicLayout",
+  "PublicLayoutSchema",
+]);
+/** E1 deletes this file; until then it is the one declaration of the shared layout schema. */
+const LAYOUT_DECLARED_IN = new Map([["packages/shared/src/layout.ts", 1]]);
+
+/** The layout symbols of @genui/shared: what the planner side may not import. */
+const LAYOUT_SYMBOLS: ReadonlySet<string> = new Set([
+  "PublicLayoutSchema",
+  "UIComponent",
+  "GridPosition",
+  "View",
+  "ViewKind",
+  "TimeRange",
+  "TimeRangePreset",
+  "ComponentType",
+  "KnownComponentType",
+  "HydrationPriority",
+  "ActionToken",
+  "viewsOf",
+  "groupByView",
+]);
+const RETIRED_MODULES = /(^|\/)(compose\/manifest|compose\/publicLayout|compose\/reshapers)$/;
+
+/** Layout-type imports from @genui/shared and imports of a retired module, in a source string. */
+function layoutImportViolations(source: string, file: string): string[] {
+  const sf = ts.createSourceFile("x.ts", source, ts.ScriptTarget.Latest, true);
+  const out: string[] = [];
+  for (const st of sf.statements) {
+    if (!ts.isImportDeclaration(st) || !ts.isStringLiteral(st.moduleSpecifier)) continue;
+    const spec = st.moduleSpecifier.text;
+    if (spec === "@genui/shared") {
+      const nb = st.importClause?.namedBindings;
+      if (nb !== undefined && ts.isNamedImports(nb))
+        for (const el of nb.elements)
+          if (LAYOUT_SYMBOLS.has((el.propertyName ?? el.name).text))
+            out.push(`${file} imports ${(el.propertyName ?? el.name).text} from @genui/shared`);
+    }
+    // A retired module reached relatively (`../compose/manifest`) or from inside compose/ (`./manifest`).
+    const resolved =
+      spec.startsWith("./") && file.includes("/compose/") ? `compose/${spec.slice(2)}` : spec;
+    if (RETIRED_MODULES.test(resolved)) out.push(`${file} imports the retired module ${spec}`);
+  }
+  return out;
+}
+
+/** Where the planner works: it speaks the plan IR, never the shared layout types. */
+const PLANNER_SIDE = [
+  "apps/server/app/compose/",
+  "apps/server/app/planner/",
+  "apps/server/app/eval/",
+  "apps/server/app/experience/convert.ts",
+  "apps/server/app/experience/providerView.ts",
+  "apps/server/app/experience/reshapers.ts",
+];
+
+/** The identifiers of the plan IR: they must never cross a boundary (wire, packages, clients). */
+const PLAN_IR_NAME = /\b(PlanLayout|PlanManifest|PlanStep|PlanIr|PlanComponent|PlanView)\b/;
+
+describe("G-A (D1c): the legacy artifact model is not declared; the planner speaks its own IR", () => {
+  const repoFiles = (): string[] =>
+    sourceRoots()
+      .flatMap((r) => walk(r))
+      .filter((f) => f.endsWith(".ts"));
+
+  it("no declaration of PrivateExecutionManifest / ExecutionManifest / ManifestNode / PublicLayout*", () => {
+    const files = repoFiles();
+    expect(files.length).toBeGreaterThan(100); // not vacuous
+    const actual = new Map<string, number>();
+    for (const f of files) {
+      const hits = bannedDeclarations(fs.readFileSync(f, "utf8"), LEGACY_DECLS).length;
+      if (hits > 0) actual.set(path.relative(REPO, f), hits);
+    }
+    expect(Object.fromEntries(actual)).toEqual(Object.fromEntries(LAYOUT_DECLARED_IN));
+  });
+
+  it("the planner side imports no layout type from @genui/shared and no retired module", () => {
+    const planner = repoFiles().filter((f) =>
+      PLANNER_SIDE.some((p) => path.relative(REPO, f).startsWith(p))
+    );
+    expect(planner.length).toBeGreaterThan(30); // not vacuous
+    const bad = planner.flatMap((f) =>
+      layoutImportViolations(fs.readFileSync(f, "utf8"), path.relative(REPO, f))
+    );
+    expect(bad).toEqual([]);
+  });
+
+  it("the retired modules are gone from disk", () => {
+    for (const rel of ["compose/manifest.ts", "compose/publicLayout.ts", "compose/reshapers.ts"])
+      expect(fs.existsSync(path.join(REPO, "apps/server/app", rel)), rel).toBe(false);
+  });
+
+  it("the plan IR never crosses a boundary: not the wire (http/), not a package, not a client app", () => {
+    const outside = repoFiles().filter((f) => {
+      const rel = path.relative(REPO, f);
+      return (
+        rel.startsWith("packages/") ||
+        rel.startsWith("apps/web/") ||
+        rel.startsWith("apps/tui/") ||
+        rel.startsWith("apps/authoring/") ||
+        rel.startsWith("apps/server/app/http/")
+      );
+    });
+    expect(outside.length).toBeGreaterThan(50); // not vacuous
+    const self = path.join(REPO, "apps/server/app/experience/noLegacyWorld.test.ts");
+    const leaked = outside
+      .filter((f) => f !== self && PLAN_IR_NAME.test(fs.readFileSync(f, "utf8")))
+      .map((f) => path.relative(REPO, f));
+    expect(leaked).toEqual([]);
+  });
+
+  it("only the planner and the legacy-row identity proof project an Experience back to the IR", () => {
+    const importers = repoFiles()
+      .filter((f) => !/\.(test|itest)\.ts$/.test(f))
+      .filter((f) => /\bexperienceToIr\b/.test(fs.readFileSync(f, "utf8")))
+      .map((f) => path.relative(REPO, f))
+      .sort();
+    expect(importers).toEqual([
+      "apps/server/app/experience/convert.ts", // the definition
+      "apps/server/app/planner/genuiPlanner.ts", // the revise prompt's "current dashboard"
+      "apps/server/app/store/legacyIdentity.ts", // the migration's identity proof (deleted with the legacy model, X1/E1)
+    ]);
+  });
+
+  it("fires on each violation (negative cases)", () => {
+    expect(
+      bannedDeclarations("export interface PrivateExecutionManifest { nodes: [] }", LEGACY_DECLS)
+    ).toEqual(["PrivateExecutionManifest"]);
+    expect(bannedDeclarations("export type ManifestNode = { id: string };", LEGACY_DECLS)).toEqual([
+      "ManifestNode",
+    ]);
+    expect(
+      bannedDeclarations("export const PublicLayoutSchema = z.object({});", LEGACY_DECLS)
+    ).toEqual(["PublicLayoutSchema"]);
+    expect(bannedDeclarations("export class ExecutionManifest {}", LEGACY_DECLS)).toEqual([
+      "ExecutionManifest",
+    ]);
+    // An IMPORT of a banned name, or a use of it, is not a declaration.
+    expect(
+      bannedDeclarations(
+        'import type { PublicLayoutSchema } from "x"; const a: ManifestNode = b;',
+        LEGACY_DECLS
+      )
+    ).toEqual([]);
+    expect(
+      layoutImportViolations(
+        'import type { PublicLayoutSchema, FilterCatalogue } from "@genui/shared";',
+        "a.ts"
+      )
+    ).toEqual(["a.ts imports PublicLayoutSchema from @genui/shared"]);
+    expect(layoutImportViolations('import { viewsOf as v } from "@genui/shared";', "a.ts")).toEqual(
+      ["a.ts imports viewsOf from @genui/shared"]
+    );
+    expect(layoutImportViolations('import { x } from "../compose/manifest";', "b.ts")).toEqual([
+      "b.ts imports the retired module ../compose/manifest",
+    ]);
+    expect(
+      layoutImportViolations('import { x } from "./publicLayout";', "apps/server/app/compose/c.ts")
+    ).toEqual(["apps/server/app/compose/c.ts imports the retired module ./publicLayout"]);
+    // Not flagged: a non-layout shared import, and an unrelated `./manifest` outside compose/.
+    expect(
+      layoutImportViolations('import { deriveFilterCatalogue } from "@genui/shared";', "a.ts")
+    ).toEqual([]);
+    expect(
+      layoutImportViolations('import { m } from "./manifest";', "apps/server/app/i18n/x.ts")
+    ).toEqual([]);
+    expect(PLAN_IR_NAME.test("const l: PlanLayout = x;")).toBe(true);
+    expect(PLAN_IR_NAME.test("const l = planLayoutOf(x);")).toBe(false);
   });
 });

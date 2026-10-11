@@ -4,8 +4,8 @@ import * as path from "node:path";
 import type { PublicLayoutSchema } from "@genui/shared";
 import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import type { PrivateExecutionManifest } from "../app/compose/manifest";
 import { legacyFixtures } from "../app/experience/fixtures.test-support";
+import type { PlanManifest } from "../app/planner/plan";
 import { PgContentStore } from "../app/store/content";
 import { createDashboard } from "../app/store/dashboards";
 import { experienceBlobs } from "../app/store/experiences";
@@ -87,7 +87,7 @@ async function legacyCheckpoint(
   dashboardId: string,
   seq: number,
   layout: PublicLayoutSchema,
-  manifest: PrivateExecutionManifest,
+  manifest: PlanManifest,
   parent: string | null
 ): Promise<string> {
   const id = `cp_${dashboardId}_${seq}`;
@@ -114,7 +114,7 @@ async function legacyCheckpoint(
 async function legacyDashboard(refused: boolean): Promise<string> {
   const fx = (await legacyFixtures()).find((f) => f.name === "offline-plan");
   if (fx === undefined) throw new Error("fixture gone");
-  const manifest: PrivateExecutionManifest = structuredClone(fx.manifest);
+  const manifest: PlanManifest = structuredClone(fx.manifest);
   if (refused) {
     const handle = fx.layout.components.find((c) => c.opaqueHandle !== undefined)?.opaqueHandle;
     const n = manifest.nodes.find((x) => x.outputHandle === handle);

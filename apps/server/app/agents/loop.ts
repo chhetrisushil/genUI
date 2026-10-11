@@ -6,7 +6,7 @@ import type { EffectContext, EffectRuntime } from "@loom/effect-runtime";
 import type { LlmProvider } from "@loom/llm";
 import { declareReach } from "@loom/verify";
 import type { ExecutionContext } from "@loom/workflow-runtime";
-import { resolveTimeToken } from "../compose/manifest";
+import { resolveTimeToken } from "../hydrate/timeTokens";
 import { agentSurfaceId, answerToView } from "../surface/agentSurface";
 import { mcpClient } from "../wiring";
 import { type AgentRunInput, agentById, agentResultText, compactObservation } from "./execute";
@@ -97,7 +97,7 @@ function viewerOf(ctx: EffectContext, toolId: string): string {
  * `invalid input syntax for type timestamp with time zone`. It surfaced only
  * under a live model: the stub providers in the test suite emit ISO dates.
  *
- * The hydrate path has resolved these all along (compose/manifest.ts); this
+ * The hydrate path has resolved these all along (hydrate/timeTokens.ts); this
  * reuses that exact resolver so the two cannot drift on what `$now-1w` means.
  *
  * Reading the clock here is safe despite living inside a durable step: the

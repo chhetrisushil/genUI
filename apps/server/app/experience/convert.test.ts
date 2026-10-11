@@ -14,9 +14,9 @@ import { describe, expect, it } from "vitest";
 import { catalogFor } from "./catalog";
 import {
   WIZARD_ROLE,
-  artifactsToExperience,
   blockingFindings,
-  diffArtifacts,
+  diffIr,
+  irToExperience,
   rewriteTemplates,
   viewContainerId,
 } from "./convert";
@@ -53,7 +53,7 @@ function shape(root: ExperienceNode): Record<string, unknown> {
   return out;
 }
 
-describe("artifactsToExperience", () => {
+describe("irToExperience", () => {
   it("rewrites node templates to step templates", () => {
     expect(
       rewriteTemplates({ skus: ["{{nodes.top_products.output.rows[0].sku}}"], from: "$now-7d" })
@@ -65,7 +65,7 @@ describe("artifactsToExperience", () => {
 
   it("converts every fixture into a sealed Experience that validates and compiles on both surfaces", async () => {
     for (const fx of await legacyFixtures()) {
-      const r = artifactsToExperience({
+      const r = irToExperience({
         dashboardId: fx.layout.blueprintId,
         ownerId: fx.ownerId,
         layout: fx.layout,
@@ -122,7 +122,7 @@ describe("artifactsToExperience", () => {
 
   it("places a grid view's children where they are stored; a doc view is an unplaced column in array order; a wizard view carries the wizard role", async () => {
     const fx = await fixture("views-and-static");
-    const r = artifactsToExperience({
+    const r = irToExperience({
       dashboardId: "dash_views",
       ownerId: "alice",
       layout: fx.layout,
@@ -173,7 +173,7 @@ describe("artifactsToExperience", () => {
 
   it("carries a static user component's inline a2uiData as its data prop", async () => {
     const fx = await fixture("user-component-inline-data");
-    const r = artifactsToExperience({
+    const r = irToExperience({
       dashboardId: "dash_user",
       ownerId: fx.ownerId,
       layout: fx.layout,
@@ -189,7 +189,7 @@ describe("artifactsToExperience", () => {
 
   it("refuses a row with no schema pin rather than invent one", async () => {
     const fx = await fixture("unpinned-tool");
-    const r = artifactsToExperience({
+    const r = irToExperience({
       dashboardId: "dash_unpinned",
       ownerId: "alice",
       layout: fx.layout,
@@ -204,7 +204,7 @@ describe("artifactsToExperience", () => {
 
   it("inlines a cross-handle dependency into the dependent provider's executionGraph", async () => {
     const fx = await fixture("offline-plan");
-    const r = artifactsToExperience({
+    const r = irToExperience({
       dashboardId: "dash_offline",
       ownerId: "alice",
       layout: fx.layout,
@@ -238,11 +238,11 @@ describe("artifactsToExperience", () => {
   });
 });
 
-describe("diffArtifacts", () => {
+describe("diffIr", () => {
   it("from genesis: declares every provider, then inserts every node (absent providers and titles compare as absent)", async () => {
     const fx = await fixture("offline-plan");
     const g = genesis({ experienceId: "d", intent: INTENT, meta: META });
-    const d = diffArtifacts(g, {
+    const d = diffIr(g, {
       dashboardId: "d",
       ownerId: "alice",
       layout: fx.layout,
@@ -257,7 +257,7 @@ describe("diffArtifacts", () => {
   it("a moved widget is one setPlacement; a removed one is removeNode + removeProvider", async () => {
     const fx = await fixture("offline-plan");
     const base = must(
-      artifactsToExperience({
+      irToExperience({
         dashboardId: "d",
         ownerId: "alice",
         layout: fx.layout,
@@ -273,7 +273,7 @@ describe("diffArtifacts", () => {
         c.id === "revenue_summary" ? { ...c, position: { ...c.position, x: 0, y: 12 } } : c
       ),
     };
-    const d1 = diffArtifacts(base, {
+    const d1 = diffIr(base, {
       dashboardId: "d",
       ownerId: "alice",
       layout: moved,
@@ -289,7 +289,7 @@ describe("diffArtifacts", () => {
     const removedManifest = {
       nodes: fx.manifest.nodes.filter((n) => n.componentId !== "by_region"),
     };
-    const d2 = diffArtifacts(base, {
+    const d2 = diffIr(base, {
       dashboardId: "d",
       ownerId: "alice",
       layout: removed,
@@ -308,7 +308,7 @@ describe("diffArtifacts", () => {
   it("a view that changes kind is re-created, and a placed widget entering a flow view is unplaced before it moves", async () => {
     const fx = await fixture("views-and-static");
     const base = must(
-      artifactsToExperience({
+      irToExperience({
         dashboardId: "d",
         ownerId: "alice",
         layout: fx.layout,
@@ -323,7 +323,7 @@ describe("diffArtifacts", () => {
       views: fx.layout.views!.map((v) => (v.id === "main" ? { ...v, kind: "stack" as const } : v)),
       components: fx.layout.components.map((c) => (c.id === "rev" ? { ...c, viewId: "notes" } : c)),
     };
-    const d = diffArtifacts(base, {
+    const d = diffIr(base, {
       dashboardId: "d",
       ownerId: "alice",
       layout,
@@ -334,7 +334,7 @@ describe("diffArtifacts", () => {
     expect(after.ok).toBe(true);
     if (!after.ok) return;
     const fresh = must(
-      artifactsToExperience({
+      irToExperience({
         dashboardId: "d",
         ownerId: "alice",
         layout,
@@ -384,7 +384,7 @@ const mnode = (o: Record<string, unknown> = {}) => ({
   ...o,
 });
 function conv(layout: AnyLayout, manifest: AnyManifest) {
-  return artifactsToExperience({
+  return irToExperience({
     dashboardId: "d",
     ownerId: "alice",
     layout: { blueprintId: "d", title: "t", ...layout } as never,
@@ -397,7 +397,7 @@ const codesOf = (r: { findings: { code: string }[] }) => r.findings.map((f) => f
 const errorsOf = (r: { findings: { code: string; severity: string }[] }) =>
   r.findings.filter((f) => f.severity === "error");
 
-describe("artifactsToExperience — malformed and adversarial rows", () => {
+describe("irToExperience — malformed and adversarial rows", () => {
   it("C1: a dependency cycle (A↔B, and a self-dependency) is ONE dependency-cycle finding naming the nodes, never a throw", () => {
     const r = conv(
       { components: [comp(), comp({ id: "b", opaqueHandle: "OPQ_002" })] },
@@ -504,7 +504,7 @@ describe("artifactsToExperience — malformed and adversarial rows", () => {
     const r = conv({ components: boom }, { nodes: [] });
     expect(r.experience).toBeUndefined();
     expect(codesOf(r)).toEqual(["convert-failed"]);
-    const d = diffArtifacts(genesis({ experienceId: "d", intent: INTENT, meta: META }), {
+    const d = diffIr(genesis({ experienceId: "d", intent: INTENT, meta: META }), {
       dashboardId: "d",
       ownerId: "alice",
       layout: { blueprintId: "d", title: "t", components: boom } as never,
@@ -619,7 +619,7 @@ describe("artifactsToExperience — malformed and adversarial rows", () => {
   });
 });
 
-describe("artifactsToExperience — localized params", () => {
+describe("irToExperience — localized params", () => {
   it("a localized value's params do not survive (LocalizedText has none): a localized-params-dropped warn per title, view title and text", () => {
     const withParams = (key: string) => ({
       kind: "localized" as const,
@@ -658,10 +658,10 @@ describe("artifactsToExperience — localized params", () => {
   });
 });
 
-describe("diffArtifacts — what loom-ui cannot clear in place", () => {
+describe("diffIr — what loom-ui cannot clear in place", () => {
   it("a vanished label and binding are cleared by replacing the node (no warn, nothing left over)", () => {
     const base = must(conv({ components: [comp()] }, { nodes: [mnode()] }).experience);
-    const d = diffArtifacts(base, {
+    const d = diffIr(base, {
       dashboardId: "d",
       ownerId: "alice",
       layout: {
@@ -683,7 +683,7 @@ describe("diffArtifacts — what loom-ui cannot clear in place", () => {
   });
 });
 
-describe("artifactsToExperience — manifest nodes no component binds", () => {
+describe("irToExperience — manifest nodes no component binds", () => {
   it("an unbound node is not declared as a provider: a warn names it", () => {
     const r = conv(
       { components: [comp()] },
@@ -713,7 +713,7 @@ describe("artifactsToExperience — manifest nodes no component binds", () => {
   });
 });
 
-describe("artifactsToExperience — review round 2", () => {
+describe("irToExperience — review round 2", () => {
   it("unbound-node counts reachability from BOUND nodes, so a refused provider's upstreams are not called unbound", () => {
     const depUnpinned = conv(
       { components: [comp({ id: "c", opaqueHandle: "OPQ_003" })] },

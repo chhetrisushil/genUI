@@ -1,4 +1,4 @@
-import { builtinDoc } from "../compose/reshapers";
+import { builtinDoc } from "../experience/reshapers";
 
 // System prompts for the LLM effects. Tool docs and the widget catalogue arrive
 // in the user message at call time (they change as backends deploy); these

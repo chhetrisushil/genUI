@@ -5,7 +5,7 @@ import { contentAddress } from "@loom/plugin-content";
 import {
   WIZARD_ROLE,
   blockingFindings,
-  experienceToArtifacts,
+  experienceToIr,
   overridableOf,
   rewriteTemplates,
   templateTargets,
@@ -197,7 +197,7 @@ export function judgeConversion(
   row: Pick<LegacyRow, "public_layout" | "private_manifest">,
   c: Extract<Conversion, { ok: true }>
 ): ConversionVerdict {
-  const back = experienceToArtifacts(c.experience, c.fields, (ref) => c.scripts.get(ref));
+  const back = experienceToIr(c.experience, c.fields, (ref) => c.scripts.get(ref));
   const blocked = blockingFindings(back.findings);
   if (blocked.length === 0) return { kind: "convert", lifted: [] };
   const hard = blocked.filter((f) => !LIFTABLE_REVERSE_CODES.has(f.code));

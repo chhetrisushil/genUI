@@ -39,7 +39,7 @@ import { contentAddress } from "@loom/plugin-content";
 import { BoundedMap } from "../boundedMap";
 import { appendChatMessage } from "../chat/surface";
 import { shapeFor } from "../compose/catalogue";
-import { resolveParams } from "../compose/manifest";
+import { resolveParams } from "../compose/steps";
 import { deriveDefaultRange, resolveRange } from "../compose/timeRange";
 import { WizardPlanSchema, parseWith } from "../compose/validate";
 import { type WizardStep, collectWizardValues, wizardSpec } from "../compose/wizard";

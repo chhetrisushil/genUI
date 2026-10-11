@@ -4,12 +4,12 @@ import { type Experience, genesis, replay } from "@loom-ui/core";
 import { seal } from "@loom-ui/core/log";
 import { describe, expect, it } from "vitest";
 import { offlineTools } from "../../test/fixtures";
-import { planToArtifacts } from "../compose/publicLayout";
 import { generatePlanSchema } from "../compose/validate";
 import { catalogFor } from "../experience/catalog";
 import { CorpusLlmProvider, loadCorpus } from "../llm/corpus";
 import { capabilitiesFromTools } from "./context";
 import { planFromExperience } from "./genuiPlanner";
+import { planToIr } from "./plan";
 import { offlinePlanner, recordingContext } from "./testing.test-support";
 
 // ── The planner's output is byte-stable across the plan-IR refactor (6.3 D1c) ─────────────────
@@ -92,7 +92,7 @@ async function capture(): Promise<Record<string, unknown>> {
       [...tools].map((t) => [t, { type: "object", properties: { region: { type: "string" } } }])
     );
     out[`ir: ${entry.name}`] = JSON.parse(
-      JSON.stringify(planToArtifacts(plan, "bp", plan.title, pins, schemas))
+      JSON.stringify(planToIr(plan, "bp", plan.title, pins, schemas))
     );
   }
 

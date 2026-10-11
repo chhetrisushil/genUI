@@ -2,7 +2,7 @@ import type { Experience } from "@loom-ui/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { offlineTools } from "../../../test/fixtures";
 import { buildHarness, runFlow } from "../../../test/loomHarness";
-import { artifactsToExperience, blockingFindings } from "../../experience/convert";
+import { blockingFindings, irToExperience } from "../../experience/convert";
 import { legacyFixtures } from "../../experience/fixtures.test-support";
 import { setPlannerForTests } from "../../planner/instance";
 import { countToolInvocations, offlinePlanner } from "../../planner/testing.test-support";
@@ -18,7 +18,7 @@ afterEach(() => setPlannerForTests(undefined));
 
 async function head(): Promise<RefineExperienceInput> {
   const fx = (await legacyFixtures()).find((f) => f.name === "offline-plan")!;
-  const r = artifactsToExperience({
+  const r = irToExperience({
     dashboardId: "bp-test",
     ownerId: "alice",
     layout: fx.layout,

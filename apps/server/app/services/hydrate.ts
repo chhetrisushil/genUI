@@ -4,16 +4,16 @@ import { type Experience, type MCPToolNode, type ProviderSpec, walk } from "@loo
 import type { LoomApp } from "@loom/app";
 import { contentAddress } from "@loom/plugin-content";
 import { builtinKey } from "../authoring/provider";
-import { resolveTimeToken } from "../compose/manifest";
-import { builtinToolsFor } from "../compose/reshapers";
 import { effectRuntime } from "../config";
 import { UserFacingError } from "../errors";
+import { builtinToolsFor } from "../experience/reshapers";
 import {
   RemapComponentFlow,
   type RemapInput,
   type RemapOutput,
 } from "../flows/remap-component/flow";
 import { serveDashboard } from "../hydrate/split";
+import { resolveTimeToken } from "../hydrate/timeTokens";
 import { createToolFacts } from "../hydrate/toolFacts";
 import { getAuthoringVersion } from "../store/authoringVersions";
 import { getLineage } from "../store/blueprintLineage";

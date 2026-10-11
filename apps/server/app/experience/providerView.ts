@@ -6,7 +6,7 @@ import {
   type SemanticNode,
   walk,
 } from "@loom-ui/core";
-import type { ManifestNode } from "../compose/manifest";
+import type { PlanStep } from "../planner/plan";
 import { unrewriteTemplates } from "./convert";
 
 // ── A bound node, read straight off the Experience ───────────────────────────
@@ -52,7 +52,7 @@ export function boundNodeById(exp: Experience, componentId: string): BoundNode |
  * The manifest-shaped description of a bound node's own step — what `resolveParams` and the
  * `providerFor` constructor take. `script` is the QuickJS source of its reshaper, when it has one.
  */
-export function manifestNodeOf(b: BoundNode, script?: string): ManifestNode {
+export function manifestNodeOf(b: BoundNode, script?: string): PlanStep {
   return {
     id: b.step.stepId,
     componentId: b.node.id,

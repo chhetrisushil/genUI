@@ -19,7 +19,7 @@ import { registerAgentLoopEffects, runAgentLoop } from "./agents/loop";
 import { AGENT_TOOL_SPECS } from "./agents/tools";
 import { durableExecutor } from "./compose/executor";
 import { catalogFor } from "./experience/catalog";
-import { artifactsToExperience, blockingFindings } from "./experience/convert";
+import { blockingFindings, irToExperience } from "./experience/convert";
 import { legacyFixtures } from "./experience/fixtures.test-support";
 import { namedReshapers } from "./experience/reshapers";
 import { LLM_GENERATE, LLM_REFINE, LLM_REPAIR } from "./llm/effects";
@@ -50,7 +50,7 @@ const NOW = "2026-01-15T00:00:00.000Z";
 async function head(mutate?: (nodes: { componentId: string }[]) => unknown) {
   const row = (await legacyFixtures()).find((f) => f.name === "offline-plan")!;
   const manifest = mutate ? { nodes: mutate(row.manifest.nodes as never) as never } : row.manifest;
-  const conv = artifactsToExperience({
+  const conv = irToExperience({
     dashboardId: "dash_1",
     ownerId: "alice",
     layout: row.layout,

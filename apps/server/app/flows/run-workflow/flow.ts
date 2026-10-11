@@ -28,7 +28,7 @@ import { reaches$, reachesAll$ } from "../declare";
 // uses them is rejected loudly rather than silently skipped.
 //
 // This is the OUTER orchestration. It never hydrates widgets — a capability step
-// (e.g. build-dashboard) produces the layout + PrivateExecutionManifest, and the
+// (e.g. build-dashboard) produces the layout + plan manifest, and the
 // LLM-free reload path (serveDashboard over the Experience) is untouched.
 
 export interface RunWorkflowInput {

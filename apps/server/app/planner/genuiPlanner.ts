@@ -1,9 +1,5 @@
 import { messageOf } from "@genui/i18n";
-import {
-  type CanonicalDataShape,
-  type PublicLayoutSchema,
-  pruneFilterCatalogue,
-} from "@genui/shared";
+import { type CanonicalDataShape, pruneFilterCatalogue } from "@genui/shared";
 import {
   type Experience,
   type Finding,
@@ -40,30 +36,29 @@ import type { ContentStore } from "@loom/plugin-content";
 import { z } from "zod";
 import { catalogueDocFor, widgetEntryFor } from "../compose/catalogue";
 import { transientExecutor } from "../compose/executor";
-import type { PrivateExecutionManifest } from "../compose/manifest";
 import {
   type GenerationOutcome,
   type AttemptTrace as GenuiAttempt,
   type PlanDiagnostic,
   summarizeGeneration,
 } from "../compose/outcome";
-import { planFromCheckpoint } from "../compose/publicLayout";
 import { deriveDefaultRange } from "../compose/timeRange";
 import { CanonicalDataShapeSchema, type ComposePlan, type LlmParsed } from "../compose/validate";
 import { type PlanValidationResult, validatePlan } from "../compose/validatePlan";
 import { rethrowIfControl } from "../errors";
 import {
   type DashboardFields,
-  artifactsToExperience,
   blockingFindings,
-  diffArtifacts,
-  experienceToArtifacts,
+  diffIr,
+  experienceToIr,
   fieldsOf,
+  irToExperience,
 } from "../experience/convert";
 import type { GenerateLlmInput, RefineInput, RepairInput } from "../llm/effects";
 import { formatToolDocs } from "../wiring";
 import { ComposeContext, ReviseContext, toolsFromCapabilities } from "./context";
 import type { GenuiModel } from "./model";
+import { type PlanIr, type PlanLayout, irToPlan } from "./plan";
 
 // ── GenuiPlanner ─────────────────────────────────────────────────────────────
 // genUI's prompts, catalogue and plan validation, behind loom-ui's Planner SPI. ONE
@@ -244,8 +239,8 @@ function projectPlan(
   fields: DashboardFields,
   scriptSource: (ref: string) => string | undefined
 ): { plan: ComposePlan; findings: Finding[] } {
-  const { layout, manifest, findings } = experienceToArtifacts(exp, fields, scriptSource);
-  return { plan: planFromCheckpoint({ label: "", layout, manifest }), findings };
+  const { layout, manifest, findings } = experienceToIr(exp, fields, scriptSource);
+  return { plan: irToPlan({ layout, manifest }), findings };
 }
 
 /** Every semantic node bound to `handle` (a provider may feed several). */
@@ -409,13 +404,13 @@ export class GenuiPlanner implements Planner {
         `@a${attempt}`
       );
       const last = attempt === this.maxAttempts - 1;
-      const kept =
+      const ir =
         result.failures.length === 0
-          ? result.artifacts
+          ? result.ir
           : last && Object.keys(result.data).length > 0
             ? partial(result)
             : undefined;
-      if (kept === undefined) {
+      if (ir === undefined) {
         attempts.push(trace(true, diagnosticFindings(result)));
         genuiTrace.push({
           parseRetried,
@@ -427,20 +422,20 @@ export class GenuiPlanner implements Planner {
         lastError = `The previous plan failed validation:\n- ${result.failures.join("\n- ")}`;
         continue;
       }
-      const dropped = plan.components.length - kept.layout.components.length;
-      const timeRange = deriveDefaultRange(kept.manifest.nodes);
-      const layout: PublicLayoutSchema = timeRange ? { ...kept.layout, timeRange } : kept.layout;
+      const dropped = plan.components.length - ir.layout.components.length;
+      const timeRange = deriveDefaultRange(ir.manifest.nodes);
+      const layout: PlanLayout = timeRange ? { ...ir.layout, timeRange } : ir.layout;
       // Materialise from genesis (same root as any base, so the ops apply to the dashboard's
       // lineage too) and prove the ops replay AND validate against the caller's catalogue and
       // surface before shipping them — the conversion gate is `blockingFindings`, never a
       // hand-rolled severity filter. PRECONDITION: `input.catalog` is `catalogFor(c.ownerId)`
       // (see GenuiPlannerOptions); otherwise a kind the prompt validly offered can be blocked
       // here, and this gate does not retry.
-      const conv = artifactsToExperience({
+      const conv = irToExperience({
         dashboardId: c.dashboardId,
         ownerId: c.ownerId,
         layout,
-        manifest: kept.manifest,
+        manifest: ir.manifest,
         intent: input.intent,
         meta: SCRATCH_META,
       });
@@ -477,7 +472,7 @@ export class GenuiPlanner implements Planner {
         parseRetried,
         planParsed: true,
         widgetsPlanned: plan.components.length,
-        widgetsValidated: kept.layout.components.length,
+        widgetsValidated: ir.layout.components.length,
         diagnostics: dropped > 0 ? result.diagnostics : [],
       });
       return {
@@ -735,15 +730,13 @@ export class GenuiPlanner implements Planner {
         continue;
       }
       // Re-derive the default window (a refine may have changed the widgets' spans).
-      const timeRange = deriveDefaultRange(result.artifacts.manifest.nodes);
-      const layout: PublicLayoutSchema = timeRange
-        ? { ...result.artifacts.layout, timeRange }
-        : result.artifacts.layout;
-      const d = diffArtifacts(input.experience, {
+      const timeRange = deriveDefaultRange(result.ir.manifest.nodes);
+      const layout: PlanLayout = timeRange ? { ...result.ir.layout, timeRange } : result.ir.layout;
+      const d = diffIr(input.experience, {
         dashboardId: c.dashboardId,
         ownerId: c.ownerId,
         layout,
-        manifest: result.artifacts.manifest,
+        manifest: result.ir.manifest,
       });
       const op = this.wrap(input, d.ops);
       const findings: Finding[] = [...d.findings, ...this.prove(input, op)];
@@ -1047,26 +1040,23 @@ function driftedStep(
 }
 
 /** genUI's partial-success policy: keep validated data widgets and every static one; prune the filter catalogue with them. */
-function partial(result: PlanValidationResult): {
-  layout: PublicLayoutSchema;
-  manifest: PrivateExecutionManifest;
-} {
+function partial(result: PlanValidationResult): PlanIr {
   const goodHandles = new Set(Object.keys(result.data));
-  const components = result.artifacts.layout.components.filter(
+  const components = result.ir.layout.components.filter(
     (c) => c.opaqueHandle === undefined || goodHandles.has(c.opaqueHandle)
   );
   const filters = pruneFilterCatalogue(
-    result.artifacts.layout.filters,
+    result.ir.layout.filters,
     components.map((c) => c.id)
   );
   return {
     layout: {
-      ...result.artifacts.layout,
+      ...result.ir.layout,
       components,
       ...(filters === undefined ? {} : { filters }),
     },
     manifest: {
-      nodes: result.artifacts.manifest.nodes.filter((n) => goodHandles.has(n.outputHandle)),
+      nodes: result.ir.manifest.nodes.filter((n) => goodHandles.has(n.outputHandle)),
     },
   };
 }

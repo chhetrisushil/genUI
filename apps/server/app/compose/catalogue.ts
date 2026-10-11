@@ -1,10 +1,11 @@
-import type { UserComponentRender, ViewKind } from "@genui/shared";
+import type { UserComponentRender } from "@genui/shared";
 import {
   type A2UICatalog,
   type CatalogComponentSchema,
   defaultCatalog,
   defineCatalog,
 } from "@loom/plugin-a2ui";
+import type { PlanViewKind } from "../planner/plan";
 
 // ── The widget registry ──────────────────────────────────────────────────────
 // The source of truth for what the client can render, which CanonicalDataShape
@@ -34,7 +35,7 @@ export interface CatalogueEntry {
   goodFor: string;
   defaultSize: { w: number; h: number };
   /** View kinds this widget suits (advisory for the composer). Defaults to any. */
-  viewKinds?: ViewKind[];
+  viewKinds?: PlanViewKind[];
   /** A STATIC widget carries its content inline (config.text) and has NO dataPlan,
    * no tool, no opaque handle — it never hydrates. The unlock for doc/prose output. */
   static?: boolean;

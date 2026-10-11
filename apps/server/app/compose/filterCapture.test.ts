@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { planToArtifacts } from "./publicLayout";
+import { planToIr } from "../planner/plan";
 import type { ComposePlan } from "./validate";
 
 // Generation captures the dashboard's filter surface from the tool schemas it
@@ -79,7 +79,7 @@ function plan(): ComposePlan {
 }
 
 describe("filter capture at generation", () => {
-  const { layout, manifest } = planToArtifacts(plan(), "bp_1", "Sales", PINS, SCHEMAS);
+  const { layout, manifest } = planToIr(plan(), "bp_1", "Sales", PINS, SCHEMAS);
 
   it("puts the shared dimension at dashboard level and the rest at widget level", () => {
     expect(layout.filters?.dashboard.map((f) => f.name).sort()).toEqual(["region", "timeRange"]);
@@ -110,6 +110,6 @@ describe("filter capture at generation", () => {
   });
 
   it("emits no catalogue at all when schemas are not supplied", () => {
-    expect(planToArtifacts(plan(), "bp_1", "Sales", PINS).layout.filters).toBeUndefined();
+    expect(planToIr(plan(), "bp_1", "Sales", PINS).layout.filters).toBeUndefined();
   });
 });

@@ -8,7 +8,7 @@ import type {
 import { walk } from "@genui/shared";
 import { type Finding, type MCPToolNode, ProviderSpec } from "@loom-ui/core";
 import { contentAddress } from "@loom/plugin-content";
-import { hasBuiltin } from "../compose/reshapers";
+import { hasBuiltin } from "../experience/reshapers";
 
 // ── authoring ProviderSpec ↔ loom-ui ProviderSpec ────────────────────────────
 // Old runtime semantics (`services/hydrate.ts`), which this mirrors and does NOT improve on:

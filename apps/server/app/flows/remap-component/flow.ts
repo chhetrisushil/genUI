@@ -7,12 +7,12 @@ import { sandboxEval$ } from "@loom/plugin-sandbox";
 import type { FlowRunner, RegisteredFlow } from "@loom/workflow-runtime";
 import { z } from "zod";
 import { widgetEntryFor } from "../../compose/catalogue";
-import { builtinReshape } from "../../compose/reshapers";
 import {
   CanonicalDataShapeSchema,
   type LlmParsed,
   type RepairOutput,
 } from "../../compose/validate";
+import { builtinReshape } from "../../experience/reshapers";
 import { LLM_RESHAPE, type ReshapeInput, llmStep$ } from "../../llm/effects";
 import { ensureScript } from "../../wiring";
 import { reaches$, reachesAll$ } from "../declare";

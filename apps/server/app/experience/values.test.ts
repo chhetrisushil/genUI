@@ -1,9 +1,8 @@
 // apps/server/app/experience/values.test.ts
 import { checkKindValue } from "@loom-ui/core";
 import { describe, expect, it } from "vitest";
-import { builtinReshape } from "../compose/reshapers";
 import { kindForShape } from "./catalog";
-import { NAMED_RESHAPER_KEYS, namedReshapers } from "./reshapers";
+import { NAMED_RESHAPER_KEYS, builtinReshape, namedReshapers } from "./reshapers";
 
 const EMPTY: Record<string, unknown> = {
   "sales.revenue_timeseries": { buckets: [] },

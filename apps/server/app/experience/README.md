@@ -1,12 +1,18 @@
 # `app/experience/` — the dashboard ↔ Experience bridge
 
-genUI's legacy dashboard shape is a `PublicLayoutSchema` (`layout`, served to the
+genUI's legacy dashboard shape was a `PublicLayoutSchema` (`layout`, served to the
 client) plus a `PrivateExecutionManifest` (`manifest`, the MCP execution graph that
 hydrates it). loom-ui's shape is a Blueprint `Experience` — a semantic node tree
 plus a `providers` map — compiled to `web`/`terminal` by a `SemanticCatalog`. This
 directory is the adapter layer between the two: it lets genUI keep writing and
 reading its own tables (`layout`/`manifest` columns) while the rest of the
 migration moves onto loom-ui's IR.
+
+> **6.3 D1c:** the stored columns are gone from the runtime (D1b) and the planner's copy of that shape is
+> an INTERNAL plan IR (`planner/plan.ts`: `PlanLayout`, `PlanManifest`, `PlanStep`; same shapes, never
+> persisted, served or exported). The entry points were renamed: `artifactsToExperience` -> `irToExperience`,
+> `diffArtifacts` -> `diffIr`, `experienceToArtifacts` -> `experienceToIr`. Names below that still say
+> `layout`/`manifest`/`ManifestNode` mean the IR halves / `PlanStep`.
 
 Nothing here is wired into a live code path yet (no runtime callers land until
 Part C onward). This PR ships the adapters, their fixtures and their tests only.
@@ -17,7 +23,7 @@ Part C onward). This PR ships the adapters, their fixtures and their tests only.
 |---|---|
 | `catalog.ts` (B1) | genUI's widget registry, expressed as a loom-ui `SemanticCatalog`. |
 | `text.ts` (B2) | `MessageLike` (genUI) ↔ `LocalizedText` (loom-ui). |
-| `convert.ts` (B3 forward, B4 reverse) | `artifactsToExperience` / `diffArtifacts` (layout+manifest → Experience) and `experienceToArtifacts` (Experience → layout+manifest, the 6.1 dual-write bridge). Never throws — see [Findings](#findings-the-converters-never-throw). |
+| `convert.ts` (B3 forward, B4 reverse) | `irToExperience` / `diffIr` (layout+manifest → Experience) and `experienceToIr` (Experience → layout+manifest, the 6.1 dual-write bridge). Never throws — see [Findings](#findings-the-converters-never-throw). |
 | `reshapers.ts` | genUI's 8 built-in `(tool, widgetType)` reshapers, wrapped as loom-ui `Named` reshapers. |
 | `fixtures.test-support.ts` | Shared fixtures: the offline plan, every `valid` corpus plan (real schema-hash pins), the new `wizard-view` corpus plan, and hand-written legacy rows exercising the edge cases below. |
 | `catalog.test.ts`, `text.test.ts`, `convert.test.ts`, `roundTrip.test.ts`, `values.test.ts`, `loomUi.test.ts` | Unit coverage for the above. |
@@ -87,9 +93,9 @@ params? }`. loom-ui's `LocalizedText` is `{ key: string, fallback: string }` —
 
 ## Layout + manifest → Experience (`convert.ts`, forward)
 
-`artifactsToExperience` (fresh Experience from genesis) and `diffArtifacts` (a
+`irToExperience` (fresh Experience from genesis) and `diffIr` (a
 diff against an existing base — used by the dual-write path and by
-`artifactsToExperience` internally) share one core (`diffCore`) so a stored
+`irToExperience` internally) share one core (`diffCore`) so a stored
 legacy row, a freshly generated plan, and a refine diff all land as the **same**
 Experience shape.
 
@@ -105,7 +111,7 @@ Experience shape.
 | `component.opaqueHandle` | `SemanticNode.binding.handle` | Preserved verbatim — comment pins, experiment variants and share links key on it. |
 | `component.config` (minus injected keys `a2uiView`/`a2uiCode`) | `SemanticNode.props` | Renamed where the two vocabularies differ: `a2uiData` ↔ `data` (`CONFIG_TO_PROP` / `PROP_TO_CONFIG`). A config key not in the resolved kind's contract is dropped with `undeclared-prop`. `config.text` is a declared (display-text) prop on every kind a **handle-less** legacy component can be — `Note`, `GenuiForm`, `GenuiControls`, `A2UIView`, `SandboxView` — because every legacy reader (web widget-frame, TUI, renderer-terminal, the MCP payload) draws a handle-less component's `config.text` whatever its type. It stays undeclared on the data kinds, whose legacy readers never draw it. |
 | `component.title` | `SemanticNode.label` (a `LocalizedText`) | Via `text.ts`, with the `localized-params-dropped` warning when params would be lost. |
-| a manifest node (`ManifestNode`) that some component's handle names | a `ProviderSpec` in `Experience.providers`, keyed by `outputHandle` | Only for **bound** nodes — see [Providers](#manifest-node--provider-inlined-dependency-closure). |
+| a plan step (`PlanStep`, was `ManifestNode`) that some component's handle names | a `ProviderSpec` in `Experience.providers`, keyed by `outputHandle` | Only for **bound** nodes — see [Providers](#manifest-node--provider-inlined-dependency-closure). |
 | `reshape.script` (a QuickJS source string) | `reshaping = { engine: "QuickJS", scriptRef: <content address> }` | `scriptRef` is `contentAddress(script)` (`@loom/plugin-content`) — the content IS the address; the caller persists `script → source` from `ConvertResult.scripts`. |
 | no script (a built-in reshape) | `reshaping = { engine: "Named", scriptRef: "<tool>|<componentType>" }` | Matches the key `reshapers.ts`'s `namedReshapers` registry uses. A `Named` ref with no matching built-in is a `no-reshaper` error. |
 | `node.expectedSchemaHash === ""` | **no provider is built** | A pin is never invented. Reported once per tool as `schema-unpinned` — never `unpinned` guessed at, never a stand-in hash. |
@@ -146,7 +152,7 @@ provider.
 
 ### Diffing against a base: in place, or replaced under the same id
 
-`diffArtifacts` edits a base node in place (`setPlacement`, `moveNode`,
+`diffIr` edits a base node in place (`setPlacement`, `moveNode`,
 `setLabel`, `setProps`, `bindProvider`) when an op can say the change. It
 **replaces** the node — `removeNode` + `insertNode` with the **same id**, at the
 target parent, keeping its sibling order in a grid and taking the target's
@@ -243,7 +249,7 @@ reported at most once per call.
 
 ## Experience → layout + manifest (`convert.ts`, reverse — the 6.1 dual-write bridge)
 
-`experienceToArtifacts(exp, fields, scriptSource)` is the inverse of the forward
+`experienceToIr(exp, fields, scriptSource)` is the inverse of the forward
 direction: it keeps the legacy `layout`/`manifest` columns populated while the
 Experience is the source of truth. `fields: DashboardFields` carries what an
 Experience has no slot for at all — `title`, `timeRange`, `filters`, and the
@@ -333,7 +339,7 @@ literally.
    [Widget registry](#widget-registry--semanticcatalog-catalogts) above) rather
    than silently admitting a widget nothing can render.
 4. If the widget needs a built-in (script-free) reshape, add it to
-   `apps/server/app/compose/reshapers.ts`'s `BUILTINS`, keyed
+   `apps/server/app/experience/reshapers.ts`'s `BUILTINS`, keyed
    `"<tool>|<widgetType>"` — `reshapers.ts` in this directory wraps the whole
    registry as loom-ui `Named` reshapers automatically (`NAMED_RESHAPER_KEYS`).
    No script means the model omits `reshape.script` (token saving) and hydration

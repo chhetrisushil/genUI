@@ -11,7 +11,7 @@ vi.mock("../store/db", async (importOriginal) => ({
 import { createHash } from "node:crypto";
 import { registerUserWidget, unregisterUserWidget } from "../compose/catalogue";
 import { ArchivedCheckpoint } from "../errors";
-import { artifactsToExperience, blockingFindings } from "../experience/convert";
+import { blockingFindings, irToExperience } from "../experience/convert";
 import { legacyFixtures } from "../experience/fixtures.test-support";
 import { serverI18n } from "../i18n";
 import type { CheckpointRecord } from "../store/dashboards";
@@ -34,7 +34,7 @@ import {
 const INTENT = { objective: "sales & inventory overview", source: "user" as const };
 const META = { author: "alice", createdAt: "2026-09-23T00:00:00Z", sourceKind: "genui.dashboard" };
 
-// `artifactsToExperience` never throws; `experience` is undefined iff the ops didn't replay or
+// `irToExperience` never throws; `experience` is undefined iff the ops didn't replay or
 // conversion failed outright, and is already sealed when present — never re-seal, and never seal
 // undefined. These fixtures are known-good, so an undefined/blocked result is a regression.
 function mustConvert(r: { experience: Experience | undefined; findings: Finding[] }): Experience {
@@ -72,7 +72,7 @@ describe("serving an Experience", () => {
   it("compiles for the web with placement and the frame props, and the inventory names no provider", async () => {
     const fx = (await legacyFixtures()).find((f) => f.name === "offline-plan")!;
     const exp = mustConvert(
-      artifactsToExperience({
+      irToExperience({
         dashboardId: "dash_1",
         ownerId: "alice",
         layout: fx.layout,
@@ -106,7 +106,7 @@ describe("serving an Experience", () => {
   it("resolves labels for the requested locale in one batch", async () => {
     const fx = (await legacyFixtures()).find((f) => f.name === "offline-plan")!;
     const exp = mustConvert(
-      artifactsToExperience({
+      irToExperience({
         dashboardId: "d",
         ownerId: "alice",
         layout: fx.layout,
@@ -122,7 +122,7 @@ describe("serving an Experience", () => {
   it("a label naming an Object.prototype member is text, in every locale", async () => {
     const fx = (await legacyFixtures()).find((f) => f.name === "offline-plan")!;
     const exp = mustConvert(
-      artifactsToExperience({
+      irToExperience({
         dashboardId: "d",
         ownerId: "alice",
         layout: fx.layout,
@@ -176,7 +176,7 @@ describe("serving an Experience", () => {
         ],
       };
       const exp = mustConvert(
-        artifactsToExperience({
+        irToExperience({
           dashboardId: "d_user",
           ownerId: "dave",
           layout,
@@ -205,7 +205,7 @@ describe("serving an Experience", () => {
 
     async function offlinePlan() {
       const fx = (await legacyFixtures()).find((f) => f.name === "offline-plan")!;
-      const r = artifactsToExperience({
+      const r = irToExperience({
         dashboardId: "dash_w",
         ownerId: "alice",
         layout: fx.layout,
@@ -314,7 +314,7 @@ describe("serving an Experience", () => {
         objective: "PRIVATE_GENERATE_PROMPT: forecast Q3 regional attrition risk",
         source: "user" as const,
       };
-      const r = artifactsToExperience({
+      const r = irToExperience({
         dashboardId: "dash_title",
         ownerId: "alice",
         layout: fx.layout,

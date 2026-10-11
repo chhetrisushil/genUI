@@ -16,7 +16,7 @@ import { describe, expect, it } from "vitest";
 import { DOMAIN_TOOL_RAW, offlineTools } from "../../test/fixtures";
 import { registerUserWidget, unregisterUserWidget } from "../compose/catalogue";
 import { catalogFor } from "../experience/catalog";
-import { artifactsToExperience, blockingFindings } from "../experience/convert";
+import { blockingFindings, irToExperience } from "../experience/convert";
 import { legacyFixtures } from "../experience/fixtures.test-support";
 import { OfflineLlmProvider } from "../llm/offline";
 import { ensureScript, scripts as wiringScripts } from "../wiring";
@@ -29,12 +29,12 @@ const INTENT = { objective: "sales & inventory overview", source: "user" as cons
 const META = { author: "alice", createdAt: "2026-09-23T00:00:00Z", sourceKind: "genui.dashboard" };
 const NOW = "2026-01-15T00:00:00.000Z";
 
-// `artifactsToExperience` never throws; `experience` is undefined iff the ops didn't replay or
+// `irToExperience` never throws; `experience` is undefined iff the ops didn't replay or
 // conversion failed outright. The fixture is known-good, so an undefined experience here is a
 // fixture regression, not a case to branch around — fail loudly rather than seal(undefined).
 async function head() {
   const fx = (await legacyFixtures()).find((f) => f.name === "offline-plan")!;
-  const r = artifactsToExperience({
+  const r = irToExperience({
     dashboardId: "dash_1",
     ownerId: "alice",
     layout: fx.layout,

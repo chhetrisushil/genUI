@@ -2,7 +2,7 @@ import { type LlmProvider, type LlmRequest, type LlmResponse, textOf } from "@lo
 import { afterEach, describe, expect, it } from "vitest";
 import { DOMAIN_TOOL_RAW, offlineTools } from "../../test/fixtures";
 import { buildHarness, fakeMcpInvoke, runFlow } from "../../test/loomHarness";
-import { artifactsToExperience } from "../experience/convert";
+import { irToExperience } from "../experience/convert";
 import { legacyFixtures } from "../experience/fixtures.test-support";
 import { GenerateDashboardFlow } from "../flows/generate-dashboard/flow";
 import type { GenerateInput } from "../flows/generate-dashboard/flow";
@@ -48,7 +48,7 @@ const GEN_INPUT: GenerateInput = {
 async function refineInput(): Promise<RefineExperienceInput> {
   const fx = (await legacyFixtures()).find((f) => f.name === "offline-plan");
   if (fx === undefined) throw new Error("offline-plan fixture missing");
-  const r = artifactsToExperience({
+  const r = irToExperience({
     dashboardId: "bp-test",
     ownerId: "alice",
     layout: fx.layout,

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { selectWaves } from "../compose/manifest";
-import type { ManifestNode } from "../compose/manifest";
+import { selectWaves } from "../compose/steps";
+import type { PlanStep } from "../planner/plan";
 import { topoWaves } from "./executor";
 
 const n = (id: string, dependsOn: string[] = []) => ({ id, dependsOn });
@@ -31,7 +31,7 @@ describe("topoWaves", () => {
 
 // selectWaves now delegates its ordering to topoWaves — guard the reused behaviour.
 describe("selectWaves parity", () => {
-  const mk = (id: string, dependsOn: string[]): ManifestNode => ({
+  const mk = (id: string, dependsOn: string[]): PlanStep => ({
     id,
     componentId: id,
     componentType: "data_table",
