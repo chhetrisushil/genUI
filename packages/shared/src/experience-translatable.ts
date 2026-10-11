@@ -55,7 +55,7 @@ function walkSemantic(node: SemanticNode, visit: Visit, where: string): Semantic
   // "Blueprint > Revenue > title" rather than a node id they cannot place.
   const label = node.label?.fallback.trim() ? node.label.fallback : node.type;
   const at = `${where} > ${label}`;
-  const walked = walkConfig(node.props, visit, at) as Record<string, unknown>;
+  const walked = walkConfig(node.props, visit, at, true) as Record<string, unknown>;
   const props: Record<string, unknown> = { ...walked };
   for (const [k, v] of Object.entries(walked)) {
     if (!WALKED_PROPS.has(k) && isExperienceText(v)) props[k] = visitText(v, visit, `${at} > ${k}`);

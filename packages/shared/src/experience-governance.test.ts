@@ -132,7 +132,14 @@ describe("pin freshness", () => {
     const eff = { ...step("s", "some.effect", "pin"), kind: "effect" };
     const e = experience({ providers: { OPQ_1: prov("OPQ_1", [eff]) } });
     expect(checkExperiencePinFreshness(e, REGISTRY).detail).toBe(
-      "No pinned tools in this blueprint."
+      "No pinned tools in this blueprint. 1 non-MCP step(s) not checked (pin/rbac cover MCP tools only)."
+    );
+  });
+  it("says so on a pass that covered only part of the graph", () => {
+    const eff = { ...step("e", "some.effect", "pin"), kind: "effect" };
+    const e = experience({ providers: { OPQ_1: prov("OPQ_1", [step("s"), eff]) } });
+    expect(checkExperiencePinFreshness(e, REGISTRY).detail).toBe(
+      "1 tool pin(s) match the registry. 1 non-MCP step(s) not checked (pin/rbac cover MCP tools only)."
     );
   });
 });
@@ -146,6 +153,18 @@ describe("rbac feasibility", () => {
   it("passes when the least-privilege principal can see the tool", () => {
     const reg: RegistrySnapshot = { ...REGISTRY, leastPrivilegeToolNames: ["get_sales"] };
     expect(checkExperienceRbacFeasibility(e, reg).status).toBe("pass");
+  });
+  it("does not check a non-MCP step, and says so on the pass", () => {
+    const eff = { ...step("e", "some.effect", "pin"), kind: "effect" };
+    const mixed = experience({ providers: { OPQ_1: prov("OPQ_1", [step("s"), eff]) } });
+    const reg: RegistrySnapshot = { ...REGISTRY, leastPrivilegeToolNames: ["get_sales"] };
+    const r = checkExperienceRbacFeasibility(mixed, reg);
+    expect(r.status).toBe("pass");
+    expect(r.detail).toContain("1 non-MCP step(s) not checked (pin/rbac cover MCP tools only)");
+    const only = experience({ providers: { OPQ_1: prov("OPQ_1", [eff]) } });
+    expect(checkExperienceRbacFeasibility(only, reg).detail).toBe(
+      "No tool calls to authorize. 1 non-MCP step(s) not checked (pin/rbac cover MCP tools only)."
+    );
   });
   it("defaults the least-privilege view to the full registry", () => {
     expect(checkExperienceRbacFeasibility(e, REGISTRY).status).toBe("pass");

@@ -13,15 +13,24 @@ import { isExperienceText } from "./translatable.js";
 //   - a node's `label` stands where `props.title` stood (reported as `widget <id>.props.title`);
 //     a container's `title` is a new slot (`container <id>.title`);
 //   - `{ key, fallback }` with key === fallback is a BARE string (spec 4.4: a bare string becomes
-//     `key = text`), so it is checked as text only, with no key rules: it has no key to be wrong;
+//     `key = text`), so it is checked as text only, with no key rules: it has no key to be wrong.
+//     EXCEPT when that key is minted-shaped (`widget.revenue`): then it is a real key whose fallback
+//     was filled with itself, and the key rules run (see `MINTED_KEY`);
 //   - a keyed text maps to the old localized value (`fallback` is the `defaultMessage`);
 //   - there are no `params`: loom-ui's text has none, so "placeholder has no binding" cannot
 //     occur here (the converter refuses a message that carries them, U4).
 
 const MAX_SCAN_DEPTH = 6;
 
+// A minted key is identifier-shaped AND structured (`widget.revenue`, `a-b`, `a_b`): the dotted form
+// every key the system mints takes. English text ("Revenue", "Revenue by region") is either a
+// single word or has spaces, so it is not one. A key that IS its fallback and looks minted is a
+// key someone filled the fallback of to satisfy the type: it runs the key rules and fails
+// ("defaultMessage is the key"), as it did before the migration.
+const MINTED_KEY = /^[a-z0-9]+(?:[._-][a-z0-9]+)+$/i;
+
 const asMessage = (t: { key: string; fallback: string }): MessageLike =>
-  t.key === t.fallback
+  t.key === t.fallback && !MINTED_KEY.test(t.key)
     ? t.fallback
     : ({ kind: "localized", key: t.key, defaultMessage: t.fallback } satisfies LocalizedValue);
 

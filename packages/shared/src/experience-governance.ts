@@ -45,6 +45,12 @@ function mcpSteps(exp: Experience): MCPToolNode[] {
 const allSteps = (exp: Experience): MCPToolNode[] =>
   Object.values(exp.providers).flatMap((p) => p.executionGraph);
 
+/** What the pin and rbac checks did not look at, said on a pass so a pass does not read as full coverage. */
+const uncheckedNote = (exp: Experience): string => {
+  const n = allSteps(exp).length - mcpSteps(exp).length;
+  return n === 0 ? "" : ` ${n} non-MCP step(s) not checked (pin/rbac cover MCP tools only).`;
+};
+
 // ── schema & DAG ─────────────────────────────────────────────────────────────
 
 export function checkExperienceSchemaDag(exp: Experience): CheckResult {
@@ -113,7 +119,12 @@ export function checkExperiencePinFreshness(
   const byName = new Map(registry.tools.map((t) => [t.name, t.schemaHash]));
   const nodes = mcpSteps(exp);
   if (nodes.length === 0)
-    return { id, title, status: "pass", detail: "No pinned tools in this blueprint." };
+    return {
+      id,
+      title,
+      status: "pass",
+      detail: `No pinned tools in this blueprint.${uncheckedNote(exp)}`,
+    };
   const problems: string[] = [];
   for (const n of nodes) {
     const live = byName.get(n.toolName);
@@ -125,7 +136,12 @@ export function checkExperiencePinFreshness(
       );
   }
   return problems.length === 0
-    ? { id, title, status: "pass", detail: `${nodes.length} tool pin(s) match the registry.` }
+    ? {
+        id,
+        title,
+        status: "pass",
+        detail: `${nodes.length} tool pin(s) match the registry.${uncheckedNote(exp)}`,
+      }
     : { id, title, status: "fail", detail: problems.join("; ") };
 }
 
@@ -138,7 +154,12 @@ export function checkExperienceRbacFeasibility(
   const visible = new Set(registry.leastPrivilegeToolNames ?? registry.tools.map((t) => t.name));
   const nodes = mcpSteps(exp);
   if (nodes.length === 0)
-    return { id, title, status: "pass", detail: "No tool calls to authorize." };
+    return {
+      id,
+      title,
+      status: "pass",
+      detail: `No tool calls to authorize.${uncheckedNote(exp)}`,
+    };
   const inaccessible = [...new Set(nodes.map((n) => n.toolName))].filter(
     (name) => !visible.has(name)
   );
@@ -147,7 +168,7 @@ export function checkExperienceRbacFeasibility(
         id,
         title,
         status: "pass",
-        detail: "All referenced tools are invocable by a least-privilege principal.",
+        detail: `All referenced tools are invocable by a least-privilege principal.${uncheckedNote(exp)}`,
       }
     : {
         id,
