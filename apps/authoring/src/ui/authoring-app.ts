@@ -546,7 +546,7 @@ export class AuthoringApp extends LitElement {
         <span class="muted">${t("version control for blueprints")}</span>
         <span class="spacer"></span>
         <span class="muted">${this.session.name ?? this.session.id}</span>
-        <gx-locale-picker></gx-locale-picker>
+        <genui-locale-picker></genui-locale-picker>
         <button @click=${() => this.logout()}>${t("sign out")}</button>
       </header>
       <main>

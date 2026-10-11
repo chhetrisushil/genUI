@@ -7,7 +7,7 @@
  * shape the server-side `@loom/plugin-a2ui` catalog describes — so a component
  * type with no bespoke renderer (e.g. a user-registered one) can still be drawn
  * from primitives. This module is the PURE core (types + binding resolution); the
- * Lit element in `@genui/widgets-lit` walks the tree with it.
+ * Lit element in loom-ui renderer-lit walks the tree with it.
  *
  * A prop is either a literal value or a data binding `{ path: "<JSON Pointer>" }`.
  */

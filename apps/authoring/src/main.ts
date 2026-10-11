@@ -1,7 +1,7 @@
 // Authoring app bootstrap: register the shell custom element. All other
 // components are imported (and thus registered) transitively by the shell.
 import { initLocale, startLocalizationReporting } from "@genui/i18n/browser";
-import "@genui/widgets-lit";
+import "./ui/locale-picker.js";
 import "./ui/authoring-app.js";
 
 // Resolve the locale before the shell paints, so the UI never flashes English

@@ -13,7 +13,6 @@
   "dependencies": {
     "@genui/i18n": "workspace:*",
     "@genui/shared": "workspace:*",
-    "@genui/widgets-lit": "workspace:*",
     "@loom-ui/core": "*",
     "@loom-ui/hydration": "*",
     "@loom-ui/renderer-lit": "*",

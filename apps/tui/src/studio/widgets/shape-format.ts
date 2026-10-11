@@ -1,5 +1,5 @@
 // Pure text formatters for the canonical data shapes — no React, no I/O, no ANSI.
-// Adapted from @genui/renderer-terminal's renderShape.ts so the TUI widgets share
+// Originally adapted from the since-deleted renderer-terminal renderShape.ts so the TUI widgets share
 // the exact numeric/sparkline vocabulary as the reference renderer, then layer
 // color on top in the Ink components. Trivially unit-testable (see the .test.ts).
 

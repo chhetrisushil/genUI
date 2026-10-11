@@ -153,7 +153,7 @@ export function stressProbe(): StressFinding[] {
   // 5. Widgets sitting on top of each other. Restricted to widget frames, which
   //    are siblings in a grid and must never overlap; running it over every
   //    element would report every nested box as a collision.
-  const frames = Array.from(document.querySelectorAll("widget-frame, .widget, gx-widget"));
+  const frames = Array.from(document.querySelectorAll("widget-frame, .widget"));
   for (let i = 0; i < frames.length; i++) {
     for (let j = i + 1; j < frames.length; j++) {
       const a = frames[i].getBoundingClientRect();

@@ -11,11 +11,7 @@
     "rootDir": "src",
     "composite": true
   },
-  "references": [
-    { "path": "../../packages/shared" },
-    { "path": "../../packages/ui-sdk" },
-    { "path": "../../packages/renderer-terminal" }
-  ],
+  "references": [{ "path": "../../packages/shared" }, { "path": "../../packages/ui-sdk" }],
   "include": ["src/**/*"],
   "exclude": [
     "src/**/*.test.ts",

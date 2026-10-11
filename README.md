@@ -28,14 +28,12 @@ sees the change.
   hydration state is a slice of one loom projection; widgets subscribe
   slice-scoped via `subscribeSelector`, so one widget's data resolving re-renders
   only that widget — shared identically by the web canvas and the terminal surface.
-- **Surfaces**: the Lit web app, and a live **terminal renderer**
-  (`packages/renderer-terminal`, `genui-terminal <dashboardId>`) built on the same
-  headless SDK. Each widget's block re-renders independently as its data resolves
-  (slice-scoped). For live server push (SSE), Node needs a global `EventSource`:
-  run with `--experimental-eventsource` (e.g.
-  `NODE_OPTIONS=--experimental-eventsource genui-terminal <id> --user alice`, or
-  `pnpm --filter @genui/renderer-terminal start`). Without it the client degrades
-  gracefully to a one-shot render.
+- **Surfaces**: the Lit web app, and a live **terminal studio** (`apps/tui`,
+  `genui-tui`) built on the same headless SDK. Each widget's block re-renders
+  independently as its data resolves (slice-scoped). For live server push (SSE),
+  Node needs a global `EventSource`: run with `--experimental-eventsource` (e.g.
+  `pnpm --filter @genui/tui start`). Without it the client degrades gracefully to a
+  one-shot render.
 
 ## Getting started
 
@@ -98,8 +96,6 @@ schema-drift auto-repair.
 | `apps/web` | Lit + Vite frontend (imports one loom pkg, `@loom/projection-runtime`, transitively via the SDK's reactive store; vite interops its CJS) |
 | `packages/shared` | Public UI schema contract (opaque-handle boundary) |
 | `packages/ui-sdk` | Headless client SDK: transport, projection-backed hydration (loom `subscribeSelector`), batching |
-| `packages/widgets-lit` | Lit widget library with hand-rolled SVG charts |
-| `packages/renderer-terminal` | Live terminal surface (`genui-terminal`) on the same headless SDK |
 
 ## Embedding pages into an external app
 

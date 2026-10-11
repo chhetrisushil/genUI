@@ -16,8 +16,8 @@ import { customElement, state } from "lit/decorators.js";
  * HAS languages, or which one you are in. A disabled control showing "English"
  * answers both, and the header no longer changes shape when a locale file lands.
  */
-@customElement("gx-locale-picker")
-export class GxLocalePicker extends LitElement {
+@customElement("genui-locale-picker")
+export class GenuiLocalePicker extends LitElement {
   @state() private locales: string[] = [];
 
   static styles = css`
@@ -77,6 +77,6 @@ export class GxLocalePicker extends LitElement {
 
 declare global {
   interface HTMLElementTagNameMap {
-    "gx-locale-picker": GxLocalePicker;
+    "genui-locale-picker": GenuiLocalePicker;
   }
 }

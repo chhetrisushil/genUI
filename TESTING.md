@@ -41,7 +41,7 @@ Pure functions and in-memory integrations with fakes. Run by each package's
   — real loom orchestration with in-memory event/snapshot stores, an offline/stub LLM,
   and faked tool effects (no DB, no live model).
 - **Clients**: `packages/ui-sdk/*` (store + hydration), `apps/tui/*`
-  (`app.test.tsx` renders the Ink shell with a stub client), `renderer-terminal/*`.
+  (`app.test.tsx` renders the Ink shell with a stub client).
 - **tool-watch** flap-guard state machine: `domain/toolWatch.test.ts` (injectable deps).
 
 ### 2. Integration (`*.itest.ts`) — real Postgres, real server
