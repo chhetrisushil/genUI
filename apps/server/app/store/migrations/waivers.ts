@@ -273,7 +273,7 @@ export function sshKeygenAvailable(): boolean {
 export function signatureProblem(entry: SignedWaiver, opts: SigningOptions): string | undefined {
   const w = entry.waiver;
   const name = `${w.kind}:${w.id}`;
-  if (w.signedBy === opts.operator)
+  if (w.signedBy.trim().toLowerCase() === opts.operator.trim().toLowerCase())
     return `unapproved waiver ${name}: signed by ${w.signedBy}, who is also the operator running the drop (a different approver must sign)`;
   if (!fs.existsSync(opts.allowedSigners))
     return `unapproved waiver ${name}: allowed_signers file ${opts.allowedSigners} not found`;
