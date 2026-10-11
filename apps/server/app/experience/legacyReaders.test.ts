@@ -60,10 +60,25 @@ const ALLOWED: Record<string, { hits: number; why: Why; note: string }> = {
     why: "columns",
     note: "the one legacy-row conversion",
   },
-  "app/store/migrations/2026-09-23-dashboards-experience.ts": {
-    hits: 3,
+  "app/store/legacyIdentity.ts": {
+    hits: 9,
     why: "columns",
-    note: "the 6.1 batch migration",
+    note: "6.3 V1: the content-identity proof reads the legacy row (+ the reverse projection it replaces as the gate); deleted with the legacy model in 6.3 (X1/E1)",
+  },
+  "app/store/migrations/2026-09-23-dashboards-experience.ts": {
+    hits: 1,
+    why: "columns",
+    note: "the 6.1 batch migration (reads the legacy row; the reverse check moved to legacyIdentity.ts in V1)",
+  },
+  "app/store/migrations/dashboardsVerify.ts": {
+    hits: 1,
+    why: "columns",
+    note: "6.3 V1: `--verify` re-runs the conversion on the live legacy rows",
+  },
+  "app/store/migrations/waivers.ts": {
+    hits: 2,
+    why: "columns",
+    note: "6.3 V1: the checkpoint-archive waiver digest reads the legacy columns it binds to",
   },
   "app/store/migrations/2026-10-authoring-experience.ts": {
     hits: 1,

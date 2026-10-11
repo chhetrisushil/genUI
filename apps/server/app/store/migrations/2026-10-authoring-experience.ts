@@ -705,10 +705,10 @@ async function replayLineage(env: Env, l: LineageRow): Promise<LineageReplay> {
 
 // ── Phase 2: pointers, authority, census ─────────────────────────────────────
 
-const POINTER_COLUMN =
+export const POINTER_COLUMN =
   /version_hash|head_version|genesis_version|base_version|result_version|forked_from/;
-const LEGACY_SQL = "^v_[0-9a-f]{40}$";
-const quote = (id: string): string => {
+export const LEGACY_SQL = "^v_[0-9a-f]{40}$";
+export const quote = (id: string): string => {
   if (!/^[a-z_][a-z0-9_]*$/.test(id)) throw new Error(`unexpected identifier ${id}`);
   return `"${id}"`;
 };

@@ -6,11 +6,14 @@ import {
   type MigrationReport,
   migrateDashboards,
 } from "./2026-09-23-dashboards-experience";
+import { verifyDashboards } from "./dashboardsVerify";
 
 // The CLI's logic lives under app/ so `pnpm typecheck` covers it (scripts/ is outside the
 // tsconfig include); scripts/migrate-dashboards.ts only calls this.
 //   --dry-run [--database-url URL] [--report out.json]        writes nothing
 //   --confirm-live [--database-url URL] [--report out.json]   the live run; refused without the flag
+//   --verify [--database-url URL] [--report out.json]         READ-ONLY: every checkpoint without a version, with its
+//                                                             reason; prints `convertedAll`; exit 0 only when true
 // --database-url defaults to DATABASE_URL_LOOM. Resolves to the process exit code:
 //   0 clean · 1 rows failed or rolled back / the run crashed / the lock connection was lost ·
 //   2 refused before running (unknown or malformed args, unwritable report, lock held).
@@ -42,7 +45,7 @@ export async function runMigrationCli(
   // (`--databse-url X`) or the `=` form must NEVER be ignored, or the run falls back to the env's
   // database.
   const valueFlags = new Set(["--database-url", "--report"]);
-  const boolFlags = new Set(["--dry-run", "--confirm-live"]);
+  const boolFlags = new Set(["--dry-run", "--confirm-live", "--verify"]);
   const flags = new Set<string>();
   const values = new Map<string, string>();
   // pnpm (10.x) forwards the literal `--` of `pnpm … migrate:dashboards -- --dry-run` to the script,
@@ -74,18 +77,25 @@ export async function runMigrationCli(
       i += 1;
     } else {
       log(
-        `unknown argument: ${t} (known: --dry-run, --confirm-live, --database-url URL, --report FILE)`
+        `unknown argument: ${t} (known: --dry-run, --confirm-live, --verify, --database-url URL, --report FILE)`
       );
       return 2;
     }
   }
   const dryRun = flags.has("--dry-run");
+  const verify = flags.has("--verify");
+  if (verify && (dryRun || flags.has("--confirm-live"))) {
+    log(
+      "--verify is read-only and stands alone: do not combine it with --dry-run or --confirm-live"
+    );
+    return 2;
+  }
   if (dryRun && flags.has("--confirm-live")) {
     log("pass --dry-run or --confirm-live, not both");
     return 2;
   }
-  if (!dryRun && !flags.has("--confirm-live")) {
-    log(`${MIGRATION_ID}: pass --dry-run, or --confirm-live to write`);
+  if (!verify && !dryRun && !flags.has("--confirm-live")) {
+    log(`${MIGRATION_ID}: pass --dry-run, or --confirm-live to write (or --verify)`);
     return 2;
   }
   const dbOpt = { value: values.get("--database-url") };
@@ -97,7 +107,7 @@ export async function runMigrationCli(
     return 2;
   }
   log(
-    `${MIGRATION_ID} ${dryRun ? "DRY RUN" : "LIVE"} target: ${redactTarget(url)} (from ${flagUrl !== undefined ? "--database-url" : "DATABASE_URL_LOOM"})`
+    `${MIGRATION_ID} ${verify ? "VERIFY" : dryRun ? "DRY RUN" : "LIVE"} target: ${redactTarget(url)} (from ${flagUrl !== undefined ? "--database-url" : "DATABASE_URL_LOOM"})`
   );
   const out = reportOpt.value;
   if (out !== undefined) {
@@ -107,6 +117,24 @@ export async function runMigrationCli(
     } catch (e) {
       log(`--report ${out} is not writable: ${e instanceof Error ? e.message : String(e)}`);
       return 2;
+    }
+  }
+  if (verify) {
+    const pool = new Pool({ connectionString: url, max: 2 });
+    try {
+      const v = await verifyDashboards(pool);
+      if (out !== undefined) fs.writeFileSync(out, JSON.stringify(v, null, 2));
+      log(
+        `${MIGRATION_ID} VERIFY: recorded ${v.recorded}, checkpoints without a version ${v.unconverted.length}`
+      );
+      for (const u of v.unconverted) log(`  ${u.dashboardId}/${u.checkpointId}: ${u.reason}`);
+      log(`convertedAll: ${v.convertedAll}`);
+      return v.convertedAll ? 0 : 1;
+    } catch (e) {
+      log(`${MIGRATION_ID}: verify aborted: ${e instanceof Error ? e.message : String(e)}`);
+      return 1;
+    } finally {
+      await pool.end();
     }
   }
   let latest: MigrationReport | undefined;

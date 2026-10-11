@@ -1,6 +1,5 @@
 import type { Finding } from "@loom-ui/core";
 import type { Pool, PoolClient } from "pg";
-import { blockingFindings, experienceToArtifacts } from "../../experience/convert";
 import { loadUserComponentsIntoRegistry } from "../../services/userComponents";
 import {
   LEGACY_ROW_COLUMNS,
@@ -9,6 +8,7 @@ import {
   intentFor,
   persistConversion,
 } from "../legacyConversion";
+import { judgeConversion } from "../legacyIdentity";
 
 // ── Every legacy checkpoint → a sealed Experience (spec §3.8) ────────────────
 // Versioned (MIGRATION_ID in app.schema_migrations), idempotent (only `version_hash IS NULL`
@@ -20,9 +20,9 @@ import {
 // services/experience.ts), so a row converts here iff it would convert there:
 //   - the same `convertLegacyRow` + `persistConversion`; intent from the generate prompt, else
 //     THE ROW'S OWN title (not the dashboard's first row's);
-//   - a row with ANY blocking reverse finding (the legacy columns cannot carry it back, so every
-//     later dual-written edit would 422) is NOT converted and stays legacy — reported as
-//     `not-dual-writable`, counted in `failed` so the run exits non-zero;
+//   - 6.3: the REVERSE check is lifted (`judgeConversion`): a row the legacy columns cannot carry
+//     back converts when its reverse finding is on the liftable list AND content identity is
+//     proven; any other blocking reverse finding leaves it legacy as `refused`;
 //   - each child is parented on the hash its parent row ALREADY has (never a re-derived version).
 // The old columns (`public_layout`, `private_manifest`) are NOT dropped here.
 //
@@ -60,7 +60,7 @@ export type RowStatus =
   | "would-convert" // dry run: what a live run would write
   | "skipped" // the dashboard path converted it first (`versionHash` = what it points at), or the row/dashboard was deleted
   | "refused" // the converter refuses the row; stays legacy
-  | "not-dual-writable" // converts forward but the legacy columns cannot carry it back; stays legacy (same as the lazy path)
+  | "not-dual-writable" // OLD REPORTS ONLY (6.1/6.2 runs): never produced since 6.3 V1 lifted the reverse check
   | "failed" // a thrown (transient) error; the whole dashboard rolled back
   | "rolled-back" // converted, then lost to a later row's failure (or a failed COMMIT, which MAY have been rolled back) in the same dashboard
   | "not-attempted"; // after a thrown failure in the same dashboard
@@ -201,18 +201,20 @@ async function migrateDashboard(
         if (!c.ok) {
           out.push(mk(row, "refused", { findings: c.findings }));
         } else {
-          // The REVERSE check, on every mode, exactly as `convertInMemory`: ANY blocking reverse
-          // finding leaves the row legacy (else every later dual-written edit would 422).
-          const back = experienceToArtifacts(c.experience, c.fields, (ref) => c.scripts.get(ref));
-          const blocked = blockingFindings(back.findings);
-          if (blocked.length > 0) {
-            out.push(mk(row, "not-dual-writable", { findings: [...c.findings, ...blocked] }));
+          // 6.3 (V1): the reverse projection no longer gates a conversion - the legacy columns are
+          // being dropped, so "can the columns carry it back" is moot. What replaces it is a
+          // CONTENT-IDENTITY proof (`judgeConversion`): a reverse finding is lifted only when its
+          // code is on the explicit liftable list AND the Experience is proven identical to the
+          // row; anything else stays legacy as `refused`, named, never converted by guess.
+          const verdict = judgeConversion(row, c);
+          if (verdict.kind === "refuse") {
+            out.push(mk(row, "refused", { findings: verdict.findings }));
           } else if (dryRun) {
             hashes.set(row.id, c.experience.versionHash);
             out.push(
               mk(row, "would-convert", {
                 versionHash: c.experience.versionHash,
-                findings: c.findings,
+                findings: [...c.findings, ...verdict.lifted],
                 ...(noParent && { parentUnconverted: true as const }),
               })
             );
@@ -221,7 +223,7 @@ async function migrateDashboard(
             out.push(
               mk(row, "converted", {
                 versionHash: c.experience.versionHash,
-                findings: c.findings,
+                findings: [...c.findings, ...verdict.lifted],
                 ...(noParent && { parentUnconverted: true as const }),
               })
             );
