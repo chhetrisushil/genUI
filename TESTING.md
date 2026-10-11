@@ -44,6 +44,12 @@ Pure functions and in-memory integrations with fakes. Run by each package's
   (`app.test.tsx` renders the Ink shell with a stub client).
 - **tool-watch** flap-guard state machine: `domain/toolWatch.test.ts` (injectable deps).
 
+**Fitness guards (6.3)** run here too: `app/experience/noLegacyWorld.test.ts` (G-A/B/C/D/F/H-code: the
+legacy model, deleted packages, `gx-*` elements, e2e selectors, import fences, `v_` minters),
+`app/experience/legacyReaders.test.ts` (G-G) and `app/store/schemaGeneration.test.ts` (G-J). They are
+ordinary vitest files, each with a negative case; the list with owners is in README.md "Fitness guards".
+Biome `nursery/noRestrictedImports` bans the deleted package names at lint time.
+
 ### 2. Integration (`*.itest.ts`) — real Postgres, real server
 
 Live in `apps/server/test/`. They migrate + seed a real database and exercise the
@@ -81,6 +87,9 @@ GENUI_LIVE_LLM=1 pnpm --filter @genui/server exec vitest run \
 ```
 
 ### 3. Browser e2e (`e2e/journeys/*.spec.ts`) — Playwright
+
+22 spec files. `bundle-privacy.spec.ts` scans BOTH production bundles (`apps/web/dist` and
+`apps/authoring/dist`) for provider content (guard G-I), so build before running.
 
 Drives real Chromium against the built SPA served by the real server on a single
 origin (offline, seeded). **Selector-only** — `getByRole`/`getByText`/css pierce the
@@ -169,8 +178,10 @@ prefer role/text selectors; `page.locator("widget-frame")` for the canvas.
 
 ## CI
 
-`.github/workflows/ci.yml` runs typecheck → biome → unit → integration → build → e2e
-on every PR, hermetically (`GENUI_LLM_OFFLINE=1`, a Postgres service).
+`.github/workflows/ci.yml` is ONE job (`build-test`): typecheck → biome → i18n:check → unit
+(`GENUI_VERIFY_STRICT=1`) → `loom:doctor` → integration (includes `legacyHashCensus`, G-H runtime) →
+build → e2e. Every guard above runs inside it; there is no separate guard workflow. It runs once per
+READY PR (open PRs as drafts). It is hermetic (`GENUI_LLM_OFFLINE=1`, a Postgres service).
 
 **One-time setup** (account-level, required before CI can run):
 

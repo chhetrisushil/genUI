@@ -34,8 +34,7 @@ Experience; the service stores it with `writeCheckpoint` and records usage per d
 inside the execution, before the service writes, so a 422 (legacy projection refused), a 409 head
 race or a failed repair write leaves an event whose `ref` names a blob that was never put. Resolve
 `ref` through the version store before relying on it; do not move the emit after the write. The repair uses `driftReviser` rather than the SPI's `revise` so the revision's
-`scripts`/`fields` survive (loom-ui G10). The legacy generate/refine loops stay registered for a head
-the converter refuses and are deleted in 6.3.
+`scripts`/`fields` survive (loom-ui G10). The legacy generate/refine loops were deleted in 6.3 D1b.
 
 ## Files
 

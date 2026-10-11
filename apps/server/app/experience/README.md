@@ -5,8 +5,8 @@ client) plus a `PrivateExecutionManifest` (`manifest`, the MCP execution graph t
 hydrates it). loom-ui's shape is a Blueprint `Experience` — a semantic node tree
 plus a `providers` map — compiled to `web`/`terminal` by a `SemanticCatalog`. This
 directory is the adapter layer between the two: it lets genUI keep writing and
-reading its own tables (`layout`/`manifest` columns) while the rest of the
-migration moves onto loom-ui's IR.
+reading its own tables while the rest of the migration moves onto loom-ui's IR
+(the `layout`/`manifest` columns were dropped by the 6.3 X1 migration, which is user-run).
 
 > **6.3 D1c:** the stored columns are gone from the runtime (D1b) and the planner's copy of that shape is
 > an INTERNAL plan IR (`planner/plan.ts`: `PlanLayout`, `PlanManifest`, `PlanStep`; same shapes, never
@@ -257,8 +257,9 @@ stored view *kinds* (form/doc/stack/grid/wizard — an Experience only knows
 grid-vs-not, plus the `wizard` role). `scriptSource` resolves a `QuickJS`
 `scriptRef` back to source from the content store.
 
-**This bridge is scaffolding for 6.1 and is deleted in 6.3**, once nothing reads
-the legacy columns any more.
+Since 6.3 nothing writes the legacy columns. This direction survives as the planner's projection of
+an Experience back onto its internal plan IR (revise) and as the legacy-row identity proof under
+`store/migrations/legacy/`; no runtime reader or writer of `layout`/`manifest` columns remains.
 
 ### Documented, accepted losses (6.1 → 6.3)
 

@@ -134,7 +134,7 @@ rewrites every pointer to it. **Dry run is the default**; `--confirm-live` is th
 shared-old-hash loser, a broken op chain) **blocks the 6.3 drop**: `convertedAll` stays false until an operator resolves it. An unproven
 version holding an approved approval or a still-counting promotion is reported in `unprovenWithAuthority`. The dry run lists
 shared-old-hash loser lineages in a section of their own. One process at a time (advisory lock),
-idempotent, no drop (verify-then-drop is 6.3; `blueprint_versions` stays, read-only).
+idempotent, no drop of its own (the drop is the separate, user-run `migrate:drop-legacy`, 6.3 X1; see the root README).
 
 **Exit codes** (`--help` prints them): `0` clean · `1` needs a look and nothing was committed (a dry run with quarantined lineages,
 unconvertible versions, shared-old-hash losers or replay mismatches is the gate; `--verify` not `convertedAll`) or the run aborted ·
@@ -195,7 +195,7 @@ votes, promotions, a public link, a tamper, a reorder, `params`, two collisions)
 
 `http/authoringRoutes.ts` is the whole `/api/authoring/*` surface; the old `services/blueprints.ts`, the
 `apply-operation` flow and the dual copy of the transient interpreter in `services/hydrate.ts` are gone
-(the OLD TABLES stay for verify-then-drop in 6.3).
+(the OLD TABLES are removed only by the user-run 6.3 X1 drop).
 
 ### Boot guard (U6, migrate-before-serve)
 

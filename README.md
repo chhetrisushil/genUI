@@ -3,12 +3,13 @@
 Natural-language intent → LLM-composed dashboards over MCP tools → compiled
 deterministic blueprints (LLM-free reloads) → refine, share, fork.
 
-Built on the [loom](../loom) framework (unpublished; consumed via pnpm `link:`
-from the sibling checkout). Loom is pinned at commit
-`49061c700b002a3bf9184f8eb271cb0a1f7b4999` — which adds the additive,
-non-breaking `ProjectionRuntime.subscribeSelector` (ADR 0068) that the SDK's
-hydration store and the terminal renderer consume. Rebuilding loom with breaking
-changes may break this app.
+Built on the [loom](../loom) framework and the [loom-ui](../loom-ui) experience
+runtime (both unpublished; consumed via pnpm `link:` from sibling checkouts). A
+dashboard or an authored blueprint is a sealed loom-ui **Experience**; genUI has
+no private view model of its own (the legacy layout/manifest model, `gx-*`
+elements, `@genui/ui-sdk`, `widgets-lit` and `renderer-terminal` were removed in
+6.3 and are held gone by fitness tests, see "Fitness guards" below). loom is
+pinned through loom-ui's own `LOOM_REF`; do not pin it separately.
 
 `../loom-ui` must be checked out at the commit `LOOM_UI_REF` in
 `.github/workflows/ci.yml`, installed and built (`pnpm install && pnpm build`
@@ -23,14 +24,15 @@ sees the change.
 - **LLM**: live Gemini (`gemini-2.5-flash` by default) via loom's GeminiProvider
 - **Databases**: local Postgres 17 — `genui_loom` (durable log + app tables),
   `genui_domain` (seeded sales + inventory demo data)
-- **Frontend**: Lit Web Components + Vite; headless vanilla-TS SDK with
-  priority-batched hydration (P0/P1/P2, 50 ms debounce-and-collect). Per-widget
-  hydration state is a slice of one loom projection; widgets subscribe
-  slice-scoped via `subscribeSelector`, so one widget's data resolving re-renders
-  only that widget — shared identically by the web canvas and the terminal surface.
-- **Surfaces**: the Lit web app, and a live **terminal studio** (`apps/tui`,
-  `genui-tui`) built on the same headless SDK. Each widget's block re-renders
-  independently as its data resolves (slice-scoped). For live server push (SSE),
+- **Frontend**: Lit + Vite; the loom-ui renderers (`@loom-ui/renderer-lit`,
+  `@loom-ui/renderer-terminal`) draw the compiled Blueprint, and `@genui/client`
+  (HTTP client, signals, the loom-ui hydration facade) feeds them with
+  priority-batched hydration. Per-widget hydration state is a slice of one loom
+  projection, so one widget's data resolving re-renders only that widget, shared
+  identically by the web canvas and the terminal surface.
+- **Surfaces**: the Lit web app, the authoring app (`apps/authoring`), and a live
+  **terminal studio** (`apps/tui`, `genui-tui`) on the same `@genui/client`.
+  Each widget's block re-renders independently as its data resolves. For live server push (SSE),
   Node needs a global `EventSource`: run with `--experimental-eventsource` (e.g.
   `pnpm --filter @genui/tui start`). Without it the client degrades gracefully to a
   one-shot render.
@@ -576,6 +578,29 @@ app role can write that table): **after the drop the archive is app-writable, so
 tamper-proof vault** (a row's digest and embedded signature can be re-verified from the row alone, but
 nothing stops a role with write access from replacing both). The signature that authorizes a deletion is
 verified by the drop, before it deletes; the `pg_dump` is the authoritative copy.
+
+## Fitness guards (post-6.3)
+
+Plain vitest files in the ordinary `pnpm test` (no extra CI job), plus one e2e spec and one lint
+rule. Each ships a negative case proving it fires. Where they live:
+
+| Guard | What it holds | Where |
+|---|---|---|
+| G-A | no declaration of the legacy model (`Blueprint`, `LayoutNode`, `PublicLayout*`, `*ExecutionManifest`...) outside `store/migrations/legacy/` (`Legacy*`, exact counts) | `apps/server/app/experience/noLegacyWorld.test.ts` |
+| G-B | `packages/{ui-sdk,widgets-lit,renderer-terminal}` absent, no dependency, no lockfile entry | same |
+| G-C / G-D | no `gx-*` element defined or drawn; no e2e spec selects one (`--gx-*` tokens and `data-gx-*` are the theming contract and stay legal) | same |
+| G-F / G-F2 | no import of a deleted package or deleted shared symbol; nothing outside `store/migrations/**` imports the frozen `legacy/` directory; only the boot guard, scripts and tests import the migrations | same; Biome `nursery/noRestrictedImports` (`biome.json`) duplicates the package ban at lint time |
+| G-G | only the listed modules read a legacy checkpoint column, with exact counts | `apps/server/app/experience/legacyReaders.test.ts` |
+| G-H | `v_` hashes minted in one place (code); none survive the authoring routes (`assertNoLegacyHashes` in the `afterAll` of `authoring.itest.ts` and `api-matrix.itest.ts`); post-drop CHECK constraints reject them (database) | `noLegacyWorld.test.ts`, `apps/server/test/legacyHashCensus.ts`, `2026-10-drop-legacy.ts` |
+| G-I | no provider content in `apps/web/dist` or `apps/authoring/dist` | `e2e/journeys/bundle-privacy.spec.ts` (+ `apps/authoring/scripts/assert-build.mjs` at build) |
+| G-J | the boot guard's schema-generation table | `apps/server/app/store/schemaGeneration.test.ts` |
+
+## Retiring the legacy world
+
+There is no legacy model left to run; what remains is data. The one-time, irreversible drop of the
+old tables and columns (`migrate:drop-legacy`) is an operator action: follow the runbook in
+"The legacy drop (6.3 X1)" under **Operating** above (`migrate:status` must print `readyToDrop: true`
+first). `store/migrations/legacy/` is frozen migration code, to be deleted after the drop plus a grace period.
 
 ## Testing
 

@@ -28,6 +28,18 @@
       "style": {
         "noNonNullAssertion": "off"
       },
+      "nursery": {
+        "noRestrictedImports": {
+          "level": "error",
+          "options": {
+            "paths": {
+              "@genui/ui-sdk": "Deleted in 6.3 C2: use @genui/client.",
+              "@genui/widgets-lit": "Deleted in 6.3 G1a: the loom-ui renderers draw now.",
+              "@genui/renderer-terminal": "Deleted in 6.3 G1a: use the loom-ui terminal renderer."
+            }
+          }
+        }
+      },
       "suspicious": {
         "noExplicitAny": "warn",
         "noArrayIndexKey": "off",
