@@ -424,6 +424,7 @@
   "This dashboard has not been upgraded yet — ask the agent for a change to convert it.": "This dashboard has not been upgraded yet — ask the agent for a change to convert it.",
   "This dashboard is not available yet.": "This dashboard is not available yet.",
   "This head belongs to another lineage — edit it before submitting.": "This head belongs to another lineage — edit it before submitting.",
+  "This head belongs to another principal's lineage, so its content is not shown here. Fork or rebase from one of your own versions.": "This head belongs to another principal's lineage, so its content is not shown here. Fork or rebase from one of your own versions.",
   "This page is not available.": "This page is not available.",
   "This share link doesn't exist (or you need to log in).": "This share link doesn't exist (or you need to log in).",
   "This widget could not be loaded": "This widget could not be loaded",

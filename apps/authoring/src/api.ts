@@ -61,7 +61,8 @@ export interface GraphView {
   lineage: LineageRecord;
   versions: VersionSummary[];
   operations: OperationRecord[];
-  head: Experience;
+  /** Absent when `headForeign` and the head is another principal's: the view is redacted. */
+  head?: Experience;
   nodeCount: number;
   headForeign: boolean;
 }
