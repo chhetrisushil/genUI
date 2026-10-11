@@ -157,7 +157,8 @@ export class AuthoringApp extends LitElement {
     this.scrub = undefined;
     this.viewing = undefined;
     this.previewLabel = "";
-    if (resetSelection || !this.selectedNodeId) this.selectedNodeId = this.graph.head.root.id;
+    if (resetSelection || !this.selectedNodeId)
+      this.selectedNodeId = this.graph.head?.root.id ?? "";
     await this.refreshCanvas();
   }
 
@@ -182,7 +183,14 @@ export class AuthoringApp extends LitElement {
       return;
     }
     const seq = ++this.canvasSeq;
-    const versionHash = this.viewing?.versionHash ?? graph.head.versionHash;
+    const versionHash = this.viewing?.versionHash ?? graph.head?.versionHash;
+    if (versionHash === undefined) {
+      // A redacted view (the head is another principal's): nothing to draw.
+      this.canvas = undefined;
+      this.hydrated = undefined;
+      this.hydrating = false;
+      return;
+    }
     try {
       const canvas = await client.preview(id, versionHash);
       if (seq !== this.canvasSeq) return;
@@ -279,7 +287,7 @@ export class AuthoringApp extends LitElement {
   }
 
   private async onApplyOp(op: Operation) {
-    if (!this.currentId || !this.graph) return;
+    if (!this.currentId || !this.graph?.head) return;
     try {
       const res = await client.applyOp(this.currentId, op, this.graph.head.versionHash);
       if (!res.ok) return this.flash(res.error ?? t("operation rejected"), true);
@@ -410,13 +418,21 @@ export class AuthoringApp extends LitElement {
   private renderCenter() {
     if (!this.graph)
       return html`<div class="col"><p class="muted">${t("Select or create a blueprint.")}</p></div>`;
+    const graphHead = this.graph.head;
+    if (graphHead === undefined)
+      // Redacted: the head is filed under another principal's lineage. Say so; draw nothing of it.
+      return html`<div class="col">
+        <div class="bar"><strong>${this.graph.lineage.title}</strong>
+          <span class="tag muted">${t("foreign head")}</span></div>
+        <p class="muted">${t("This head belongs to another principal's lineage, so its content is not shown here. Fork or rebase from one of your own versions.")}</p>
+      </div>`;
     const shown = this.shown as Experience;
     const previewing = this.viewing !== undefined;
     return html`
       <div class="col">
         <div class="bar">
           <strong>${this.graph.lineage.title}</strong>
-          <span class="mono muted">${shortHash(this.graph.head.versionHash)}</span>
+          <span class="mono muted">${shortHash(graphHead.versionHash)}</span>
           ${this.graph.headForeign ? html`<span class="tag muted" title=${t("This head belongs to another lineage — edit it before submitting.")}>${t("foreign head")}</span>` : ""}
           ${this.graph.lineage.forkedFrom ? html`<span class="tag muted">${t("forked")}</span>` : ""}
           <span class="muted">· ${t("{count, plural, one {# node} other {# nodes}}", { count: this.graph.nodeCount })}</span>
@@ -463,7 +479,7 @@ export class AuthoringApp extends LitElement {
             </div>
             <div class="section">
               <h3>${t("Operations")}</h3>
-              <op-panel .head=${this.graph.head} .selectedId=${this.selectedNodeId} @apply-op=${(e: CustomEvent<Operation>) => this.onApplyOp(e.detail)} @bind-tool=${(e: CustomEvent<{ nodeId: string; toolName: string }>) => this.onBindTool(e.detail.nodeId, e.detail.toolName)}></op-panel>
+              <op-panel .head=${graphHead} .selectedId=${this.selectedNodeId} @apply-op=${(e: CustomEvent<Operation>) => this.onApplyOp(e.detail)} @bind-tool=${(e: CustomEvent<{ nodeId: string; toolName: string }>) => this.onBindTool(e.detail.nodeId, e.detail.toolName)}></op-panel>
             </div>`
             : ""
         }
@@ -471,7 +487,7 @@ export class AuthoringApp extends LitElement {
           <h3>${t("Governance · presubmit → approval → promote")}</h3>
           <governance-panel
             .blueprintId=${this.graph.lineage.id}
-            .headVersion=${this.graph.head.versionHash}
+            .headVersion=${graphHead.versionHash}
             .currentUser=${this.session?.id ?? ""}
             .users=${this.users}
             .headForeign=${this.graph.headForeign}
@@ -484,6 +500,7 @@ export class AuthoringApp extends LitElement {
 
   private renderRight() {
     if (!this.graph) return html`<div class="col"></div>`;
+    const headHash = this.graph.head?.versionHash ?? "";
     return html`
       <div class="col">
         ${
@@ -509,7 +526,7 @@ export class AuthoringApp extends LitElement {
         </div>
         <div class="section">
           <h3>${t("Version graph")}</h3>
-          <version-graph .versions=${this.graph.versions} .head=${this.graph.head.versionHash} .mergePicks=${this.mergePicks} @version-action=${(e: CustomEvent<{ action: VersionAction; hash: string }>) => this.onVersionAction(e.detail.action, e.detail.hash)}></version-graph>
+          <version-graph .versions=${this.graph.versions} .head=${headHash} .mergePicks=${this.mergePicks} @version-action=${(e: CustomEvent<{ action: VersionAction; hash: string }>) => this.onVersionAction(e.detail.action, e.detail.hash)}></version-graph>
         </div>
         <div class="section">
           <h3>${t("Operation log · scrub")}</h3>

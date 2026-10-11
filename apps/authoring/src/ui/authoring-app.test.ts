@@ -289,4 +289,23 @@ describe("authoring-app", () => {
     ).querySelector(".mount") as HTMLElement;
     expect(mountAfter.querySelector('[data-widget-id="w1"]')).toBe(host);
   });
+
+  it("a redacted view (the head is another principal's) shows a notice, draws nothing and sends no op", async () => {
+    const redacted = { ...graph(), head: undefined, headForeign: true, nodeCount: 0 };
+    const base = globalThis.fetch as unknown as (...a: unknown[]) => Promise<Response>;
+    vi.stubGlobal("fetch", async (url: string, init?: unknown) =>
+      url === "/api/authoring/blueprints/bp_1" ? json(redacted) : base(url, init)
+    );
+    const app = document.createElement("authoring-app") as AuthoringApp;
+    document.body.append(app);
+    const root = app.shadowRoot as ShadowRoot;
+    await vi.waitFor(() => expect(root.querySelector("button.primary")).not.toBeNull());
+    (root.querySelector("button.primary") as HTMLElement).click();
+    await vi.waitFor(() => expect(root.querySelector(".bp")).not.toBeNull());
+    (root.querySelector(".bp") as HTMLElement).click();
+    await vi.waitFor(() => expect(root.textContent).toContain("content is not shown here"));
+    expect(root.querySelector("tree-view")).toBeNull();
+    expect(root.querySelector("op-panel")).toBeNull();
+    expect(seen.some((s) => s.url.includes("/preview") || s.url.endsWith("/op"))).toBe(false);
+  });
 });
