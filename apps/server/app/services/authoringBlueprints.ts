@@ -375,6 +375,9 @@ export function createAuthoringService(deps: AuthoringDeps) {
     let cur = g;
     let matchesStored = true;
     for (const rec of ops) {
+      // A record that made no version (the migration keeps a refine that changed nothing as an
+      // event whose base is its result) leaves the chain where it was.
+      if (rec.resultVersion === rec.baseVersion) continue;
       const out = reduceAuthoringOp({ base: cur, op: rec.op, legacyBind: true });
       if (!out.ok)
         throw new UserFacingError(

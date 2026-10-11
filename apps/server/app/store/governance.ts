@@ -83,7 +83,7 @@ export interface ApprovalRecord {
   blueprintId: string;
   versionHash: string;
   reportHash: string;
-  status: "pending" | "approved" | "rejected";
+  status: "pending" | "approved" | "rejected" | "superseded";
   requiredQuorum: number;
   approvers: string[];
   executionId: string;
@@ -255,6 +255,9 @@ export async function getProduction(blueprintId: string): Promise<PromotionRecor
     "SELECT * FROM app.blueprint_promotions WHERE blueprint_id = $1 ORDER BY created_at DESC LIMIT 1",
     [blueprintId]
   );
+  // A promotion the rehash migration (A3) could not prove is history only: if the NEWEST row is one,
+  // nothing is in production (never silently fall back to an older row the operator moved past).
+  if (rows[0]?.migration_status === "uncarried") return undefined;
   return rows[0] ? toPromotion(rows[0]) : undefined;
 }
 

@@ -313,6 +313,28 @@ describe("scrub", () => {
     expect(nodeIds(part.reconstructed)).toEqual(["root", "w1"]);
   });
 
+  it("a record that made no version (base == result: a refine that changed nothing, kept by the migration) leaves the chain where it was", async () => {
+    const { svc, store, id } = await seeded();
+    const v1 = await svc.applyOp({
+      blueprintId: id,
+      op: insert("root", widget("w1", "V")),
+      author: "a",
+    });
+    const log = (store as InMemoryAuthoringStore).ops.get(id) ?? [];
+    log.push({
+      ...(log[0] as (typeof log)[number]),
+      id: "noop",
+      seq: 1,
+      baseVersion: v1.versionHash as string,
+      resultVersion: v1.versionHash as string,
+      op: { type: "prompt", text: "tidy", materialized: [] },
+    });
+    const s = await svc.scrubBlueprint({ blueprintId: id });
+    expect(s.matchesStored).toBe(true);
+    expect(s.atSeq).toBe(1);
+    expect(s.storedVersion).toBe(v1.versionHash);
+  });
+
   it("a lineage with no ops scrubs to its genesis at seq -1", async () => {
     const { svc, id, genesis } = await seeded();
     expect(await svc.scrubBlueprint({ blueprintId: id })).toMatchObject({

@@ -113,3 +113,58 @@ Rules worth knowing:
 - **Fork barriers must be in the parent's history** (its own version or an ancestor).
 - **Not enforced here, for the A4b routes:** ownership of `ontoVersion` / merge operands / `atVersion` of a *foreign* lineage. `getAuthoringSummary(hash).lineageId` now makes that check one lookup.
 - **`authoring_hash_map.new_hash` is NOT unique.** Old to new is many-to-one (see above); `recordLegacySidecar` returns the other old hashes already on a new hash so the migration can report the collision.
+
+## The rehash migration (6.2 / A3) — `pnpm --filter @genui/server migrate:authoring`
+
+`store/migrations/2026-10-authoring-experience.ts` (+ `authoringPlan.ts`, `authoringCarry.ts`,
+`authoringCli.ts`) turns every `v_<40 hex>` authoring version into a sealed `sha256:` Experience and
+rewrites every pointer to it. **Dry run is the default**; `--confirm-live` is the only mode that writes;
+`--verify` re-runs scrub on the new hashes and prints `convertedAll`. One process at a time (advisory lock),
+idempotent, no drop (verify-then-drop is 6.3; `blueprint_versions` stays, read-only).
+
+| Phase | What | Transaction |
+|---|---|---|
+| 0 | additive DDL (`AUTHORING_REHASH_DDL`) | a dry run creates it inside its own transaction and rolls back |
+| 1 | per version, parents first: forward-convert, put the QuickJS scripts, **read them back from the content store**, run `proveIdentity` against those bytes, recompute the OLD address (tamper check), validate against the authoring catalogue, seal, store, record sidecar + proof | one per version |
+| 1.5 | per lineage, in memory: convert every op, replay `F(genesis)` + ops with `legacyBind` and compare each step to the stored result hash (scrub's `matchesStored`) | none |
+| 2 | rewrite ops / lineages / reports / approvals / promotions; carry authority by the rule below; census; record `schema_migrations` | ONE, tables locked |
+
+A **dry run executes the same code** inside one outer transaction (a savepoint per version) and rolls it
+back, so its report is what a live run produces and it writes nothing.
+
+### The carry rule (authority never crosses on anything but a proof)
+
+An **approved** approval is carried onto the new hash only if ALL hold, else it becomes `superseded` (history kept, pointers follow):
+(1) its version is `proven` (no blocking finding, no difference, the old address recomputes, the sidecar reads back, catalogue validation clean);
+(2) its lineage replays (Phase 1.5); (3) its report exists and is about that version;
+(4) **if its new hash is shared by other old versions (a collision), EVERY member was approved AND proven, else NONE is carried.**
+A *pending* approval is always superseded (U3); a *rejected* one stays rejected. A promotion is carried only if its version is proven,
+its lineage replays, the collision group agrees and the approval it cites was carried; otherwise the row is kept and marked
+`migration_status = 'uncarried'` (`getProduction` ignores it: nothing is in production). Each carried / not carried approval and
+promotion has a row in `app.authoring_migration_audit` (carried rows name the proof digest).
+
+A version with a blocking finding (`tied-order-reorders`, `sibling-order-reorders`, `message-params-unsupported`, `undeclared-prop`,
+`unknown-type`, `old-hash-mismatch`, ...) is **still migrated** (content preserved) and reported as unproven; it carries nothing.
+
+### Collisions
+
+Old to new is many-to-one (the floor is not in the hash; a bare title equals a keyed one). `authoring_hash_map.new_hash` is not unique.
+The report's `collisions` are re-derived from the table with `GROUP BY new_hash HAVING count(*) > 1` after Phase 2, never from a counter.
+
+### Added schema (all `IF NOT EXISTS`, none rewrites a row)
+
+`authoring_hash_map` += `proven`, `proof_digest`, `proof`, `migration_id`; `authoring_order_key_map(family_id, old_key, new_key)`;
+`authoring_report_map(old_report, new_report, ...)`; `authoring_migration_audit(id, kind, subject_id, old, new, migration_id)`
+(deterministic id: a re-run refreshes, never duplicates); `blueprint_promotions.migration_status`.
+
+### Lineages it does not migrate
+
+A lineage already in the new world (a `sha256:` genesis) is skipped, never quarantined. A lineage with an unconvertible version, a
+missing/unconverted referenced version, an unconvertible op or an unrepresentable order-key family is **quarantined**: left legacy,
+audited, and `schema_migrations` is NOT recorded (the boot guard stays closed; `--verify` says `convertedAll: false`).
+A lineage that converts but does not replay (`replay: mismatch`) is migrated, carries no authority, and is listed.
+
+### Gate without a production dataset (G2 skipped)
+
+`test/migrate-authoring.itest.ts` seeds a legacy database with genUI's OLD reducer and real `v_` hashes (forks, a merge, approvals,
+votes, promotions, a public link, a tamper, a reorder, `params`, two collisions), then proves the above.
