@@ -42,7 +42,7 @@ const experienceFor = (id: string) =>
 
 let pool: Pool;
 beforeAll(async () => {
-  pool = await migrateLoomDb();
+  pool = await migrateLoomDb({ legacy: true });
   experienceBlobs.attach(new PgContentStore(pool));
 });
 afterAll(async () => {

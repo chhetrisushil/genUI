@@ -21,6 +21,7 @@ import {
 } from "../authoringVersions";
 import { PgContentStore, type Queryable } from "../content";
 import { AUTHORING_REHASH_DDL } from "../migrate";
+import { DROP_MIGRATION_ID } from "./archive";
 import {
   collisionStateOf,
   decideApprovalCarry,
@@ -1570,6 +1571,8 @@ function summaryOf(
 // ── --verify ─────────────────────────────────────────────────────────────────
 
 export interface VerifyReport {
+  /** The legacy tables are gone (the drop ran); the numbers below are the recorded ones. */
+  dropped?: true;
   /** Every legacy version has a hash-map row, every pointer is new, every migrated lineage replays. */
   convertedAll: boolean;
   recorded: boolean;
@@ -1595,6 +1598,28 @@ export interface VerifyReport {
  * hash per op), so it scales with total ops, not rows - see the README.
  */
 export async function verifyAuthoring(c: PoolClient): Promise<VerifyReport> {
+  // After the drop (6.3 X1) there is no old table to compare against: the drop only commits when
+  // everything was converted or waived, and its recorded report says which.
+  const gone = (
+    await c.query(
+      "SELECT m.report FROM app.schema_migrations m WHERE m.id = $1 AND to_regclass('app.blueprint_versions') IS NULL",
+      [DROP_MIGRATION_ID]
+    )
+  ).rows[0] as
+    | { report: { readiness?: { authoring?: { convertedAll?: boolean } } } | null }
+    | undefined;
+  if (gone !== undefined)
+    return {
+      convertedAll: gone.report?.readiness?.authoring?.convertedAll ?? true,
+      dropped: true,
+      recorded: true,
+      legacyVersions: 0,
+      unmapped: [],
+      legacyPointers: 0,
+      lineagesChecked: 0,
+      replayMismatches: [],
+      unprovenWithAuthority: [],
+    };
   const recorded =
     ((await c.query("SELECT 1 FROM app.schema_migrations WHERE id = $1", [MIGRATION_ID]))
       .rowCount ?? 0) > 0;

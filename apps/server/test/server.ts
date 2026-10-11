@@ -48,11 +48,25 @@ async function waitForHealth(baseUrl: string, timeoutMs: number, log: () => stri
  * model (loads GEMINI_API_KEY from the repo .env) — used only by the opt-in
  * live-LLM verification, never the hermetic suite. */
 export async function startTestServer(
-  opts: { offline?: boolean; localesDir?: string } = {}
+  opts: {
+    offline?: boolean;
+    localesDir?: string;
+    /** Boot against THIS loom database (a scratch one the caller built) instead of the shared test DB; it is not migrated here. */
+    loomUrl?: string;
+    /** Ports for a second server beside the shared-DB one (default: the suite's). */
+    ports?: { http: number; mcp: number; mcpApps: number };
+  } = {}
 ): Promise<TestServer> {
   // Prepare schema + seed + users before boot (main.ts exits without them).
-  const [loom, domain] = await Promise.all([migrateLoomDb(), seedDomainDb()]);
-  await Promise.all([loom.end(), domain.end()]);
+  const loomUrl = opts.loomUrl ?? TEST_LOOM_URL;
+  const [loom, domain] = await Promise.all([
+    opts.loomUrl === undefined ? migrateLoomDb() : Promise.resolve(undefined),
+    seedDomainDb(),
+  ]);
+  await Promise.all([loom?.end(), domain.end()]);
+  const HTTP = opts.ports?.http ?? HTTP_PORT;
+  const MCP = opts.ports?.mcp ?? MCP_PORT;
+  const MCP_APPS = opts.ports?.mcpApps ?? MCP_APPS_PORT;
 
   const child: ChildProcess = spawn(TSX_BIN, ["app/main.ts"], {
     cwd: SERVER_DIR,
@@ -60,13 +74,13 @@ export async function startTestServer(
       ...process.env,
       // Omit the offline flag for a live run so .env's key drives real Gemini.
       ...(opts.offline === false ? {} : { GENUI_LLM_OFFLINE: "1" }),
-      DATABASE_URL_LOOM: TEST_LOOM_URL,
+      DATABASE_URL_LOOM: loomUrl,
       DATABASE_URL_DOMAIN: TEST_DOMAIN_URL,
-      GENUI_HTTP_PORT: String(HTTP_PORT),
-      GENUI_MCP_PORT: String(MCP_PORT),
+      GENUI_HTTP_PORT: String(HTTP),
+      GENUI_MCP_PORT: String(MCP),
       // The outbound MCP Apps server, on its own port so a dev server on the
       // default 8789 doesn't collide with the suite.
-      GENUI_MCP_APPS_PORT: String(MCP_APPS_PORT),
+      GENUI_MCP_APPS_PORT: String(MCP_APPS),
       GENUI_MCP_APPS_PRINCIPAL: "alice",
       GENUI_MCP_APPS_TOKEN: MCP_APPS_TOKEN,
       GENUI_AUTH_SECRET: "test-secret",
@@ -86,7 +100,7 @@ export async function startTestServer(
   child.stderr?.on("data", capture);
   const logs = () => buf;
 
-  const baseUrl = `http://localhost:${HTTP_PORT}`;
+  const baseUrl = `http://localhost:${HTTP}`;
   const exited = new Promise<never>((_, reject) =>
     child.once("exit", (code) => reject(new Error(`server exited early (code ${code})\n${logs()}`)))
   );
@@ -98,7 +112,7 @@ export async function startTestServer(
       await Promise.race([once(child, "exit"), new Promise((r) => setTimeout(r, 5000))]);
     }
   };
-  return { baseUrl, mcpAppsUrl: `http://localhost:${MCP_APPS_PORT}`, logs, close };
+  return { baseUrl, mcpAppsUrl: `http://localhost:${MCP_APPS}`, logs, close };
 }
 
 // ── HTTP client helpers ──────────────────────────────────────────────────────

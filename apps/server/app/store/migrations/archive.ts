@@ -1,15 +1,14 @@
-// ── The `app.legacy_archive` contract (X1 creates it; V1 only DEFINES it) ────
+// ── The `app.legacy_archive` contract (V1 defined it; X1 creates and fills it) ──
 // X1 copies bytes into this table before it deletes them, so the drop is lossy only where an
-// operator signed for it and lossless everywhere else. V1 creates NOTHING (`migrate:status` stays
-// read-only); this module is the typed contract X1 implements and `migrate:status` reports against,
-// so the plan an operator reads before the drop is the plan the drop executes.
+// operator signed for it and lossless everywhere else. `migrate:status` stays read-only and reports
+// against this contract, so the plan an operator reads before the drop is the plan the drop executes.
 //
 // USER RULING (V1 review): an UNPROVEN authoring version (`authoring_hash_map.proven = false`) is
 // ALWAYS archived: X1 copies its original `blueprint_versions` row into `legacy_archive` before it
 // drops that table. It is neither a blocker nor a waiver - the bytes are simply kept, in the DB.
 // A waived subject (a signed waiver) is archived the same way, before its rows are deleted.
 
-/** X1's DDL for the archive table (documentation only here; nothing in V1 executes it). */
+/** The archive table's DDL: `2026-10-drop-legacy` runs it inside its transaction. */
 export const LEGACY_ARCHIVE_DDL = `
 CREATE TABLE IF NOT EXISTS app.legacy_archive (
   kind           text        NOT NULL,   -- one of LEGACY_ARCHIVE_KINDS
@@ -59,3 +58,12 @@ export interface ArchivePlan {
   /** The unproven versions, named, so the operator sees exactly which bytes are kept. */
   unprovenVersions: { oldHash: string; newHash: string; lineage: string }[];
 }
+
+// ── Ids shared by the drop migration, the boot guard and the status tooling ──
+// Kept here (a module with no imports) so the boot guard can name the drop without importing the
+// migration, and the migration can name the guard's marker without importing the app's database pool.
+
+/** The drop migration's row in `app.schema_migrations` (its presence IS the post-drop state). */
+export const DROP_MIGRATION_ID = "2026-10-drop-legacy" as const;
+/** The marker a passing 6.3 boot records; the drop requires it (proof a 6.3 server has run here). */
+export const SCHEMA_GENERATION_ID = "2026-10-schema-generation-6.3" as const;

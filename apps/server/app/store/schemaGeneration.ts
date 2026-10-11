@@ -1,6 +1,7 @@
 import type { PoolClient } from "pg";
 import type { Queryable } from "./content";
 import { appDb } from "./db";
+import { DROP_MIGRATION_ID, SCHEMA_GENERATION_ID } from "./migrations/archive";
 import { verifyDashboards } from "./migrations/dashboardsVerify";
 import { DEFAULT_ALLOWED_SIGNERS } from "./migrations/statusCli";
 import {
@@ -44,12 +45,72 @@ import {
 // records `SCHEMA_GENERATION_ID` in `app.schema_migrations`, which is the proof the drop migration
 // (X1) requires that a 6.3 server has run against this database. A fresh database passes.
 //
+// It also reads where the database stands relative to the legacy DROP (`readDropState`, 6.3 X1) and
+// refuses a database whose schema and record disagree: the drop recorded but the old objects still
+// there (a restored older dump), or the old objects gone with no drop recorded (dropped by hand).
+// `fresh`, `pre-drop` (drop pending) and `post-drop` boot. `app.legacy_archive` rows are INTEGRITY
+// evidence only here (the app role can write that table); the signature that authorizes a deletion
+// is verified by the drop migration, before it deletes.
+//
 // The authoring side has its own, softer guard (`authoringReady`): an unmigrated authoring store
 // answers 503 on /api/authoring/* but the server still boots. Dashboards are the end-user surface
 // and have no such degraded mode.
 
 /** The marker a passing boot writes into `app.schema_migrations` (X1 precondition 5). */
-export const SCHEMA_GENERATION_ID = "2026-10-schema-generation-6.3";
+export { SCHEMA_GENERATION_ID };
+
+/**
+ * Where the database stands relative to the legacy drop (6.3 X1):
+ *   - `fresh`     a baseline that never had the old objects: no `blueprint_versions`, no legacy
+ *                 checkpoint columns, no trace of either old migration or a `v_` pointer.
+ *   - `pre-drop`  `blueprint_versions` exists, the drop is not recorded: the 6.2 world, drop pending.
+ *   - `post-drop` the drop is recorded AND the old objects are gone.
+ * Anything else is a database whose schema and record disagree, which REFUSES to start.
+ */
+export type DropState = "fresh" | "pre-drop" | "post-drop";
+
+export interface DropStateReading {
+  state: DropState | "inconsistent";
+  /** Why it is inconsistent (the refusal text). */
+  problem?: string;
+}
+
+/** Reads (never writes) which of the three states the database is in, or why it is none of them. */
+export async function readDropState(db: Queryable = appDb): Promise<DropStateReading> {
+  const { rows } = await db.query<{
+    bv: boolean;
+    cols: boolean;
+    dropped: boolean;
+    old_migrations: boolean;
+    v_pointers: boolean;
+  }>(
+    `SELECT to_regclass('app.blueprint_versions') IS NOT NULL AS bv,
+            EXISTS (SELECT 1 FROM information_schema.columns
+                     WHERE table_schema = 'app' AND table_name = 'checkpoints'
+                       AND column_name IN ('public_layout', 'private_manifest')) AS cols,
+            EXISTS (SELECT 1 FROM app.schema_migrations WHERE id = $1) AS dropped,
+            EXISTS (SELECT 1 FROM app.schema_migrations WHERE id = ANY($2)) AS old_migrations,
+            EXISTS (SELECT 1 FROM app.blueprint_lineages
+                     WHERE genesis_version ~ '^v_[0-9a-f]{40}$' OR head_version ~ '^v_[0-9a-f]{40}$') AS v_pointers`,
+    [DROP_MIGRATION_ID, ["2026-09-23-dashboards-experience", "2026-10-authoring-experience"]]
+  );
+  const r = rows[0];
+  if (r === undefined) return { state: "fresh" };
+  if (r.dropped)
+    return r.bv || r.cols
+      ? {
+          state: "inconsistent",
+          problem: `${DROP_MIGRATION_ID} is recorded but ${[r.bv ? "app.blueprint_versions" : "", r.cols ? "the legacy checkpoint columns" : ""].filter(Boolean).join(" and ")} still exist: this database was restored from before the drop, or the record was copied across. Restore the post-drop database (or the pre-drop pg_dump and deploy 6.2), then start again.`,
+        }
+      : { state: "post-drop" };
+  if (r.bv) return { state: "pre-drop" };
+  if (r.cols || r.old_migrations || r.v_pointers)
+    return {
+      state: "inconsistent",
+      problem: `app.blueprint_versions is gone but ${DROP_MIGRATION_ID} is not recorded${r.cols ? " and the legacy checkpoint columns remain" : ""}${r.old_migrations ? " (an earlier migration is recorded, so this was a pre-6.3 database)" : ""}${r.v_pointers ? " (lineages still point at v_ hashes)" : ""}: something was dropped by hand. Restore it, then run migrate:drop-legacy.`,
+    };
+  return { state: "fresh" };
+}
 
 /** How many unconverted checkpoints the refusal names (the count is always complete). */
 export const SAMPLE_SIZE = 10;
@@ -75,6 +136,8 @@ export interface SchemaGenerationState {
   waiverProblems: string[];
   /** sha256 of the waiver file's bytes, when one was supplied and read. */
   waiverFileSha256?: string;
+  /** Where the database stands relative to the legacy drop (see `DropState`). */
+  dropState: DropState | "inconsistent";
 }
 
 /** Whatever refuses boot: carries the full operator-facing message. */
@@ -135,6 +198,19 @@ export async function readSchemaGeneration(
   db: Queryable = appDb,
   env: NodeJS.ProcessEnv = process.env
 ): Promise<SchemaGenerationState> {
+  const drop = await readDropState(db);
+  if (drop.state === "inconsistent")
+    throw new SchemaGenerationRefused(
+      `[genui] REFUSING TO START: the database schema and the migration record disagree.\n        ${drop.problem}`,
+      {
+        unconverted: 0,
+        sample: [],
+        archived: 0,
+        waived: 0,
+        waiverProblems: [],
+        dropState: "inconsistent",
+      }
+    );
   const { rows } = await db.query<{
     id: string;
     dashboard_id: string;
@@ -151,6 +227,7 @@ export async function readSchemaGeneration(
     archived: 0,
     waived: 0,
     waiverProblems: [],
+    dropState: drop.state,
   };
   if (rows.length === 0) return state;
 
@@ -181,7 +258,13 @@ export async function readSchemaGeneration(
   const open = rows.filter((r) => r.no_version && !archivedIds.has(r.id));
   const waivedIds = new Set<string>();
   const cfg = waiverEnv(env);
-  if (open.length > 0 && cfg.file !== undefined) {
+  if (open.length > 0 && cfg.file !== undefined && drop.state === "post-drop") {
+    // The legacy columns are gone: a waiver can no longer take effect (the drop's own archive rows,
+    // above, are the only evidence), and the conversion probe below reads those columns.
+    state.waiverProblems.push(
+      `the legacy drop already ran (${DROP_MIGRATION_ID}): a waiver can no longer cover a checkpoint, only an archive row written by the drop does`
+    );
+  } else if (open.length > 0 && cfg.file !== undefined) {
     let loaded: LoadedWaivers | undefined;
     try {
       loaded = loadWaiverFile(cfg.file);

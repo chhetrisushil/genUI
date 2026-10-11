@@ -91,7 +91,7 @@ async function boot(): Promise<void> {
 }
 
 beforeAll(async () => {
-  pool = await migrateLoomDb();
+  pool = await migrateLoomDb({ legacy: true });
   experienceBlobs.attach(new PgContentStore(pool));
   await resetAppTables(pool);
   localesDir = fs.mkdtempSync(path.join(os.tmpdir(), "genui-authoring-i18n-"));

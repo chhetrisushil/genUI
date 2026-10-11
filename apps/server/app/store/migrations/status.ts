@@ -11,7 +11,12 @@ import {
   quote,
   verifyAuthoring,
 } from "./2026-10-authoring-experience";
-import { type ArchivePlan, type ArchivePlanClass, UNPROVEN_VERSION_KIND } from "./archive";
+import {
+  type ArchivePlan,
+  type ArchivePlanClass,
+  DROP_MIGRATION_ID,
+  UNPROVEN_VERSION_KIND,
+} from "./archive";
 import { verifyDashboards } from "./dashboardsVerify";
 import {
   type LoadedWaivers,
@@ -72,6 +77,8 @@ export interface Blocker {
 
 export interface StatusReport {
   readyToDrop: boolean;
+  /** The drop migration already ran: there is nothing left to check (the recorded report is the answer). */
+  dropped?: true;
   dashboards: { recorded: boolean; convertedAll: boolean };
   authoring: { recorded: boolean; convertedAll: boolean };
   blockers: Blocker[];
@@ -106,10 +113,41 @@ async function heldAdvisoryLocks(c: PoolClient, keys: Record<string, number>): P
     .map(([name]) => name);
 }
 
+/** The recorded drop report when the legacy world is already gone (the record AND the schema agree), else undefined. */
+export async function recordedDrop(
+  c: Pick<PoolClient, "query">
+): Promise<Record<string, any> | undefined> {
+  const { rows } = await c.query<{ report: Record<string, any> | null; bv: string | null }>(
+    "SELECT m.report, to_regclass('app.blueprint_versions')::text AS bv FROM app.schema_migrations m WHERE m.id = $1",
+    [DROP_MIGRATION_ID]
+  );
+  const r = rows[0];
+  return r === undefined || r.bv !== null ? undefined : (r.report ?? {});
+}
+
 export async function migrateStatus(
   c: PoolClient,
   opts: StatusOptions = {}
 ): Promise<StatusReport> {
+  // After the drop the old tables are gone and every query below would throw; the migration's own
+  // recorded report is the answer (it only commits when everything was converted or waived).
+  const dropped = await recordedDrop(c);
+  if (dropped !== undefined)
+    return {
+      readyToDrop: true,
+      dropped: true,
+      dashboards: {
+        recorded: true,
+        convertedAll: dropped.readiness?.dashboards?.convertedAll ?? true,
+      },
+      authoring: {
+        recorded: true,
+        convertedAll: dropped.readiness?.authoring?.convertedAll ?? true,
+      },
+      blockers: [],
+      waiverErrors: [],
+      archivePlan: { classes: [], totalArchiveRows: 0, unprovenVersions: [] },
+    };
   const dash = await verifyDashboards(c);
   const auth = await verifyAuthoring(c);
   const pending: Pending[] = [];

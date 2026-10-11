@@ -145,6 +145,10 @@ export async function runStatusCli(
       };
       fs.writeFileSync(out, JSON.stringify(slim, null, 2));
     }
+    if (s.dropped === true)
+      log(
+        "the legacy drop already ran (2026-10-drop-legacy is recorded): nothing is left to check"
+      );
     log(`dashboards: recorded ${s.dashboards.recorded}, convertedAll ${s.dashboards.convertedAll}`);
     log(`authoring:  recorded ${s.authoring.recorded}, convertedAll ${s.authoring.convertedAll}`);
     const classes = new Map<string, number>();

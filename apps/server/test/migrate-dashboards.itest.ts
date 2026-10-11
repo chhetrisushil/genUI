@@ -66,7 +66,7 @@ vi.mock("../app/store/migrations/legacy/legacyConversion", async (importOriginal
 
 let pool: Pool;
 beforeAll(async () => {
-  pool = await migrateLoomDb();
+  pool = await migrateLoomDb({ legacy: true });
   await resetAppTables(pool);
   const durable = new PgContentStore(pool);
   experienceBlobs.attach(durable);

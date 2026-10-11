@@ -11,6 +11,7 @@
     "migrate:dashboards": "tsx scripts/migrate-dashboards.ts",
     "migrate:authoring": "tsx scripts/migrate-authoring.ts",
     "migrate:status": "tsx scripts/migrate-status.ts",
+    "migrate:drop-legacy": "tsx scripts/migrate-drop-legacy.ts",
     "gen": "loom gen --dir app",
     "//loom:analyze": "loom-compile writes its manifest into <outDir> but never creates <outDir> itself — it only mkdirs per transformed file, so a clean checkout with nothing to transform fails with ENOENT. mkdir -p makes the step independent of that.",
     "loom:analyze": "mkdir -p .loom && loom-compile app .loom && cp .loom/loom-manifest.json loom-manifest.json",

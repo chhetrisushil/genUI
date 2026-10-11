@@ -47,7 +47,7 @@ const world = haveSsh
 const tmpFiles: string[] = [];
 
 beforeAll(async () => {
-  pool = await migrateLoomDb();
+  pool = await migrateLoomDb({ legacy: true });
   await (await seedDomainDb()).end(); // main.ts sanity-checks the domain seed
   const stale = await pool.query("SELECT 1 FROM app.checkpoints WHERE version_hash IS NULL");
   // The suite before this one must have left the database clean (it is the contract the other

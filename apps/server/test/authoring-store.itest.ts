@@ -34,7 +34,7 @@ const svc = () =>
   });
 
 beforeAll(async () => {
-  pool = await migrateLoomDb();
+  pool = await migrateLoomDb({ legacy: true });
   experienceBlobs.attach(new PgContentStore(pool));
 }, 60_000);
 afterAll(async () => {

@@ -48,7 +48,7 @@ const svc = () =>
   });
 
 beforeAll(async () => {
-  pool = await migrateLoomDb();
+  pool = await migrateLoomDb({ legacy: true });
   experienceBlobs.attach(new PgContentStore(pool));
 }, 90_000);
 afterAll(async () => {
@@ -144,7 +144,7 @@ describe("the authoring rehash — main world", () => {
     expect(dry.versions.wouldConvert).toBeGreaterThan(20);
     expect(dry.recorded).toBe(false);
     // restore the additive schema for the live run (the server's boot does this)
-    await migrateLoomDb().then((p) => p.end());
+    await migrateLoomDb({ legacy: true }).then((p) => p.end());
   }, 90_000);
 
   it("the CLI defaults to a dry run too, and refuses ambiguous or malformed arguments", async () => {

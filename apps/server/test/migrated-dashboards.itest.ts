@@ -29,7 +29,7 @@ beforeAll(async () => {
   serverUrl = server.baseUrl;
   close = server.close;
   alice = apiClient(serverUrl, await login(serverUrl, "alice"));
-  pool = await migrateLoomDb();
+  pool = await migrateLoomDb({ legacy: true });
   const durable = new PgContentStore(pool);
   experienceBlobs.attach(durable);
   scripts.attach(durable);
