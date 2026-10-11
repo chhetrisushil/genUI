@@ -53,6 +53,9 @@ function gxElementViolations(source: string): string[] {
     ["customElements.define", /customElements\.define\(\s*["'`]gx-/],
     ["static tag", /static\s+(?:readonly\s+)?tag\s*=\s*["'`]gx-/],
     ["template tag", /<\/?gx-[a-z]/],
+    ["createElement", /createElement\(\s*["'`]gx-/],
+    // A gx- TAG inside a selector; `[data-gx-*]` is not a tag (preceded by "-").
+    ["selector", /(?:querySelector(?:All)?|closest|matches)\(\s*["'`][^"'`]*(?<![-\w])gx-[a-z]/],
   ];
   return patterns.filter(([, re]) => re.test(source)).map(([why]) => why);
 }
@@ -78,8 +81,23 @@ function sourceRoots(): string[] {
       roots.push(path.join(REPO, group, e.name, "src"));
     }
   }
-  roots.push(path.join(REPO, "apps/server/app"), path.join(REPO, "apps/server/scripts"));
+  roots.push(
+    path.join(REPO, "apps/server/app"),
+    path.join(REPO, "apps/server/scripts"),
+    path.join(REPO, "e2e")
+  );
   return roots;
+}
+
+/** HTML entry points that sit beside an app's `src` (index.html, public.html, ...). */
+function appHtmlFiles(): string[] {
+  const out: string[] = [];
+  for (const e of fs.readdirSync(path.join(REPO, "apps"), { withFileTypes: true })) {
+    if (!e.isDirectory()) continue;
+    const dir = path.join(REPO, "apps", e.name);
+    for (const f of fs.readdirSync(dir)) if (f.endsWith(".html")) out.push(path.join(dir, f));
+  }
+  return out;
 }
 
 describe("G-B: deleted packages stay deleted", () => {
@@ -130,7 +148,7 @@ describe("G-B: deleted packages stay deleted", () => {
 
 describe("G-C: no gx-* custom element", () => {
   it("no source defines or draws a gx-* element", () => {
-    const files = sourceRoots().flatMap((r) => walk(r));
+    const files = [...sourceRoots().flatMap((r) => walk(r)), ...appHtmlFiles()];
     expect(files.length).toBeGreaterThan(100); // not vacuous
     const self = path.join(REPO, "apps/server/app/experience/noLegacyWorld.test.ts");
     const bad: string[] = [];
@@ -152,6 +170,12 @@ describe("G-C: no gx-* custom element", () => {
     );
     expect(gxElementViolations(`static tag = "${tag}";`)).toContain("static tag");
     expect(gxElementViolations(`html\`<${tag}></${tag}>\``)).toContain("template tag");
+    expect(gxElementViolations(`document.createElement("${tag}")`)).toContain("createElement");
+    expect(gxElementViolations(`root.querySelectorAll("main ${tag}")`)).toContain("selector");
+    expect(gxElementViolations(`el.closest('${tag}')`)).toContain("selector");
+    // Not tags: a data attribute selector and a CSS token.
+    expect(gxElementViolations(`el.querySelector("[data-${tag}]")`)).toEqual([]);
+    expect(gxElementViolations(`color: var(--${tag});`)).toEqual([]);
   });
 
   it("ignores the --gx-* CSS tokens and data-gx-* attributes (the theming contract)", () => {

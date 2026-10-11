@@ -1,6 +1,6 @@
 import { defineConfig } from "vitest/config";
 
-// happy-dom, as packages/widgets-lit: Lit renders into shadow roots with constructable stylesheets.
+// happy-dom: Lit renders into shadow roots with constructable stylesheets.
 // `dedupe: ["lit"]`: genUI's Lit and the linked loom-ui's would otherwise load twice (the same
 // rule as the vite configs), and two Lits cannot share one element's update cycle.
 export default defineConfig({
