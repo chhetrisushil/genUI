@@ -71,8 +71,19 @@ export function inReadingOrder(widgets: readonly FlatWidget[]): FlatWidget[] {
   );
 }
 
+/**
+ * A widget WITHHELD for the surface's audience (Blueprint IR 2.5.0 `source.redacted`): every
+ * reader here draws a placeholder and carries no value, title, text or handle for it. Written
+ * against the shape (`{ type: "redacted", version: "1", redacted: true }`), not the IR type, so it
+ * holds on a pin that predates the field.
+ */
+export function isRedacted(widget: Widget): boolean {
+  return (widget.source as { redacted?: unknown } | undefined)?.redacted === true;
+}
+
 /** The hydration handle a widget's binding reads (`values.<handle>`), or undefined if unbound. */
 export function handleOf(widget: Widget): string | undefined {
+  if (isRedacted(widget)) return undefined; // a withheld widget binds no value
   const path = widget.binding?.path;
   const prefix = `${HYDRATION_VALUES_PREFIX}.`;
   return path?.startsWith(prefix) ? path.slice(prefix.length) : undefined;

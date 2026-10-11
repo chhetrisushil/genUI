@@ -132,7 +132,7 @@ describe("studio-page head re-reads", () => {
   it("a display edit that LANDED but whose re-read failed is a stale-view notice, not a failed edit", async () => {
     const edit = vi
       .spyOn(client, "deterministicEdit")
-      .mockResolvedValue({ layout: detail("v2").layout, checkpointId: "c2" });
+      .mockResolvedValue({ layout: detail("v2").layout as never, checkpointId: "c2" });
     const page = await mount();
     getDashboard.mockRejectedValue(new Error("GET /api/dashboards/d failed"));
     await refineHide(page);
@@ -148,7 +148,7 @@ describe("studio-page head re-reads", () => {
 
   it("a display edit that landed shows the re-read head", async () => {
     vi.spyOn(client, "deterministicEdit").mockResolvedValue({
-      layout: detail("v2").layout,
+      layout: detail("v2").layout as never,
       checkpointId: "c2",
     });
     const page = await mount();
@@ -172,7 +172,7 @@ describe("studio-page head re-reads", () => {
 
   it("restore whose re-read fails says the view is stale rather than confirming it", async () => {
     vi.spyOn(client, "restoreCheckpoint").mockResolvedValue({
-      layout: detail("v2").layout,
+      layout: detail("v2").layout as never,
       checkpointId: "c3",
     });
     const page = await mount();

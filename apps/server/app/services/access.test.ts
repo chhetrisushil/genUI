@@ -21,7 +21,17 @@ import { getDashboard, getSnapshotScope } from "../store/dashboards";
 import { recordShareVisit } from "../store/shareVisits";
 import { getShare } from "../store/shares";
 import { getUser } from "../store/users";
-import { canComment, canEdit, canManage, canView, requireAccess, resolveAccess } from "./access";
+import {
+  canComment,
+  canEdit,
+  canManage,
+  canView,
+  requireAccess,
+  requireView,
+  resolveAccess,
+  resolveShareAccess,
+  shareTokenFor,
+} from "./access";
 
 const asDash = (over: Record<string, unknown>) =>
   over as unknown as Awaited<ReturnType<typeof getDashboard>>;
@@ -150,5 +160,49 @@ describe("resolveAccess", () => {
     vi.mocked(getUser).mockResolvedValue({ id: "carol", name: "Carol", allowedRegions: [] });
     expect(await resolveAccess("carol", "dash_1", "tok")).toBe("review");
     expect(await resolveAccess("dave", "dash_1", "tok")).toBe("none");
+  });
+});
+
+describe("the snapshot constraint rides on the resolved access", () => {
+  it("a snapshot recipient resolves to review WITH the frozen checkpoint; a live review link does not", async () => {
+    vi.mocked(getDashboard).mockResolvedValue(asDash({ ownerId: "alice" }));
+    vi.mocked(getShare).mockResolvedValue(
+      asShare({ dashboardId: "dash_1", mode: "snapshot", checkpointId: "ck_frozen" })
+    );
+    expect(await resolveShareAccess("bob", "dash_1", "tok")).toEqual({
+      level: "review",
+      frozenCheckpointId: "ck_frozen",
+    });
+    vi.mocked(getShare).mockResolvedValue(
+      asShare({ dashboardId: "dash_1", mode: "live", access: "review" })
+    );
+    expect(await resolveShareAccess("bob", "dash_1", "tok")).toEqual({ level: "review" });
+  });
+
+  it("the owner is never frozen, even holding a snapshot token", async () => {
+    vi.mocked(getDashboard).mockResolvedValue(asDash({ ownerId: "alice" }));
+    vi.mocked(getShare).mockResolvedValue(
+      asShare({ dashboardId: "dash_1", mode: "snapshot", checkpointId: "ck_frozen" })
+    );
+    expect(await resolveShareAccess("alice", "dash_1", "tok")).toEqual({ level: "owner" });
+  });
+
+  it("one precedence: a body token outranks the header/query one", () => {
+    expect(shareTokenFor("hdr", "body")).toBe("body");
+    expect(shareTokenFor("hdr")).toBe("hdr");
+    expect(shareTokenFor(undefined)).toBeUndefined();
+  });
+
+  it("requireView: refuse-frozen is a 404 for a snapshot recipient, frozen-aware hands back the id, no view is 403", () => {
+    const frozen = { level: "review", frozenCheckpointId: "ck_frozen" } as const;
+    expect(() => requireView(frozen, "refuse-frozen")).toThrow(
+      expect.objectContaining({ status: 404 })
+    );
+    expect(requireView(frozen, "frozen-aware")).toBe("ck_frozen");
+    expect(requireView(frozen, "exempt-comments")).toBe("ck_frozen");
+    expect(requireView({ level: "review" }, "refuse-frozen")).toBeUndefined();
+    expect(() => requireView({ level: "none" }, "frozen-aware")).toThrow(
+      expect.objectContaining({ status: 403 })
+    );
   });
 });

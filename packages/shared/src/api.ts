@@ -74,7 +74,8 @@ export interface ServedExperience {
 }
 
 export interface DashboardDetail extends ServedExperience {
-  layout: PublicLayoutSchema;
+  /** The head's legacy layout, for the studio (edit rights only; absent for a viewer). */
+  layout?: PublicLayoutSchema;
   meta: DashboardSummary & {
     currentCheckpointId: string;
     forkedFrom?: string;
@@ -337,7 +338,8 @@ export interface CheckpointInfo {
 }
 
 export interface CheckpointDetail extends CheckpointInfo {
-  layout: PublicLayoutSchema;
+  /** The legacy public layout (a compat field): sent to EDIT rights only, never to a viewer. */
+  layout?: PublicLayoutSchema;
   /** The sealed Experience version this checkpoint is; absent on an unmigrated legacy row. */
   versionHash?: string;
 }

@@ -692,6 +692,7 @@
   "this change can't be saved to the legacy view yet": "this change can't be saved to the legacy view yet",
   "this dashboard cannot be displayed": "this dashboard cannot be displayed",
   "this dashboard was modified concurrently — please reload and retry": "this dashboard was modified concurrently — please reload and retry",
+  "this dashboard's layout is only served to its editors": "this dashboard's layout is only served to its editors",
   "this genUI MCP server has no principal configured — set GENUI_MCP_APPS_PRINCIPAL to a genUI user id": "this genUI MCP server has no principal configured — set GENUI_MCP_APPS_PRINCIPAL to a genUI user id",
   "this page requires a viewer token (set the viewer-token attribute)": "this page requires a viewer token (set the viewer-token attribute)",
   "this snapshot contains regions outside your access": "this snapshot contains regions outside your access",

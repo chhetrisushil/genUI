@@ -18,6 +18,7 @@ const dash = { ownerId: "carol", currentCheckpointId: "ck_1" } as Awaited<
 
 describe("hydrateTarget — which checkpoint a hydrate reads, whose it is, and whether it is the head", () => {
   beforeEach(() => {
+    vi.clearAllMocks();
     vi.mocked(store.getCheckpoint).mockResolvedValue(ckpt);
     vi.mocked(store.getHead).mockResolvedValue(ckpt);
     vi.mocked(store.getDashboard).mockResolvedValue(dash);
@@ -53,6 +54,26 @@ describe("hydrateTarget — which checkpoint a hydrate reads, whose it is, and w
   it("an unknown or snapshot share is 404", async () => {
     vi.mocked(getShare).mockResolvedValue(undefined);
     await expect(hydrateTarget({ dashboardId: "d", shareToken: "x" })).rejects.toMatchObject({
+      status: 404,
+    });
+  });
+
+  // A snapshot recipient's resolved access freezes the target, whichever carrier brought the token.
+  it("a frozen checkpoint is the ONLY target: not the head, and any other checkpointId is 404", async () => {
+    const frozen = { id: "ck_old", dashboardId: "dash_1" } as store.CheckpointRecord;
+    vi.mocked(store.getCheckpoint).mockImplementation(async (id: string) =>
+      id === "ck_old" ? frozen : ckpt
+    );
+    const t = await hydrateTarget({ dashboardId: "dash_1" }, "ck_old");
+    expect(t.checkpoint).toBe(frozen);
+    expect(t.isHead).toBe(false);
+    expect(store.getHead).not.toHaveBeenCalled();
+    // naming the head, or anything else, beside the frozen one is refused
+    await expect(
+      hydrateTarget({ dashboardId: "dash_1", checkpointId: "ck_1" }, "ck_old")
+    ).rejects.toMatchObject({ status: 404 });
+    // the frozen checkpoint belongs to the requested dashboard
+    await expect(hydrateTarget({ dashboardId: "other" }, "ck_old")).rejects.toMatchObject({
       status: 404,
     });
   });

@@ -1296,9 +1296,11 @@ export async function hydrate(
    * (`repairsOnLoad`, Decision 12). Omitted = a viewer: report-and-proceed, nothing written. */
   access: AccessLevel = "none",
   /** Internal: a follower re-running once against the leader's repaired head. */
-  followUp = false
+  followUp = false,
+  /** The checkpoint a SNAPSHOT link froze (the request's resolved access): the only target. */
+  frozenCheckpointId?: string
 ): Promise<HydrationResponse> {
-  const { checkpoint, dashboardOwner, isHead } = await hydrateTarget(req);
+  const { checkpoint, dashboardOwner, isHead } = await hydrateTarget(req, frozenCheckpointId);
   const repairs = repairsOnLoad(access, isHead);
 
   // Reads never convert: a legacy row is served by the legacy path until a writer converts it.
@@ -1348,7 +1350,7 @@ export async function hydrate(
     const mine = new Set(served.drifts.map((d) => d.handle));
     const covered = outcome?.handles ?? new Set<string>();
     if (!leader && outcome !== undefined && !followUp && [...mine].some((h) => !covered.has(h)))
-      return hydrate(req, viewerId, locale, access, true);
+      return hydrate(req, viewerId, locale, access, true, frozenCheckpointId);
     if (outcome !== undefined) {
       // Serve the repaired handles again, against the NEW artifact.
       const again = req.requests.filter((r) => outcome.handles.has(r.opaqueHandle));
@@ -1836,9 +1838,10 @@ export async function applyLayoutOps(
     if (!ops.every(isLayoutOp)) throw new UserFacingError("not-migrated", 409);
     return applyLayoutOpsLegacy(dashboardId, userId, head, ops, label, kind);
   }
-  // A loom-ui `setProps` that writes a display key (hide/show a table column or chart series) is
-  // held to the same rule as the deterministic `/edit` (whitelisted keys, string arrays): the
-  // admission rules for a widget's own props do not cover what a DISPLAY projection may carry.
+  // Only the DISPLAY keys of a loom-ui `setProps` patch (hide/show a table column or chart series)
+  // are validated here, by the `/edit` rule (each a string[]): the admission rules for a widget's
+  // own props do not cover what a display projection may carry. Every other key in the patch is
+  // NOT checked here and passes exactly as before — that is the admission rules' job.
   for (const o of ops)
     if (!isLayoutOp(o) && o.type === "setProps")
       assertDisplayConfig(

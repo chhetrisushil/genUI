@@ -11,7 +11,13 @@ import {
   isAction,
 } from "@loom/plugin-a2ui";
 import { a2uiCatalogFor } from "../compose/catalogue";
-import { flattenWidgets, handleOf, inReadingOrder, typeOf } from "../experience/blueprintWidgets";
+import {
+  flattenWidgets,
+  handleOf,
+  inReadingOrder,
+  isRedacted,
+  typeOf,
+} from "../experience/blueprintWidgets";
 
 // ── A2UI egress projection (Phase 4; ported to the compiled Blueprint in slice 6.2) ──────────
 //
@@ -46,6 +52,8 @@ function projectWidget(
   data: Record<string, CanonicalDataShape>,
   dataModel: Record<string, unknown>
 ): ComponentInstance {
+  // A withheld widget is a bare placeholder: no title, props, text or data.
+  if (isRedacted(w)) return { id: w.id, component: "redacted" };
   const props = w.props;
   const component = typeOf(w);
   const titled = w.title !== undefined && w.title !== "" ? { title: w.title } : {};

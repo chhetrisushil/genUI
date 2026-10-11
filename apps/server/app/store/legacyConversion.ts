@@ -71,6 +71,13 @@ export async function intentForDashboard(
 // `experience` is present iff `ok`: `artifactsToExperience` returns `experience: undefined` when
 // its ops don't replay or conversion fails outright, and never throws — so this must be a
 // discriminated union, never a `Conversion` that always carries an `experience`.
+/**
+ * Bump when `convertLegacyRow`'s rules (or the converter under it) change what a legacy row
+ * converts to, or whether it converts at all. The in-memory conversion memo keys on it, so a
+ * cached conversion — and a cached REFUSAL — made by an older converter is never served.
+ */
+export const CONVERTER_VERSION = 1;
+
 export type Conversion =
   | {
       ok: true;

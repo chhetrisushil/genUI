@@ -1032,11 +1032,16 @@ export function createApiRouter(
     if (method === "GET" && a2uiViewMatch) {
       return handle(async () => {
         const dashboardId = a2uiViewMatch[1];
-        const level = await access.resolveAccess(userId, dashboardId, shareToken);
-        access.requireAccess(access.canView(level), "dashboard not found");
+        const resolved = await access.resolveShareAccess(userId, dashboardId, shareToken);
+        const frozen = access.requireView(resolved, "frozen-aware", "dashboard not found");
         const meta = await store.getDashboard(dashboardId);
-        const head = await store.getHead(dashboardId);
-        if (!meta || !head) return json(res, 404, { error: msg("dashboard not found") });
+        // A snapshot recipient is served the frozen checkpoint (hydrated against IT), never the head.
+        const head =
+          frozen !== undefined
+            ? await store.getCheckpoint(frozen)
+            : await store.getHead(dashboardId);
+        if (!meta || !head || head.dashboardId !== dashboardId)
+          return json(res, 404, { error: msg("dashboard not found") });
         // The Blueprint the requester would be served (compiled for the dashboard's owner, whose
         // catalogue applies) + the data hydrated for them — never the stored layout.
         const wire = await servedWire(head, meta.ownerId, locale);
@@ -1052,8 +1057,9 @@ export function createApiRouter(
     if (method === "POST" && a2uiActionMatch) {
       return handle(async () => {
         const dashboardId = a2uiActionMatch[1];
-        const level = await access.resolveAccess(userId, dashboardId, shareToken);
-        access.requireAccess(access.canView(level), "dashboard not found");
+        // An action drives the live dashboard: a snapshot recipient (a frozen, read-only view) has none.
+        const resolved = await access.resolveShareAccess(userId, dashboardId, shareToken);
+        access.requireView(resolved, "refuse-frozen", "dashboard not found");
         const body = (await parseBody(req)) as import("@loom/plugin-a2ui").A2UIClientMessage;
         const action = a2ui.ingestDashboardAction(a2ui.dashboardSurfaceId(dashboardId), body);
         if (action === null)
@@ -1177,18 +1183,29 @@ export function createApiRouter(
           if (!share) return json(res, 404, { error: msg("share link not found") });
           if (share.dashboardId !== body.dashboardId) access.requireAccess(false);
         }
-        const level = await access.resolveAccess(
+        // ONE token precedence (body > X-Share-Token > ?share=), resolved once. A snapshot link
+        // from ANY of them freezes the target to its checkpoint inside hydrateTarget.
+        const resolved = await access.resolveShareAccess(
           userId,
           body.dashboardId,
-          body.shareToken ?? shareToken
+          access.shareTokenFor(shareToken, body.shareToken)
         );
-        access.requireAccess(access.canView(level), "dashboard not found");
+        const level = resolved.level;
+        // A snapshot's data is frozen in the share and never hydrated live (404, as before). The
+        // frozen id is still passed down: hydrateTarget pins a frozen caller to that checkpoint
+        // (defence in depth should this refusal ever be relaxed).
+        const frozen = resolved.frozenCheckpointId;
+        access.requireView(resolved, "refuse-frozen", "dashboard not found");
         // The caller's resolved access decides whether this load may repair (Decision 12):
         // the owner or an editor on the head — never a viewer, however its token arrived.
         json(
           res,
           200,
-          localizeHydration(await svc.hydrate(body, userId, locale, level), locale, t)
+          localizeHydration(
+            await svc.hydrate(body, userId, locale, level, false, frozen),
+            locale,
+            t
+          )
         );
       });
     }
@@ -1199,13 +1216,15 @@ export function createApiRouter(
     const experimentAccess = async (experimentId: string) => {
       const dashId = await experiments.experimentDashboard(experimentId);
       if (dashId === undefined) throw new UserFacingError("experiment not found", 404);
-      return access.resolveAccess(userId, dashId, shareToken);
+      return access.resolveShareAccess(userId, dashId, shareToken);
     };
     const expServeMatch = /^\/api\/experiments\/([^/]+)\/serve$/.exec(path);
     if (method === "GET" && expServeMatch) {
       return handle(async () => {
-        const level = await experimentAccess(expServeMatch[1]);
-        access.requireAccess(access.canView(level), "experiment not found");
+        // Variants and results are the LIVE dashboard's: a snapshot recipient has none.
+        const resolved = await experimentAccess(expServeMatch[1]);
+        const level = resolved.level;
+        access.requireView(resolved, "refuse-frozen", "experiment not found");
         // Only owners/editors may bucket an arbitrary visitor key (to simulate
         // traffic); everyone else is bucketed by their own identity so exposures
         // and conversions can't be forged.
@@ -1226,8 +1245,10 @@ export function createApiRouter(
     const expConvertMatch = /^\/api\/experiments\/([^/]+)\/convert$/.exec(path);
     if (method === "POST" && expConvertMatch) {
       return handle(async () => {
-        const level = await experimentAccess(expConvertMatch[1]);
-        access.requireAccess(access.canView(level), "experiment not found");
+        // Variants and results are the LIVE dashboard's: a snapshot recipient has none.
+        const resolved = await experimentAccess(expConvertMatch[1]);
+        const level = resolved.level;
+        access.requireView(resolved, "refuse-frozen", "experiment not found");
         const body = (await parseBody(req)) as { user?: string };
         const key = body.user && access.canEdit(level) ? body.user : userId;
         await experiments.convert(expConvertMatch[1], key);
@@ -1237,15 +1258,17 @@ export function createApiRouter(
     const expResultsMatch = /^\/api\/experiments\/([^/]+)\/results$/.exec(path);
     if (method === "GET" && expResultsMatch) {
       return handle(async () => {
-        const level = await experimentAccess(expResultsMatch[1]);
-        access.requireAccess(access.canView(level), "experiment not found");
+        // Variants and results are the LIVE dashboard's: a snapshot recipient has none.
+        const resolved = await experimentAccess(expResultsMatch[1]);
+        const level = resolved.level;
+        access.requireView(resolved, "refuse-frozen", "experiment not found");
         json(res, 200, await experiments.results(expResultsMatch[1]));
       });
     }
     const expStatusMatch = /^\/api\/experiments\/([^/]+)\/status$/.exec(path);
     if (method === "POST" && expStatusMatch) {
       return handle(async () => {
-        const level = await experimentAccess(expStatusMatch[1]);
+        const level = (await experimentAccess(expStatusMatch[1])).level;
         access.requireAccess(access.canEdit(level));
         const body = (await parseBody(req)) as { status?: "running" | "stopped" };
         await experiments.setStatus(
@@ -1356,7 +1379,8 @@ export function createApiRouter(
     if (dashMatch) {
       const dashboardId = dashMatch[1];
       const rest = dashMatch[2] ?? "";
-      const level = await access.resolveAccess(userId, dashboardId, shareToken);
+      const resolved = await access.resolveShareAccess(userId, dashboardId, shareToken);
+      const level = resolved.level;
 
       const notifyComment = async (componentId: string | null, body: string) => {
         const comment = await comments.addComment({
@@ -1383,25 +1407,42 @@ export function createApiRouter(
       // GET detail
       if (method === "GET" && rest === "") {
         return handle(async () => {
-          access.requireAccess(access.canView(level), "dashboard not found");
+          // A SNAPSHOT recipient holds a frozen checkpoint: only that one is ever served — not the
+          // live head, not another checkpoint of the dashboard.
+          const frozen = access.requireView(resolved, "frozen-aware", "dashboard not found");
           const meta = await store.getDashboard(dashboardId);
           const head = await store.getHead(dashboardId);
           if (!meta || !head) return json(res, 404, { error: msg("dashboard not found") });
           // `?checkpointId=` previews a history entry: ITS wire, never another dashboard's.
           const previewId = url.searchParams.get("checkpointId");
           let served = head;
-          if (previewId !== null && previewId !== head.id) {
+          if (frozen !== undefined) {
+            if (previewId !== null && previewId !== frozen)
+              return json(res, 404, { error: msg("checkpoint not found") });
+            const ckpt = await store.getCheckpoint(frozen);
+            if (!ckpt || ckpt.dashboardId !== dashboardId)
+              return json(res, 404, { error: msg("shared content missing") });
+            served = ckpt;
+          } else if (previewId !== null && previewId !== head.id) {
             const ckpt = await store.getCheckpoint(previewId);
             if (!ckpt || ckpt.dashboardId !== dashboardId)
               return json(res, 404, { error: msg("checkpoint not found") });
             served = ckpt;
           }
-          // `layout` stays the HEAD's legacy layout (the old web reads it); the wire — the
+          // `layout` (the head's legacy layout; the old studio reads it) goes to EDIT rights only —
+          // a viewer never gets the head's layout or the owner's user render defs. The wire — the
           // compiled Blueprint for the viewer's locale, the handle inventory and the dashboard
           // fields — is the served checkpoint's, and absent on a legacy row.
-          const layout = compatLayout(head.layout, meta.ownerId, locale);
+          const layout = access.canEdit(level)
+            ? compatLayout(head.layout, meta.ownerId, locale)
+            : undefined;
           const wire = await experienceWire(served, meta.ownerId, locale);
-          json(res, 200, { layout, meta, access: level, ...wire } satisfies DashboardDetail);
+          json(res, 200, {
+            ...(layout !== undefined && { layout }),
+            meta,
+            access: level,
+            ...wire,
+          } satisfies DashboardDetail);
         });
       }
       if (method === "DELETE" && rest === "") {
@@ -1523,7 +1564,8 @@ export function createApiRouter(
       // Ask the data-analyst agent a question — parks on an approval gate first.
       if (method === "POST" && rest === "/ask") {
         return handle(async () => {
-          access.requireAccess(access.canView(level), "dashboard not found");
+          // The data-analyst agent reads LIVE data: not for a snapshot recipient.
+          access.requireView(resolved, "refuse-frozen", "dashboard not found");
           const body = (await parseBody(req)) as { question?: string };
           const question = String(body.question ?? "").trim();
           if (question.length === 0) return json(res, 400, { error: msg("missing question") });
@@ -1533,7 +1575,7 @@ export function createApiRouter(
       // Resolve a parked gate (approve → the agent runs; reject → abandon it).
       if (method === "POST" && rest === "/respond") {
         return handle(async () => {
-          access.requireAccess(access.canView(level), "dashboard not found");
+          access.requireView(resolved, "refuse-frozen", "dashboard not found");
           const body = (await parseBody(req)) as {
             executionId?: string;
             cancel?: boolean;
@@ -1558,7 +1600,9 @@ export function createApiRouter(
       }
       if (method === "GET" && rest === "/checkpoints") {
         return handle(async () => {
-          access.requireAccess(access.canView(level));
+          // A snapshot recipient sees only the frozen checkpoint in the history, not the others.
+          const frozen = access.requireView(resolved, "frozen-aware");
+          const canEdit = access.canEdit(level);
           json(
             res,
             200,
@@ -1567,16 +1611,19 @@ export function createApiRouter(
                 // `fields` is server-side state (untranslated MessageLike values, not part of
                 // CheckpointDetail) — the history drawer renders from the layout alone. The
                 // label is read at the caller's rights: the generate prompt (`editorLabel`) for
-                // the owner and editors only, and never a tool name (viewerText).
-                checkpoints: (await store.listCheckpoints(dashboardId)).map(
-                  ({ fields: _fields, editorLabel: _detail, ...detail }) => ({
+                // the owner and editors only, and never a tool name (viewerText). `layout` (the
+                // legacy compat field, the head-era public layout) goes to EDIT rights only, as on
+                // the detail route.
+                checkpoints: (await store.listCheckpoints(dashboardId))
+                  .filter((c) => frozen === undefined || c.id === frozen)
+                  .map(({ fields: _fields, editorLabel: _detail, layout, ...detail }) => ({
                     ...detail,
+                    ...(canEdit && { layout }),
                     label: checkpointLabel(
                       { ...detail, ...(_detail !== undefined && { editorLabel: _detail }) },
                       access.canEdit(level)
                     ),
-                  })
-                ),
+                  })),
               },
               locale
             )
@@ -1585,7 +1632,8 @@ export function createApiRouter(
       }
       if (method === "GET" && rest === "/chat") {
         return handle(async () => {
-          access.requireAccess(access.canView(level));
+          // The conversation is the live dashboard's (its head-era prompts): not a snapshot's.
+          access.requireView(resolved, "refuse-frozen");
           // Read at the caller's rights: the generate prompt for the owner and editors only,
           // and never a tool name (viewerText).
           const canEdit = access.canEdit(level);
@@ -1600,7 +1648,8 @@ export function createApiRouter(
       }
       if (method === "GET" && rest === "/agent-surface") {
         return handle(async () => {
-          access.requireAccess(access.canView(level));
+          // The agent surface is the dashboard's LIVE state: not a snapshot's.
+          access.requireView(resolved, "refuse-frozen");
           json(res, 200, { surface: await getAgentSurface(dashboardId) });
         });
       }
@@ -1721,7 +1770,10 @@ export function createApiRouter(
       // Comments (schema-driven)
       if (method === "GET" && rest === "/comments") {
         return handle(async () => {
-          access.requireAccess(access.canView(level));
+          // RULING: comments stay open to a snapshot recipient. Reviewers comment on a snapshot, and
+          // a comment is user-authored review text, not dashboard data (no head content, no live
+          // state); the comment routes below take `canComment` for the same reason.
+          access.requireView(resolved, "exempt-comments");
           json(res, 200, { comments: await comments.listComments(dashboardId) });
         });
       }
@@ -1761,7 +1813,7 @@ export function createApiRouter(
       // A/B experiments (owner/editor)
       if (method === "GET" && rest === "/experiments") {
         return handle(async () => {
-          access.requireAccess(access.canView(level));
+          access.requireView(resolved, "refuse-frozen");
           json(res, 200, { experiments: await experiments.listExperiments(dashboardId) });
         });
       }
