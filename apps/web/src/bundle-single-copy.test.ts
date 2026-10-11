@@ -93,6 +93,10 @@ describe("one copy of every loom / loom-ui package per bundle", () => {
     ],
     ["authoring", { root: authoringRoot, configFile: resolve(authoringRoot, "vite.config.ts") }],
   ];
+  const LOOM_PRESENT: Record<string, string[]> = {
+    "web SPA": ["blueprint-runtime", "projection-runtime"],
+    "embed (genui-page.js)": ["blueprint-runtime", "projection-runtime"],
+  };
   for (const [name, config] of targets) {
     it(`${name}: only ESM builds, none duplicated`, async () => {
       const ids = await moduleIdsOf(config);
@@ -101,6 +105,14 @@ describe("one copy of every loom / loom-ui package per bundle", () => {
         ids.some((i) => /loom-ui[\\/]packages[\\/]core[\\/]dist[\\/]esm[\\/]/.test(i)),
         "@loom-ui/core is not in the graph"
       ).toBe(true);
+      // The loom side too, where the target reaches it (a missing dist/esm must not exempt it silently).
+      for (const pkg of LOOM_PRESENT[name] ?? [])
+        expect(
+          ids.some((i) =>
+            new RegExp(`loom[\\\\/]packages[\\\\/]${pkg}[\\\\/]dist[\\\\/]esm[\\\\/]`).test(i)
+          ),
+          `@loom/${pkg} is not in the graph as ESM`
+        ).toBe(true);
       expect(findDualPackageCopies(ids)).toEqual([]);
     }, 120_000);
   }
