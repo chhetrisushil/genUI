@@ -29,6 +29,10 @@ import { migrateLoomDb, resetAppTables } from "./db";
 const faults = vi.hoisted(() => ({
   /** convertLegacyRow throws for this checkpoint id (a transient failure). */
   throwOn: undefined as string | undefined,
+  /** Mutates every successful conversion (a doctored Experience that no longer matches its row). */
+  doctor: undefined as
+    | ((c: { experience: import("@loom-ui/core").Experience }) => void)
+    | undefined,
   /** Runs once, right before persistConversion for the row it names (a concurrent writer). */
   before: undefined as { id: string; run: () => Promise<void> } | undefined,
 }));
@@ -38,7 +42,9 @@ vi.mock("../app/store/legacyConversion", async (importOriginal) => {
     ...real,
     convertLegacyRow: (...args: Parameters<typeof real.convertLegacyRow>) => {
       if (faults.throwOn === args[0].id) throw new Error("injected: deadlock detected");
-      return real.convertLegacyRow(...args);
+      const c = real.convertLegacyRow(...args);
+      if (c.ok) faults.doctor?.(c);
+      return c;
     },
     persistConversion: async (...args: Parameters<typeof real.persistConversion>) => {
       const hook = faults.before;
@@ -65,6 +71,7 @@ afterAll(async () => {
 afterEach(() => {
   faults.throwOn = undefined;
   faults.before = undefined;
+  faults.doctor = undefined;
 });
 
 /** One legacy checkpoint row exactly as a pre-6.1 server wrote it: legacy columns only. `saveCheckpoint`
@@ -385,8 +392,8 @@ describe(MIGRATION_ID, () => {
     expect(await unreferencedVersions()).toBe(0);
   });
 
-  // ── P1-2: the reverse check mirrors the lazy dashboard path ──────────────────────────────
-  describe("a row with ANY blocking reverse finding stays legacy, exactly as on the dashboard path", () => {
+  // ── 6.3 V1: the reverse check is LIFTED, but only where content identity is proven ────────
+  describe("a row the legacy columns cannot carry back: converts when (and only when) its reverse finding is liftable AND identical", () => {
     async function sharedHandleMismatch() {
       // Two components of DIFFERENT types bind one opaqueHandle (legacy has one manifest node per handle).
       const fx = await fixture("offline-plan");
@@ -409,12 +416,23 @@ describe(MIGRATION_ID, () => {
       c.type = "data_table";
       return { fx, layout, manifest: fx.manifest };
     }
+    async function literalStepTemplate() {
+      // A literal "{{steps.zzz.output}}" argument: legacy passed it to the tool verbatim, the
+      // Experience would RESOLVE it. A real meaning shift - NOT liftable.
+      const fx = await fixture("offline-plan");
+      const manifest = structuredClone(fx.manifest);
+      const handle = fx.layout.components.find((c) => c.opaqueHandle !== undefined)?.opaqueHandle;
+      const n = manifest.nodes.find((x) => x.outputHandle === handle);
+      if (n === undefined) throw new Error("fixture changed");
+      n.params = { ...n.params, q: "{{steps.zzz.output}}" };
+      return { fx, layout: fx.layout, manifest };
+    }
 
     for (const [code, build] of [
       ["shared-handle-type-mismatch", sharedHandleMismatch],
       ["unprojectable-reshaper", typeDiffersFromNode],
     ] as const) {
-      it(`${code}: reported not-dual-writable, counted as failed, CLI exits 1, nothing written, same outcome as ensureExperience`, async () => {
+      it(`${code}: converts (dry run predicts the live hash), the lifted finding is reported, exit 0, --verify true afterwards`, async () => {
         await resetAppTables(pool);
         const { fx, layout, manifest } = await build();
         const d = await legacyChain(fx, [
@@ -423,30 +441,134 @@ describe(MIGRATION_ID, () => {
         const cp = d.cps[0] as string;
         const dry = await migrateDashboards(pool, { dryRun: true });
         const row = rowOf(dry, cp);
-        expect(row.status).toBe("not-dual-writable");
-        expect(row.versionHash).toBeUndefined();
+        expect(row.status).toBe("would-convert");
         expect(codes(row)).toContain(code);
-        expect(dry.notDualWritable).toBe(1);
-        expect(dry.failed).toBe(1); // surfaced by the dry run
-        expect(dry.wouldConvert).toBe(0);
+        expect(row.findings.find((f) => f.code === code)?.severity).toBe("warn");
+        expect(dry.failed).toBe(0);
+        expect(dry.notDualWritable).toBe(0);
+        expect(await versionHashOf(cp)).toBeUndefined(); // a dry run writes nothing
 
-        const lines: string[] = [];
         const url = pool.options.connectionString as string;
+        const lines: string[] = [];
         expect(
-          await runMigrationCli(["--dry-run", "--database-url", url], {}, (l) => lines.push(l))
-        ).toBe(1);
-        expect(lines.join("\n")).toMatch(/not dual-writable 1/);
-        expect(lines.join("\n")).toMatch(/NOT dual-writable — left legacy/);
+          await runMigrationCli(["--confirm-live", "--database-url", url], {}, (l) => lines.push(l))
+        ).toBe(0);
+        const hash = await versionHashOf(cp);
+        expect(hash).toBe(row.versionHash);
+        expect(await unreferencedVersions()).toBe(0);
+        expect(
+          await (await import("../app/store/migrations/dashboardsVerify")).verifyDashboards(pool)
+        ).toMatchObject({
+          recorded: true,
+          unconverted: [],
+          convertedAll: true,
+        });
+      });
+    }
 
+    it("a liftable code does not lift a row that is NOT identical (identity-unproven refuses it; nothing is written)", async () => {
+      await resetAppTables(pool);
+      const { fx, layout, manifest } = await typeDiffersFromNode();
+      const d = await legacyChain(fx, [
+        { kind: "generate", label: "p", parent: null, layout, manifest },
+      ]);
+      const cp = d.cps[0] as string;
+      // Doctor the conversion so the Experience no longer matches the row.
+      faults.doctor = (c) => {
+        const handle = Object.keys(c.experience.providers)[0] as string;
+        const g = c.experience.providers[handle]?.executionGraph;
+        (g?.[g.length - 1] as { toolName: string }).toolName = "some.other_tool";
+      };
+      try {
         const live = await migrateDashboards(pool, { dryRun: false });
-        expect(live.converted).toBe(0);
+        const row = rowOf(live, cp);
+        expect(row.status).toBe("refused");
+        expect(codes(row)).toContain("identity-unproven");
         expect(live.failed).toBe(1);
         expect(await versionHashOf(cp)).toBeUndefined();
         expect(await unreferencedVersions()).toBe(0);
-        // The dashboard path makes the same call: the row stays legacy.
-        expect(await ensureExperience((await getCheckpoint(cp)) as never)).toBeUndefined();
-      });
-    }
+      } finally {
+        faults.doctor = undefined;
+      }
+    });
+
+    it("an UNLISTED blocking reverse finding keeps the row legacy: refused, named, exit 1, nothing written", async () => {
+      await resetAppTables(pool);
+      const { fx, layout, manifest } = await literalStepTemplate();
+      const d = await legacyChain(fx, [
+        { kind: "generate", label: "p", parent: null, layout, manifest },
+      ]);
+      const cp = d.cps[0] as string;
+      const dry = await migrateDashboards(pool, { dryRun: true });
+      const row = rowOf(dry, cp);
+      expect(row.status).toBe("refused");
+      expect(codes(row)).toContain("unprojectable-template");
+      expect(dry.failed).toBe(1);
+      expect(
+        await runMigrationCli(
+          ["--confirm-live"],
+          { DATABASE_URL_LOOM: pool.options.connectionString },
+          () => {}
+        )
+      ).toBe(1);
+      expect(await versionHashOf(cp)).toBeUndefined();
+      expect(await unreferencedVersions()).toBe(0);
+      // --verify names it, from the live table, with the reason; exit 1
+      const url = pool.options.connectionString as string;
+      const lines: string[] = [];
+      expect(
+        await runMigrationCli(["--verify", "--database-url", url], {}, (l) => lines.push(l))
+      ).toBe(1);
+      expect(lines.join("\n")).toMatch(new RegExp(`${cp}: .*unprojectable-template`));
+      expect(lines.join("\n")).toMatch(/convertedAll: false/);
+    });
+  });
+
+  describe("--verify", () => {
+    it("is READ-ONLY, derives the unconverted set from the live table, and says convertible-not-migrated for a row a run would convert", async () => {
+      await resetAppTables(pool);
+      const fx = await fixture("offline-plan");
+      const d = await legacyChain(fx, GHV);
+      const url = pool.options.connectionString as string;
+      const before = (
+        await pool.query(
+          "SELECT md5(string_agg(t::text, '|' ORDER BY t::text)) AS d FROM app.checkpoints t"
+        )
+      ).rows[0].d;
+      const lines: string[] = [];
+      expect(
+        await runMigrationCli(["--verify", "--database-url", url], {}, (l) => lines.push(l))
+      ).toBe(1);
+      const out = lines.join("\n");
+      for (const cp of d.cps) expect(out).toContain(`${cp}: convertible-not-migrated`);
+      expect(out).toMatch(/VERIFY: recorded false/);
+      expect(
+        (
+          await pool.query(
+            "SELECT md5(string_agg(t::text, '|' ORDER BY t::text)) AS d FROM app.checkpoints t"
+          )
+        ).rows[0].d
+      ).toBe(before);
+      expect(
+        (await pool.query("SELECT 1 FROM app.schema_migrations WHERE id = $1", [MIGRATION_ID])).rows
+      ).toHaveLength(0);
+      // after the live run it is true, and exit 0
+      expect(await runMigrationCli(["--confirm-live", "--database-url", url], {}, () => {})).toBe(
+        0
+      );
+      const after: string[] = [];
+      expect(
+        await runMigrationCli(["--verify", "--database-url", url], {}, (l) => after.push(l))
+      ).toBe(0);
+      expect(after.join("\n")).toMatch(/convertedAll: true/);
+    });
+    it("stands alone: combining it with a writing mode is refused (exit 2)", async () => {
+      const lines: string[] = [];
+      expect(await runMigrationCli(["--verify", "--confirm-live"], {}, (l) => lines.push(l))).toBe(
+        2
+      );
+      expect(lines.join()).toMatch(/stands alone/);
+    });
   });
 
   // ── P1-3: the CLI/migration loads user-registered widgets itself ─────────────────────────

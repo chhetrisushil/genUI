@@ -400,6 +400,26 @@ At boot, with the guard open, the parked approval executions of `superseded` app
 cancelled (the rehash supersedes every pending approval; its gate run binds evidence that no longer
 exists under that hash). Re-submit for approval after the migration.
 
+### Readiness for the legacy drop (6.3 V1) - `migrate:dashboards --verify`, `migrate:status`
+
+Both migrations print a machine-checkable "is everything converted": `migrate:dashboards -- --verify`
+(every checkpoint still without a version, each with the reason a fresh in-memory conversion gives;
+exit 0 only when none are left and the migration is recorded) and `migrate:authoring -- --verify`.
+`pnpm --filter @genui/server migrate:status` composes both, is **read-only and idempotent**, itemizes
+every blocker by class (`checkpoint-unconverted`, `authoring-lineage-quarantined`,
+`authoring-unmapped-version`, `authoring-legacy-pointer`, `authoring-replay-mismatch`,
+`authoring-unproven-authority`, the two `*-unrecorded` classes, ...) and prints `readyToDrop`
+(exit 0 only when true). Resolve a blocker first; as a last resort sign a per-subject **waiver**
+(`--waive-file waivers.json`, one entry per subject, bound to the subject's content digest that
+`migrate:status` prints; a stale or void waiver is an error, and there is no blanket flag). V1
+validates and lists waivers; the drop migration (X1) applies them.
+
+The dashboards migration no longer refuses a row merely because the legacy columns cannot carry it
+back. A reverse finding is lifted only when its code is on an explicit list
+(`shared-handle-type-mismatch`, `unprojectable-reshaper`) AND `proveContentIdentity` finds no
+difference between the row and the Experience; any other blocking reverse finding keeps the row
+legacy (`refused`, named).
+
 ## Testing
 
 A full hermetic, deterministic suite spans unit → integration → browser e2e, plus a
