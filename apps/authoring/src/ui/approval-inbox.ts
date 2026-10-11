@@ -8,7 +8,8 @@ import { shortHash, tokens } from "./tokens.js";
 import "./preview-canvas.js";
 
 // "Awaiting your approval": the pending approvals the SERVER says this user may vote on (the same
-// `mayVote` rule the vote route enforces), newest first, a page at a time. An approver need not
+// `mayReview` rule: a listed approver or, in the opt-out, the creator; the panel still gates its
+// buttons on canVote), newest first, a page at a time. An approver need not
 // own the lineage, so opening one draws the bound version through the approver-scoped preview
 // (samples only, no hydrate) — never the lineage routes. Approve / reject call the existing vote
 // route; a settled or refused item leaves the list.

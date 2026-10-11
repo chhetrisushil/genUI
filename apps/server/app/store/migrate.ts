@@ -365,6 +365,7 @@ export async function migrateAppTables(pool: Pool): Promise<void> {
       decided_at     timestamptz
     );
     CREATE INDEX IF NOT EXISTS idx_approvals_blueprint ON app.approvals (blueprint_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_approvals_pending_inbox ON app.approvals (created_at DESC, id DESC) WHERE status = 'pending';
 
     CREATE TABLE IF NOT EXISTS app.approval_votes (
       id          text PRIMARY KEY,

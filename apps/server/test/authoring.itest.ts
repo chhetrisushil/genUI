@@ -1515,6 +1515,31 @@ describe("the approver inbox, the approver-scoped preview, and the policy route 
     expect((await alice("GET", "/api/authoring/approvals?pendingFor=alice")).status).toBe(400);
   }, 120_000);
 
+  it("a flood of pending rows that are not the caller's costs a bounded scan, and the cursor still walks to the caller's own", async () => {
+    await resetAppTables(pool);
+    const mine = await submit(await board("Flood mine"), { approvers: ["bob"] });
+    const other = await submit(await board("Flood other"), { approvers: ["carol"] });
+    // 1,500 NEWER pending rows listing only carol: the exact SQL prefilter never returns them to bob
+    await pool.query(
+      `INSERT INTO app.approvals (id, blueprint_id, version_hash, report_hash, approvers, execution_id, created_by, created_at)
+       SELECT 'flood_' || g, blueprint_id, version_hash, report_hash, '["carol"]'::jsonb, execution_id, created_by,
+              now() + (g || ' seconds')::interval
+         FROM app.approvals, generate_series(1, 1500) g WHERE id = $1`,
+      [other]
+    );
+    expect(await ids(bob)).toEqual([mine]);
+    expect(await ids(mallory)).toEqual([]);
+    // crafted cursors are a 400 on the real route
+    for (const at of ["1", "Oct 1"]) {
+      const after = Buffer.from(JSON.stringify({ at, id: "appr_x" })).toString("base64url");
+      expect((await inbox(bob, `&after=${after}`)).status, at).toBe(400);
+    }
+    const idx = await pool.query(
+      "SELECT 1 FROM pg_indexes WHERE schemaname = 'app' AND indexname = 'idx_approvals_pending_inbox'"
+    );
+    expect(idx.rowCount).toBe(1);
+  }, 120_000);
+
   it("settled, superseded and already-voted approvals leave the inbox", async () => {
     await resetAppTables(pool);
     const solo = await submit(await board("Solo"), { approvers: ["bob"] });
@@ -1585,14 +1610,21 @@ describe("the approver inbox, the approver-scoped preview, and the policy route 
       const open = await submit(await board("Open"), {}); // empty list: any signed-in user
       const bobOnly = await submit(await board("BobOnly"), { approvers: ["bob"] });
       expect(new Set(await ids(alice))).toEqual(new Set([own, open]));
-      expect(new Set(await ids(mallory))).toEqual(new Set([open]));
-      expect(new Set(await ids(bob))).toEqual(new Set([open, bobOnly]));
-      // the inbox agrees with the vote route, item for item
+      // an open list is VOTABLE by anyone but is not DISCOVERABLE: strangers see nothing
+      expect(await ids(mallory)).toEqual([]);
+      expect(new Set(await ids(bob))).toEqual(new Set([bobOnly]));
+      expect((await preview(mallory, open)).status).toBe(404);
+      expect((await preview(alice, open)).status).toBe(200); // the creator sees their own
       expect((await preview(alice, own)).status).toBe(200);
       expect((await preview(mallory, bobOnly)).status).toBe(404);
       expect((await vote(mallory, bobOnly, "approve")).status).toBe(404);
       expect((await vote(alice, own, "approve")).status).toBe(200);
       expect(new Set(await ids(alice))).toEqual(new Set([open]));
+      // a crafted cursor is a 400, never a 500
+      for (const at of ["1", "Oct 1"]) {
+        const after = Buffer.from(JSON.stringify({ at, id: "appr_x" })).toString("base64url");
+        expect((await inbox(alice, `&after=${after}`)).status).toBe(400);
+      }
     } finally {
       await close();
       // biome-ignore lint/performance/noDelete: an env var set to undefined becomes the string "undefined"
