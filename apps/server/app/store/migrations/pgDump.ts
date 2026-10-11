@@ -98,7 +98,10 @@ export function parseDropStateCopy(
  * Throws `PgDumpError` listing every problem; resolves with what it read otherwise.
  * `database` is `current_database()`, `nonce` the manifest's freshness nonce.
  */
-export function verifyPgDump(file: string, want: { database: string; nonce: string }): PgDumpFacts {
+export function verifyPgDump(
+  file: string,
+  want: { database: string; nonce: string; manifestSha256: string }
+): PgDumpFacts {
   let size: number;
   try {
     size = fs.statSync(file).size;
@@ -149,10 +152,23 @@ export function verifyPgDump(file: string, want: { database: string; nonce: stri
     problems.push(
       `pg_restore could not read app.drop_state from the dump (${d.error?.message ?? (d.stderr || "failed").trim().split("\n")[0]})`
     );
-  else if (!parseDropStateCopy(d.stdout).some((r) => r.nonce === want.nonce))
-    problems.push(
-      "the dump does not hold this export's freshness nonce (app.drop_state): it was taken BEFORE the export, or after a different export. Take the dump AFTER `--export`, right before the live run"
-    );
+  else {
+    // The row must be the nonce AND bound to this manifest: `--export` commits the nonce first and
+    // binds the manifest's sha256 only after the export is written, so a dump taken in between holds
+    // the nonce with no binding - and may predate rows the export (and the live counts) contain.
+    const rows = parseDropStateCopy(d.stdout);
+    const mine = rows.filter((r) => r.nonce === want.nonce);
+    if (mine.length === 0)
+      problems.push(
+        rows.length === 0 && !d.stdout.includes("COPY app.drop_state")
+          ? "the dump does not hold this export's freshness nonce (no COPY data for app.drop_state): it was taken BEFORE the export, or with --inserts/--column-inserts (use plain `pg_dump -Fc`). Take the dump AFTER `--export`, right before the live run"
+          : "the dump does not hold this export's freshness nonce (app.drop_state): it was taken BEFORE the export, or after a different export. Take the dump AFTER `--export`, right before the live run"
+      );
+    else if (!mine.some((r) => r.manifestSha256 === want.manifestSha256))
+      problems.push(
+        "the dump holds this export's nonce but not yet bound to its manifest: it was taken WHILE `--export` was still running. Take the dump AFTER `--export` has finished"
+      );
+  }
   if (problems.length > 0) throw new PgDumpError(problems);
   return { dbname: toc.dbname as string, nonce: want.nonce };
 }

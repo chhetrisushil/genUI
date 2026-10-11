@@ -53,7 +53,11 @@ describe("pg_dump verification (pure parts; the real pg_dump -Fc cases are in mi
   it("refuses an empty file, a plain-SQL dump and a missing file before running anything", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "genui-dump-"));
     try {
-      const want = { database: "genui_loom", nonce: "a".repeat(64) };
+      const want = {
+        database: "genui_loom",
+        nonce: "a".repeat(64),
+        manifestSha256: "b".repeat(64),
+      };
       const empty = path.join(dir, "empty.dump");
       fs.writeFileSync(empty, "");
       expect(() => verifyPgDump(empty, want)).toThrow(/empty \(0 bytes\)/);

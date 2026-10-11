@@ -787,6 +787,20 @@ describe("migrate:drop-legacy - the dump's freshness is a NONCE (timezone-free),
     );
   }, 180_000);
 
+  it("a dump taken WHILE --export runs (nonce committed, manifest not yet bound) is refused", async () => {
+    await readyWorld();
+    const { manifest } = await takeExport();
+    const nonce = nonceOf(manifest);
+    // Reproduce the window: the nonce row exists but the manifest sha is not bound yet.
+    await pool.query("UPDATE app.drop_state SET manifest_sha256 = NULL WHERE nonce = $1", [nonce]);
+    const mid = takeDump();
+    await pool.query("UPDATE app.drop_state SET manifest_sha256 = $2 WHERE nonce = $1", [
+      nonce,
+      fileSha(manifest),
+    ]);
+    await refuse(manifest, { file: mid.file, sha: mid.sha }, /not yet bound to its manifest/);
+  }, 180_000);
+
   it("a dump taken BEFORE the export (no nonce) is refused - with no drop_state table yet, and with an older export's nonce only", async () => {
     await readyWorld();
     const early = takeDump(); // before any export: app.drop_state does not exist in it
@@ -864,7 +878,11 @@ describe("migrate:drop-legacy - the dump's freshness is a NONCE (timezone-free),
           env: process.env,
         });
         expect(header, tz).toMatch(/Archive created at/); // the zone-dependent field exists, and is ignored
-        const f = verifyPgDump(dump.file, { database: scratch.name, nonce });
+        const f = verifyPgDump(dump.file, {
+          database: scratch.name,
+          nonce,
+          manifestSha256: fileSha(manifest),
+        });
         expect(f, tz).toEqual({ dbname: scratch.name, nonce });
       }
       process.env.TZ = "Pacific/Kiritimati";
