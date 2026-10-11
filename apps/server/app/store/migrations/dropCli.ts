@@ -5,6 +5,7 @@ import {
   DROP_SQL,
   DropLockedError,
   DropNotReadyError,
+  DropOutcomeUnknownError,
   DropRefusedError,
   type DropReport,
   MIGRATION_ID,
@@ -25,18 +26,22 @@ import {
 //
 //   (no mode flag) | --dry-run        runs EVERY step inside the transaction, then ROLLS BACK: writes nothing
 //   --export DIR                      READ-ONLY: DIR/*.jsonl + DIR/MANIFEST.json (a new or empty directory)
-//   --confirm-irreversible --export-manifest DIR/MANIFEST.json --pgdump-sha256 HEX --operator ID
-//                                     the live run: one transaction, COMMIT
-// Options: [--waive-file FILE --operator ID [--allowed-signers FILE]] [--pgdump-file FILE]
+//   --confirm-irreversible --export-manifest DIR/MANIFEST.json --pgdump-file FILE --pgdump-sha256 HEX
+//                          --operator ID                  the live run: one transaction, COMMIT
+// Options: [--waive-file FILE --operator ID [--allowed-signers FILE]]
 //          [--database-url URL] [--report out.json]
 //
-// A live run refuses unless (1) the manifest verifies (every file's sha256, byte size and row count)
-// and still matches the live counts INSIDE the locked transaction, (2) the operator ATTESTS a
-// pg_dump by its sha256 (with `--pgdump-file` the CLI also hashes that file and requires the same
-// value; this tool does not take the dump), and (3) `migrateStatus` says ready under the locks.
+// A live run refuses unless (1) the manifest verifies (every file's sha256, byte size and row count),
+// names THIS database (name, cluster system_identifier and database oid), and every export file
+// recomputed from the live rows INSIDE the locked transaction hashes the same (an UPDATE, not just an
+// INSERT, is caught), (2) the `pg_dump -Fc` file hashes to the operator's `--pgdump-sha256` AND is
+// VERIFIED by `pg_restore -l` (non-empty, custom format, a dump of this database, taken after the
+// export, holding app.blueprint_versions; this tool does not take the dump), and (3) `migrateStatus`
+// says ready under the locks.
 //
 // Exit codes: 0 done (dry run: would drop; live: dropped; or already dropped, a no-op)
-//             1 not ready / the run failed and rolled back / the schema and the record disagree
+//             1 not ready / the run failed and rolled back / the schema and the record disagree /
+//               the connection was lost during COMMIT (OUTCOME UNKNOWN: re-run migrate:status)
 //             2 refused before any write (bad arguments, unusable export or attestation, a waiver
 //               or signature that does not verify, another run holds the lock)
 
@@ -81,7 +86,9 @@ export function formatPlan(r: DropReport, log: (l: string) => void): void {
 export async function runDropCli(
   argv: readonly string[],
   env: NodeJS.ProcessEnv,
-  log: (line: string) => void = console.log
+  log: (line: string) => void = console.log,
+  /** Test seam: observes each step inside the transaction (the same hook `dropLegacy` takes). */
+  hooks: { onStep?: Parameters<typeof dropLegacy>[1]["onStep"] } = {}
 ): Promise<number> {
   const valueFlags = new Set([
     "--database-url",
@@ -224,9 +231,10 @@ export async function runDropCli(
   if (live) {
     const mpath = values.get("--export-manifest");
     const sha = values.get("--pgdump-sha256");
-    if (mpath === undefined || sha === undefined) {
+    const dumpFile = values.get("--pgdump-file");
+    if (mpath === undefined || sha === undefined || dumpFile === undefined) {
       log(
-        "--confirm-irreversible needs --export-manifest DIR/MANIFEST.json (from --export) and --pgdump-sha256 HEX (the sha256 of the pg_dump you took)"
+        "--confirm-irreversible needs --export-manifest DIR/MANIFEST.json (from --export), --pgdump-file FILE (a `pg_dump -Fc` taken AFTER the export) and --pgdump-sha256 HEX (its sha256)"
       );
       return 2;
     }
@@ -240,25 +248,27 @@ export async function runDropCli(
       log("--pgdump-sha256 must be 64 lowercase hex characters");
       return 2;
     }
-    const dumpFile = values.get("--pgdump-file");
-    if (dumpFile !== undefined) {
-      let actual: string;
-      try {
-        actual = sha256OfFile(dumpFile);
-      } catch (e) {
-        log(`--pgdump-file ${dumpFile}: ${e instanceof Error ? e.message : String(e)}`);
-        return 2;
-      }
-      if (actual !== sha) {
-        log(`--pgdump-file ${dumpFile} hashes to ${actual}, not the attested ${sha}`);
-        return 2;
-      }
-    }
     try {
       const v = verifyManifest(mpath);
-      attestation = { manifest: v.manifest, manifestSha256: v.manifestSha256, pgdumpSha256: sha };
+      attestation = {
+        manifest: v.manifest,
+        manifestSha256: v.manifestSha256,
+        pgdumpSha256: sha,
+        pgdumpFile: dumpFile,
+      };
     } catch (e) {
       log(e instanceof ManifestError ? e.message : String(e));
+      return 2;
+    }
+    let actual: string;
+    try {
+      actual = sha256OfFile(dumpFile);
+    } catch (e) {
+      log(`--pgdump-file ${dumpFile}: ${e instanceof Error ? e.message : String(e)}`);
+      return 2;
+    }
+    if (actual !== sha) {
+      log(`--pgdump-file ${dumpFile} hashes to ${actual}, not the attested ${sha}`);
       return 2;
     }
   }
@@ -271,6 +281,7 @@ export async function runDropCli(
       ...(signing !== undefined && { signing }),
       ...(attestation !== undefined && { attestation }),
       ...(operator !== undefined && { operator }),
+      ...(hooks.onStep !== undefined && { onStep: hooks.onStep }),
     });
     if (out !== undefined) fs.writeFileSync(out, JSON.stringify(report, null, 2));
     if (report.status === "already-dropped") {
@@ -285,16 +296,30 @@ export async function runDropCli(
       return 0;
     }
     log(
-      `${MIGRATION_ID}: DROPPED and committed. The only way back is the pg_dump (restore it and deploy 6.2).`
+      `${MIGRATION_ID}: DROPPED and committed. The only way back is the pg_dump: restore it into a NEW database (never over this one) and deploy 6.2.`
     );
     return 0;
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
+    const unknown = e instanceof DropOutcomeUnknownError;
     if (out !== undefined)
       fs.writeFileSync(
         out,
-        JSON.stringify({ aborted: true, error: msg, rolledBack: true }, null, 2)
+        JSON.stringify(
+          unknown
+            ? { aborted: true, error: msg, outcomeUnknown: true }
+            : { aborted: true, error: msg, rolledBack: true },
+          null,
+          2
+        )
       );
+    if (unknown) {
+      log(`${msg}`);
+      log(
+        `${MIGRATION_ID}: outcome unknown: re-run migrate:status (it reports the drop as already ran if the COMMIT landed); if it did not land, nothing changed. Do not re-run the drop until you know.`
+      );
+      return 1;
+    }
     if (e instanceof DropLockedError || e instanceof DropRefusedError) {
       log(`${MIGRATION_ID}: REFUSED, rolled back, nothing changed: ${msg}`);
       return 2;

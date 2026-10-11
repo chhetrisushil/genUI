@@ -13,13 +13,26 @@ export const LEGACY_ARCHIVE_DDL = `
 CREATE TABLE IF NOT EXISTS app.legacy_archive (
   kind           text        NOT NULL,   -- one of LEGACY_ARCHIVE_KINDS
   subject_id     text        NOT NULL,   -- the old hash / lineage id / checkpoint id the kind names
-  payload        jsonb       NOT NULL,   -- unproven version: the blueprint_versions row, every column;
-                                         -- waived subject: the WaiverSubject.rows signed (waivers.ts)
-  payload_sha256 text        NOT NULL,   -- sha256Hex(payload) at copy time (re-checked before the delete)
+  payload        jsonb       NOT NULL,   -- unproven version: to_jsonb(the blueprint_versions row), every column;
+                                         -- waived subject: { table: [to_jsonb(row), ...] } for each table the
+                                         -- subject covers (waivers.ts subjectParts), FULL rows (updated_at too).
+                                         -- Built by Postgres itself (INSERT ... SELECT), never through a JS value.
+  payload_sha256 text        NOT NULL,   -- ARCHIVE_DIGEST_SQL: sha256 of the UTF-8 bytes of payload::text, hex
   waiver         jsonb,                  -- the signed waiver entry; NULL for an unproven version
   archived_at    timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (kind, subject_id)
 )` as const;
+
+/**
+ * THE archive digest, one definition: `sha256` over the UTF-8 bytes of the jsonb's own text rendering
+ * (`payload::text`), lower-case hex, computed BY POSTGRES. jsonb's text form is deterministic for a
+ * value (keys in a fixed order, numerics kept at full precision, timestamps as the strings
+ * `to_jsonb` produced), so it never passes through a JS number or Date. The drop writes it, the
+ * drop's read-back and the boot guard (`isRealArchive`) recompute it with this same expression.
+ * `col` is the jsonb column expression (`payload`, `a.payload`).
+ */
+export const archiveDigestSql = (col = "payload"): string =>
+  `encode(sha256(convert_to(${col}::text, 'UTF8')), 'hex')`;
 
 export const UNPROVEN_VERSION_KIND = "authoring-unproven-version" as const;
 

@@ -145,6 +145,10 @@ export async function runStatusCli(
       };
       fs.writeFileSync(out, JSON.stringify(slim, null, 2));
     }
+    if (s.fresh === true)
+      log(
+        "this database is a fresh baseline (it never had the legacy world): nothing to convert, archive or drop"
+      );
     if (s.dropped === true)
       log(
         "the legacy drop already ran (2026-10-drop-legacy is recorded): nothing is left to check"

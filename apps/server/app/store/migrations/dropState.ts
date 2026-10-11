@@ -61,3 +61,23 @@ export async function readDropState(db: Queryable): Promise<DropStateReading> {
     };
   return { state: "fresh" };
 }
+
+/**
+ * For the two conversion CLIs (`migrate:dashboards`, `migrate:authoring`): the sentence to print and
+ * exit 0 on when there is no legacy model left to convert, else `undefined`. They read the dropped
+ * tables and columns, so after the drop (or on a baseline that never had them) they would otherwise
+ * die with an SQL error.
+ */
+export async function nothingToMigrate(db: Queryable): Promise<string | undefined> {
+  let reading: DropStateReading;
+  try {
+    reading = await readDropState(db);
+  } catch {
+    return undefined; // no app.schema_migrations yet: not a state this can judge; the CLI's own path reports it
+  }
+  if (reading.state === "post-drop")
+    return `the legacy model is already dropped (${DROP_MIGRATION_ID} is recorded): nothing to migrate`;
+  if (reading.state === "fresh")
+    return "this database never had the legacy model (a fresh baseline): nothing to migrate";
+  return undefined;
+}

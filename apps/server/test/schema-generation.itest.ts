@@ -5,12 +5,11 @@ import type { Pool } from "pg";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { legacyFixtures } from "../app/experience/fixtures.test-support";
 import { createDashboard, deleteDashboard } from "../app/store/dashboards";
-import { LEGACY_ARCHIVE_DDL } from "../app/store/migrations/archive";
+import { LEGACY_ARCHIVE_DDL, archiveDigestSql } from "../app/store/migrations/archive";
 import { makeSigningWorld, signWaiver } from "../app/store/migrations/waiverSigning.test-support";
 import {
   type SignedWaiver,
   type Waiver,
-  sha256Hex,
   sshKeygenAvailable,
   waiverContentDigest,
 } from "../app/store/migrations/waivers";
@@ -237,8 +236,15 @@ describe("a REAL X1 archive row (waiver + matching payload digest) accepts a ver
     createdArchive = existed === null;
   });
 
-  const insert = (id: string, over: { waiver?: unknown; sha?: string; kind?: string } = {}) => {
+  const insert = async (
+    id: string,
+    over: { waiver?: unknown; sha?: string; kind?: string } = {}
+  ) => {
     const payload = { checkpoints: [{ id }] };
+    // the drop's own digest definition, evaluated by Postgres
+    const digest = (
+      await pool.query(`SELECT ${archiveDigestSql("$1::jsonb")} AS d`, [JSON.stringify(payload)])
+    ).rows[0].d as string;
     return pool.query(
       `INSERT INTO app.legacy_archive (kind, subject_id, payload, payload_sha256, waiver)
        VALUES ($1, $2, $3, $4, $5)`,
@@ -246,7 +252,7 @@ describe("a REAL X1 archive row (waiver + matching payload digest) accepts a ver
         over.kind ?? "checkpoint-archive",
         id,
         JSON.stringify(payload),
-        over.sha ?? sha256Hex(payload),
+        over.sha ?? digest,
         "waiver" in over
           ? JSON.stringify(over.waiver)
           : JSON.stringify({ kind: "checkpoint-archive", id, contentSha256: "0".repeat(64) }),
