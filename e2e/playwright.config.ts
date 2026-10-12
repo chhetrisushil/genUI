@@ -61,6 +61,8 @@ export default defineConfig({
       GENUI_LLM_CORPUS: path.join(__dirname, "../apps/server/test/corpus/plans"),
       GENUI_HTTP_PORT: String(PORT),
       GENUI_MCP_PORT: String(Number(process.env.E2E_MCP_PORT ?? 18788)),
+      // Its own MCP Apps port too, so e2e never collides with a dev server running on the default 8789.
+      GENUI_MCP_APPS_PORT: String(Number(process.env.E2E_MCP_APPS_PORT ?? 18789)),
       GENUI_AUTH_SECRET: "e2e-secret",
       // Both spellings, so the app AND the test bootstrap (migrate/seed) dial the scratch pair even
       // when the ambient env carries TEST_DATABASE_URL_* (CI does).
