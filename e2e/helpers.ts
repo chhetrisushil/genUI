@@ -21,15 +21,54 @@ const STILL_LOADING =
  *
  * Only RENDERED widgets count: a wizard's other steps are not on the page (display:none) and do not
  * hydrate until the reader pages to them.
+ *
+ * A P2 widget is lazy BY DESIGN: it loads when it scrolls into the canvas's view (the canvas's
+ * IntersectionObserver), so one below the fold is a skeleton until a reader scrolls to it. Right
+ * after generation that never shows (the generation hop seeds every widget's data), but a reload or
+ * a locale switch remounts the page without the seed. So this brings each still-loading widget into
+ * view in turn — the way a reader would — and waits for it; a widget that does not settle even on
+ * screen is genuinely stuck and fails here. The scroll positions are put back afterwards, so a
+ * journey that measures geometry measures the page as it was.
  */
 export async function waitForHydrated(page: Page | Locator, timeout = 30_000): Promise<void> {
+  const owner = "page" in page ? page.page() : page;
   await expect(page.locator("widget-frame").first()).toBeVisible({ timeout });
+  const scrolled = await saveScroll(owner);
+  const loading = page.locator(STILL_LOADING).filter({ visible: true });
   await expect
-    .poll(async () => page.locator(STILL_LOADING).filter({ visible: true }).count(), {
-      timeout,
-      message: "a widget is still loading",
-    })
+    .poll(
+      async () => {
+        const n = await loading.count();
+        // The first one still loading, brought on screen: a lazy widget starts loading, an eager
+        // one in flight is unaffected. It may re-render or detach meanwhile; the next poll retries.
+        if (n > 0)
+          await loading
+            .first()
+            .scrollIntoViewIfNeeded({ timeout: 1_000 })
+            .catch(() => {});
+        return n;
+      },
+      { timeout, message: "a widget is still loading (even scrolled into view)" }
+    )
     .toBe(0);
+  await scrolled.restore();
+}
+
+/** The window's and every dashboard canvas's scroll offsets, to put back after scrolling. */
+async function saveScroll(page: Page): Promise<{ restore(): Promise<void> }> {
+  const canvases = page.locator("dashboard-canvas");
+  const win = await page.evaluate(() => [window.scrollX, window.scrollY] as const);
+  const tops = await canvases.evaluateAll((els) => els.map((el) => el.scrollTop));
+  return {
+    async restore() {
+      await canvases.evaluateAll((els, saved) => {
+        els.forEach((el, i) => {
+          if (saved[i] !== undefined) el.scrollTop = saved[i];
+        });
+      }, tops);
+      await page.evaluate(([x, y]) => window.scrollTo(x, y), win);
+    },
+  };
 }
 
 /**
