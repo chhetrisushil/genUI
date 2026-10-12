@@ -35,23 +35,26 @@ export async function waitForHydrated(page: Page | Locator, timeout = 30_000): P
   await expect(page.locator("widget-frame").first()).toBeVisible({ timeout });
   const scrolled = await saveScroll(owner);
   const loading = page.locator(STILL_LOADING).filter({ visible: true });
-  await expect
-    .poll(
-      async () => {
-        const n = await loading.count();
-        // The first one still loading, brought on screen: a lazy widget starts loading, an eager
-        // one in flight is unaffected. It may re-render or detach meanwhile; the next poll retries.
-        if (n > 0)
-          await loading
-            .first()
-            .scrollIntoViewIfNeeded({ timeout: 1_000 })
-            .catch(() => {});
-        return n;
-      },
-      { timeout, message: "a widget is still loading (even scrolled into view)" }
-    )
-    .toBe(0);
-  await scrolled.restore();
+  try {
+    await expect
+      .poll(
+        async () => {
+          const n = await loading.count();
+          // The first one still loading, brought on screen: a lazy widget starts loading, an eager
+          // one in flight is unaffected. It may re-render or detach meanwhile; the next poll retries.
+          if (n > 0)
+            await loading
+              .first()
+              .scrollIntoViewIfNeeded({ timeout: 1_000 })
+              .catch(() => {});
+          return n;
+        },
+        { timeout, message: "a widget is still loading (even scrolled into view)" }
+      )
+      .toBe(0);
+  } finally {
+    await scrolled.restore();
+  }
 }
 
 /** The window's and every dashboard canvas's scroll offsets, to put back after scrolling. */
