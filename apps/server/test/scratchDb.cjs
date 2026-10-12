@@ -62,7 +62,9 @@ async function create(tag) {
 }
 
 async function drop(name) {
-  if (!/^genui_[a-z0-9_]+$/.test(name)) throw new Error(`refusing to drop ${name}`);
+  // Only a scratch database this helper made: genui_<tag>_<pid>_<6 chars>. Never genui_loom / genui_domain.
+  if (!/^genui_[a-z0-9]+_\d+_[a-z0-9]{6}$/.test(name ?? ""))
+    throw new Error(`refusing to drop ${name}`);
   for (const cand of candidates) {
     const admin = new Pool({ connectionString: cand.url, max: 1 });
     try {
@@ -77,6 +79,10 @@ async function drop(name) {
   throw new Error(`could not drop scratch database ${name}; drop it by hand`);
 }
 
+// ASSUMPTION: the sweeper shares a pid namespace with every run that uses this cluster (one dev
+// machine, or a per-job CI database service). A database whose creating pid is not alive HERE is a
+// leftover of a dead run. Do not point two hosts/containers at one cluster's scratch databases: a
+// live run elsewhere would look dead here and its database would be dropped.
 async function sweep(tag) {
   if (!/^[a-z0-9]+$/.test(tag ?? "")) throw new Error(`bad tag ${tag}`);
   const dropped = [];
