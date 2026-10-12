@@ -93,8 +93,10 @@ export class DashboardCanvas extends LitElement {
     [data-widget-id][hidden] {
       display: none;
     }
+    /* No \`display\` here: an outer rule beats the frame's own \`:host { display: flex; column }\`, and
+       without the flex column the frame's \`.body\` (flex: 1) has no definite height, so a chart falls
+       back to its aspect ratio and overflows the card. */
     [data-widget-id] > widget-frame {
-      display: block;
       height: 100%;
     }
     section[aria-label] > h2 {

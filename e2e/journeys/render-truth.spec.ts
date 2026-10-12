@@ -156,6 +156,41 @@ test.describe("marks are actually drawn", () => {
   });
 });
 
+test.describe("charts stay inside their cards", () => {
+  // A chart sizes to its frame body. If anything outside the frame overrides the frame's own
+  // flex-column layout (an outer rule beats \`:host\`), the body loses its definite height and the
+  // chart falls back to its aspect ratio — drawn taller than the card and over the widgets below.
+  test("every chart's box is within its widget-frame", async ({ page }) => {
+    await generate(page, "max-components");
+    const boxes = await page.locator("lu-timeseries, lu-bar-chart").evaluateAll((els) =>
+      els.map((el) => {
+        let frame: Element | null = el;
+        while (frame && frame.localName !== "widget-frame")
+          frame = frame.parentElement ?? (frame.getRootNode() as ShadowRoot).host ?? null;
+        const c = el.getBoundingClientRect();
+        const f = frame?.getBoundingClientRect();
+        return {
+          tag: el.localName,
+          chartBottom: Math.round(c.bottom),
+          frameBottom: f ? Math.round(f.bottom) : -1,
+          chartRight: Math.round(c.right),
+          frameRight: f ? Math.round(f.right) : -1,
+        };
+      })
+    );
+    expect(boxes.length, "no chart rendered").toBeGreaterThan(0);
+    for (const b of boxes) {
+      expect(b.frameBottom, `${b.tag} has no widget-frame`).toBeGreaterThan(0);
+      expect(b.chartBottom, `${b.tag} overflows its card's bottom`).toBeLessThanOrEqual(
+        b.frameBottom + 1
+      );
+      expect(b.chartRight, `${b.tag} overflows its card's right edge`).toBeLessThanOrEqual(
+        b.frameRight + 1
+      );
+    }
+  });
+});
+
 /**
  * Bounding boxes for every widget plus the grid that holds them.
  *
