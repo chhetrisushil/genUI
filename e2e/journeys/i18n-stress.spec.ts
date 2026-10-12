@@ -110,15 +110,26 @@ test("the probe can actually fail", async ({ page }) => {
     const button = document.createElement("button");
     button.style.cssText = "position:fixed;top:0";
     document.body.appendChild(button); // no text, no aria-label
+    // ...and the one deliberate clip it must NOT report: screen-reader-only text.
+    const srOnly = document.createElement("span");
+    srOnly.style.cssText =
+      "position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap";
+    srOnly.textContent = "sr-only text far longer than its one-pixel box";
+    document.body.appendChild(srOnly);
     // eslint-disable-next-line no-new-func
     const run = new Function(`return (${probeSource})()`) as () => unknown[];
     const out = run();
     el.remove();
     button.remove();
+    srOnly.remove();
     return out;
   }, stressProbe.toString());
 
   const kinds = (findings as StressFinding[]).map((f) => f.kind);
   expect(kinds).toContain("text-clipped");
   expect(kinds).toContain("missing-accessible-name");
+  expect(
+    (findings as StressFinding[]).filter((f) => f.where.includes("sr-only text")),
+    "visually-hidden text is not clipped text"
+  ).toEqual([]);
 });

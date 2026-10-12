@@ -97,10 +97,14 @@ export function stressProbe(): StressFinding[] {
     // A form field whose value is longer than its box SCROLLS — that is what a
     // field does, and reporting it would fire on every prompt anyone types.
     const scrollsByNature = el.tagName === "INPUT" || el.tagName === "TEXTAREA";
+    // The visually-hidden (`.sr-only`) pattern: text for a screen reader, deliberately clipped to a
+    // 1px box so nothing is drawn. Nothing on screen is cut off, and the reader still gets it all.
+    const visuallyHidden = rect.width <= 1 && rect.height <= 1;
     if (
       hidesX &&
       clipped &&
       !scrollsByNature &&
+      !visuallyHidden &&
       style.textOverflow !== "ellipsis" &&
       el.children.length === 0
     ) {
