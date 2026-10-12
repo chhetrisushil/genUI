@@ -5,7 +5,13 @@ import { InMemoryAsyncSnapshotStore } from "@loom/snapshot-runtime";
 import { type FlowRunner, type RegisteredFlow, WorkflowRuntime } from "@loom/workflow-runtime";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { clusteredRule, singleNodeRule, startOrphanSweeper, sweepOrphans } from "./orphans";
+import {
+  type SweepWatermark,
+  clusteredRule,
+  singleNodeRule,
+  startOrphanSweeper,
+  sweepOrphans,
+} from "./orphans";
 
 // The sweep is exercised the way production meets it: one runtime ("the process
 // that died") starts a run and never finishes it; a SECOND runtime over the same
@@ -110,7 +116,14 @@ describe("sweepOrphans on a single node", () => {
       rule: singleNodeRule(bootAt),
     });
 
-    expect(summary).toEqual({ scanned: 1, inFlight: 1, orphans: 1, retired: 1, failed: 0 });
+    expect(summary).toEqual({
+      scanned: 1,
+      inFlight: 1,
+      orphans: 1,
+      retired: 1,
+      failed: 0,
+      mode: "full",
+    });
     const state = await w.after.loadState(id);
     expect(state?.status).toBe("cancelled");
     const events = await w.eventStore.read(id);
@@ -134,7 +147,14 @@ describe("sweepOrphans on a single node", () => {
       rule: singleNodeRule(bootAt),
     });
 
-    expect(summary).toEqual({ scanned: 1, inFlight: 1, orphans: 0, retired: 0, failed: 0 });
+    expect(summary).toEqual({
+      scanned: 1,
+      inFlight: 1,
+      orphans: 0,
+      retired: 0,
+      failed: 0,
+      mode: "full",
+    });
     expect((await w.after.loadState(id))?.status).toBe("running");
   });
 
@@ -153,7 +173,14 @@ describe("sweepOrphans on a single node", () => {
     });
 
     expect(asked).toEqual([]);
-    expect(summary).toEqual({ scanned: 1, inFlight: 0, orphans: 0, retired: 0, failed: 0 });
+    expect(summary).toEqual({
+      scanned: 1,
+      inFlight: 0,
+      orphans: 0,
+      retired: 0,
+      failed: 0,
+      mode: "full",
+    });
   });
 
   it("dry run reports what it would retire and changes nothing", async () => {
@@ -167,7 +194,14 @@ describe("sweepOrphans on a single node", () => {
       dryRun: true,
     });
 
-    expect(summary).toEqual({ scanned: 1, inFlight: 1, orphans: 1, retired: 0, failed: 0 });
+    expect(summary).toEqual({
+      scanned: 1,
+      inFlight: 1,
+      orphans: 1,
+      retired: 0,
+      failed: 0,
+      mode: "full",
+    });
     expect((await w.after.loadState(id))?.status).toBe("running");
   });
 
@@ -192,6 +226,190 @@ describe("sweepOrphans on a single node", () => {
     expect(errors).toEqual([a]);
     expect(summary).toMatchObject({ orphans: 2, retired: 1, failed: 1 });
     expect((await w.after.loadState(b))?.status).toBe("cancelled");
+  });
+});
+
+/**
+ * The watermark the sweep would keep in Postgres, over the in-memory log: `touchedSince` is the same
+ * question — every execution with an event at or after the instant — asked of the events directly.
+ */
+function memoryWatermark(eventStore: InMemoryAsyncEventStore): SweepWatermark & {
+  saved: number[];
+  asked: number[];
+} {
+  const saved: number[] = [];
+  const asked: number[] = [];
+  return {
+    saved,
+    asked,
+    load: async () => saved[saved.length - 1],
+    save: async (ms) => {
+      saved.push(ms);
+    },
+    async *touchedSince(since) {
+      asked.push(since);
+      for (const id of await eventStore.listExecutions()) {
+        if ((await eventStore.read(id)).some((e) => e.timestamp >= since)) yield id;
+      }
+    },
+  };
+}
+
+describe("an incremental sweep", () => {
+  it("a complete sweep saves a watermark; the next folds only what was touched since", async () => {
+    const w = world();
+    const done = [await startDone(w), await startDone(w)];
+    const mark = memoryWatermark(w.eventStore);
+    // The sweep starts strictly after the settled runs' last event (millisecond clocks tie).
+    const settledAt = Math.max(
+      ...(await Promise.all(
+        done.map(async (id) => (await w.eventStore.read(id)).at(-1)?.timestamp ?? 0)
+      ))
+    );
+    const sweptAt = settledAt + 1;
+
+    const first = await sweepOrphans({
+      runtime: w.after,
+      source: w.eventStore,
+      rule: singleNodeRule(sweptAt),
+      watermark: mark,
+      skewMs: 0,
+      now: () => sweptAt,
+    });
+    expect(first).toMatchObject({ mode: "full", scanned: 2 });
+    expect(mark.saved).toEqual([sweptAt]);
+
+    // A run the old process left hanging AFTER that sweep: it is touched, so the next one sees it.
+    while (Date.now() <= sweptAt) await new Promise((r) => setImmediate(r));
+    const hung = await startHanging(w);
+    const second = await sweepOrphans({
+      runtime: w.after,
+      source: w.eventStore,
+      rule: singleNodeRule(Date.now() + 1),
+      watermark: mark,
+      skewMs: 0,
+    });
+    expect(second).toMatchObject({ mode: "incremental", scanned: 1, retired: 1 });
+    expect(mark.asked).toEqual([mark.saved[0]]);
+    expect((await w.after.loadState(hung))?.status).toBe("cancelled");
+  });
+
+  it("reaches back by the clock-skew allowance", async () => {
+    const w = world();
+    const mark = memoryWatermark(w.eventStore);
+    await mark.save(1_000_000);
+    await sweepOrphans({
+      runtime: w.after,
+      source: w.eventStore,
+      rule: () => undefined,
+      watermark: mark,
+      skewMs: 60_000,
+    });
+    expect(mark.asked).toEqual([1_000_000 - 60_000]);
+  });
+
+  it("a run the rule declines holds the watermark at its newest event, so a later sweep still sees it", async () => {
+    const w = world();
+    const id = await startHanging(w);
+    const updatedAt = (await w.after.loadState(id))?.updatedAt as number;
+    const mark = memoryWatermark(w.eventStore);
+    // This sweep starts long after the run's last event: left at "sweep start", the watermark
+    // would pass the run and no later sweep would ever fold it again.
+    const later = updatedAt + 3_600_000;
+
+    const declined = await sweepOrphans({
+      runtime: w.after,
+      source: w.eventStore,
+      rule: () => undefined,
+      watermark: mark,
+      skewMs: 0,
+      now: () => later,
+    });
+    expect(declined).toMatchObject({ inFlight: 1, retired: 0 });
+    expect(mark.saved).toEqual([updatedAt]);
+
+    const claimed = await sweepOrphans({
+      runtime: w.after,
+      source: w.eventStore,
+      rule: () => "retired by the test",
+      watermark: mark,
+      skewMs: 0,
+      now: () => later,
+    });
+    expect(claimed).toMatchObject({ mode: "incremental", retired: 1 });
+    expect((await w.after.loadState(id))?.status).toBe("cancelled");
+  });
+
+  it("a cancel that throws holds the watermark too: the run is retried next time", async () => {
+    const w = world();
+    const id = await startHanging(w);
+    const updatedAt = (await w.after.loadState(id))?.updatedAt as number;
+    const mark = memoryWatermark(w.eventStore);
+    w.after.cancel = async () => {
+      throw new Error("store hiccup");
+    };
+    const s = await sweepOrphans({
+      runtime: w.after,
+      source: w.eventStore,
+      rule: () => "claim",
+      watermark: mark,
+      now: () => updatedAt + 3_600_000,
+    });
+    expect(s).toMatchObject({ failed: 1 });
+    expect(mark.saved).toEqual([updatedAt]);
+  });
+
+  it("a dry run, or a sweep that aborts, never moves the watermark", async () => {
+    const w = world();
+    await startHanging(w);
+    const mark = memoryWatermark(w.eventStore);
+    await sweepOrphans({
+      runtime: w.after,
+      source: w.eventStore,
+      rule: () => "claim",
+      watermark: mark,
+      dryRun: true,
+    });
+    expect(mark.saved).toEqual([]);
+
+    const original = w.after.loadState.bind(w.after);
+    w.after.loadState = async () => {
+      throw new Error("connection lost");
+    };
+    await expect(
+      sweepOrphans({ runtime: w.after, source: w.eventStore, rule: () => "claim", watermark: mark })
+    ).rejects.toThrow(/connection lost/);
+    w.after.loadState = original;
+    expect(mark.saved).toEqual([]);
+  });
+});
+
+describe("a sweep gives way to serving", () => {
+  it("yields to the event loop between batches instead of folding the whole log in one turn", async () => {
+    const w = world();
+    for (let i = 0; i < 6; i++) await startDone(w);
+    let folds = 0;
+    const original = w.after.loadState.bind(w.after);
+    w.after.loadState = async (id) => {
+      folds++;
+      return original(id);
+    };
+    // A request arriving while the sweep runs: it must get a turn before the sweep ends. The
+    // in-memory store resolves through microtasks alone, so without an explicit yield the whole
+    // sweep would finish before this macrotask ever ran.
+    let foldsWhenServed = -1;
+    setImmediate(() => {
+      foldsWhenServed = folds;
+    });
+    const s = await sweepOrphans({
+      runtime: w.after,
+      source: w.eventStore,
+      rule: () => undefined,
+      batchSize: 2,
+    });
+    expect(s.scanned).toBe(6);
+    expect(foldsWhenServed).toBeGreaterThanOrEqual(0);
+    expect(foldsWhenServed).toBeLessThan(6);
   });
 });
 
@@ -240,7 +458,7 @@ describe("startOrphanSweeper", () => {
     expect((await w.after.loadState(id))?.status).toBe("cancelled");
     expect(lines.some((l) => l.startsWith(`retired orphaned execution ${id}`))).toBe(true);
     expect(
-      lines.some((l) => /orphan sweep \(boot\): 1 scanned, 1 in flight, 1 retired/.test(l))
+      lines.some((l) => /orphan sweep \(boot, full\): 1 scanned, 1 in flight, 1 retired/.test(l))
     ).toBe(true);
   });
 });

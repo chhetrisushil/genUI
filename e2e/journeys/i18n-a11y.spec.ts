@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { waitForHydrated } from "../helpers";
 
 // Accessible names for generated content (localization PRD §41).
 //
@@ -15,6 +16,9 @@ async function dashboard(page: import("@playwright/test").Page, locale = ""): Pr
   await page.getByPlaceholder(/Show me sales trends/).fill("sales and inventory overview");
   await page.getByRole("button", { name: "Generate", exact: true }).click();
   await expect(page).toHaveURL(/#\/d\//, { timeout: 30_000 });
+  // Every description below is read once, so the data has to be in: a chart is visible (its svg
+  // drawn) while a reload is still in flight, and its label then reads "…: loading".
+  await waitForHydrated(page);
 }
 
 test("a chart tells a screen reader what it is a chart of", async ({ page }) => {
@@ -39,10 +43,8 @@ test("a chart's description names the chart kind", async ({ page }) => {
   await dashboard(page);
   const chart = page.locator("lu-timeseries").first();
   await expect(chart).toBeVisible({ timeout: 30_000 });
-  const label = await chart.evaluate(
-    (el) => el.shadowRoot?.querySelector("svg")?.getAttribute("aria-label") ?? ""
-  );
-  expect(label).toMatch(/line chart/);
+  // A WAITING assertion, not a read: the description is final only once the series has loaded.
+  await expect(chart.locator("svg").first()).toHaveAttribute("aria-label", /line chart/);
 });
 
 test("a table carries a caption naming its shape", async ({ page }) => {

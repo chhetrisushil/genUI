@@ -610,12 +610,15 @@ export class WidgetFrame extends LitElement {
     }
     // A repair is queued for this handle and there is nothing to show meanwhile.
     if (st?.state === "stale" && this.value === undefined) {
-      return html`<div class="skeleton" role="status" aria-live="polite" aria-label=${t("{title} is waiting for a repair", { title: label })}></div>`;
+      return html`<div class="skeleton" data-state="stale" role="status" aria-live="polite" aria-label=${t("{title} is waiting for a repair", { title: label })}></div>`;
     }
     // A static widget (a Note, a user component carrying its own data) has no binding and never loads.
     const bound = this.widget.binding !== undefined;
+    // `data-state="loading"` is the same marker loom-ui's lu-* bodies carry while they load (and
+    // "pending" while they re-load over a value): one selector tells a reader, or a test, that the
+    // dashboard has not finished hydrating.
     if (bound && this.value === undefined) {
-      return html`<div class="skeleton" role="status" aria-live="polite" aria-label=${t("Loading {title}", { title: label })}></div>`;
+      return html`<div class="skeleton" data-state="loading" role="status" aria-live="polite" aria-label=${t("Loading {title}", { title: label })}></div>`;
     }
     const props = this.widget.props;
     // Display projections happen HERE, before delegation: the lu-* element sees the projected value.

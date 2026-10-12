@@ -42,8 +42,11 @@ test("an application's brand accent themes its published page", async ({
   await expect(page.locator("widget-frame").first()).toBeVisible({ timeout: 30_000 });
 
   // The application's accent is applied as the --gx-accent custom property.
-  const accent = await page
-    .locator("genui-page")
-    .evaluate((el) => getComputedStyle(el).getPropertyValue("--gx-accent").trim());
-  expect(accent).toBe("rgb(225, 29, 72)");
+  await expect
+    .poll(() =>
+      page
+        .locator("genui-page")
+        .evaluate((el) => getComputedStyle(el).getPropertyValue("--gx-accent").trim())
+    )
+    .toBe("rgb(225, 29, 72)");
 });

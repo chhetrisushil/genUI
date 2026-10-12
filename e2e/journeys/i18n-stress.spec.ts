@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { waitForHydrated } from "../helpers";
 import { type StressFinding, stressProbe, summarize } from "../lib/stress";
 
 // Locale stress testing (localization PRD §27).
@@ -70,6 +71,10 @@ test("a generated dashboard holds together in a longer language", async ({ page 
   await expect(page).toHaveURL(/#\/d\//, { timeout: 30_000 });
   await expect(page.locator("lu-kpi").first()).toBeVisible({ timeout: 30_000 });
   await page.locator("genui-locale-picker select").selectOption("en-XA");
+  // A language switch REMOUNTS the page, which refetches the dashboard: probe the re-hydrated
+  // page, not the moment between (a probe of a blank page finds nothing and passes).
+  await expect(page.locator("html")).toHaveAttribute("lang", "en-XA");
+  await waitForHydrated(page);
 
   const findings = await probe(page);
   expect(findings, `\n  ${summarize(findings)}\n`).toEqual([]);
@@ -86,6 +91,7 @@ test("a generated dashboard holds together mirrored", async ({ page }) => {
 
   await page.locator("genui-locale-picker select").selectOption("ar");
   await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
+  await waitForHydrated(page);
 
   const findings = await probe(page);
   expect(findings, `\n  ${summarize(findings)}\n`).toEqual([]);

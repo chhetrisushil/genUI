@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { waitForHydrated } from "../helpers";
 
 // Locale-aware presentation of SEMANTIC values (localization PRD §21–22, §42–44).
 //
@@ -18,6 +19,8 @@ async function generated(page: import("@playwright/test").Page, locale: string):
   await page.getByPlaceholder(/Show me sales trends/).fill("sales and inventory overview");
   await page.getByRole("button", { name: "Generate", exact: true }).click();
   await expect(page).toHaveURL(/#\/d\//, { timeout: 30_000 });
+  // The values are read once: every card must hold its value (a loading card has no `.value`).
+  await waitForHydrated(page);
 }
 
 /** The rendered text of every metric card on the page. */

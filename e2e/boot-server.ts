@@ -6,7 +6,7 @@
 import { execSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { migrateLoomDb, seedDomainDb } from "../apps/server/test/db";
+import { migrateLoomDb, resetLoomLog, seedDomainDb } from "../apps/server/test/db";
 
 // This entry legitimately uses the TEST bootstrap (migrateLoomDb -> dropLegacyObjectsForTest), which refuses
 // to run outside a test context; the e2e server is one. The target database must still be an allowed test DB.
@@ -104,6 +104,10 @@ async function main(): Promise<void> {
   // migrateLoomDb() normalises the shared test DB first (drops legacy objects an older branch's test
   // infra may have recreated, restores the CHECKs) so the server's pre-6.3 boot guard sees a clean one.
   const [loom, domain] = await Promise.all([migrateLoomDb(), seedDomainDb()]);
+  // Start from an empty log: the shared test database is never otherwise pruned, and the server's
+  // boot orphan sweep (app/orphans.ts) was folding every execution any earlier run ever left —
+  // tens of thousands — beside the suite. The app tables go with it (they reference those runs).
+  await resetLoomLog(loom);
   await Promise.all([loom.end(), domain.end()]);
   // main.ts auto-runs on import (starts HTTP on GENUI_HTTP_PORT, serving the SPA, and the authoring app under /authoring/).
   await import("../apps/server/app/main");

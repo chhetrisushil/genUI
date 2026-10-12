@@ -1,4 +1,5 @@
 import { type Page, expect, test } from "@playwright/test";
+import { waitForHydrated } from "../helpers";
 
 // ── Journeys driven by the golden plan corpus ────────────────────────────────
 // Every other journey renders the ONE canned offline dashboard, so the browser
@@ -24,7 +25,8 @@ async function generate(page: Page, prompt: string): Promise<void> {
 /** On-screen boxes for every widget, in CSS pixels. */
 async function boxes(page: Page): Promise<{ x: number; y: number; w: number; h: number }[]> {
   const frames = page.locator("widget-frame");
-  await expect(frames.first()).toBeVisible({ timeout: 30_000 });
+  // Measured once: a frame's box is final only when its body has stopped swapping a skeleton for data.
+  await waitForHydrated(page);
   const out: { x: number; y: number; w: number; h: number }[] = [];
   for (let i = 0; i < (await frames.count()); i += 1) {
     const b = await frames.nth(i).boundingBox();
