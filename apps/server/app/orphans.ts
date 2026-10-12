@@ -113,7 +113,25 @@ export interface SweepWatermark {
   save(watermarkMs: number): Promise<void>;
   /** Every execution with an event whose timestamp is at or after `sinceMs`. */
   touchedSince(sinceMs: number): AsyncIterable<string>;
+  /**
+   * Insurance against a hole the induction above cannot see (a fold that kept failing, a run the
+   * watermark floor let go of, a bug): how far the last FULL pass is behind. Optional; without it
+   * every sweep after the first is incremental, as before.
+   */
+  loadFullPass?(): Promise<FullPassState | undefined>;
+  saveFullPass?(state: FullPassState): Promise<void>;
 }
+
+/** When the last full pass ran, and how many incremental sweeps have completed since. */
+export interface FullPassState {
+  atMs: number;
+  incrementalsSince: number;
+}
+
+/** Every Nth completed sweep is a full pass (the first of them). */
+export const DEFAULT_FULL_EVERY = 10;
+/** ... and so is any sweep when the last full pass is older than this. */
+export const DEFAULT_FULL_MAX_AGE_MS = 7 * 24 * 3_600_000;
 
 /** How far before the watermark the touched-set query reaches: tolerated writer clock skew. */
 export const DEFAULT_SKEW_MS = 10 * 60_000;
@@ -132,6 +150,14 @@ export interface SweepOptions {
   watermark?: SweepWatermark;
   /** Default {@link DEFAULT_SKEW_MS}. */
   skewMs?: number;
+  /** A full pass every this many sweeps (default {@link DEFAULT_FULL_EVERY}). */
+  fullEvery?: number;
+  /**
+   * A full pass when the last one is older than this (default {@link DEFAULT_FULL_MAX_AGE_MS}); also
+   * the furthest back a run the sweep leaves behind may hold the watermark, so one run whose fold
+   * or cancel never succeeds cannot pin it forever — the full pass is what revisits it.
+   */
+  fullMaxAgeMs?: number;
   /**
    * Executions examined between two yields to the event loop (default {@link DEFAULT_BATCH_SIZE}).
    * The sweep is SERIAL — one fold at a time, so it never holds more than one pool connection —
@@ -157,6 +183,8 @@ export interface SweepSummary {
   retired: number;
   /** Claimed by the rule, but `cancel` threw — left for the next sweep. */
   failed: number;
+  /** Executions whose fold threw — skipped (not retired), reported once each via `onError`. */
+  unreadable: number;
   /** `full`: every execution in the log; `incremental`: only those touched since the watermark. */
   mode: "full" | "incremental";
 }
@@ -179,7 +207,17 @@ export async function sweepOrphans(options: SweepOptions): Promise<SweepSummary>
   const startedAt = now();
   const batchSize = Math.max(1, options.batchSize ?? DEFAULT_BATCH_SIZE);
   const pauseMs = options.pauseMs ?? 0;
-  const previous = await options.watermark?.load();
+  const fullEvery = Math.max(1, options.fullEvery ?? DEFAULT_FULL_EVERY);
+  const maxAgeMs = options.fullMaxAgeMs ?? DEFAULT_FULL_MAX_AGE_MS;
+  const saved = await options.watermark?.load();
+  const passState = saved === undefined ? undefined : await options.watermark?.loadFullPass?.();
+  // A watermark with no recorded full pass (written before this existed) counts as a full pass at
+  // the watermark: its age is a fact, and a fully stale one is simply revisited.
+  const last: FullPassState = passState ?? { atMs: saved ?? startedAt, incrementalsSince: 0 };
+  const dueFull =
+    options.watermark?.saveFullPass !== undefined &&
+    (last.incrementalsSince + 1 >= fullEvery || startedAt - last.atMs > maxAgeMs);
+  const previous = dueFull ? undefined : saved;
   const ids: AsyncIterable<string> =
     options.watermark !== undefined && previous !== undefined
       ? options.watermark.touchedSince(previous - (options.skewMs ?? DEFAULT_SKEW_MS))
@@ -190,6 +228,7 @@ export async function sweepOrphans(options: SweepOptions): Promise<SweepSummary>
     orphans: 0,
     retired: 0,
     failed: 0,
+    unreadable: 0,
     mode: previous !== undefined ? "incremental" : "full",
   };
   // The next watermark: never later than this sweep's start, and never later than the newest
@@ -203,12 +242,22 @@ export async function sweepOrphans(options: SweepOptions): Promise<SweepSummary>
       await yieldFor(pauseMs);
     }
     summary.scanned++;
-    const state = await options.runtime.loadState(executionId);
+    let state: Awaited<ReturnType<WorkflowRuntime["loadState"]>>;
+    try {
+      state = await options.runtime.loadState(executionId);
+    } catch (err) {
+      // One execution that cannot be folded must not abort the sweep (an abort saves nothing and
+      // pins the watermark). Skip it and say so once; the next full pass tries it again.
+      summary.unreadable++;
+      options.onError?.(executionId, err);
+      continue;
+    }
     if (state === null) continue;
     if (state.status !== "running" && state.status !== "pending") continue;
     summary.inFlight++;
+    // Capped: a run that is never retired must not hold the watermark back for ever.
     const leftBehind = (): void => {
-      low = Math.min(low, state.updatedAt);
+      low = Math.min(low, Math.max(state.updatedAt, startedAt - maxAgeMs));
     };
     const reason = options.rule({
       executionId,
@@ -238,7 +287,14 @@ export async function sweepOrphans(options: SweepOptions): Promise<SweepSummary>
   }
   // Only a sweep that ran to the end (an abort throws past this) and changed what it claimed may
   // say how far coverage reaches.
-  if (options.watermark !== undefined && options.dryRun !== true) await options.watermark.save(low);
+  if (options.watermark !== undefined && options.dryRun !== true) {
+    await options.watermark.save(low);
+    await options.watermark.saveFullPass?.(
+      summary.mode === "full" || previous === undefined
+        ? { atMs: startedAt, incrementalsSince: 0 }
+        : { atMs: last.atMs, incrementalsSince: last.incrementalsSince + 1 }
+    );
+  }
   return summary;
 }
 
@@ -275,14 +331,14 @@ export function startOrphanSweeper(options: SweeperOptions): {
           options.onRetired?.(id, reason);
         },
         onError: (id, err) => {
-          log(`could not retire ${id}: ${String(err).slice(0, 200)}`);
+          log(`could not read or retire ${id}: ${String(err).slice(0, 200)}`);
           options.onError?.(id, err);
         },
       });
       log(
         `orphan sweep (${label}, ${s.mode}): ${s.scanned} scanned, ${s.inFlight} in flight, ${s.retired} retired${
           s.failed > 0 ? `, ${s.failed} FAILED` : ""
-        } in ${Date.now() - startedAt}ms`
+        }${s.unreadable > 0 ? `, ${s.unreadable} UNREADABLE` : ""} in ${Date.now() - startedAt}ms`
       );
       return s;
     } catch (err) {

@@ -1,4 +1,4 @@
-import type { SweepWatermark } from "../orphans";
+import type { FullPassState, SweepWatermark } from "../orphans";
 
 // ── The orphan sweep's watermark, on Postgres ────────────────────────────────
 //
@@ -14,7 +14,8 @@ import type { SweepWatermark } from "../orphans";
 // If the query fails anyway, the sweep throws, logs "aborted", saves nothing, and the next boot
 // tries again: it never claims coverage it did not get.
 
-const ROW = "orphan-sweep";
+/** The production row. Three rows share the name: the watermark, `:full-at`, `:incrementals`. */
+export const DEFAULT_WATERMARK_ROW = "orphan-sweep";
 
 /** What this needs of a pool: genUI's `appDb` and loom's `loomDb` come from two copies of `pg`. */
 interface Queryable {
@@ -29,21 +30,35 @@ export function postgresSweepWatermark(pools: {
   app: Queryable;
   /** The pool loom's event store runs on (the `events` table). */
   loom: Queryable;
+  /** Row name; a test injects its own so it can never touch a dev server's real watermark. */
+  row?: string;
 }): SweepWatermark {
+  const ROW = pools.row ?? DEFAULT_WATERMARK_ROW;
+  const read = async (name: string): Promise<number | undefined> => {
+    const { rows } = await pools.app.query<{ w: string }>(
+      "SELECT watermark_ms::text AS w FROM app.orphan_sweep_watermark WHERE name = $1",
+      [name]
+    );
+    return rows[0] === undefined ? undefined : Number(rows[0].w);
+  };
+  const write = async (name: string, value: number): Promise<void> => {
+    await pools.app.query(
+      `INSERT INTO app.orphan_sweep_watermark (name, watermark_ms) VALUES ($1, $2)
+       ON CONFLICT (name) DO UPDATE SET watermark_ms = EXCLUDED.watermark_ms, updated_at = now()`,
+      [name, Math.floor(value)]
+    );
+  };
   return {
-    async load() {
-      const { rows } = await pools.app.query<{ w: string }>(
-        "SELECT watermark_ms::text AS w FROM app.orphan_sweep_watermark WHERE name = $1",
-        [ROW]
-      );
-      return rows[0] === undefined ? undefined : Number(rows[0].w);
+    load: () => read(ROW),
+    save: (watermarkMs) => write(ROW, watermarkMs),
+    async loadFullPass(): Promise<FullPassState | undefined> {
+      const atMs = await read(`${ROW}:full-at`);
+      if (atMs === undefined) return undefined;
+      return { atMs, incrementalsSince: (await read(`${ROW}:incrementals`)) ?? 0 };
     },
-    async save(watermarkMs) {
-      await pools.app.query(
-        `INSERT INTO app.orphan_sweep_watermark (name, watermark_ms) VALUES ($1, $2)
-         ON CONFLICT (name) DO UPDATE SET watermark_ms = EXCLUDED.watermark_ms, updated_at = now()`,
-        [ROW, Math.floor(watermarkMs)]
-      );
+    async saveFullPass(state) {
+      await write(`${ROW}:full-at`, state.atMs);
+      await write(`${ROW}:incrementals`, state.incrementalsSince);
     },
     async *touchedSince(sinceMs) {
       const { rows } = await pools.loom.query<{ id: string }>(

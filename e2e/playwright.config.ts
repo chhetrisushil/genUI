@@ -1,5 +1,6 @@
 import * as path from "node:path";
 import { defineConfig, devices } from "@playwright/test";
+import { e2eDatabases } from "./lib/scratchDbs";
 
 // Browser e2e against the REAL server serving the built SPA on a single origin, in
 // offline mode (deterministic generation) + seeded DB. globalSetup builds the web
@@ -15,14 +16,8 @@ const BASE = `http://localhost:${PORT}`;
 const AUTHORING_BASE = `${BASE}/authoring/`;
 const TSX = path.join(__dirname, "../apps/server/node_modules/.bin/tsx");
 
-const DB_LOOM =
-  process.env.TEST_DATABASE_URL_LOOM ??
-  process.env.DATABASE_URL_LOOM ??
-  "postgres://genui:genui_dev_password@localhost:5433/genui_loom?sslmode=disable";
-const DB_DOMAIN =
-  process.env.TEST_DATABASE_URL_DOMAIN ??
-  process.env.DATABASE_URL_DOMAIN ??
-  "postgres://genui:genui_dev_password@localhost:5433/genui_domain?sslmode=disable";
+// The run's own scratch databases (e2e/lib/scratchDbs.ts) — never the developer's `genui_loom`.
+const { loom: DB_LOOM, domain: DB_DOMAIN } = e2eDatabases();
 
 export default defineConfig({
   testDir: "./journeys",
@@ -32,6 +27,7 @@ export default defineConfig({
   expect: { timeout: 15_000 },
   reporter: [["list"]],
   globalSetup: "./global-setup.ts",
+  globalTeardown: "./global-teardown.ts",
   use: {
     baseURL: BASE,
     trace: "retain-on-failure",
@@ -66,8 +62,12 @@ export default defineConfig({
       GENUI_HTTP_PORT: String(PORT),
       GENUI_MCP_PORT: String(Number(process.env.E2E_MCP_PORT ?? 18788)),
       GENUI_AUTH_SECRET: "e2e-secret",
+      // Both spellings, so the app AND the test bootstrap (migrate/seed) dial the scratch pair even
+      // when the ambient env carries TEST_DATABASE_URL_* (CI does).
       DATABASE_URL_LOOM: DB_LOOM,
       DATABASE_URL_DOMAIN: DB_DOMAIN,
+      TEST_DATABASE_URL_LOOM: DB_LOOM,
+      TEST_DATABASE_URL_DOMAIN: DB_DOMAIN,
     },
   },
 });

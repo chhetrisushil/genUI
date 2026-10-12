@@ -128,30 +128,3 @@ export async function resetAppTables(pool: Pool): Promise<void> {
   const list = rows.map((r) => `app.${r.tablename}`).join(", ");
   await pool.query(`TRUNCATE ${list} RESTART IDENTITY CASCADE`);
 }
-
-/**
- * loom's per-execution tables: the event log and everything keyed by an execution id. Nothing in
- * the test infra ever cleared them, so the shared test database's log only grew — 58k executions
- * (351k events, 864 MB) by 2026-10-12 — and every e2e boot's orphan sweep folded all of it.
- */
-const LOOM_LOG_TABLES = ["events", "snapshots", "fences", "leases", "timers", "refs", "lineage"];
-
-/**
- * Empty loom's event log (and the tables keyed by its executions) in a TEST database, together with
- * the app tables that reference those executions — the two are one state, and keeping either half
- * leaves the other pointing at nothing. Guarded like every other normalisation: it throws unless
- * this is a test context AND an allowed test database (testDbGuard.ts). Not `RESTART IDENTITY`:
- * the store-assigned incarnation sequence (loom ADR 0129) stays monotonic across a reset.
- *
- * For a run that owns the database for its whole duration (the e2e server boot, under the itest
- * lock). Never from a suite that shares the database with another one running beside it.
- */
-export async function resetLoomLog(pool: Pool): Promise<void> {
-  await assertTestPool(pool);
-  const { rows } = await pool.query<{ t: string }>(
-    "SELECT tablename AS t FROM pg_tables WHERE schemaname = current_schema() AND tablename = ANY($1)",
-    [LOOM_LOG_TABLES]
-  );
-  if (rows.length > 0) await pool.query(`TRUNCATE ${rows.map((r) => r.t).join(", ")}`);
-  await resetAppTables(pool);
-}
