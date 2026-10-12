@@ -6,6 +6,7 @@ import { type FlowRunner, type RegisteredFlow, WorkflowRuntime } from "@loom/wor
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
+  type FullPassState,
   type SweepWatermark,
   clusteredRule,
   singleNodeRule,
@@ -122,6 +123,7 @@ describe("sweepOrphans on a single node", () => {
       orphans: 1,
       retired: 1,
       failed: 0,
+      unreadable: 0,
       mode: "full",
     });
     const state = await w.after.loadState(id);
@@ -153,6 +155,7 @@ describe("sweepOrphans on a single node", () => {
       orphans: 0,
       retired: 0,
       failed: 0,
+      unreadable: 0,
       mode: "full",
     });
     expect((await w.after.loadState(id))?.status).toBe("running");
@@ -179,6 +182,7 @@ describe("sweepOrphans on a single node", () => {
       orphans: 0,
       retired: 0,
       failed: 0,
+      unreadable: 0,
       mode: "full",
     });
   });
@@ -200,6 +204,7 @@ describe("sweepOrphans on a single node", () => {
       orphans: 1,
       retired: 0,
       failed: 0,
+      unreadable: 0,
       mode: "full",
     });
     expect((await w.after.loadState(id))?.status).toBe("running");
@@ -236,23 +241,30 @@ describe("sweepOrphans on a single node", () => {
 function memoryWatermark(eventStore: InMemoryAsyncEventStore): SweepWatermark & {
   saved: number[];
   asked: number[];
+  fullPass: FullPassState | undefined;
 } {
   const saved: number[] = [];
   const asked: number[] = [];
-  return {
+  const self = {
     saved,
     asked,
+    fullPass: undefined as FullPassState | undefined,
     load: async () => saved[saved.length - 1],
-    save: async (ms) => {
+    save: async (ms: number) => {
       saved.push(ms);
     },
-    async *touchedSince(since) {
+    loadFullPass: async () => self.fullPass,
+    saveFullPass: async (state: FullPassState) => {
+      self.fullPass = state;
+    },
+    async *touchedSince(since: number) {
       asked.push(since);
       for (const id of await eventStore.listExecutions()) {
         if ((await eventStore.read(id)).some((e) => e.timestamp >= since)) yield id;
       }
     },
   };
+  return self;
 }
 
 describe("an incremental sweep", () => {
@@ -304,6 +316,7 @@ describe("an incremental sweep", () => {
       rule: () => undefined,
       watermark: mark,
       skewMs: 60_000,
+      now: () => 1_000_000 + 1_000,
     });
     expect(mark.asked).toEqual([1_000_000 - 60_000]);
   });
@@ -359,6 +372,51 @@ describe("an incremental sweep", () => {
     expect(mark.saved).toEqual([updatedAt]);
   });
 
+  it("a fold that always throws is skipped and reported, and does not stop the watermark advancing", async () => {
+    const w = world();
+    const bad = await startDone(w);
+    const good = await startDone(w);
+    const mark = memoryWatermark(w.eventStore);
+    const original = w.after.loadState.bind(w.after);
+    w.after.loadState = async (id) => {
+      if (id === bad) throw new Error("poisoned history");
+      return original(id);
+    };
+    const errors: string[] = [];
+    const s = await sweepOrphans({
+      runtime: w.after,
+      source: w.eventStore,
+      rule: () => undefined,
+      watermark: mark,
+      onError: (id) => errors.push(id),
+      now: () => 5_000_000_000_000,
+    });
+    expect(s).toMatchObject({ scanned: 2, unreadable: 1, mode: "full" });
+    expect(errors).toEqual([bad]);
+    expect(mark.saved).toEqual([5_000_000_000_000]);
+    expect(good).not.toBe(bad);
+  });
+
+  it("a cancel that keeps failing cannot hold the watermark back past the full-pass age", async () => {
+    const w = world();
+    const id = await startHanging(w);
+    const updatedAt = (await w.after.loadState(id))?.updatedAt as number;
+    const mark = memoryWatermark(w.eventStore);
+    w.after.cancel = async () => {
+      throw new Error("always");
+    };
+    const age = 7 * 24 * 3_600_000;
+    const now = updatedAt + 30 * 24 * 3_600_000;
+    await sweepOrphans({
+      runtime: w.after,
+      source: w.eventStore,
+      rule: () => "claim",
+      watermark: mark,
+      now: () => now,
+    });
+    expect(mark.saved).toEqual([now - age]);
+  });
+
   it("a dry run, or a sweep that aborts, never moves the watermark", async () => {
     const w = world();
     await startHanging(w);
@@ -372,15 +430,85 @@ describe("an incremental sweep", () => {
     });
     expect(mark.saved).toEqual([]);
 
-    const original = w.after.loadState.bind(w.after);
-    w.after.loadState = async () => {
-      throw new Error("connection lost");
+    const broken = {
+      listExecutions: async () => {
+        throw new Error("connection lost");
+      },
     };
     await expect(
-      sweepOrphans({ runtime: w.after, source: w.eventStore, rule: () => "claim", watermark: mark })
+      sweepOrphans({ runtime: w.after, source: broken, rule: () => "claim", watermark: mark })
     ).rejects.toThrow(/connection lost/);
-    w.after.loadState = original;
     expect(mark.saved).toEqual([]);
+  });
+});
+
+describe("the insurance full pass", () => {
+  const DAY = 24 * 3_600_000;
+
+  it("every Nth sweep is a full pass, then the count restarts", async () => {
+    const w = world();
+    await startDone(w);
+    const mark = memoryWatermark(w.eventStore);
+    const modes: string[] = [];
+    for (let i = 0; i < 7; i++) {
+      const s = await sweepOrphans({
+        runtime: w.after,
+        source: w.eventStore,
+        rule: () => undefined,
+        watermark: mark,
+        fullEvery: 3,
+      });
+      modes.push(s.mode);
+    }
+    expect(modes).toEqual([
+      "full",
+      "incremental",
+      "incremental",
+      "full",
+      "incremental",
+      "incremental",
+      "full",
+    ]);
+  });
+
+  it("a full pass is also forced when the last one is older than the max age", async () => {
+    const w = world();
+    await startDone(w);
+    const mark = memoryWatermark(w.eventStore);
+    const t0 = 5_000_000_000_000;
+    const run = (now: number) =>
+      sweepOrphans({
+        runtime: w.after,
+        source: w.eventStore,
+        rule: () => undefined,
+        watermark: mark,
+        now: () => now,
+      });
+    expect((await run(t0)).mode).toBe("full");
+    expect((await run(t0 + 6 * DAY)).mode).toBe("incremental");
+    expect((await run(t0 + 8 * DAY)).mode).toBe("full");
+    expect(mark.fullPass).toEqual({ atMs: t0 + 8 * DAY, incrementalsSince: 0 });
+  });
+
+  it("a dry run never counts toward the next full pass", async () => {
+    const w = world();
+    await startDone(w);
+    const mark = memoryWatermark(w.eventStore);
+    await sweepOrphans({
+      runtime: w.after,
+      source: w.eventStore,
+      rule: () => undefined,
+      watermark: mark,
+    });
+    const before = mark.fullPass;
+    await sweepOrphans({
+      runtime: w.after,
+      source: w.eventStore,
+      rule: () => undefined,
+      watermark: mark,
+      dryRun: true,
+    });
+    expect(mark.fullPass).toEqual(before);
   });
 });
 

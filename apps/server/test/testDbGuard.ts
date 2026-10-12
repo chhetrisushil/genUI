@@ -87,3 +87,27 @@ export function assertTestDbTarget(
     `refusing to normalise database "${target.database}": it is not an allowed test database (the TEST_DATABASE_URL_LOOM database, the local dev default "${DEV_DEFAULT_DB}" on 127.0.0.1/localhost:${DEV_DEFAULT_PORT}, or a scratch database). ${local ? "" : "The host is not local. "}Point the tests at a throwaway database.`
   );
 }
+
+/**
+ * The e2e server's own guard, stricter than {@link assertTestDbTarget}: it may boot ONLY on a scratch
+ * database (the run's own pair, e2e/lib/scratchDbs.ts), never on the shared test database or the
+ * developer's `genui_loom` — which the general guard permits for the integration suite. An unset,
+ * unparseable or non-scratch URL throws, naming the database only, never the URL.
+ */
+export function assertScratchOnly(urls: Record<string, string | undefined>): void {
+  for (const [label, url] of Object.entries(urls)) {
+    // Unset is a refusal too: the app would then fall back to its dev default.
+    if (url === undefined || url === "")
+      throw new Error(`e2e refuses to boot: ${label} is not set`);
+    let db: string;
+    try {
+      db = targetFromUrl(url).database;
+    } catch {
+      throw new Error(`e2e refuses to boot: ${label} is not a parseable database URL`);
+    }
+    if (!SCRATCH_NAME.test(db))
+      throw new Error(
+        `e2e refuses to boot on ${label} database "${db}": e2e runs on its own scratch database, never a shared or dev one`
+      );
+  }
+}

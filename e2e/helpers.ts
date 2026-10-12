@@ -5,10 +5,13 @@ import { type Locator, type Page, expect } from "@playwright/test";
 /**
  * Every place a widget says it is still loading: the frame's skeleton (a bound widget with no
  * value yet) and a loom-ui body loading, or RE-loading over a value it already has ("pending" —
- * its svg is drawn, but its aria-label still reads "…: loading"). Playwright's css engine pierces
- * the open shadow roots in between.
+ * its svg is drawn, but its aria-label still reads "…: loading"), and the repair skeleton ("stale":
+ * the binding is being re-derived, so a value read now would be the old one). A widget that stays
+ * stale fails loudly after the timeout instead of passing on a skeleton. Playwright's css engine
+ * pierces the open shadow roots in between.
  */
-const STILL_LOADING = "widget-frame [data-state=loading], widget-frame [data-state=pending]";
+const STILL_LOADING =
+  "widget-frame [data-state=loading], widget-frame [data-state=pending], widget-frame [data-state=stale]";
 
 /**
  * Wait until the dashboard on the page has finished hydrating: at least one widget is framed and

@@ -6,6 +6,8 @@
 //
 //   node scratchDb.cjs create <tag>   -> prints {"name":..., "url":...}
 //   node scratchDb.cjs drop <name>
+//   node scratchDb.cjs sweep <tag>    -> drops every genui_<tag>_<pid>_* whose pid is no longer alive
+//                                        (what a crashed run leaves behind); prints the names dropped
 //
 // CREATE DATABASE needs a role that may: the test URL's own user (CI's `genui` is a superuser) or,
 // on a local cluster where `genui` cannot, the cluster superuser `postgres` on the same host and port
@@ -75,12 +77,43 @@ async function drop(name) {
   throw new Error(`could not drop scratch database ${name}; drop it by hand`);
 }
 
+async function sweep(tag) {
+  if (!/^[a-z0-9]+$/.test(tag ?? "")) throw new Error(`bad tag ${tag}`);
+  const dropped = [];
+  const admin = new Pool({ connectionString: candidates[0].url, max: 1 });
+  let names;
+  try {
+    const { rows } = await admin.query("SELECT datname FROM pg_database WHERE datname LIKE $1", [
+      `genui\\_${tag}\\_%`,
+    ]);
+    names = rows.map((r) => r.datname);
+  } finally {
+    await admin.end().catch(() => {});
+  }
+  for (const name of names) {
+    const m = new RegExp(`^genui_${tag}_(\\d+)_[a-z0-9]{6}$`).exec(name);
+    if (!m) continue;
+    let alive = true;
+    try {
+      process.kill(Number(m[1]), 0);
+    } catch (e) {
+      alive = e.code === "EPERM"; // exists but not ours: alive
+    }
+    if (alive) continue;
+    await drop(name);
+    dropped.push(name);
+  }
+  process.stdout.write(JSON.stringify(dropped));
+}
+
 const [op, arg] = process.argv.slice(2);
 (op === "create"
   ? create(arg)
   : op === "drop"
     ? drop(arg)
-    : Promise.reject(new Error("usage: create <tag> | drop <name>"))
+    : op === "sweep"
+      ? sweep(arg)
+      : Promise.reject(new Error("usage: create <tag> | drop <name> | sweep <tag>"))
 ).catch((e) => {
   console.error(e.message);
   process.exit(1);

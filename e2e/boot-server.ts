@@ -6,7 +6,8 @@
 import { execSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { migrateLoomDb, resetLoomLog, seedDomainDb } from "../apps/server/test/db";
+import { migrateLoomDb, seedDomainDb } from "../apps/server/test/db";
+import { assertScratchOnly } from "../apps/server/test/testDbGuard";
 
 // This entry legitimately uses the TEST bootstrap (migrateLoomDb -> dropLegacyObjectsForTest), which refuses
 // to run outside a test context; the e2e server is one. The target database must still be an allowed test DB.
@@ -100,14 +101,17 @@ function writeGeneratedLocales(): void {
 }
 
 async function main(): Promise<void> {
+  assertScratchOnly({
+    DATABASE_URL_LOOM: process.env.DATABASE_URL_LOOM,
+    DATABASE_URL_DOMAIN: process.env.DATABASE_URL_DOMAIN,
+    // The test bootstrap below reads these first; the config sets them to the same scratch pair.
+    TEST_DATABASE_URL_LOOM: process.env.TEST_DATABASE_URL_LOOM,
+    TEST_DATABASE_URL_DOMAIN: process.env.TEST_DATABASE_URL_DOMAIN,
+  });
   writeGeneratedLocales();
   // migrateLoomDb() normalises the shared test DB first (drops legacy objects an older branch's test
   // infra may have recreated, restores the CHECKs) so the server's pre-6.3 boot guard sees a clean one.
   const [loom, domain] = await Promise.all([migrateLoomDb(), seedDomainDb()]);
-  // Start from an empty log: the shared test database is never otherwise pruned, and the server's
-  // boot orphan sweep (app/orphans.ts) was folding every execution any earlier run ever left —
-  // tens of thousands — beside the suite. The app tables go with it (they reference those runs).
-  await resetLoomLog(loom);
   await Promise.all([loom.end(), domain.end()]);
   // main.ts auto-runs on import (starts HTTP on GENUI_HTTP_PORT, serving the SPA, and the authoring app under /authoring/).
   await import("../apps/server/app/main");

@@ -37,6 +37,12 @@ const runtime = new WorkflowRuntime({
 });
 runtime.registerFlow(DoneFlow.definition, DoneFlow.runner);
 const tag = `wm-${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
+// This test's OWN watermark rows: a killed run must never leave a bogus "full" watermark where a dev
+// server's next boot sweep would read it. Cleaned by prefix, so a crashed earlier run's rows go too.
+const ROW = `itest-${tag}`;
+const ROW_PREFIX = "itest-wm-";
+const dropRows = (): Promise<unknown> =>
+  app.query("DELETE FROM app.orphan_sweep_watermark WHERE name LIKE $1", [`${ROW_PREFIX}%`]);
 
 async function run(executionId: string): Promise<number> {
   const h = await runtime.start(
@@ -57,11 +63,11 @@ async function collect(it: AsyncIterable<string>): Promise<string[]> {
 
 beforeAll(async () => {
   app = await migrateLoomDb();
-  await app.query("DELETE FROM app.orphan_sweep_watermark");
+  await dropRows();
 });
 
 afterAll(async () => {
-  await app.query("DELETE FROM app.orphan_sweep_watermark");
+  await dropRows();
   await app.end();
   await storage.eventStore.close();
   await loom.end();
@@ -69,7 +75,7 @@ afterAll(async () => {
 
 describe("the orphan sweep's Postgres watermark", () => {
   it("load is empty until a sweep saves one, and save overwrites", async () => {
-    const mark = postgresSweepWatermark({ app, loom });
+    const mark = postgresSweepWatermark({ app, loom, row: ROW });
     expect(await mark.load()).toBeUndefined();
     await mark.save(1_234.9);
     expect(await mark.load()).toBe(1_234);
@@ -77,8 +83,15 @@ describe("the orphan sweep's Postgres watermark", () => {
     expect(await mark.load()).toBe(5_678);
   });
 
+  it("the full-pass state round-trips and is empty until saved", async () => {
+    const mark = postgresSweepWatermark({ app, loom, row: `${ROW}-fp` });
+    expect(await mark.loadFullPass?.()).toBeUndefined();
+    await mark.saveFullPass?.({ atMs: 42, incrementalsSince: 3 });
+    expect(await mark.loadFullPass?.()).toEqual({ atMs: 42, incrementalsSince: 3 });
+  });
+
   it("touchedSince names an execution with an event at or after the instant, and not before", async () => {
-    const mark = postgresSweepWatermark({ app, loom });
+    const mark = postgresSweepWatermark({ app, loom, row: ROW });
     const id = `${tag}-touched`;
     const last = await run(id);
     expect(await collect(mark.touchedSince(last))).toContain(id);
@@ -86,8 +99,7 @@ describe("the orphan sweep's Postgres watermark", () => {
   });
 
   it("a full sweep writes the watermark; the next sweep is incremental and still sees new work", async () => {
-    await app.query("DELETE FROM app.orphan_sweep_watermark");
-    const mark = postgresSweepWatermark({ app, loom });
+    const mark = postgresSweepWatermark({ app, loom, row: ROW });
     // The FULL pass enumerates this test's executions only: the shared test log holds tens of
     // thousands, and folding them all is exactly the cost the watermark exists to avoid. The rule
     // never claims anything: a dev server may be running against this database.

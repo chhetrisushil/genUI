@@ -1,7 +1,7 @@
 import type { Pool } from "pg";
 import { describe, expect, it } from "vitest";
 import { bootstrapLoomDb, dropLegacyObjectsForTest } from "./db";
-import { assertTestDbTarget, targetFromUrl } from "./testDbGuard";
+import { assertScratchOnly, assertTestDbTarget, targetFromUrl } from "./testDbGuard";
 
 const T = { VITEST: "true" } as const;
 const dev = { database: "genui_loom", host: "127.0.0.1", port: 5433 };
@@ -135,5 +135,28 @@ describe("the test-DB guard in front of dropLegacyObjectsForTest", () => {
       fakePool("postgres://u:pw@127.0.0.1:5433/genui_loom", "genui_loom")
     );
     expect(statements.some((q) => /DROP TABLE/.test(q))).toBe(true);
+  });
+});
+
+describe("the e2e server's scratch-only guard", () => {
+  const scratch = "postgres://genui:pw@localhost:5433/genui_e2el_4242_ab12cd?sslmode=disable";
+
+  it("accepts the run's own scratch databases", () => {
+    expect(() => assertScratchOnly({ A: scratch })).not.toThrow();
+  });
+
+  it("refuses the developer's database, the shared test database, an unset URL, and names only the database", () => {
+    const dev = "postgres://genui:secret-pw@localhost:5433/genui_loom?sslmode=disable";
+    let msg = "";
+    try {
+      assertScratchOnly({ DATABASE_URL_LOOM: dev });
+    } catch (e) {
+      msg = String(e);
+    }
+    expect(msg).toMatch(/refuses to boot on DATABASE_URL_LOOM database "genui_loom"/);
+    expect(msg).not.toContain("secret-pw");
+    expect(() => assertScratchOnly({ A: scratch, B: dev })).toThrow(/genui_loom/);
+    expect(() => assertScratchOnly({ A: undefined })).toThrow(/not set/);
+    expect(() => assertScratchOnly({ A: "not a url" })).toThrow(/not a parseable/);
   });
 });
