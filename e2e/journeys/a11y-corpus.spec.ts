@@ -2,6 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import AxeBuilder from "@axe-core/playwright";
 import { type Page, expect, test } from "@playwright/test";
+import { waitForHydrated } from "../helpers";
 
 // ── Accessibility over every recorded plan ───────────────────────────────────
 //
@@ -54,7 +55,9 @@ async function generate(
   await input.fill(`corpus:${name}`);
   await page.getByRole("button", { name: generateLabel, exact: true }).click();
   await expect(page).toHaveURL(/#\/d\//, { timeout: 30_000 });
-  await expect(page.locator("widget-frame").first()).toBeVisible({ timeout: 30_000 });
+  // Scan the dashboard the reader gets, not a half-hydrated one: axe over a page that is still
+  // swapping skeletons for charts checks whichever DOM it happened to catch.
+  await waitForHydrated(page);
 }
 
 /**

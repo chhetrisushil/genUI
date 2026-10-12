@@ -7,7 +7,8 @@ import { domainMcpSecret } from "./http/auth";
 import { startBus, stopBus } from "./http/bus";
 import { applyRemoteSse, closeAllClients } from "./http/sse";
 import { clusteredRule, singleNodeRule, startOrphanSweeper } from "./orphans";
-import { DOMAIN_DB_URL, LOOM_DB_URL, appDb, closePools, domainDb } from "./store/db";
+import { DOMAIN_DB_URL, LOOM_DB_URL, appDb, closePools, domainDb, loomDb } from "./store/db";
+import { postgresSweepWatermark } from "./store/orphanWatermark";
 import { cachedAllowedRegions } from "./store/users";
 import { composeRegionResolver } from "./store/viewerScope";
 import { MCP_HOST, MCP_PORT, SANDBOX_WORKERS, gemini, mcpClient } from "./wiring";
@@ -310,6 +311,12 @@ async function main(): Promise<void> {
   // The rules never touch a run this process started (single node: the newest
   // event predates bootAt; clustered: idle past the threshold), so running beside
   // live traffic is safe. GENUI_ORPHAN_SWEEP=0 is the kill switch.
+  //
+  // It must also not SLOW live traffic. It folds one execution at a time (one pool connection at
+  // most), yields to the event loop every batch, and is incremental: only the executions touched
+  // since the last complete sweep's watermark are folded, so a boot pays for what changed since
+  // the previous process rather than for the whole log (a full pass over a 58k-execution log took
+  // 42 s alone and 163 s beside an e2e suite).
   const sweeper =
     process.env.GENUI_ORPHAN_SWEEP === "0"
       ? undefined
@@ -323,6 +330,7 @@ async function main(): Promise<void> {
           // clustered deployments sweep periodically; a single node cannot orphan
           // anything while it is up, so once at boot is complete.
           everyMs: clustered ? Number(process.env.GENUI_ORPHAN_SWEEP_MS ?? 10 * 60_000) : 0,
+          watermark: postgresSweepWatermark({ app: appDb, loom: loomDb }),
           log: (message) => console.log(`[genui] ${message}`),
         });
 

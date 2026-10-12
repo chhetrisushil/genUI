@@ -504,6 +504,14 @@ export async function migrateAppTables(pool: Pool): Promise<void> {
     );
     CREATE INDEX IF NOT EXISTS idx_authoring_hash_map_new ON app.authoring_hash_map (new_hash);
     ${AUTHORING_REHASH_DDL}
+    -- The orphan sweep's watermark (app/orphans.ts): how far the last COMPLETE sweep's coverage
+    -- reaches, so the next one folds only the executions touched since. Losing the row is safe —
+    -- the next sweep is a full pass, which writes it again.
+    CREATE TABLE IF NOT EXISTS app.orphan_sweep_watermark (
+      name         text PRIMARY KEY,
+      watermark_ms bigint NOT NULL,
+      updated_at   timestamptz NOT NULL DEFAULT now()
+    );
     -- One-off data migrations (scripts under apps/server/scripts) record their run here.
     CREATE TABLE IF NOT EXISTS app.schema_migrations (
       id         text PRIMARY KEY,

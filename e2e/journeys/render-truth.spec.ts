@@ -1,6 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { type Page, expect, test } from "@playwright/test";
+import { signInIfAsked, waitForHydrated } from "../helpers";
 
 // ── Does the generated dashboard actually LOOK right? ────────────────────────
 //
@@ -56,21 +57,20 @@ async function generate(
   // TWICE is already signed in the second time, and the picker is replaced by
   // the header's user select — so an unconditional click waits for a button
   // that will never appear and the test dies a minute later at the next step.
-  const picker = page.getByRole("button", { name: /Alice/ });
-  if (await picker.isVisible().catch(() => false)) await picker.click();
+  // WAIT for one of the two first: the shell paints nothing until its bootstrap
+  // settles, and a one-shot isVisible() there read "signed in" on a slow paint.
+  await signInIfAsked(page);
   const input = page.getByRole("textbox").first();
   await expect(input).toBeVisible();
   await input.fill(`corpus:${name}`);
   await page.getByRole("button", { name: generateLabel, exact: true }).click();
   await expect(page).toHaveURL(/#\/d\//, { timeout: 30_000 });
-  await expect(page.locator("widget-frame").first()).toBeVisible({ timeout: 30_000 });
   // Charts draw after their data arrives; without this the marks are legitimately
-  // absent and every assertion below would be measuring a loading state.
-  await expect
-    .poll(async () => page.locator("widget-frame [class*=loading], widget-frame .error").count(), {
-      timeout: 30_000,
-    })
-    .toBe(0);
+  // absent and every assertion below would be measuring a loading state. (This was
+  // `[class*=loading]`, which no widget carries: the wait matched nothing and passed
+  // at once.)
+  await waitForHydrated(page);
+  await expect(page.locator("widget-frame .error")).toHaveCount(0);
 }
 
 interface Mark {
@@ -243,7 +243,7 @@ test.describe("geometry survives the plan the model wrote", () => {
     const first = (await layout(page)).frames.map(({ name, x, y, w, h }) => ({ name, x, y, w, h }));
 
     await page.reload();
-    await expect(page.locator("widget-frame").first()).toBeVisible({ timeout: 30_000 });
+    await waitForHydrated(page);
     const second = (await layout(page)).frames.map(({ name, x, y, w, h }) => ({
       name,
       x,

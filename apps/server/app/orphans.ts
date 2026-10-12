@@ -85,14 +85,63 @@ export function clusteredRule(staleMs: number, now: () => number = Date.now): Or
   };
 }
 
+// ── Incremental: only what changed since the last complete sweep ─────────────
+//
+// A full pass folds EVERY execution in the log, and the log only grows (no retention): measured
+// on a 58k-execution log, 42–46 s alone and 163 s beside an e2e suite. Almost all of that is
+// settled runs a previous sweep already looked at. So a complete sweep leaves a WATERMARK, and the
+// next one examines only the executions with an event at or after it.
+//
+// Why that is complete. An execution that is in flight at sweep N and has had no event since the
+// watermark W of sweep N-1 was in that same state for the whole of sweep N-1 (W is never later
+// than the sweep's start), so — by induction, from a first sweep that enumerated everything — sweep
+// N-1 examined it, found it in flight, and did not retire it. But every in-flight execution a sweep
+// leaves behind pulls W down to its own newest event, so its newest event is >= W: a
+// contradiction. Hence every candidate of sweep N has an event at or after W, and the touched set
+// is all sweep N needs. A suspended run comes back only through a new event; a failed one is
+// re-driven only through a new event. Nothing changes state silently.
+//
+// What makes it hold in practice: `W = min(sweep start, newest event of every in-flight run it
+// left)`, saved only by a sweep that ran to the end and was not a dry run; event timestamps are
+// writers' wall clocks, so the query reaches back `skewMs` further. No watermark (a fresh
+// database, a truncated app schema) means a full pass — which then writes the first one.
+
+/** Where an incremental sweep reads what changed, and keeps how far the last complete one got. */
+export interface SweepWatermark {
+  /** The watermark the last COMPLETE sweep saved, in wall-clock ms; undefined → a full pass. */
+  load(): Promise<number | undefined>;
+  save(watermarkMs: number): Promise<void>;
+  /** Every execution with an event whose timestamp is at or after `sinceMs`. */
+  touchedSince(sinceMs: number): AsyncIterable<string>;
+}
+
+/** How far before the watermark the touched-set query reaches: tolerated writer clock skew. */
+export const DEFAULT_SKEW_MS = 10 * 60_000;
+/** Executions examined between two yields. */
+export const DEFAULT_BATCH_SIZE = 100;
+
 export interface SweepOptions {
   runtime: WorkflowRuntime;
   /** The event store to enumerate; loom's Postgres store pages by keyset. */
   source: ExecutionEnumerable;
   rule: OrphanRule;
-  /** Select and report; cancel nothing. */
+  /** Select and report; cancel nothing (and never move the watermark). */
   dryRun?: boolean;
   pageSize?: number;
+  /** When given, examine only what changed since the last complete sweep (see above). */
+  watermark?: SweepWatermark;
+  /** Default {@link DEFAULT_SKEW_MS}. */
+  skewMs?: number;
+  /**
+   * Executions examined between two yields to the event loop (default {@link DEFAULT_BATCH_SIZE}).
+   * The sweep is SERIAL — one fold at a time, so it never holds more than one pool connection —
+   * and it gives way after every batch so serving traffic is never queued behind a run of folds.
+   */
+  batchSize?: number;
+  /** Pause after each batch, in ms (default 0: a bare yield). Caps the sweep's duty cycle. */
+  pauseMs?: number;
+  /** Injectable clock for the watermark (default `Date.now`). */
+  now?: () => number;
   onRetired?: (executionId: string, reason: string) => void;
   onError?: (executionId: string, err: unknown) => void;
 }
@@ -108,28 +157,59 @@ export interface SweepSummary {
   retired: number;
   /** Claimed by the rule, but `cancel` threw — left for the next sweep. */
   failed: number;
+  /** `full`: every execution in the log; `incremental`: only those touched since the watermark. */
+  mode: "full" | "incremental";
 }
+
+const yieldFor = (ms: number): Promise<void> =>
+  new Promise((resolve) => (ms > 0 ? setTimeout(resolve, ms) : setImmediate(resolve)));
 
 /**
  * One pass: enumerate, fold, ask the rule about every in-flight execution, and
  * cancel the ones it claims. Status is re-read by `cancel` itself, so a run that
  * settled between the fold and the decision is skipped rather than cancelled.
  *
- * Cost is O(executions in the log): every id is folded to learn its status, and
- * without retention the log holds every execution ever started (the tool-watch
- * cron alone adds one a minute). Fine once per boot; that is why the periodic
- * sweep is reserved for clustered deployments, where nothing else would ever
- * notice a replica that died.
+ * Without a watermark the cost is O(executions in the log): every id is folded to
+ * learn its status, and without retention the log holds every execution ever
+ * started (the tool-watch cron alone adds one a minute). With one, it is
+ * O(executions touched since the last complete sweep).
  */
 export async function sweepOrphans(options: SweepOptions): Promise<SweepSummary> {
-  const summary: SweepSummary = { scanned: 0, inFlight: 0, orphans: 0, retired: 0, failed: 0 };
-  for await (const executionId of iterateExecutionIds(options.source, options.pageSize)) {
+  const now = options.now ?? Date.now;
+  const startedAt = now();
+  const batchSize = Math.max(1, options.batchSize ?? DEFAULT_BATCH_SIZE);
+  const pauseMs = options.pauseMs ?? 0;
+  const previous = await options.watermark?.load();
+  const ids: AsyncIterable<string> =
+    options.watermark !== undefined && previous !== undefined
+      ? options.watermark.touchedSince(previous - (options.skewMs ?? DEFAULT_SKEW_MS))
+      : iterateExecutionIds(options.source, options.pageSize);
+  const summary: SweepSummary = {
+    scanned: 0,
+    inFlight: 0,
+    orphans: 0,
+    retired: 0,
+    failed: 0,
+    mode: previous !== undefined ? "incremental" : "full",
+  };
+  // The next watermark: never later than this sweep's start, and never later than the newest
+  // event of an in-flight run this sweep leaves behind (declined by the rule, or a failed cancel).
+  let low = startedAt;
+  let sinceYield = 0;
+  for await (const executionId of ids) {
     if (isReservedStream(executionId)) continue;
+    if (++sinceYield >= batchSize) {
+      sinceYield = 0;
+      await yieldFor(pauseMs);
+    }
     summary.scanned++;
     const state = await options.runtime.loadState(executionId);
     if (state === null) continue;
     if (state.status !== "running" && state.status !== "pending") continue;
     summary.inFlight++;
+    const leftBehind = (): void => {
+      low = Math.min(low, state.updatedAt);
+    };
     const reason = options.rule({
       executionId,
       workflowId: state.workflowId,
@@ -137,7 +217,10 @@ export async function sweepOrphans(options: SweepOptions): Promise<SweepSummary>
       updatedAt: state.updatedAt,
       startedAt: state.startedAt,
     });
-    if (reason === undefined) continue;
+    if (reason === undefined) {
+      leftBehind();
+      continue;
+    }
     summary.orphans++;
     if (options.dryRun === true) continue;
     try {
@@ -149,9 +232,13 @@ export async function sweepOrphans(options: SweepOptions): Promise<SweepSummary>
       }
     } catch (err) {
       summary.failed++;
+      leftBehind();
       options.onError?.(executionId, err);
     }
   }
+  // Only a sweep that ran to the end (an abort throws past this) and changed what it claimed may
+  // say how far coverage reaches.
+  if (options.watermark !== undefined && options.dryRun !== true) await options.watermark.save(low);
   return summary;
 }
 
@@ -193,7 +280,7 @@ export function startOrphanSweeper(options: SweeperOptions): {
         },
       });
       log(
-        `orphan sweep (${label}): ${s.scanned} scanned, ${s.inFlight} in flight, ${s.retired} retired${
+        `orphan sweep (${label}, ${s.mode}): ${s.scanned} scanned, ${s.inFlight} in flight, ${s.retired} retired${
           s.failed > 0 ? `, ${s.failed} FAILED` : ""
         } in ${Date.now() - startedAt}ms`
       );

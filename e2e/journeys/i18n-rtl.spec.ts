@@ -38,8 +38,7 @@ test("a mirrored page lays its chrome out from the other edge", async ({ page })
   await page.getByRole("button", { name: /Alice/ }).click();
   await expect(page.getByText("مساحات العمل")).toBeVisible();
 
-  const direction = await page.evaluate(() => getComputedStyle(document.body).direction);
-  expect(direction).toBe("rtl");
+  await expect(page.locator("body")).toHaveCSS("direction", "rtl");
 });
 
 test("charts keep their own orientation inside a mirrored page", async ({ page }) => {
