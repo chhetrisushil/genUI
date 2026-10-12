@@ -191,6 +191,37 @@ test.describe("charts stay inside their cards", () => {
   });
 });
 
+test.describe("a lazy widget below the fold", () => {
+  // A P2 widget loads when it scrolls into view. Until then the reader must SEE that it is loading:
+  // the frame's skeleton fills the body, which it only can while the frame is a flex column (with
+  // `display: block` forced on the frame from outside, the skeleton was 0px tall and the card sat
+  // empty). And scrolling to it must actually load it, or "lazy" is "never".
+  test("shows a skeleton until scrolled to, then loads", async ({ page }) => {
+    await generate(page, "max-components");
+    // The generation hop seeds every widget's data; a reload is the cold page a reader returns to.
+    const asked: string[] = [];
+    page.on("request", (r) => {
+      if (!r.url().endsWith("/api/hydrate")) return;
+      const body = r.postDataJSON() as { requests: { componentId: string }[] };
+      asked.push(...body.requests.map((q) => q.componentId));
+    });
+    await page.reload();
+    const frame = page.locator(`widget-frame[aria-label="Regions"]`);
+    const skeleton = frame.locator("[data-state=loading]");
+    await expect(skeleton).toBeVisible({ timeout: 30_000 });
+    const box = await skeleton.boundingBox();
+    expect(box?.height ?? 0, "the loading skeleton has no height").toBeGreaterThan(20);
+    // Below the fold: the eager widgets were asked for, this one was not.
+    await expect.poll(() => asked.includes("by_region"), { timeout: 30_000 }).toBe(true);
+    expect(asked).not.toContain("regions");
+
+    await frame.scrollIntoViewIfNeeded();
+    await expect(skeleton).toHaveCount(0, { timeout: 30_000 });
+    expect(asked).toContain("regions");
+    await expect(frame.locator(".error")).toHaveCount(0);
+  });
+});
+
 /**
  * Bounding boxes for every widget plus the grid that holds them.
  *
