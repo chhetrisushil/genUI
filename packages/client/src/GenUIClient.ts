@@ -147,8 +147,15 @@ export class GenUIClient {
   }
 
   /** Which sign-in the server expects. Public: callable before anyone is authenticated. */
-  authMode(): Promise<AuthModeResponse> {
-    return this.request("GET", "/api/auth/mode");
+  async authMode(): Promise<AuthModeResponse> {
+    try {
+      return await this.request("GET", "/api/auth/mode");
+    } catch (err) {
+      // ONLY a 404 means "an older server without the endpoint" (the demo picker). Any other
+      // failure (a 5xx, a network blip) is not evidence of open mode: let the caller show it.
+      if (err instanceof ApiError && err.status === 404) return { authMode: "open" };
+      throw err;
+    }
   }
 
   /**
@@ -168,11 +175,12 @@ export class GenUIClient {
 
   /** Revoke the session token server-side and forget it here. Safe to call when signed out. */
   async logout(): Promise<void> {
-    const had = this.token !== undefined;
+    const revoking = this.token;
     try {
-      if (had) await this.request("POST", "/api/auth/logout", {});
+      if (revoking !== undefined) await this.request("POST", "/api/auth/logout", {});
     } finally {
-      this.token = undefined;
+      // A re-login that finished while the revoke was in flight owns a NEW token: keep it.
+      if (this.token === revoking) this.token = undefined;
     }
   }
 

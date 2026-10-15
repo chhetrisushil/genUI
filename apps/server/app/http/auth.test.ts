@@ -27,9 +27,9 @@ describe("tokenOf — bearer extraction", () => {
 });
 
 describe("hashPassword", () => {
-  it("produces a scrypt$salt$hash triple that is salted (unique per call)", () => {
-    const a = hashPassword("hunter2");
-    const b = hashPassword("hunter2");
+  it("produces a scrypt$salt$hash triple that is salted (unique per call)", async () => {
+    const a = await hashPassword("hunter2");
+    const b = await hashPassword("hunter2");
     expect(a.split("$")).toHaveLength(3);
     expect(a.startsWith("scrypt$")).toBe(true);
     expect(a).not.toEqual(b); // random salt → different stored hash for the same password

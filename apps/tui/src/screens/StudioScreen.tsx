@@ -362,6 +362,7 @@ function StudioBody(): React.ReactElement {
   // dashboard so we land on the picker → home, not back here.
   const switchUser = (): void => {
     client.closeEvents();
+    void client.logout().catch(() => {}); // revoke the previous user's token; expiry bounds a failure
     services.pendingDashboardId = null;
     services.session.set(null);
     services.navigate({ name: "login" });

@@ -14,23 +14,44 @@ import { theme } from "../theme.js";
 // every request carries that identity. /api/users is public in open auth mode,
 // so we can list users before anyone is logged in.
 export function LoginScreen(): React.ReactElement {
-  const { client } = useServices();
+  const services = useServices();
+  const { client } = services;
   // Public, so it can be asked before anyone is signed in. Anything but "password" (an older
   // server, a blip) keeps the demo picker exactly as it was. `null` = not yet known.
   const [mode, setMode] = useState<"open" | "password" | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `attempt` is the retry trigger, re-running the probe on purpose.
   useEffect(() => {
     let alive = true;
-    const done = (m: "open" | "password"): void => {
-      if (alive) setMode(m);
-    };
+    setFailed(false);
     Promise.resolve()
+      // The client maps ONLY a 404 (an older server) to "open"; any other failure surfaces here.
       .then(() => client.authMode())
-      .then((r) => done(r.authMode === "password" ? "password" : "open"))
-      .catch(() => done("open"));
+      .then((r) => alive && setMode(r.authMode === "password" ? "password" : "open"))
+      .catch(() => alive && setFailed(true));
     return () => {
       alive = false;
     };
-  }, [client]);
+  }, [client, attempt]);
+  useInput((input, key) => {
+    if (!failed) return;
+    if ((key.ctrl && input === "c") || input === "q") services.exit();
+    else if (key.return || input === "r") setAttempt((n) => n + 1);
+  });
+  if (failed)
+    return (
+      <Box flexDirection="column" padding={1}>
+        <Text bold color={theme.accent}>
+          GenUI
+          <Text color={theme.dim}> {t("— sign in")}</Text>
+        </Text>
+        <Text color={theme.critical}>
+          ⚠ {t("Could not reach the server to check how to sign in.")}
+        </Text>
+        <Text color={theme.dim}>{t("⏎ retry · q quit")}</Text>
+      </Box>
+    );
   if (mode === null)
     return (
       <Box padding={1}>

@@ -66,6 +66,64 @@ describe("GenUIClient — password sign-in", () => {
     expect(JSON.stringify(init.headers ?? {})).not.toMatch(/authorization/i);
   });
 
+  it("authMode() falls back to open ONLY on a 404; a 5xx or network error is surfaced", async () => {
+    const c = new GenUIClient("http://x");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("{}", { status: 404 }))
+    );
+    expect(await c.authMode()).toEqual({ authMode: "open" });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("{}", { status: 503 }))
+    );
+    await expect(c.authMode()).rejects.toMatchObject({ status: 503 });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Promise.reject(new TypeError("network")))
+    );
+    await expect(c.authMode()).rejects.toThrow("network");
+  });
+
+  it("logout does not wipe a newer token from a re-login that finished first", async () => {
+    let releaseLogout!: () => void;
+    const gate = new Promise<void>((r) => {
+      releaseLogout = r;
+    });
+    const sent: (string | undefined)[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init: { headers: Record<string, string> }) => {
+        if (url.endsWith("/api/auth/logout")) {
+          sent.push(init.headers.authorization);
+          await gate;
+          return new Response(JSON.stringify({ ok: true }));
+        }
+        return new Response(JSON.stringify({ token: `t${++logins}`, user }));
+      })
+    );
+    let logins = 0;
+    const c = new GenUIClient("http://x");
+    await c.login("alice", "pw"); // token t1
+    const out = c.logout(); // revoking t1, response held
+    await c.login("alice", "pw"); // re-login completes first and stores t2
+    releaseLogout();
+    await out;
+    expect(sent).toEqual(["Bearer t1"]); // the revoke carried the OLD token
+    expect(c.authToken).toBe("t2"); // and did not clear the new one
+  });
+
+  it("logout clears the token when it is still the one revoked", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify({ token: "t1", user, ok: true })))
+    );
+    const c = new GenUIClient("http://x");
+    await c.login("alice", "pw");
+    await c.logout();
+    expect(c.authToken).toBeUndefined();
+  });
+
   it("login sends the password in the body when given, and keeps the token", async () => {
     const f = vi.fn(async () => new Response(JSON.stringify({ token: "t1", user })));
     vi.stubGlobal("fetch", f);

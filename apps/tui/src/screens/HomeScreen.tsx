@@ -63,6 +63,7 @@ export function HomeScreen(): React.ReactElement {
     if (input === "u") {
       // Switch user → re-open the picker (RBAC demo lever).
       client.closeEvents();
+      void client.logout().catch(() => {}); // revoke the previous user's token; expiry bounds a failure
       services.pendingDashboardId = null;
       services.session.set(null);
       return services.navigate({ name: "login" });

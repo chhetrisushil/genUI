@@ -42,6 +42,19 @@ describe("health + auth", () => {
     expect(await res.json()).toEqual({ authMode: "open" });
   });
 
+  it("POST /api/auth/login: 200 is no-store; a literal null body is a 400, not a 500", async () => {
+    const post = (body: string) =>
+      fetch(`${baseUrl}/api/auth/login`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body,
+      });
+    const ok = await post(JSON.stringify({ userId: "alice" }));
+    expect(ok.status).toBe(200);
+    expect(ok.headers.get("cache-control")).toBe("no-store");
+    expect((await post("null")).status).toBe(400);
+  });
+
   it("rejects an unauthenticated request", async () => {
     const res = await fetch(`${baseUrl}/api/dashboards`);
     expect(res.status).toBe(401);

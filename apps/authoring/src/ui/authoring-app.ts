@@ -74,6 +74,7 @@ export class AuthoringApp extends LitElement {
   @state() private authMode: "open" | "password" = "open";
   @state() private signInError: string | null = null;
   @state() private signingIn = false;
+  @state() private authModeFailed = false;
   @state() private blueprints: LineageRecord[] = [];
   @state() private currentId: string | null = null;
   @state() private graph: GraphView | null = null;
@@ -126,9 +127,12 @@ export class AuthoringApp extends LitElement {
     // Public and decisive: password mode has no picker (the directory needs a token) and cannot
     // restore a session from a stored id.
     try {
+      // The client maps ONLY a 404 (an older server without the endpoint) to the demo picker.
       this.authMode = await client.authMode();
+      this.authModeFailed = false;
     } catch {
-      this.authMode = "open"; // an older server without the endpoint: the demo picker, as before
+      this.authModeFailed = true; // never guess "open": the sign-in shows an error with a Retry
+      return;
     }
     if (this.authMode === "password") return;
     try {
@@ -446,6 +450,17 @@ export class AuthoringApp extends LitElement {
   // ── render ────────────────────────────────────────────────────────────────
 
   private renderLogin() {
+    if (this.authModeFailed) {
+      return html`
+        <div class="login">
+          <h2>${t("GenUI Authoring")}</h2>
+          <p class="muted" role="alert">${t("Could not reach the server to check how to sign in.")}</p>
+          <div class="users">
+            <button class="primary" @click=${() => void this.boot()}>${t("Retry")}</button>
+          </div>
+        </div>
+      `;
+    }
     if (this.authMode === "password") {
       return html`
         <form class="login" autocomplete="on" @submit=${(e: SubmitEvent) => void this.submitSignIn(e)}>

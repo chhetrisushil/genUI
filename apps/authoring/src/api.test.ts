@@ -37,6 +37,41 @@ describe("AuthoringClient", () => {
     });
   });
 
+  it("authMode() falls back to open ONLY on a 404", async () => {
+    const c = new AuthoringClient();
+    reply = { status: 404, body: {} };
+    expect(await c.authMode()).toBe("open");
+    reply = { status: 503, body: { error: "down" } };
+    await expect(c.authMode()).rejects.toThrow("down");
+  });
+
+  it("logout does not wipe a newer token from a re-login that finished first", async () => {
+    let release!: () => void;
+    const held = new Promise<void>((r) => {
+      release = r;
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init: { headers: Record<string, string> }) => {
+        if (url.endsWith("/api/auth/logout")) {
+          calls.push({ url, init: init as never });
+          await held;
+          return new Response("{}");
+        }
+        return new Response(JSON.stringify({ token: `t${++logins}`, user: { id: "alice" } }));
+      })
+    );
+    let logins = 0;
+    const c = new AuthoringClient();
+    await c.login("alice", "pw"); // t1
+    const out = c.logout();
+    await c.login("alice", "pw"); // t2, finished before the revoke answered
+    release();
+    await out;
+    expect(calls[0]?.init.headers.authorization).toBe("Bearer t1");
+    expect(c.authed).toBe(true); // the newer token survived
+  });
+
   it("preview names the version and the locale; the head is the default", async () => {
     const c = new AuthoringClient();
     await c.preview("bp_1");

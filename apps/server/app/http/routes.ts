@@ -273,12 +273,15 @@ export function createApiRouter(
 
     if (method === "POST" && path === "/api/auth/login") {
       return handle(async () => {
-        const body = (await parseBody(req)) as LoginRequest;
+        const body = (await parseBody(req)) as LoginRequest | null;
+        if (body === null || typeof body !== "object")
+          return json(res, 400, { error: msg("invalid request") });
         const result = await login(
           String(body.userId ?? ""),
           typeof body.password === "string" ? body.password : undefined
         );
         if (!result) return json(res, 401, { error: msg("invalid credentials") });
+        res.setHeader("Cache-Control", "no-store"); // a bearer token must never sit in a cache
         json(res, 200, result);
       });
     }
@@ -631,7 +634,7 @@ export function createApiRouter(
         const pw = String(body.password ?? "");
         if (pw.length < 8)
           return json(res, 400, { error: msg("password must be at least 8 characters") });
-        const ok = await setPasswordHash(setPwMatch[1], hashPassword(pw));
+        const ok = await setPasswordHash(setPwMatch[1], await hashPassword(pw));
         if (!ok) return json(res, 404, { error: msg("user not found") });
         json(res, 200, { ok: true });
       });
