@@ -56,7 +56,12 @@ async function main(): Promise<void> {
   // bad/unknown id) falls through to the interactive user picker instead of
   // crashing with "invalid credentials".
   let user: import("@genui/shared").UserInfo | null = null;
-  if (userId) {
+  // Password mode has no password-free fast path: the sign-in screen asks for it (masked).
+  const passwordMode = await client
+    .authMode()
+    .then((r) => r.authMode === "password")
+    .catch(() => false);
+  if (userId && !passwordMode) {
     try {
       user = (await client.login(userId)).user;
     } catch {

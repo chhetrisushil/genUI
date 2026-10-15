@@ -3,6 +3,7 @@ import type {
   Application,
   ApplicationSummary,
   AskResponse,
+  AuthModeResponse,
   AuthoringView,
   ChangelistInfo,
   ChatMessage,
@@ -145,10 +146,34 @@ export class GenUIClient {
     }
   }
 
-  async login(userId: string): Promise<LoginResponse> {
-    const res = await this.request<LoginResponse>("POST", "/api/auth/login", { userId });
+  /** Which sign-in the server expects. Public: callable before anyone is authenticated. */
+  authMode(): Promise<AuthModeResponse> {
+    return this.request("GET", "/api/auth/mode");
+  }
+
+  /**
+   * Sign in. `password` is required when the server runs `GENUI_AUTH_MODE=password` and ignored in
+   * open (demo) mode. It is sent in the request body only: never kept on the client, never logged.
+   * A rejected sign-in is an `ApiError` with status 401 and the same message for an unknown user and
+   * a wrong password (see `isInvalidCredentials`).
+   */
+  async login(userId: string, password?: string): Promise<LoginResponse> {
+    const res = await this.request<LoginResponse>("POST", "/api/auth/login", {
+      userId,
+      ...(password !== undefined && password !== "" && { password }),
+    });
     this.token = res.token;
     return res;
+  }
+
+  /** Revoke the session token server-side and forget it here. Safe to call when signed out. */
+  async logout(): Promise<void> {
+    const had = this.token !== undefined;
+    try {
+      if (had) await this.request("POST", "/api/auth/logout", {});
+    } finally {
+      this.token = undefined;
+    }
   }
 
   listUsers(): Promise<{ users: UserInfo[] }> {
@@ -514,6 +539,11 @@ export class ApiError extends Error {
   ) {
     super(message);
   }
+}
+
+/** True for the server's single 401 answer to a failed sign-in (unknown user and wrong password alike). */
+export function isInvalidCredentials(err: unknown): boolean {
+  return (err as { status?: unknown } | null)?.status === 401;
 }
 
 /** A queued layout write exceeded `GenUIClient.writeTimeoutMs` and was aborted. */

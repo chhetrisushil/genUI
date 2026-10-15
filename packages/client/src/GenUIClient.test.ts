@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { GenUIClient } from "./GenUIClient.js";
+import { GenUIClient, isInvalidCredentials } from "./GenUIClient.js";
 
 function stubFetch(): ReturnType<typeof vi.fn> {
   const fetchMock = vi.fn(
@@ -49,5 +49,52 @@ describe("GenUIClient — reads", () => {
     vi.stubGlobal("fetch", fetchMock);
     await new GenUIClient("").listDashboards();
     expect(fetchMock.mock.calls[0]?.[1].signal).toBeUndefined();
+  });
+});
+
+describe("GenUIClient — password sign-in", () => {
+  const user = { id: "alice", name: "Alice", allowedRegions: [] };
+
+  it("authMode() is a plain unauthenticated GET", async () => {
+    const f = vi.fn(async () => new Response(JSON.stringify({ authMode: "password" })));
+    vi.stubGlobal("fetch", f);
+    const c = new GenUIClient("http://x");
+    expect(await c.authMode()).toEqual({ authMode: "password" });
+    const [url, init] = f.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("http://x/api/auth/mode");
+    expect(init.method).toBe("GET");
+    expect(JSON.stringify(init.headers ?? {})).not.toMatch(/authorization/i);
+  });
+
+  it("login sends the password in the body when given, and keeps the token", async () => {
+    const f = vi.fn(async () => new Response(JSON.stringify({ token: "t1", user })));
+    vi.stubGlobal("fetch", f);
+    const c = new GenUIClient("http://x");
+    await c.login("alice", "s3cret-pass");
+    const [url, init] = f.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("http://x/api/auth/login");
+    expect(JSON.parse(String(init.body))).toEqual({ userId: "alice", password: "s3cret-pass" });
+    expect(JSON.stringify(c)).not.toContain("s3cret-pass"); // the client never retains it
+  });
+
+  it("login without a password (demo mode) sends only the userId, exactly as before", async () => {
+    const f = vi.fn(async () => new Response(JSON.stringify({ token: "t1", user })));
+    vi.stubGlobal("fetch", f);
+    await new GenUIClient("http://x").login("alice");
+    const [, init] = f.mock.calls[0] as unknown as [string, RequestInit];
+    expect(JSON.parse(String(init.body))).toEqual({ userId: "alice" });
+  });
+
+  it("a 401 surfaces as an ApiError that isInvalidCredentials recognises", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () => new Response(JSON.stringify({ error: "invalid credentials" }), { status: 401 })
+      )
+    );
+    const err = await new GenUIClient("http://x").login("alice", "nope").catch((e: unknown) => e);
+    expect(isInvalidCredentials(err)).toBe(true);
+    expect(isInvalidCredentials(new Error("boom"))).toBe(false);
+    expect(isInvalidCredentials(null)).toBe(false);
   });
 });

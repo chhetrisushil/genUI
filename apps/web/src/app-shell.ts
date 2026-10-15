@@ -6,12 +6,16 @@ import { keyed } from "lit/directives/keyed.js";
 import { watch } from "./lib/signal-controller.js";
 import { route } from "./router.js";
 import {
+  authMode,
   client,
+  loadAuthMode,
   localeVersion,
   loginAs,
+  loginWithPassword,
   restoreSession,
   session,
   showToast,
+  signOut,
   toast,
 } from "./state.js";
 import "./pages/home-page.js";
@@ -29,6 +33,8 @@ import "./notifications-bell.js";
 export class GenuiApp extends LitElement {
   @state() private ready = false;
   @state() private users: { id: string; name: string; allowedRegions: string[] }[] = [];
+  @state() private signInError: string | null = null;
+  @state() private signingIn = false;
 
   static styles = css`
     :host {
@@ -151,6 +157,30 @@ export class GenuiApp extends LitElement {
     .login-card button:hover {
       border-color: var(--gx-accent);
     }
+    .login-card label {
+      display: block;
+      text-align: start;
+      font-size: 12px;
+      color: var(--gx-text-dim);
+      margin-bottom: 12px;
+    }
+    .login-card input {
+      display: block;
+      width: 100%;
+      box-sizing: border-box;
+      margin-top: 4px;
+      background: var(--gx-panel-2);
+      border: 1px solid var(--gx-border);
+      color: var(--gx-text);
+      border-radius: 8px;
+      padding: 10px;
+      font: inherit;
+    }
+    .login-error {
+      color: #f87171;
+      font-size: 12px;
+      margin-bottom: 10px;
+    }
     .login-card .who {
       font-weight: 600;
     }
@@ -178,6 +208,13 @@ export class GenuiApp extends LitElement {
    * giving up. Only warn when the app is genuinely unusable (no directory AND no
    * restored session, so the login picker can't render). */
   private async bootstrap(): Promise<void> {
+    // The mode is public and decides everything below, so it is learned first. In password mode the
+    // user directory needs a token (no picker to fill) and a stored id cannot restore a session.
+    await loadAuthMode();
+    if (authMode.get() === "password") {
+      this.ready = true;
+      return;
+    }
     const [usersRes] = await Promise.allSettled([this.loadUsers(), restoreSession()]);
     if (usersRes.status === "rejected" && session.get() === null) {
       showToast(t("Server unreachable — is `pnpm dev:server` running?"), true);
@@ -216,7 +253,14 @@ export class GenuiApp extends LitElement {
         <span class="spacer"></span>
         <genui-locale-picker></genui-locale-picker>
         ${keyed(user.id, html`<notifications-bell></notifications-bell>`)}
-        <span class="rbac">
+        ${
+          authMode.get() === "password"
+            ? html`<span class="rbac">
+                ${user.name}
+                ${user.allowedRegions.length === 4 ? t("all regions") : formatList(user.allowedRegions)}
+                <button @click=${() => void signOut()}>${t("Sign out")}</button>
+              </span>`
+            : html`<span class="rbac">
           ${t("viewing as")}
           <select
             aria-label=${t("View as another user")}
@@ -226,7 +270,8 @@ export class GenuiApp extends LitElement {
             ${this.users.map((u) => html`<option value=${u.id} ?selected=${u.id === user.id}>${u.name}</option>`)}
           </select>
           ${user.allowedRegions.length === 4 ? t("all regions") : formatList(user.allowedRegions)}
-        </span>
+        </span>`
+        }
       </header>
       <main>
         ${keyed(
@@ -269,6 +314,7 @@ export class GenuiApp extends LitElement {
   }
 
   private renderLogin() {
+    if (authMode.get() === "password") return this.renderPasswordLogin();
     return html`
       <div class="login">
         <div class="login-card">
@@ -295,6 +341,50 @@ export class GenuiApp extends LitElement {
         </div>
       </div>
     `;
+  }
+
+  private renderPasswordLogin() {
+    return html`
+      <div class="login">
+        <form class="login-card" autocomplete="on" @submit=${(e: SubmitEvent) => void this.submitSignIn(e)}>
+          <h1><span style="color:var(--gx-accent)">✦</span> GenUI</h1>
+          <p>${t("Sign in to describe the dashboard you need.")}</p>
+          <label>
+            ${t("User")}
+            <input name="username" type="text" autocomplete="username" autocapitalize="off" spellcheck="false" required />
+          </label>
+          <label>
+            ${t("Password")}
+            <input name="password" type="password" autocomplete="current-password" required />
+          </label>
+          ${this.signInError !== null ? html`<div class="login-error" role="alert">${this.signInError}</div>` : nothing}
+          <button type="submit" ?disabled=${this.signingIn}>${t("Sign in")}</button>
+        </form>
+      </div>
+    `;
+  }
+
+  private async submitSignIn(e: SubmitEvent): Promise<void> {
+    e.preventDefault(); // never let the form navigate: that would put the fields in the URL
+    const form = e.target as HTMLFormElement;
+    const user = (form.elements.namedItem("username") as HTMLInputElement).value;
+    const pw = form.elements.namedItem("password") as HTMLInputElement;
+    this.signingIn = true;
+    this.signInError = null;
+    try {
+      const out = await loginWithPassword(user, pw.value);
+      if (!out.ok) {
+        this.signInError =
+          out.reason === "invalid"
+            ? t("Invalid user or password.")
+            : out.reason === "missing"
+              ? t("Enter your user and password.")
+              : t("Could not sign in. Try again.");
+      }
+    } finally {
+      pw.value = ""; // cleared whatever the outcome
+      this.signingIn = false;
+    }
   }
 
   private switchUser(userId: string): void {

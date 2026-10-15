@@ -197,20 +197,36 @@ function verifyPassword(password: string, stored: string): boolean {
   return actual.length === expected.length && timingSafeEqual(actual, expected);
 }
 
-async function verifyCredential(userId: string, password: string | undefined): Promise<boolean> {
-  if (AUTH_MODE === "open") return true; // dev/demo: known userId is sufficient
-  if (password === undefined) return false;
-  const hash = await getPasswordHash(userId);
-  return hash !== undefined && verifyPassword(password, hash);
+// A fixed, never-matching stored hash. Password mode verifies against it when the user is unknown
+// or has no password set, so every failed attempt pays the same scrypt cost and a caller cannot tell
+// "no such user" from "wrong password" by response time. Computed once at module load.
+const DUMMY_HASH = hashPassword(randomBytes(16).toString("hex"));
+
+async function verifyCredential(
+  userId: string,
+  password: string | undefined,
+  mode: "open" | "password" = AUTH_MODE
+): Promise<boolean> {
+  if (mode === "open") return true; // dev/demo: known userId is sufficient
+  const stored = await getPasswordHash(userId);
+  // Always run exactly one scrypt + constant-time compare, whatever is missing.
+  const matches = verifyPassword(password ?? "", stored ?? DUMMY_HASH);
+  return matches && stored !== undefined && password !== undefined;
 }
 
+/**
+ * Exchange credentials for a token. Returns undefined for every failure (unknown user, no password
+ * set, wrong password, missing password) so the route answers one identical 401. In password mode
+ * the password check runs even for an unknown user (see DUMMY_HASH). `mode` is injectable for tests.
+ */
 export async function login(
   userId: string,
-  password?: string
+  password?: string,
+  mode: "open" | "password" = AUTH_MODE
 ): Promise<{ token: string; user: UserInfo } | undefined> {
   const user = await getUser(userId);
-  if (!user) return undefined;
-  if (!(await verifyCredential(userId, password))) return undefined;
+  const ok = await verifyCredential(userId, password, mode);
+  if (!user || !ok) return undefined;
   return { token: mint(userId), user };
 }
 

@@ -1,4 +1,4 @@
-import { GenUIClient, createSignal } from "@genui/client";
+import { GenUIClient, createSignal, signInWithPassword } from "@genui/client";
 import { currentLocale, onLocaleChange } from "@genui/i18n/browser";
 import type { UserInfo } from "@genui/shared";
 import { bridgeLoomUiLocale } from "./lib/loom-ui-locale.js";
@@ -32,6 +32,19 @@ export function showToast(text: string, error = false): void {
   toastTimer = setTimeout(() => toast.set(null), 4200);
 }
 
+/** Which sign-in the server expects; learned unauthenticated from `GET /api/auth/mode` at boot. */
+export const authMode = createSignal<"open" | "password">("open");
+
+export async function loadAuthMode(): Promise<void> {
+  try {
+    authMode.set((await client.authMode()).authMode);
+  } catch {
+    // An older server without the endpoint (or a blip) means the demo picker, as before.
+    authMode.set("open");
+  }
+}
+
+/** Demo (open-mode) identity switch: a known user id, no credential. */
 export async function loginAs(userId: string): Promise<void> {
   client.closeEvents();
   const res = await client.login(userId);
@@ -39,7 +52,31 @@ export async function loginAs(userId: string): Promise<void> {
   sessionStorage.setItem("genui.user", userId);
 }
 
+/**
+ * Password-mode sign-in. The password lives only in this call's arguments and the request body:
+ * it is never written to storage or the URL, and nothing about the session is persisted (a reload
+ * asks again, because re-logging in from a stored user id would need the password).
+ */
+export async function loginWithPassword(userId: string, password: string) {
+  client.closeEvents();
+  const out = await signInWithPassword((u, p) => client.login(u, p), userId, password);
+  if (out.ok) session.set(out.user.user);
+  return out;
+}
+
+export async function signOut(): Promise<void> {
+  client.closeEvents();
+  try {
+    await client.logout();
+  } catch {
+    // The token is forgotten locally either way; expiry bounds it server-side.
+  }
+  session.set(null);
+  sessionStorage.removeItem("genui.user");
+}
+
 export async function restoreSession(): Promise<void> {
+  if (authMode.get() === "password") return; // never re-login from a stored id without the password
   const saved = sessionStorage.getItem("genui.user");
   if (saved !== null) {
     try {

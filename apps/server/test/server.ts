@@ -55,6 +55,8 @@ export async function startTestServer(
     loomUrl?: string;
     /** Ports for a second server beside the shared-DB one (default: the suite's). */
     ports?: { http: number; mcp: number; mcpApps: number };
+    /** Extra environment for the server process (e.g. `GENUI_AUTH_MODE=password`). */
+    env?: Record<string, string>;
   } = {}
 ): Promise<TestServer> {
   // Prepare schema + seed + users before boot (main.ts exits without them).
@@ -88,6 +90,7 @@ export async function startTestServer(
       // Point the server at a fixture catalogue when a suite supplies one, so a
       // localization test never depends on — or writes into — the repo's locales/.
       ...(opts.localesDir !== undefined && { GENUI_LOCALES_DIR: opts.localesDir }),
+      ...opts.env,
     },
     stdio: ["ignore", "pipe", "pipe"],
   });

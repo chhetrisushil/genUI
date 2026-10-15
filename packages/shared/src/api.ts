@@ -13,6 +13,10 @@ export interface LoginRequest {
   /** Required when the server runs in password auth mode (GENUI_AUTH_MODE=password). */
   password?: string;
 }
+/** `GET /api/auth/mode` (public): which sign-in the server expects. Nothing else is returned. */
+export interface AuthModeResponse {
+  authMode: "open" | "password";
+}
 export interface LoginResponse {
   token: string;
   user: UserInfo;

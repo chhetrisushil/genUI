@@ -1,6 +1,7 @@
+import { signInWithPassword } from "@genui/client";
 import { onLocaleChange, t } from "@genui/i18n/browser";
 import { localized } from "@genui/i18n/lit";
-import { LitElement, css, html } from "lit";
+import { LitElement, css, html, nothing } from "lit";
 import { customElement, state } from "lit/decorators.js";
 import {
   type Experience,
@@ -70,6 +71,9 @@ export class AuthoringApp extends LitElement {
 
   @state() private session: UserInfo | null = null;
   @state() private users: UserInfo[] = [];
+  @state() private authMode: "open" | "password" = "open";
+  @state() private signInError: string | null = null;
+  @state() private signingIn = false;
   @state() private blueprints: LineageRecord[] = [];
   @state() private currentId: string | null = null;
   @state() private graph: GraphView | null = null;
@@ -119,6 +123,14 @@ export class AuthoringApp extends LitElement {
   }
 
   private async boot() {
+    // Public and decisive: password mode has no picker (the directory needs a token) and cannot
+    // restore a session from a stored id.
+    try {
+      this.authMode = await client.authMode();
+    } catch {
+      this.authMode = "open"; // an older server without the endpoint: the demo picker, as before
+    }
+    if (this.authMode === "password") return;
     try {
       this.users = await client.listUsers();
     } catch {
@@ -141,6 +153,34 @@ export class AuthoringApp extends LitElement {
       await this.refreshList();
     } catch (e) {
       this.flash(t("login failed: {reason}", { reason: (e as Error).message }), true);
+    }
+  }
+
+  /** Password-mode sign-in. The password is cleared from the form whatever the outcome. */
+  private async submitSignIn(e: SubmitEvent) {
+    e.preventDefault(); // never let the form navigate: that would put the fields in the URL
+    const form = e.target as HTMLFormElement;
+    const user = (form.elements.namedItem("username") as HTMLInputElement).value;
+    const pw = form.elements.namedItem("password") as HTMLInputElement;
+    this.signingIn = true;
+    this.signInError = null;
+    try {
+      const out = await signInWithPassword((u, p) => client.login(u, p), user, pw.value);
+      if (!out.ok) {
+        this.signInError =
+          out.reason === "invalid"
+            ? t("Invalid user or password.")
+            : out.reason === "missing"
+              ? t("Enter your user and password.")
+              : t("Could not sign in. Try again.");
+        return;
+      }
+      this.session = out.user;
+      this.selfApprovalAllowed = await client.selfApprovalAllowed().catch(() => false);
+      await this.refreshList();
+    } finally {
+      pw.value = "";
+      this.signingIn = false;
     }
   }
 
@@ -393,6 +433,7 @@ export class AuthoringApp extends LitElement {
   }
 
   private logout() {
+    void client.logout();
     sessionStorage.removeItem("authoring.user");
     this.session = null;
     this.mode = "editor";
@@ -405,6 +446,20 @@ export class AuthoringApp extends LitElement {
   // ── render ────────────────────────────────────────────────────────────────
 
   private renderLogin() {
+    if (this.authMode === "password") {
+      return html`
+        <form class="login" autocomplete="on" @submit=${(e: SubmitEvent) => void this.submitSignIn(e)}>
+          <h2>${t("GenUI Authoring")}</h2>
+          <p class="muted">${t("Version-controlled blueprint editing — fork, scrub, rebase, merge.")}</p>
+          <div class="users">
+            <input name="username" type="text" aria-label=${t("User")} placeholder=${t("User")} autocomplete="username" autocapitalize="off" spellcheck="false" required />
+            <input name="password" type="password" aria-label=${t("Password")} placeholder=${t("Password")} autocomplete="current-password" required />
+            ${this.signInError !== null ? html`<p class="muted" role="alert">${this.signInError}</p>` : nothing}
+            <button class="primary" type="submit" ?disabled=${this.signingIn}>${t("Sign in")}</button>
+          </div>
+        </form>
+      `;
+    }
     return html`
       <div class="login">
         <h2>${t("GenUI Authoring")}</h2>

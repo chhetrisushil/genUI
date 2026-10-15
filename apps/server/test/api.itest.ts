@@ -36,6 +36,12 @@ describe("health + auth", () => {
     expect(await res.json()).toMatchObject({ status: "ok", db: "ok", mcp: "ok" });
   });
 
+  it("GET /api/auth/mode is public and reports the demo (open) mode, nothing else", async () => {
+    const res = await fetch(`${baseUrl}/api/auth/mode`);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ authMode: "open" });
+  });
+
   it("rejects an unauthenticated request", async () => {
     const res = await fetch(`${baseUrl}/api/dashboards`);
     expect(res.status).toBe(401);
