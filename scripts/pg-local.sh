@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # A dedicated Postgres cluster running under YOUR user account — no superuser
 # password, no sudo, and it never touches the system EDB install on :5432.
-# Uses the EDB binaries but its own data dir (~/.genui/pgdata) on port 5433.
+# Uses the EDB binaries but its own data dir (~/.genui/pgdata) on port 5433 (GENUI_PG_LOCAL_PORT).
 #
 #   scripts/pg-local.sh start|stop|status
 #
