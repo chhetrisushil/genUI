@@ -1,7 +1,7 @@
 import type { GenUIClient } from "@genui/client";
 import type { UserInfo } from "@genui/shared";
 import { render } from "ink-testing-library";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { App } from "./app.js";
 
 // Headless smoke for the Ink/React app shell: mount App with a stub client and
@@ -17,6 +17,7 @@ const stubClient = (over: Partial<GenUIClient> = {}): GenUIClient =>
   ({
     listUsers: async () => ({ users: USERS }),
     closeEvents: () => {},
+    authMode: async () => ({ authMode: "open" as const }),
     ...over,
   }) as unknown as GenUIClient;
 
@@ -56,10 +57,15 @@ describe("tui App — login screen smoke", () => {
 });
 
 describe("tui App — password-mode sign-in", () => {
+  let listUsersCalls = 0;
+  beforeEach(() => {
+    listUsersCalls = 0;
+  });
   const pwClient = (login: GenUIClient["login"]): GenUIClient =>
     stubClient({
       authMode: async () => ({ authMode: "password" as const }),
       listUsers: async () => {
+        listUsersCalls++;
         throw new Error("401: /api/users needs auth in password mode");
       },
       login,
@@ -75,7 +81,31 @@ describe("tui App — password-mode sign-in", () => {
     );
     await until(() => (lastFrame() ?? "").includes("Password"));
     expect(lastFrame()).toContain("User");
-    expect(lastFrame()).not.toContain("Bob");
+    await new Promise((r) => setTimeout(r, 50)); // let any stray directory fetch land
+    expect(listUsersCalls).toBe(0);
+  });
+
+  it("a mode-probe failure shows an error with Retry (not the picker); Enter retries", async () => {
+    let up = false;
+    let probes = 0;
+    const client = stubClient({
+      authMode: async () => {
+        probes++;
+        if (!up) throw new Error("503");
+        return { authMode: "password" as const };
+      },
+    });
+    const { lastFrame, stdin } = render(
+      <App client={client} user={null} initialDashboardId={null} />
+    );
+    await until(() => (lastFrame() ?? "").includes("Could not reach the server"));
+    expect(lastFrame()).not.toContain("Alice");
+    up = true;
+    await until(() => {
+      stdin.write("\r"); // Ink attaches its listener after the first commit: probe until it lands
+      return probes > 1;
+    });
+    await until(() => (lastFrame() ?? "").includes("Password"));
   });
 
   it("masks the password, sends it once, and shows one generic line on a 401", async () => {
@@ -110,5 +140,33 @@ describe("tui App — password-mode sign-in", () => {
     expect(calls).toEqual([["alice", "hunter2-secret"]]);
     expect(lastFrame()).not.toContain("hunter2-secret");
     expect(lastFrame()).not.toContain("**************"); // the field was cleared after submit
+  });
+});
+
+describe("tui App — switch user revokes the previous token", () => {
+  it("Home 'u' calls client.logout() before returning to the login screen", async () => {
+    let logouts = 0;
+    const client = stubClient({
+      listDashboards: async () => ({ dashboards: [] }),
+      onEvent: () => () => {},
+      logout: async () => {
+        logouts++;
+      },
+    });
+    const { lastFrame, stdin } = render(
+      <App client={client} user={USERS[0] as UserInfo} initialDashboardId={null} />
+    );
+    await until(() => {
+      stdin.write("\u001b"); // harmless probe until the input listener is attached
+      return (lastFrame() ?? "").length > 0;
+    });
+    // 'u' is only an action when the dashboard list (not the prompt) has focus: tab there first.
+    await until(() => {
+      stdin.write("\t");
+      stdin.write("u");
+      return logouts > 0;
+    });
+    expect(logouts).toBeGreaterThanOrEqual(1);
+    await until(() => (lastFrame() ?? "").includes("Alice") && (lastFrame() ?? "").includes("Bob"));
   });
 });

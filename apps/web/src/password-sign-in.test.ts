@@ -58,6 +58,28 @@ async function submit(root: ShadowRoot, user: string, pw: string): Promise<HTMLI
 }
 
 describe("studio — password sign-in", () => {
+  it("a mode-probe failure shows an error with Retry (never the empty picker), and Retry recovers", async () => {
+    const base = globalThis.fetch as unknown as (u: string, i?: unknown) => Promise<Response>;
+    let up = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: unknown) =>
+        url.split("?")[0] === "/api/auth/mode" && !up
+          ? json({ error: "bad gateway" }, 502)
+          : base(url, init)
+      )
+    );
+    const root = await mount();
+    await vi.waitFor(() => expect(root.textContent).toContain("Could not reach the server"));
+    expect(root.querySelector(".who")).toBeNull();
+    up = true;
+    const retry = [...root.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Retry")
+    );
+    (retry as HTMLElement).click();
+    await vi.waitFor(() => expect(root.querySelector('input[type="password"]')).not.toBeNull());
+  });
+
   it("shows the form instead of the user picker and never calls /api/users", async () => {
     const root = await mount();
     await vi.waitFor(() => expect(root.querySelector('input[type="password"]')).not.toBeNull());

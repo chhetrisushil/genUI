@@ -7,6 +7,7 @@ import { watch } from "./lib/signal-controller.js";
 import { route } from "./router.js";
 import {
   authMode,
+  authModeFailed,
   client,
   loadAuthMode,
   localeVersion,
@@ -193,7 +194,7 @@ export class GenuiApp extends LitElement {
 
   constructor() {
     super();
-    watch(this, route, session, toast, localeVersion);
+    watch(this, route, session, toast, localeVersion, authModeFailed, authMode);
     localized(this);
   }
 
@@ -211,6 +212,10 @@ export class GenuiApp extends LitElement {
     // The mode is public and decides everything below, so it is learned first. In password mode the
     // user directory needs a token (no picker to fill) and a stored id cannot restore a session.
     await loadAuthMode();
+    if (authModeFailed.get()) {
+      this.ready = true; // the sign-in card explains and offers Retry
+      return;
+    }
     if (authMode.get() === "password") {
       this.ready = true;
       return;
@@ -314,6 +319,17 @@ export class GenuiApp extends LitElement {
   }
 
   private renderLogin() {
+    if (authModeFailed.get()) {
+      return html`
+        <div class="login">
+          <div class="login-card">
+            <h1><span style="color:var(--gx-accent)">✦</span> GenUI</h1>
+            <p role="alert">${t("Could not reach the server to check how to sign in.")}</p>
+            <button @click=${() => void this.bootstrap()}>${t("Retry")}</button>
+          </div>
+        </div>
+      `;
+    }
     if (authMode.get() === "password") return this.renderPasswordLogin();
     return html`
       <div class="login">

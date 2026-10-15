@@ -355,6 +355,30 @@ describe("authoring-app — password mode", () => {
     expect(seen.some((s) => s.url === "/api/users")).toBe(false);
   });
 
+  it("a mode-probe failure shows an error with Retry (never the picker), and Retry recovers", async () => {
+    let up = false;
+    const base = globalThis.fetch as unknown as (u: string, i?: unknown) => Promise<Response>;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: unknown) =>
+        url.split("?")[0] === "/api/auth/mode" && !up
+          ? json({ error: "bad gateway" }, 502)
+          : base(url, init)
+      )
+    );
+    const app = document.createElement("authoring-app") as AuthoringApp;
+    document.body.append(app);
+    const root = app.shadowRoot as ShadowRoot;
+    await vi.waitFor(() => expect(root.textContent).toContain("Could not reach the server"));
+    expect(root.textContent).not.toMatch(/No users found|Sign in as/);
+    up = true;
+    const retry = [...root.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Retry")
+    );
+    (retry as HTMLElement).click();
+    await vi.waitFor(() => expect(root.querySelector('input[type="password"]')).not.toBeNull());
+  });
+
   it("a wrong password shows one generic message and clears the field", async () => {
     const app = document.createElement("authoring-app") as AuthoringApp;
     document.body.append(app);

@@ -35,12 +35,16 @@ export function showToast(text: string, error = false): void {
 /** Which sign-in the server expects; learned unauthenticated from `GET /api/auth/mode` at boot. */
 export const authMode = createSignal<"open" | "password">("open");
 
+/** True when the mode could not be learned (a 5xx / network blip): the sign-in shows a Retry. */
+export const authModeFailed = createSignal(false);
+
 export async function loadAuthMode(): Promise<void> {
   try {
+    // The client maps ONLY a 404 (an older server without the endpoint) to the demo picker.
     authMode.set((await client.authMode()).authMode);
+    authModeFailed.set(false);
   } catch {
-    // An older server without the endpoint (or a blip) means the demo picker, as before.
-    authMode.set("open");
+    authModeFailed.set(true); // never guess "open": in password mode that shows an empty picker
   }
 }
 

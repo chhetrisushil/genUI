@@ -1,6 +1,14 @@
-import { createHmac, randomBytes, randomUUID, scryptSync, timingSafeEqual } from "node:crypto";
+import {
+  createHmac,
+  randomBytes,
+  randomUUID,
+  scrypt,
+  scryptSync,
+  timingSafeEqual,
+} from "node:crypto";
 import type * as http from "node:http";
 import type { UserInfo } from "@genui/shared";
+import { UserFacingError } from "../errors";
 import { appDb } from "../store/db";
 import { getPasswordHash, getUser, setPasswordHash } from "../store/users";
 import { publish } from "./bus";
@@ -117,7 +125,7 @@ async function bootstrapAdminPassword(): Promise<void> {
   if (password.length < 8) return;
   try {
     if ((await getPasswordHash(userId)) === undefined) {
-      await setPasswordHash(userId, hashPassword(password));
+      await setPasswordHash(userId, await hashPassword(password));
       console.log(`[auth] bootstrapped password for admin user "${userId}"`);
     }
   } catch (err) {
@@ -182,50 +190,119 @@ function verify(token: string): string | undefined {
 // without touching token issuance or anything downstream.
 export const AUTH_MODE = process.env.GENUI_AUTH_MODE === "password" ? "password" : "open";
 
-/** Hash a password for storage: `scrypt$<saltHex>$<hashHex>`. */
-export function hashPassword(password: string): string {
+type Scrypt = (password: string, salt: Buffer, keylen: number) => Promise<Buffer>;
+
+// Async scrypt runs on the libuv threadpool, so it never blocks the event loop (the sync variant
+// stalled every API call and SSE stream for ~27 ms per attempt).
+const scryptAsync: Scrypt = (password, salt, keylen) =>
+  new Promise((resolve, reject) =>
+    scrypt(password, salt, keylen, (err, key) => (err ? reject(err) : resolve(key)))
+  );
+
+/**
+ * A global admission gate for login hashing: at most `maxInFlight` scrypt runs at once (default 4,
+ * the libuv threadpool size, so login hashing cannot starve the pool's other users), at most
+ * `maxQueue` waiting, and an immediate 429 beyond that. It keys on nothing about the request (no
+ * user id, no client IP), so an unauthenticated caller can neither learn user existence from it nor
+ * dodge it. A per-userId / per-IP token bucket is a follow-up; keep rate limiting at the proxy.
+ */
+export interface HashGate {
+  scrypt: Scrypt;
+}
+export function createHashGate(opts: {
+  maxInFlight: number;
+  maxQueue: number;
+  scrypt?: Scrypt;
+}): HashGate {
+  const hasher = opts.scrypt ?? scryptAsync;
+  let inFlight = 0;
+  const waiting: Array<() => void> = [];
+  const release = () => {
+    const next = waiting.shift();
+    if (next)
+      next(); // hand the slot straight to the next waiter (inFlight unchanged)
+    else inFlight--;
+  };
+  return {
+    async scrypt(password, salt, keylen) {
+      if (inFlight < opts.maxInFlight) {
+        inFlight++;
+      } else if (waiting.length < opts.maxQueue) {
+        await new Promise<void>((resolve) => waiting.push(resolve));
+      } else {
+        throw new UserFacingError("too many sign-in attempts, try again shortly", 429);
+      }
+      try {
+        return await hasher(password, salt, keylen);
+      } finally {
+        release();
+      }
+    },
+  };
+}
+
+function envInt(name: string, dflt: number, min: number): number {
+  const n = Number(process.env[name]);
+  return Number.isInteger(n) && n >= min ? n : dflt;
+}
+const defaultGate = createHashGate({
+  maxInFlight: envInt("GENUI_AUTH_LOGIN_CONCURRENCY", 4, 1),
+  maxQueue: envInt("GENUI_AUTH_LOGIN_QUEUE", 16, 0),
+});
+
+/** Hash a password for storage: `scrypt$<saltHex>$<hashHex>`. Async; admin-initiated, not gated. */
+export async function hashPassword(password: string): Promise<string> {
   const salt = randomBytes(16);
-  const hash = scryptSync(password, salt, 64);
+  const hash = await scryptAsync(password, salt, 64);
   return `scrypt$${salt.toString("hex")}$${hash.toString("hex")}`;
 }
 
-function verifyPassword(password: string, stored: string): boolean {
+async function verifyPassword(password: string, stored: string, gate: HashGate): Promise<boolean> {
   const [alg, saltHex, hashHex] = stored.split("$");
   if (alg !== "scrypt" || !saltHex || !hashHex) return false;
   const expected = Buffer.from(hashHex, "hex");
-  const actual = scryptSync(password, Buffer.from(saltHex, "hex"), expected.length);
+  const actual = await gate.scrypt(password, Buffer.from(saltHex, "hex"), expected.length);
   return actual.length === expected.length && timingSafeEqual(actual, expected);
 }
 
 // A fixed, never-matching stored hash. Password mode verifies against it when the user is unknown
 // or has no password set, so every failed attempt pays the same scrypt cost and a caller cannot tell
-// "no such user" from "wrong password" by response time. Computed once at module load.
-const DUMMY_HASH = hashPassword(randomBytes(16).toString("hex"));
+// "no such user" from "wrong password" by response time. Computed once at module load (the only
+// synchronous scrypt left, at boot, never per request).
+const DUMMY_SALT = randomBytes(16);
+const DUMMY_HASH = `scrypt$${DUMMY_SALT.toString("hex")}$${scryptSync(
+  randomBytes(16).toString("hex"),
+  DUMMY_SALT,
+  64
+).toString("hex")}`;
 
 async function verifyCredential(
   userId: string,
   password: string | undefined,
-  mode: "open" | "password" = AUTH_MODE
+  mode: "open" | "password",
+  gate: HashGate
 ): Promise<boolean> {
   if (mode === "open") return true; // dev/demo: known userId is sufficient
   const stored = await getPasswordHash(userId);
   // Always run exactly one scrypt + constant-time compare, whatever is missing.
-  const matches = verifyPassword(password ?? "", stored ?? DUMMY_HASH);
+  const matches = await verifyPassword(password ?? "", stored ?? DUMMY_HASH, gate);
   return matches && stored !== undefined && password !== undefined;
 }
 
 /**
  * Exchange credentials for a token. Returns undefined for every failure (unknown user, no password
  * set, wrong password, missing password) so the route answers one identical 401. In password mode
- * the password check runs even for an unknown user (see DUMMY_HASH). `mode` is injectable for tests.
+ * the password check runs even for an unknown user (see DUMMY_HASH). Throws a 429 UserFacingError when
+ * the global hashing gate is full. `mode` and `gate` are injectable for tests.
  */
 export async function login(
   userId: string,
   password?: string,
-  mode: "open" | "password" = AUTH_MODE
+  mode: "open" | "password" = AUTH_MODE,
+  gate: HashGate = defaultGate
 ): Promise<{ token: string; user: UserInfo } | undefined> {
   const user = await getUser(userId);
-  const ok = await verifyCredential(userId, password, mode);
+  const ok = await verifyCredential(userId, password, mode, gate);
   if (!user || !ok) return undefined;
   return { token: mint(userId), user };
 }

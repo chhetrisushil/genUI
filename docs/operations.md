@@ -81,8 +81,9 @@ tool-watch scan single-fires through an advisory lock. Requirements:
   authoring and terminal UIs then show a user + password form, and a failed attempt is one generic 401
   that cannot tell an unknown user from a wrong password. Or put your identity provider behind
   `verifyCredential()`, or front genUI with an authenticating reverse proxy. **Password mode has no
-  login rate limiting or lockout, and each attempt runs a synchronous scrypt, which blocks the event
-  loop for its duration**: rate-limit `POST /api/auth/login` per client IP and per user id at your
+  per-user or per-IP login rate limiting or lockout.** Each attempt's scrypt runs off the event loop
+  behind a global gate (`GENUI_AUTH_LOGIN_CONCURRENCY`/`_QUEUE`, 429 when full), which bounds the
+  damage but is not a limit per caller: rate-limit `POST /api/auth/login` per client IP and per user id at your
   reverse proxy or gateway, and serve genUI over TLS only (the password travels in the request body).
   See [user-guide.md](./user-guide.md#signing-in).
 - `GENUI_ADMIN_USERS` set to your admins (the default is the demo user `alice`).

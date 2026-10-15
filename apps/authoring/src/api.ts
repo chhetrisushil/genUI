@@ -285,8 +285,15 @@ export class AuthoringClient {
 
   /** Which sign-in the server expects (public; no token needed). */
   async authMode(): Promise<"open" | "password"> {
-    const r = await this.request<{ authMode?: string }>("GET", "/api/auth/mode");
-    return r.authMode === "password" ? "password" : "open";
+    try {
+      const r = await this.request<{ authMode?: string }>("GET", "/api/auth/mode");
+      return r.authMode === "password" ? "password" : "open";
+    } catch (err) {
+      // ONLY a 404 means an older server without the endpoint (the demo picker). Anything else
+      // (a 5xx, a network blip) is not evidence of open mode: let the caller show it.
+      if (err instanceof AuthoringApiError && err.status === 404) return "open";
+      throw err;
+    }
   }
 
   /** `password` is sent in the request body only when given (password mode); never retained. */
@@ -301,13 +308,14 @@ export class AuthoringClient {
 
   /** Revoke the token server-side (best effort) and forget it. */
   async logout(): Promise<void> {
-    const had = this.token !== undefined;
+    const revoking = this.token;
     try {
-      if (had) await this.request("POST", "/api/auth/logout", {});
+      if (revoking !== undefined) await this.request("POST", "/api/auth/logout", {});
     } catch {
       /* the token is forgotten locally either way; expiry bounds it server-side */
     } finally {
-      this.token = undefined;
+      // A re-login that finished while the revoke was in flight owns a NEW token: keep it.
+      if (this.token === revoking) this.token = undefined;
     }
   }
 
