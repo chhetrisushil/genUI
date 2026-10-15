@@ -6,7 +6,8 @@ import { describe, expect, it } from "vitest";
 // `docs/configuration.md` is the complete env reference. This test fails when
 //   (a) code reads an env var that is neither a row of that file nor in TEST_ONLY_ALLOWLIST,
 //   (b) a variable documented there is not mentioned by any code (a stale row), or
-//   (c) a `file:line` citation in the doc no longer points at a line mentioning the variable.
+//   (c) a file cited in the doc no longer exists or no longer mentions any of the row's variables.
+// Citations are file-only on purpose: line numbers rot on every unrelated edit.
 // The read detector is deliberately syntactic: `process.env.X`, `process.env["X"]`, `env("X")`,
 // `env.X`, `${X:-…}` in shell scripts, and a quoted `"X"` literal with a known prefix (how the
 // harness names a variable it passes around in a const or a list). Write the negative case first:
@@ -78,10 +79,10 @@ function walk(dir: string, out: string[] = []): string[] {
 
 interface DocRow {
   names: string[];
-  refs: Array<{ file: string; line: number }>;
+  refs: Array<{ file: string }>;
 }
 
-/** Table rows of the doc: every backticked UPPER_CASE name in the first cell + `file:line` refs. */
+/** Table rows of the doc: every backticked UPPER_CASE name in the first cell + file refs. */
 function parseDoc(markdown: string): DocRow[] {
   const rows: DocRow[] = [];
   for (const line of markdown.split("\n")) {
@@ -91,9 +92,8 @@ function parseDoc(markdown: string): DocRow[] {
       (m) => m[1] as string
     );
     if (names.length === 0) continue;
-    const refs = [...line.matchAll(/`([\w./-]+\.(?:ts|tsx|mjs|cjs|cts|sh)):(\d+)`/g)].map((m) => ({
+    const refs = [...line.matchAll(/`([\w./-]+\.(?:ts|tsx|mjs|cjs|cts|sh))`/g)].map((m) => ({
       file: m[1] as string,
-      line: Number(m[2]),
     }));
     rows.push({ names, refs });
   }
@@ -107,6 +107,26 @@ function undocumented(
   allow: readonly string[] = TEST_ONLY_ALLOWLIST
 ): string[] {
   return [...reads].filter((n) => !documented.has(n) && !allow.includes(n)).sort();
+}
+
+/** Citations whose file is missing, or mentions none of the row's variables anywhere. */
+function badCitations(rs: DocRow[], repo = REPO): string[] {
+  const bad: string[] = [];
+  for (const row of rs) {
+    for (const ref of row.refs) {
+      const abs = path.join(repo, ref.file);
+      if (!fs.existsSync(abs)) {
+        bad.push(`${ref.file}: file does not exist`);
+        continue;
+      }
+      const text = fs.readFileSync(abs, "utf8");
+      const ok = row.names.some(
+        (n) => text.includes(n) || (n === "HOME" && text.includes("$HOME"))
+      );
+      if (!ok) bad.push(`${ref.file} does not mention ${row.names.join("/")}`);
+    }
+  }
+  return bad;
 }
 
 const doc = fs.readFileSync(DOC, "utf8");
@@ -144,25 +164,8 @@ describe("docs/configuration.md covers every env var the code reads", () => {
     expect([...documented].filter((n) => !mentioned.has(n)).sort()).toEqual([]);
   });
 
-  it("every file:line citation still points at a line mentioning one of the row's variables", () => {
-    const bad: string[] = [];
-    for (const row of rows) {
-      for (const ref of row.refs) {
-        const abs = path.join(REPO, ref.file);
-        if (!fs.existsSync(abs)) {
-          bad.push(`${ref.file}: file does not exist`);
-          continue;
-        }
-        const lines = fs.readFileSync(abs, "utf8").split("\n");
-        // A read may sit on the line after the `env(` call or two after a wrapped statement.
-        const window = lines.slice(Math.max(0, ref.line - 2), ref.line + 4).join("\n");
-        const ok = row.names.some(
-          (n) => window.includes(n) || (n === "HOME" && window.includes("$HOME"))
-        );
-        if (!ok) bad.push(`${ref.file}:${ref.line} does not mention ${row.names.join("/")}`);
-      }
-    }
-    expect(bad).toEqual([]);
+  it("every cited file exists and still mentions one of the row's variables", () => {
+    expect(badCitations(rows)).toEqual([]);
   });
 });
 
@@ -202,10 +205,21 @@ describe("negative cases: the guard fires", () => {
     expect(undocumented(["GENUI_FAKE_F"], documented, ["GENUI_FAKE_F"])).toEqual([]);
   });
 
-  it("a doc citation to the wrong line is caught by parseDoc's refs", () => {
-    const row = parseDoc("| `GENUI_FAKE_G` | - | no | no | x | `apps/server/app/wiring.ts:1` |");
+  it("parseDoc reads file-only citations (a :line suffix is no longer a citation)", () => {
+    const row = parseDoc("| `GENUI_FAKE_G` | - | no | no | x | `apps/server/app/wiring.ts` |");
     expect(row).toEqual([
-      { names: ["GENUI_FAKE_G"], refs: [{ file: "apps/server/app/wiring.ts", line: 1 }] },
+      { names: ["GENUI_FAKE_G"], refs: [{ file: "apps/server/app/wiring.ts" }] },
+    ]);
+    expect(parseDoc("| `GENUI_FAKE_G` | x | `apps/server/app/wiring.ts:1` |")[0]?.refs).toEqual([]);
+  });
+
+  it("a citation to a missing file, or a file that never mentions the variable, is caught", () => {
+    const row = (file: string): DocRow[] => [{ names: ["GENUI_FAKE_H"], refs: [{ file }] }];
+    expect(badCitations(row("apps/server/app/no-such-file.ts"))).toEqual([
+      "apps/server/app/no-such-file.ts: file does not exist",
+    ]);
+    expect(badCitations(row("package.json"))).toEqual([
+      "package.json does not mention GENUI_FAKE_H",
     ]);
   });
 });

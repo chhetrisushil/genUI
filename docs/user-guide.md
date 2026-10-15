@@ -45,9 +45,14 @@ region-aware sharing: Alice sees every region, Bob sees EMEA.
 **Password mode.** The server runs in `open` mode by default: any known user id signs in with no
 password (dev and demo only). With `GENUI_AUTH_MODE=password`, `POST /api/auth/login` verifies a
 per-user scrypt hash, an admin sets passwords with `POST /api/admin/users/:id/password`, and
-`GENUI_BOOTSTRAP_ADMIN=userId:password` seeds the first admin. The built-in studio, authoring and
-terminal sign-in screens are user pickers and send no password today, so password mode is for API
-clients that call `POST /api/auth/login` with a password; a real identity provider plugs into
+`GENUI_BOOTSTRAP_ADMIN=userId:password` seeds the first admin.
+
+**Known gap: the bundled UIs cannot sign in at all under `GENUI_AUTH_MODE=password`.** The studio
+(`packages/client`), authoring app and terminal studio post only `{userId}` to `/api/auth/login`, the
+server answers 401 without a password, and `GET /api/users` also requires auth in this mode, so their
+user pickers cannot even list users. Password mode is therefore usable today only by API clients that
+call `POST /api/auth/login` with a password; do not switch it on for a deployment whose users rely on
+the bundled screens. A real identity provider plugs into
 `verifyCredential()` in `apps/server/app/http/auth.ts`. Tokens last 12 hours by default
 (`GENUI_AUTH_TTL_SECONDS`) and logging out revokes the token durably.
 
