@@ -1,0 +1,306 @@
+# Operations
+
+For people running genUI as a service. Setup from scratch is in
+[getting-started.md](./getting-started.md); every variable is in
+[configuration.md](./configuration.md).
+
+## Contents
+
+- [Topology](#topology)
+- [Production checklist](#production-checklist)
+- [Secrets and rotation](#secrets-and-rotation)
+- [Ports, TLS and reverse proxy](#ports-tls-and-reverse-proxy)
+- [Operator commands](#operator-commands)
+- [The orphan sweep](#the-orphan-sweep)
+- [Backup and restore](#backup-and-restore)
+- [Data-reset safety](#data-reset-safety)
+- [The pre-6.3 boot guard](#the-pre-63-boot-guard)
+- [The legacy drop (history, 6.3 X1 / F5)](#the-legacy-drop-history-63-x1--f5)
+
+## Topology
+
+genUI is one Node process (`pnpm --filter @genui/server start`, i.e. `tsx app/main.ts`) that serves the
+HTTP API, the built studio (`apps/web/dist`), the built authoring app under `/authoring/`, the locale
+catalogues under `/locales/*`, an internal domain MCP server, an optional MCP Apps server and an
+optional Slack bot. It needs two Postgres databases: `genui_loom` and `genui_domain`.
+
+### What one process serves
+
+`pnpm build` (= `pnpm -r build`, also what CI runs) builds both browser apps, so one process serves
+everything on `GENUI_HTTP_PORT`:
+
+| URL | Serves |
+|---|---|
+| `/api/*`, `/locales/*` | the API and locale catalogues |
+| `/authoring/` | the authoring app (`apps/authoring/dist`); its published, login-free pages are `/authoring/a/:token` |
+| `/p/:token` | the chrome-less public page of a published studio dashboard (`embed.html`); `/genui-page.js` is the `<genui-page>` web component |
+| anything else | the studio (`apps/web/dist`), with an `index.html` fallback for its hash routes |
+
+```bash
+pnpm build                                  # or: pnpm --filter @genui/authoring build
+pnpm --filter @genui/server start           # http://localhost:8787/authoring/
+```
+
+The authoring app is built with vite `base: "/authoring/"`; its API and locale calls stay absolute
+(`/api`, `/locales`) and so are same-origin with no proxy. `index.html` / `public.html` are `no-cache`,
+hashed files under `assets/` are `immutable`, and an app route under the prefix falls back to the shell
+(a missing file with an extension is a 404). If `apps/authoring/dist` is missing the server logs one
+warning at boot, answers `/authoring/` with a 404 page, and keeps running; a dist built later is picked
+up without a restart. In dev, `pnpm dev:authoring` serves it at `http://localhost:5174/authoring/`.
+
+**Single node (default).** Leave `GENUI_CLUSTER` unset. SSE fan-out, generation progress and token
+revocation are in-memory, and the orphan sweep runs once at boot. Nothing else to configure.
+
+**Several replicas.** Set `GENUI_CLUSTER=1` on every replica. They then share, over Postgres
+LISTEN/NOTIFY on the loom database: SSE events, generation progress and token revocations; and the
+tool-watch scan single-fires through an advisory lock. Requirements:
+
+- the same `GENUI_AUTH_SECRET` (and, in practice, the same `GENUI_APPROVAL_SECRET` and
+  `GENUI_DELEGATION_SECRET`) on every replica, because tokens and grants minted by one are verified by
+  another;
+- a **direct** Postgres connection for `DATABASE_URL_LOOM` (the bus holds a LISTEN session), not a
+  transaction-mode pooler;
+- the orphan sweep becomes a staleness threshold instead of an exact rule (see
+  [The orphan sweep](#the-orphan-sweep));
+- durable timer wakes are lease-owned whether or not clustering is on, so replicas polling the same
+  timer store never both pay for one wake. A wake whose replica died leaves an expired lease behind,
+  which `loom:recover` acts on.
+
+## Production checklist
+
+- `NODE_ENV=production`. The server then **refuses to start** without `GENUI_AUTH_SECRET` of at least
+  16 characters.
+- Set `GENUI_AUTH_SECRET`, `GENUI_APPROVAL_SECRET`, `GENUI_DELEGATION_SECRET` to long random values from
+  a secret manager. Unset, each falls back to an ephemeral per-boot value and logs a warning.
+- `GENUI_AUTH_MODE=password` (the default `open` lets anyone sign in as any user) and
+  `GENUI_BOOTSTRAP_ADMIN` for the first admin, or put your identity provider behind
+  `verifyCredential()`. Note the bundled sign-in screens are user pickers; see
+  [user-guide.md](./user-guide.md#signing-in).
+- `GENUI_ADMIN_USERS` set to your admins (the default is the demo user `alice`).
+- Real `DATABASE_URL_LOOM` / `DATABASE_URL_DOMAIN` and a changed `GENUI_PG_PASSWORD` (the `.env.example`
+  password is public).
+- `GENUI_MCP_APPS_TOKEN` and `GENUI_MCP_APPS_PRINCIPAL` if the MCP Apps port is reachable, and
+  `GENUI_MCP_APPS_TEMPLATE_PIN`. With no token that port is **unauthenticated**. Or disable it:
+  `GENUI_MCP_APPS_PORT=0`.
+- Leave `GENUI_ALLOW_SELF_APPROVAL` and `GENUI_LLM_OFFLINE` unset, and do not set `GENUI_VERIFY_STRICT`
+  on the running server (CI sets it).
+- Run `pnpm loom:doctor` as a pre-deploy gate (see below).
+- `GET /api/health` is the readiness probe: 200 when both databases and the MCP tool list answer, 503
+  `degraded` otherwise.
+
+## Secrets and rotation
+
+genUI has no multi-key or overlap window: each secret is a single value read at boot, so a rotation is
+a restart with a new value. What each one invalidates, from the code:
+
+| Secret | Used for | Rotating it invalidates |
+|---|---|---|
+| `GENUI_AUTH_SECRET` | Signs bearer tokens (`http/auth.ts`); the key hydration handle revisions are HMACed under; the key restricted placeholders' opaque aliases derive from; the internal domain-MCP secret | **Every signed-in session**: all tokens fail verification and users sign in again (the SSE stream too). Handle revisions change, so clients re-ask each handle once. Placeholder aliases and fingerprints change. The domain-MCP secret is re-derived on both sides of the same process, so it only matters if a second process borrows the server (then restart them together). It does **not** touch share links, published page tokens, stored dashboards, or applications' viewer-token secrets. |
+| `GENUI_APPROVAL_SECRET` | HMAC envelope on the resume that settles an approval gate (K12.2) | Grants live 60 seconds, are minted and consumed inside one vote call and never reach the log, so only a vote in flight during the restart can fail (the voter retries). Pending approvals and recorded votes are unaffected. |
+| `GENUI_DELEGATION_SECRET` | Signs the delegation token a capability child execution carries (K12.4) | Tokens of capability children in flight. Children are durable and can outlive a restart; loom re-derives the mint on recovery, but replicas that disagree on the secret will refuse each other's children. Rotate in a quiet window (`pnpm loom:census` shows what is in flight) and restart all replicas together. |
+| An application's viewer-auth secret (console, *Viewer access*) | Verifies per-viewer tokens on a published page's hydrate | Every embed token minted with the old secret (401 until your backend mints with the new one). Per application; write-only in the console. |
+| `GENUI_MCP_APPS_TOKEN` | Bearer for the MCP Apps server and the `/t/<token>` connector URL | Every configured host or connector URL; update them. |
+| `SLACK_BOT_TOKEN` / `SLACK_APP_TOKEN` | Slack Socket Mode | The bot reconnects after restart with the new tokens. |
+| `GEMINI_API_KEY` | Model calls | Nothing stored; a restart picks up the new key. |
+| Postgres password | `DATABASE_URL_*`, `GENUI_PG_PASSWORD` | `ALTER ROLE genui PASSWORD '...'`, update both URLs, restart. |
+
+Recommended rotation of `GENUI_AUTH_SECRET` on a fleet: schedule a short window, change the value on all
+replicas, restart them together (a rolling restart works but leaves a window in which tokens minted by
+a new replica fail on an old one). Tell users they will be signed out.
+
+`.env` files hold these secrets: never print, commit or attach them. `.env` is git-ignored.
+
+## Ports, TLS and reverse proxy
+
+The server speaks plain HTTP; terminate TLS in front of it. Defaults are in
+[getting-started.md](./getting-started.md#ports-and-databases); expose only the HTTP port (`GENUI_HTTP_PORT`, 8787)
+and, if used, the MCP Apps port (8789). The internal domain MCP server (8788) binds loopback
+(`GENUI_MCP_HOST`) and must not be exposed; a non-loopback bind logs a warning because its secret is
+a replayable bearer header over plain HTTP.
+
+Notes for the proxy:
+
+- **SSE.** `GET /api/events` is a long-lived `text/event-stream`. Disable response buffering and raise
+  or remove the idle read timeout for that path. The browser `EventSource` cannot set headers, so the
+  token rides in `?token=`: keep that query string out of proxy access logs.
+- **Server timeouts.** Request timeout 60 s, headers timeout 30 s, keep-alive timeout 65 s. Keep the
+  proxy's upstream keep-alive idle time below 65 s to avoid reused-connection resets. A request body
+  is capped at 2 MB.
+- **Framing and CORS.** The public routes (`/api/public/*`, `/p/:token`, `/genui-page.js`,
+  `/locales/*`) are meant to be embedded cross-origin: they send `Access-Control-Allow-Origin: *` and
+  `Content-Security-Policy: frame-ancestors *`. The authoring app is served with
+  `frame-ancestors 'none'`, `X-Frame-Options: DENY` and `Referrer-Policy: no-referrer`, because its
+  published page carries a capability token in the path. A proxy should not override these.
+- **Forwarded headers.** The server does not interpret `X-Forwarded-*`; it needs no trusted-proxy
+  setting.
+- **Public origin.** Set `GENUI_PUBLIC_ORIGIN` to the external URL so Slack's "Open live dashboard"
+  button points somewhere reachable.
+- **MCP Apps through a tunnel.** The token may ride in the URL path (`/t/<token>`), so treat the
+  tunnelled port as public and prefer a header where the host supports one.
+
+## Operator commands
+
+Three loom front doors, all resolving their stores from `apps/server/app/config.ts` (run from
+`apps/server`; the loom database must be reachable):
+
+```bash
+pnpm loom:doctor                 # pre-flight: flow graph, verify, timers, wake ownership, keys
+pnpm loom:census                 # what is in flight, by age, and whether anything owns it
+pnpm loom:recover                # dry run: what a recovery pass WOULD re-drive
+pnpm loom:recover -- --apply     # re-drive executions whose lease expired
+```
+
+`doctor` is the CI gate: every check that reads the composition runs against the real one, so a
+skipped check means an input genuinely is not wired, not that the config was never loaded. Two are
+skipped by design (no agent memory store, no encrypting store), which is what "2 could not run" means.
+Verify carries no coverage advisory: every flow's runner body is analysed, including the two pure ones
+(`apply-authoring-operation`, `presubmit`, whose runners never touch `ctx`), which loom's compiler
+reported as "no runner-body analysis" until loom #573 kept an empty reach for a runner it read. Its one
+warn is `tool-watch`'s `read` effect class over an effect that declares no class. What the reach
+analysis cannot follow, `capabilities/grants.test.ts` covers by import closure instead.
+
+Durable timer wakes are **lease-owned**: a replica claims an execution before resuming it, so under
+`GENUI_CLUSTER=1` a wake runs once rather than on every replica polling the timer store, and a wake
+whose replica died leaves an expired lease behind as evidence. That evidence is what `recover` acts on.
+It does not reach a run nothing ever leased: an HTTP-started generation whose server died mid-run (loom
+does not yet lease whole runs, loom #408). `census` reports those under `no lease at all`.
+
+`recover` is dry by default and only re-drives under `-- --apply`; `-- --stale 15m` narrows the
+candidate set further.
+
+## The orphan sweep
+
+Runs that the census cannot reach are handled by genUI's own **orphan sweep** at boot: every execution
+is consumed by the request that started it, so a run the previous process left `running` has nobody
+left to read its result, and re-driving it would only spend model quota. The sweep **cancels** it
+instead: durable, audited with a reason, fenced so a zombie cannot write, and the census stops counting
+it.
+
+- On a single node the rule is exact (newest event predates this boot).
+- Under `GENUI_CLUSTER=1` it is a staleness threshold (`GENUI_ORPHAN_STALE_MS`, default 15 min) applied
+  at boot and every `GENUI_ORPHAN_SWEEP_MS` (default 10 min; `0` means boot only).
+- `GENUI_ORPHAN_SWEEP=0` turns it off.
+- It runs after the listener is up, detached, folds one execution at a time with a yield each batch, and
+  is incremental (only executions touched since the last complete sweep's watermark), so it does not
+  slow live traffic. The scan still folds every execution until retention is wired.
+
+A separate hourly retention sweep collects the stored Experience versions and blobs of deleted
+dashboards that no checkpoint references (left by a crash between two steps).
+
+## Backup and restore
+
+State lives in two Postgres databases; back up **both**. Everything durable about dashboards, including
+the content-addressed Experience and reshape-script blobs, is in `genui_loom` (loom's event log plus the
+`app` schema). `genui_domain` holds the tools' data (the seeded demo data in a demo install, whatever
+your real tools read in a deployment).
+
+A `pg_dump` of one database is a consistent snapshot, so no downtime is needed. Use the custom format:
+
+```bash
+export PGHOST=db.example.internal PGPORT=5432 PGUSER=genui PGPASSWORD=...   # or use ~/.pgpass
+stamp=$(date +%Y%m%d-%H%M%S)
+pg_dump -Fc -f "genui_loom-$stamp.dump"   genui_loom
+pg_dump -Fc -f "genui_domain-$stamp.dump" genui_domain
+```
+
+Restore into **new, empty** databases, never over a live one:
+
+```bash
+createdb -O genui genui_loom_restored
+createdb -O genui genui_domain_restored
+pg_restore --no-owner --role=genui -d genui_loom_restored   "genui_loom-$stamp.dump"
+pg_restore --no-owner --role=genui -d genui_domain_restored  "genui_domain-$stamp.dump"
+```
+
+Then point `DATABASE_URL_LOOM` / `DATABASE_URL_DOMAIN` at the restored databases and start the server.
+Check: the boot log shows no refusal, `GET /api/health` is 200, `pnpm loom:doctor` passes, and
+`pnpm loom:census` shows what you expect in flight. Executions that were running at dump time are
+retired by the [orphan sweep](#the-orphan-sweep) on first boot.
+
+Notes:
+
+- The two dumps do not need to be taken at the same instant: `genui_domain` is read by tools, not
+  referenced by the log.
+- A dump from before the 6.3 release is refused at boot; see the next section.
+- The local cluster at `~/.genui/pgdata` (`pnpm db:local:start`) is a development convenience. Back it up
+  with `pg_dump` like any other database, not by copying the data directory while it runs.
+- Rehearse a restore into scratch databases (`genui_restore_check`) before you need one.
+
+## Data-reset safety
+
+- **`pnpm db:setup` is re-runnable.** It resets the `genui` role's password, creates missing databases,
+  runs `CREATE TABLE IF NOT EXISTS` for the foundational app tables and re-upserts the demo users, and
+  **drops and recreates only the demo domain tables** in `genui_domain`. It never touches
+  dashboards, checkpoints or the event log in `genui_loom`. Do not run it against a database whose
+  domain tables hold real data: it will replace them with the demo seed.
+- **Tests never touch your databases.** Unit runs point every database URL at an unreachable address.
+  Integration and e2e runs create their own scratch pair (`genui_intl_*` / `genui_intd_*`,
+  `genui_e2el_*` / `genui_e2ed_*`) and drop it at the end; the destructive helpers refuse any database
+  that is not a scratch one, before sending a statement. See
+  [getting-started.md](./getting-started.md#databases). Do not point `TEST_DATABASE_URL_*` at a database
+  you care about expecting it to be used directly: it only names the *server* the scratch pair is
+  created on.
+- Never run ad-hoc `DROP` / `TRUNCATE` against `genui_loom`: the event log is append-only evidence and
+  checkpoints reference blobs by address. Fix state through the application, and take a dump first.
+- `genui_loom` also holds `app.legacy_archive`, `app.drop_state` and `app.schema_migrations` (see
+  below); the test harness never truncates them.
+
+## The pre-6.3 boot guard
+
+`apps/server/app/main.ts` runs `assertNoLegacyObjects` (`app/store/legacyGuard.ts`) FIRST, before any
+schema migration, sweep or listener. A database that still holds `app.blueprint_versions`, or the
+`public_layout` / `private_manifest` columns of `app.checkpoints`, is refused: **exit code 1, nothing
+changed**.
+
+```text
+[genui] REFUSING TO START: this server cannot open a pre-6.3 database; restore it with a 6.3-era release and run the drop first.
+        The database still holds the legacy model: app.blueprint_versions, app.checkpoints.public_layout, ...
+        This start changed nothing.
+```
+
+It fails closed: any other failure here (for example an unreachable database) also stops the start.
+
+**What to do on that message.** You are pointing a post-6.3 server at a database that predates the
+legacy removal: typically an old backup restored over, or into, a migrated database, or an estate that
+never ran the drop.
+
+1. Stop. Do not try to hand-edit the objects away: the data in them was never converted.
+2. Confirm which database the server is using (`DATABASE_URL_LOOM`), and whether you meant to restore a
+   different one. A common cause is restoring an old dump into the live database name.
+3. If you need that old data, restore the dump into a **new** database and run a **6.3-era release**
+   (the 6.2 line) against it, completing the conversion and drop there. This release has no code that
+   reads or converts the old shapes.
+4. Otherwise restore a recent post-6.3 dump (see [Backup and restore](#backup-and-restore)) or start from
+   a fresh baseline (`pnpm db:setup`).
+
+The guard is proved at process level by `apps/server/test/legacy-guard.itest.ts` and unit-tested in
+`app/store/legacyGuard.test.ts`. `app.checkpoints.version_hash IS NULL` now only means an archived
+checkpoint, which the viewer routes answer with 410.
+
+## The legacy drop (history, 6.3 X1 / F5)
+
+The pre-6.2 world (the table `app.blueprint_versions` and the columns `app.checkpoints.public_layout` /
+`private_manifest`) was removed from the shared local database `genui_loom` by a one-time, irreversible
+migration on **2026-10-12**, and the migration code was then deleted (F5): the rehash and dashboard
+conversions, the drop and its CLI, the `migrate:status` readiness tooling, the signed waivers and the
+vendored `Legacy*` model are gone from the tree. Nothing reads or writes the old shapes any more, and a
+fresh baseline never had them.
+
+What remains, and why:
+
+- **The post-drop baseline** (`store/migrate.ts`, `scripts/app-tables.sql`), including the `v_` CHECK
+  constraints (`store/newHashChecks.ts`): a version pointer can only ever be `sha256:<64 hex>`.
+- **`app.legacy_archive` and `app.drop_state`**: read-only history the drop left in `genui_loom` (0
+  archived rows; the freshness nonce). No code creates or reads them, a fresh baseline does not have
+  them, and the test harness (`resetAppTables`) never truncates them or `app.schema_migrations` (which
+  holds the drop's record).
+- **The pre-6.3 boot guard** (`store/legacyGuard.ts`, run FIRST in `app/main.ts`, before any schema
+  migration): see the previous section. The legacy boot guard is the single gate: the per-route
+  authoring readiness check (`authoringReady`) was deleted.
+
+**Where the backups of the drop live** (on the maintainer's machine only; neither is committed): the
+JSON export at `~/genui-legacy-export-2026-10-12/` (`MANIFEST.json`, two empty `.jsonl` files: the
+estate held no legacy rows) and the custom-format dump at `~/genui-legacy-pgdump-2026-10-12.dump` (taken
+right after the export, so it holds the export's nonce). To go back: restore the dump into a NEW
+database and deploy the 6.2 release (6.3 has no code that re-ingests the legacy data). The full runbook
+and the drop's design are in this repo's history (`git log -- apps/server/app/store/migrations`).

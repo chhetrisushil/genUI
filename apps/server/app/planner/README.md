@@ -46,7 +46,7 @@ race or a failed repair write leaves an event whose `ref` names a blob that was 
 | `model.ts` (C2) | `GenuiModel` + `transientModel(invoker)` — genUI's `LLM_GENERATE`/`LLM_REFINE`/`LLM_REPAIR` effects, invoked with `invokeTransient` from inside a decision. |
 | `genuiPlanner.ts` (C3/C4) | `GenuiPlanner`: `compose`/`composeDashboard`, `revise`/`reviseDashboard`, `planFromExperience`. |
 | `testing.test-support.ts` (C3) | `recordingContext` (a decide-and-replay fake), `countingProvider` (usage-reporting counter), `offlinePlanner()` — shared by every test file below. |
-| `genuiPlanner.test.ts`, `model.test.ts`, `revise.test.ts`, `conformance.test.ts`, `drift.test.ts` | Unit coverage; see [Testing](#testing) below. |
+| `genuiPlanner.test.ts`, `model.test.ts`, `revise.test.ts`, `conformance.test.ts`, `drift.test.ts` | Unit coverage; see [Testing](#testing-offline-no-network) below. |
 | `../compose/executor.ts` (C1) | `PlanExecutor`: `durableExecutor(ctx)` (today's flows) or `transientExecutor(invoker)` (inside a decision) — the one seam `validatePlan` samples tools and proves scripts through. |
 
 ## Authority: a planner's calls run as the deciding flow

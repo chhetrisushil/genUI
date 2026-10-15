@@ -1,8 +1,10 @@
 # GenUI end-to-end demo checklist
 
-Prereqs: `.env` filled in, database up (`pnpm db:local:start` then `pnpm db:setup`,
-or point `DATABASE_URL_*` at your own Postgres), `pnpm dev` (server on :8787, Vite
-on :5173). Open http://localhost:5173.
+Prereqs: `.env` filled in, database up (`pnpm db:local:start` then `PGPORT=5433 pnpm db:setup`
+for the local cluster on :5433 - plain `pnpm db:setup` targets :5432 - or point `DATABASE_URL_*`
+at your own Postgres), `pnpm dev` (server on :8787, Vite on :5173). Open http://localhost:5173.
+First time here? See docs/getting-started.md. This is a manual walkthrough on your dev databases;
+the automated suites use their own scratch databases.
 
 > **No Gemini key? Still works.** With `GEMINI_API_KEY` unset (or
 > `GENUI_LLM_OFFLINE=1`), generation falls back to a deterministic offline
@@ -56,8 +58,9 @@ on :5173). Open http://localhost:5173.
     Bob (EMEA-only) is denied (403 — the snapshot spans regions Bob can't see);
     a snapshot whose scope Bob covers opens identically for both (banner shows
     the freeze time).
-12. **Fork & remix** — from the shared view click **Fork & Remix**, then prompt
-    *“filter for EMEA only”* — the copy pivots, the original is untouched.
+12. **Fork & remix** — Fork needs edit rights, so create a **Co-edit** live link (step 18), open
+    it as Bob and click **Fork & Remix** (a review link or a snapshot shows no fork button), then
+    prompt *“filter for EMEA only”* — the copy pivots, the original is untouched.
 13. **Tool discovery** — the ops hooks require an **admin** bearer token now
     (`GENUI_ADMIN_USERS`, default `alice`): grab one with
     `TOKEN=$(curl -s localhost:8787/api/auth/login -d '{"userId":"alice"}' | jq -r .token)`,

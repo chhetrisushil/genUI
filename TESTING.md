@@ -15,15 +15,19 @@ standalone **synthetic prober**. Two principles run through all of it:
 | Command | What it runs | Needs a DB? |
 |---|---|---|
 | `pnpm test` | **Unit** tests across all packages (`*.test.ts`) | No |
-| `pnpm test:integration` | **Integration** tests (`*.itest.ts`) against real Postgres | Yes |
+| `pnpm test:integration` | **Integration** tests (`*.itest.ts`) against real Postgres | Yes (a server; it makes its own databases) |
 | `pnpm test:coverage` | Unit tests with a v8 coverage report | No |
-| `pnpm test:e2e` | **Playwright** browser journeys (builds web + boots server) | Yes |
+| `pnpm test:e2e` | **Playwright** browser journeys (builds web + authoring, boots the server) | Yes (a server; it makes its own databases) |
 | `pnpm probe <url>` | **Prober** against a running instance | (the instance's) |
 | `pnpm typecheck` / `pnpm lint` | `tsc --noEmit` per package / `biome check .` | No |
 
 Local DB helpers: `pnpm db:local:start` (Postgres 17 on **:5433**) and
 `PGPORT=5433 pnpm db:setup` (creates the role + `genui_loom`/`genui_domain`, loads
-schema + seed). `pnpm db:local:stop` to tear down.
+schema + seed). `pnpm db:local:stop` to tear down. The tests do **not** need `db:setup`: the
+integration and e2e runs create their own scratch databases on that server (see "Ports and
+databases" below), and the unit run needs no database at all. Fresh checkout? Start with
+[docs/getting-started.md](./docs/getting-started.md): the sibling checkouts must be built, and
+`pnpm test` / `pnpm typecheck` build the `packages/*` libraries for you (`pnpm build:libs`).
 
 ## The layers
 
@@ -44,11 +48,18 @@ Pure functions and in-memory integrations with fakes. Run by each package's
   (`app.test.tsx` renders the Ink shell with a stub client).
 - **tool-watch** flap-guard state machine: `domain/toolWatch.test.ts` (injectable deps).
 
-**Fitness guards (6.3)** run here too: `app/experience/noLegacyWorld.test.ts` (G-A/B/C/D/F/H-code: the
-legacy model, deleted packages, `gx-*` elements, e2e selectors, import fences, `v_` minters),
-`app/experience/legacyReaders.test.ts` (G-G) and `app/store/legacyGuard.test.ts` (G-J; its Postgres half is `test/legacy-guard.itest.ts`). They are
-ordinary vitest files, each with a negative case; the list with owners is in README.md "Fitness guards".
-Biome `nursery/noRestrictedImports` bans the deleted package names at lint time.
+**Fitness guards** run here too: the 6.3 guards (`app/experience/noLegacyWorld.test.ts`,
+`app/experience/legacyReaders.test.ts`, `app/store/legacyGuard.test.ts`) and the documentation guards
+(`app/docs/envDocs.test.ts`, `app/docs/docLinks.test.ts`). They are ordinary vitest files, each with a
+negative case; the list with owners is [below](#fitness-guards). Biome `nursery/noRestrictedImports`
+bans the deleted package names at lint time.
+
+**Unit runs are DB-free by assertion.** The unit config's setup file (`apps/server/test/unitDbBackstop.ts`)
+points `DATABASE_URL_LOOM`, `DATABASE_URL_DOMAIN` and both `TEST_DATABASE_URL_*` at
+`postgres://invalid.invalid:1/unit_tests_must_not_touch_a_db` before any test imports an app module. A
+unit test that accidentally reaches the real store fails with a connection error instead of silently
+talking to your `genui_loom`. (`process.loadEnvFile`, used by the store, never overrides a variable
+that is already set, so `.env` cannot undo this.)
 
 ### 2. Integration (`*.itest.ts`) — real Postgres, real server
 
@@ -89,7 +100,23 @@ GENUI_LIVE_LLM=1 pnpm --filter @genui/server exec vitest run \
 ### 3. Browser e2e (`e2e/journeys/*.spec.ts`) — Playwright
 
 22 spec files. `bundle-privacy.spec.ts` scans BOTH production bundles (`apps/web/dist` and
-`apps/authoring/dist`) for provider content (guard G-I), so build before running.
+`apps/authoring/dist`) for provider content (guard G-I).
+
+`pnpm test:e2e` is self-contained. `e2e/global-setup.ts` builds the web app (`@genui/web`) and the
+authoring app (`@genui/authoring`, whose build also asserts the bundle is browser-clean), so you do not
+build first. `e2e/playwright.config.ts` then boots the real server (`e2e/boot-server.ts`) in offline mode
+on its **own ports**, `18787` (HTTP), `18788` (internal MCP) and `18789` (MCP Apps), overridable with
+`E2E_HTTP_PORT`, `E2E_MCP_PORT` and `E2E_MCP_APPS_PORT`, so it never collides with a dev server on
+8787-8789. There are two Playwright projects: `chromium` (every spec but one, against the studio at the
+server's origin) and `authoring` (`authoring.spec.ts`, against `/authoring/`).
+
+It also gets its **own scratch databases**: `e2e/lib/scratchDbs.ts` creates a pair
+`genui_e2el_<pid>_<rand>` / `genui_e2ed_<pid>_<rand>` (via `apps/server/test/scratchDb.cjs`), points the
+server at them, and drops them at the end. The creating process records them in `E2E_SCRATCH_LOOM_URL`,
+`E2E_SCRATCH_DOMAIN_URL`, `E2E_SCRATCH_NAMES` and `E2E_SCRATCH_OWNER` (workers inherit the URLs; only the
+owner pid drops). Cleanup is layered: global teardown (normal end, failure, SIGINT), a synchronous exit
+hook in the creating process, and the next run's sweep (drops every e2e scratch whose owner pid is
+dead). Your `genui_loom` / `genui_domain` are never touched.
 
 Drives real Chromium against the built SPA served by the real server on a single
 origin (offline, seeded). **Selector-only** — `getByRole`/`getByText`/css pierce the
@@ -118,12 +145,30 @@ pnpm probe https://genui.example.com --skip-generate   # read-only, safe to poll
 | Knob | Effect |
 |---|---|
 | `GENUI_LLM_OFFLINE=1` | Deterministic `OfflineLlmProvider` — no Gemini, no key needed. **Required** for hermetic runs. |
-| `TEST_DATABASE_URL_LOOM` / `_DOMAIN` | Tell the integration run WHICH SERVER to create its scratch pair on (then `DATABASE_URL_*`, then the `:5433` dev default). The run overrides all four with the scratch URLs; it never uses the named database they point at. |
+| `TEST_DATABASE_URL_LOOM` / `_DOMAIN` | Tell the integration and e2e runs WHICH SERVER to create its scratch pair on (then `DATABASE_URL_*`, then the `:5433` dev default). The run overrides all four with the scratch URLs; it never uses the named database they point at. |
+| `GENUI_LLM_CORPUS=<dir>` | Golden plans the offline provider serves by name (`corpus:<name>`); the e2e config sets it. Unmatched prompts fall through to the canned dashboard. |
 | `GENUI_LLM_TIMING=1` | Logs per-model-call latency + thinking tokens (perf investigation). |
 | `GENUI_AUTH_MODE=open` (default) | Any known userId logs in with no password — `alice` (all regions) / `bob` (EMEA-only). |
 
 **Seed determinism caveat:** row counts and shape are fixed, but order dates are
 `now()`-relative. Assert **relative** windows/counts, never absolute dates.
+
+## Ports and databases
+
+What a test run binds and connects to, so two runs (or a run and your dev server) do not collide. The
+full table, with the dev ports, is in [docs/getting-started.md](./docs/getting-started.md#ports-and-databases).
+
+| Run | Ports | Databases |
+|---|---|---|
+| Unit | none | none (the backstop above) |
+| Integration | `18787` / `18788` / `18789` (`TEST_HTTP_PORT`, `TEST_MCP_PORT`, `TEST_MCP_APPS_PORT`) | scratch `genui_intl_<pid>_<rand>` (loom + app schema) and `genui_intd_<pid>_<rand>` (domain) |
+| e2e | `18787` / `18788` / `18789` (`E2E_HTTP_PORT`, `E2E_MCP_PORT`, `E2E_MCP_APPS_PORT`) | scratch `genui_e2el_*` / `genui_e2ed_*` |
+| Dev server | `8787` / `8788` / `8789`, Vite `5173` / `5174` | `genui_loom` / `genui_domain` (never used by a test) |
+
+Integration and e2e share the `18787-18789` defaults, so do not run both at once without overriding one
+set. Scratch databases are created on the Postgres server named by `TEST_DATABASE_URL_LOOM`, then
+`DATABASE_URL_LOOM`, then the `:5433` dev default, using the URL's own role or the cluster's `postgres`
+superuser; a SIGKILL'd run's leftovers are swept by dead owner pid at the next start.
 
 ## Conventions
 
@@ -195,7 +240,8 @@ READY PR (open PRs as drafts). It is hermetic (`GENUI_LLM_OFFLINE=1`, a Postgres
 - **loom is a sibling checkout** (`../../../loom`). Local runs use your on-disk loom;
   CI checks it out + builds it (needs `LOOM_REPO_TOKEN`).
 - **PGPORT mismatch**: `db-setup.sh` defaults to `:5432`, but the local cluster runs
-  on `:5433` — run `PGPORT=5433 pnpm db:setup`.
+  on `:5433` — run `PGPORT=5433 pnpm db:setup` (it prints the `host:port` it targets). `.env.example`
+  points the URLs at `:5433`.
 - **Integration runs use their own scratch databases.** `vitest.integration.config.ts`'s globalSetup
   (`test/integrationGlobalSetup.ts`) creates `genui_intl_<pid>_<rand>` (loom + app schema) and
   `genui_intd_<pid>_<rand>` (domain) with `test/scratchDb.cjs`, points every URL at them, and drops them
@@ -205,3 +251,24 @@ READY PR (open PRs as drafts). It is hermetic (`GENUI_LLM_OFFLINE=1`, a Postgres
   scratch one (before sending a single statement). The server must be up (`pnpm db:local:start`).
 - **e2e is selector-only by design** — brittle to copy/markup changes. Prefer
   role/text; keep any nested-shadow paths in one place.
+
+## Fitness guards
+
+Plain vitest files in the ordinary `pnpm test` (no extra CI job), plus one e2e spec and one lint
+rule. Each ships a negative case proving it fires. Where they live:
+
+| Guard | What it holds | Where |
+|---|---|---|
+| G-A | no declaration of the legacy model (`Blueprint`, `LayoutNode`, `PublicLayout*`, `*ExecutionManifest`, `Legacy*`...) anywhere; `store/migrations/` does not exist | `apps/server/app/experience/noLegacyWorld.test.ts` |
+| G-B | `packages/{ui-sdk,widgets-lit,renderer-terminal}` absent, no dependency, no lockfile entry | same |
+| G-C / G-D | no `gx-*` element defined or drawn; no e2e spec selects one (`--gx-*` tokens and `data-gx-*` are the theming contract and stay legal) | same |
+| G-F / G-F2 | no import of a deleted package or deleted shared symbol; nothing imports the deleted `store/migrations/**`; the boot guard runs before the schema migrations | same; Biome `nursery/noRestrictedImports` (`biome.json`) duplicates the package ban at lint time |
+| G-G | only the boot guard (`legacyGuard.ts`, 2 hits) names a legacy checkpoint column | `apps/server/app/experience/legacyReaders.test.ts` |
+| G-H | no `v_` hash minted or recognised by live code; none survive the authoring routes (`assertNoLegacyHashes` in the `afterAll` of `authoring.itest.ts` and `api-matrix.itest.ts`); the CHECK constraints reject them (database) | `noLegacyWorld.test.ts`, `apps/server/test/legacyHashCensus.ts`, `store/newHashChecks.ts` |
+| G-I | no provider content in `apps/web/dist` or `apps/authoring/dist` | `e2e/journeys/bundle-privacy.spec.ts` (+ `apps/authoring/scripts/assert-build.mjs` at build) |
+| G-J | the pre-6.3 boot guard refuses a database holding a legacy object | `apps/server/app/store/legacyGuard.test.ts`, `apps/server/test/legacy-guard.itest.ts` |
+| G-K | every environment variable the code reads is a row of `docs/configuration.md` (or in the test's explicit allowlist); every documented variable is mentioned by code; every `file:line` citation in the doc still points at the variable | `apps/server/app/docs/envDocs.test.ts` |
+| G-L | every relative link (and `#fragment`) in the README, TESTING.md, `docs/**`, and the app and package READMEs resolves | `apps/server/app/docs/docLinks.test.ts` |
+
+When you add an environment variable, add its row to `docs/configuration.md` and a commented line to
+`.env.example`; G-K fails otherwise.

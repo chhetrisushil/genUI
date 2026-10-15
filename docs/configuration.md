@@ -1,0 +1,218 @@
+# Configuration reference
+
+Every environment variable genUI reads, grouped like `.env.example`. The server loads the
+repo-root `.env` at boot (`apps/server/app/store/db.ts:6`, Node `process.loadEnvFile`); a variable
+already present in the process environment wins over the file. Copy `.env.example` to `.env`
+and edit; `.env` is git-ignored and must never be committed or pasted into logs.
+
+How to read the tables:
+
+- **Default** is what the code uses when the variable is unset or empty.
+- **Prod** says whether a production deployment should set it: `required` (the server refuses to
+  start, or silently degrades, without it), `recommended`, or `no`.
+- **Secret** marks values that are credentials. Keep them in a secret manager, not in the repo.
+- **Read at** is the `file:line` where the code reads the variable (relative to the repo root).
+
+A fitness test (`apps/server/app/docs/envDocs.test.ts`) fails when code reads an environment
+variable that is not listed here, and when a variable listed here is not read by any code. Add a
+row to the right table when you add a variable.
+
+## Contents
+
+- [LLM (Gemini)](#llm-gemini)
+- [Postgres](#postgres)
+- [Authentication and secrets](#authentication-and-secrets)
+- [Runtime](#runtime)
+- [Clustering and the orphan sweep](#clustering-and-the-orphan-sweep)
+- [Ports and the internal MCP server](#ports-and-the-internal-mcp-server)
+- [MCP Apps](#mcp-apps)
+- [Slack bot](#slack-bot)
+- [Localization](#localization)
+- [Client tools](#client-tools)
+- [Database setup scripts](#database-setup-scripts)
+- [Test, e2e and CI only](#test-e2e-and-ci-only)
+- [Ambient variables](#ambient-variables)
+
+## LLM (Gemini)
+
+With no key (or `GENUI_LLM_OFFLINE=1`) genUI runs the deterministic offline provider and says so at
+boot (`LLM: OFFLINE fallback ...`). A live key also falls back to offline on a quota or outage
+error.
+
+| Variable | Default | Prod | Secret | What it does | Read at |
+|---|---|---|---|---|---|
+| `GEMINI_API_KEY` | empty | recommended | yes | Gemini API key. Empty means offline mode. | `apps/server/app/llm/provider.ts:212` |
+| `GOOGLE_API_KEY` | empty | no | yes | Fallback key name, used only when `GEMINI_API_KEY` is empty. | `apps/server/app/llm/provider.ts:212` |
+| `GENUI_GEMINI_MODEL` | `gemini-2.5-flash` | no | no | Model id for generation and refinement. | `apps/server/app/llm/provider.ts:213` |
+| `GENUI_GEMINI_BASE_URL` | `https://generativelanguage.googleapis.com` | no | no | Point at a mock or proxy instead of the real API. A non-default URL disables media-model capability detection. | `apps/server/app/llm/provider.ts:217` |
+| `GENUI_LLM_OFFLINE` | unset | no | no | `1` forces the deterministic offline provider (no Gemini calls, no key needed). Required for hermetic tests. | `apps/server/app/wiring.ts:141` |
+| `GENUI_LLM_TIMEOUT_MS` | `60000` | no | no | Per-request timeout for a Gemini call, ms. | `apps/server/app/llm/provider.ts:222` |
+| `GENUI_GEMINI_THINKING_BUDGET` | `512` | no | no | Thinking-token budget for compose and refine calls. | `apps/server/app/wiring.ts:110` |
+| `GENUI_AGENT_THINKING_BUDGET` | `2048` | no | no | Thinking-token budget for the data-analyst agent. | `apps/server/app/wiring.ts:116` |
+| `GENUI_AGENT_LLM_TIMEOUT_MS` | `30000` | no | no | Per-request timeout for the agent's model calls, ms. | `apps/server/app/wiring.ts:117` |
+| `GENUI_AGENT_MAX_ITERATIONS` | `5` | no | no | Cap on the agent's ReAct iterations per question. | `apps/server/app/agents/loop.ts:174` |
+| `GENUI_LLM_STEP_TOKEN_BUDGET` | `20000` | no | no | Mid-flight token ceiling for one LLM step (K8.4); a breach emits `QUOTA_EXCEEDED` and throws. | `apps/server/app/llm/effects.ts:161` |
+| `GENUI_LLM_STREAM` | unset (`.env.example` sets `1`) | no | no | `1` consumes Gemini's SSE stream so the step budget is enforceable mid-generation. Same outcome as the whole-body call. | `apps/server/app/config.ts:201`, `apps/server/app/llm/effects.ts:174` |
+| `GENUI_LLM_TIMING` | unset | no | no | `1` logs per-model-call latency and thinking tokens. | `apps/server/app/llm/provider.ts:421` |
+| `GENUI_VERIFY_STRICT` | unset | no | no | `1` makes loom's pre-flight verify findings fatal. CI sets it; a running server should not. | `apps/server/app/config.ts:93` |
+
+## Postgres
+
+genUI uses two databases: `genui_loom` (loom's durable event log plus the `app` schema) and
+`genui_domain` (the seeded sales and inventory demo data the MCP tools query). The local cluster
+from `pnpm db:local:start` listens on **5433**; a system Postgres is normally on 5432. See
+[getting-started.md](./getting-started.md#postgres).
+
+| Variable | Default | Prod | Secret | What it does | Read at |
+|---|---|---|---|---|---|
+| `DATABASE_URL_LOOM` | `postgres://genui:genui_dev_password@localhost:5432/genui_loom` | required | yes (password) | Connection string for the loom and app database. The built-in fallback is port **5432**; `.env.example` sets 5433 for the local cluster. | `apps/server/app/store/db.ts:19` |
+| `DATABASE_URL_DOMAIN` | `postgres://genui:genui_dev_password@localhost:5432/genui_domain` | required | yes (password) | Connection string for the demo domain database. | `apps/server/app/store/db.ts:23` |
+| `GENUI_PG_PASSWORD` | `genui_dev_password` | required (change it) | yes | Password `db:setup` gives the `genui` role. Keep it consistent with the URLs above. | `scripts/db-setup.sh:27` |
+
+## Authentication and secrets
+
+All three secrets fall back to an ephemeral per-boot random value when unset (with a warning), which
+is fine for one dev process and wrong for production or a fleet. A value shorter than 16 characters
+counts as unset. What rotating each one invalidates is in
+[operations.md](./operations.md#secrets-and-rotation).
+
+| Variable | Default | Prod | Secret | What it does | Read at |
+|---|---|---|---|---|---|
+| `GENUI_AUTH_SECRET` | ephemeral per boot | **required** (server refuses to start under `NODE_ENV=production` without >= 16 chars) | yes | HMAC key for bearer tokens, hydration handle revisions, the loom-ui placeholder alias key, and the internal domain-MCP secret. Must be identical on every replica. | `apps/server/app/http/auth.ts:35` |
+| `GENUI_AUTH_TTL_SECONDS` | `43200` (12 h) | no | no | Bearer token lifetime. | `apps/server/app/http/auth.ts:22` |
+| `GENUI_AUTH_MODE` | `open` | recommended `password` | no | `open`: any known user id logs in with no password (dev and demo). `password`: login verifies a per-user scrypt hash. | `apps/server/app/http/auth.ts:183` |
+| `GENUI_BOOTSTRAP_ADMIN` | unset | password mode, first boot | yes | `userId:password` seeded at boot so an admin exists to set the others' passwords. Applied only if that user has no password yet. | `apps/server/app/http/auth.ts:111` |
+| `GENUI_ADMIN_USERS` | `alice` | required (set it) | no | Comma-separated user ids allowed to call the `/api/admin/*` operations hooks. | `apps/server/app/http/auth.ts:267` |
+| `GENUI_APPROVAL_SECRET` | ephemeral per boot | recommended | yes | HMAC key for the grant that authenticates the resume settling an approval gate (K12.2). | `apps/server/app/human/approvalGrant.ts:48` |
+| `GENUI_DELEGATION_SECRET` | ephemeral per boot | recommended | yes | HMAC key for the delegated capability grants a child execution carries (K12.4). | `apps/server/app/capabilities/authz.ts:21` |
+| `GENUI_ALLOW_SELF_APPROVAL` | unset (rule on) | no | no | `1` switches the two-person approval rule off (single-user and dev installs). Read once at boot; logged as a warning. | `apps/server/app/services/approvalPolicy.ts:10` |
+| `GENUI_RBAC_TTL_MS` | `5000` | no | no | Cache lifetime of a user's allowed-regions lookup, ms. | `apps/server/app/store/users.ts:30` |
+
+## Runtime
+
+| Variable | Default | Prod | Secret | What it does | Read at |
+|---|---|---|---|---|---|
+| `NODE_ENV` | unset | set `production` | no | `production` makes `GENUI_AUTH_SECRET` mandatory and requires the loom-ui placeholder key. `test` is used by the test seam in `approvalPolicy.ts`. | `apps/server/app/http/auth.ts:37`, `apps/server/app/services/experience.ts:173`, `apps/server/app/services/approvalPolicy.ts:17` |
+| `GENUI_SANDBOX_WORKERS` | `min(4, cpus - 1)`, at least 1 | no | no | Worker threads for the QuickJS sandbox that runs script-reshaped widgets. `0` evaluates in-process (escape hatch). Anything but a non-negative integer aborts boot. | `apps/server/app/wiring.ts:287` |
+| `GENUI_PROFILE` | `1` | no | no | `0` removes the request profiling wrappers entirely. | `apps/server/app/profile.ts:29` |
+
+## Clustering and the orphan sweep
+
+| Variable | Default | Prod | Secret | What it does | Read at |
+|---|---|---|---|---|---|
+| `GENUI_CLUSTER` | unset | required with 2+ replicas | no | `1` fans SSE events, generation progress and token revocations over Postgres LISTEN/NOTIFY and single-fires the tool-watch scan. Needs a shared `GENUI_AUTH_SECRET`. | `apps/server/app/main.ts:297` |
+| `GENUI_ORPHAN_SWEEP` | on | no | no | `0` disables the boot-time cancel of runs a dead process left `running`. | `apps/server/app/main.ts:321` |
+| `GENUI_ORPHAN_STALE_MS` | `900000` (15 min) | no | no | Clustered only: a run idle longer than this is orphaned. | `apps/server/app/main.ts:327` |
+| `GENUI_ORPHAN_SWEEP_MS` | `600000` (10 min) | no | no | Clustered only: how often the sweep re-runs. `0` means boot only. | `apps/server/app/main.ts:332` |
+
+## Ports and the internal MCP server
+
+| Variable | Default | Prod | Secret | What it does | Read at |
+|---|---|---|---|---|---|
+| `GENUI_HTTP_PORT` | `8787` | no | no | API, studio, `/authoring/`, `/p/:token` and `/locales/*`. | `apps/server/app/wiring.ts:18` |
+| `GENUI_MCP_PORT` | `8788` | no | no | The internal domain MCP server (loopback, secret derived from `GENUI_AUTH_SECRET`). Not for external clients. | `apps/server/app/wiring.ts:19` |
+| `GENUI_MCP_HOST` | `127.0.0.1` | no | no | Interface the internal MCP server binds and the in-process client dials. A non-loopback value logs a warning. | `apps/server/app/wiring.ts:26` |
+
+## MCP Apps
+
+genUI served into an AI chat (Claude, Copilot, Goose). See [user-guide.md](./user-guide.md#mcp-apps).
+
+| Variable | Default | Prod | Secret | What it does | Read at |
+|---|---|---|---|---|---|
+| `GENUI_MCP_APPS_PORT` | `8789` | no | no | Port of the outbound MCP Apps server. `0` disables it. | `apps/server/app/wiring.ts:32` |
+| `GENUI_MCP_APPS_TOKEN` | unset | required if the port is reachable | yes | Bearer token every MCP request must carry; also accepted in the URL path `/t/<token>`. Unset means **unauthenticated**: loopback only. | `apps/server/app/wiring.ts:36` |
+| `GENUI_MCP_APPS_PRINCIPAL` | unset | recommended | no | genUI user that `genui_list_dashboards` is scoped to and `genui_generate_dashboard` runs as. Unset: those two tools refuse. | `apps/server/app/wiring.ts:38` |
+| `GENUI_MCP_APPS_TEMPLATE_PIN` | unset | recommended | no | Reviewed `ui://` template pin (`fnv1a64:...`, logged at boot). Set it and an unreviewed template edit refuses to serve. | `apps/server/app/wiring.ts:40` |
+| `GENUI_MCP_APPS_APP_PATH` | `/app` | no | no | Path of the MCP Apps app channel. | `apps/server/app/wiring.ts:34` |
+| `GENUI_MCP_APPS_PROTOCOL_VERSION` | `2026-01-26` | no | no | MCP Apps protocol version advertised. | `apps/server/app/wiring.ts:42` |
+
+## Slack bot
+
+Off unless both tokens are set. See [user-guide.md](./user-guide.md#the-slack-bot).
+
+| Variable | Default | Prod | Secret | What it does | Read at |
+|---|---|---|---|---|---|
+| `SLACK_BOT_TOKEN` | unset | to enable | yes | Bot User OAuth Token (`xoxb-...`). | `apps/server/app/wiring.ts:48` |
+| `SLACK_APP_TOKEN` | unset | to enable | yes | App-Level Token (`xapp-...`, `connections:write`) for Socket Mode. | `apps/server/app/wiring.ts:50` |
+| `GENUI_SLACK_PRINCIPAL` | unset | to enable | no | genUI user the bot builds as. With a bot token but no principal the bot does not start. | `apps/server/app/wiring.ts:52` |
+| `GENUI_PUBLIC_ORIGIN` | unset | recommended | no | Public origin used for the "Open live dashboard" button; omitted means no button. | `apps/server/app/wiring.ts:54` |
+| `GENUI_SLACK_LOCALE` | server locale | no | no | Locale the bot's own copy is rendered in. | `apps/server/app/slack/i18n.ts:21` |
+| `GENUI_SLACK_PREVIEW_PNG` | `/tmp/genui-slack-preview.png` | no | no | Output path of `apps/server/bin/slack-preview.mjs`. | `apps/server/bin/slack-preview.mjs:83` |
+
+## Localization
+
+See [locales/README.md](../locales/README.md) and [localizing-generated-ui.org](./localizing-generated-ui.org).
+
+| Variable | Default | Prod | Secret | What it does | Read at |
+|---|---|---|---|---|---|
+| `GENUI_LOCALES` | empty | no | no | Comma-separated extra locale tags offered before a catalogue file exists (chrome falls back to English string by string). | `apps/server/app/i18n.ts:19` |
+| `GENUI_LOCALES_DIR` | `<repo root>/locales` | no | no | Directory the catalogues are read from and served out of `/locales/*`. | `packages/i18n/src/node.ts:51` |
+| `GENUI_LOCALE` | `LC_ALL`, `LC_MESSAGES`, `LANG` | no | no | Forces a command-line process (terminal studio, scripts) into one language. | `packages/i18n/src/node.ts:126` |
+| `GENUI_MCP_LOCALE` | server locale | no | no | Locale of the MCP server's tool text. | `apps/server/app/mcp/resolve.ts:65` |
+
+## Client tools
+
+Read by the command-line tools, not by the server.
+
+| Variable | Default | Prod | Secret | What it does | Read at |
+|---|---|---|---|---|---|
+| `GENUI_MCP_APPS_URL` | `http://localhost:8789` | no | no | MCP Apps server the stdio bridge and the preview hosts talk to. | `apps/server/bin/mcp-stdio.mjs:42` |
+| `GENUI_MCP_APPS_TIMEOUT_MS` | `120000` | no | no | Per-request timeout of the stdio bridge. | `apps/server/bin/mcp-stdio.mjs:44` |
+| `GENUI_MCP_APPS_DEBUG` | unset | no | no | `1` logs full message bodies in the stdio bridge instead of one compact line. | `apps/server/bin/mcp-stdio.mjs:45` |
+| `GENUI_MCP_PREVIEW_PORT` | `8790` | no | no | Port of the MCP Apps dev host (`mcp-app-preview.mjs`). | `apps/server/bin/mcp-app-preview.mjs:37` |
+| `GENUI_BASE_URL` | `http://localhost:8787` | no | no | Server the terminal studio talks to (`--base` overrides). | `apps/tui/src/cli.tsx:36` |
+| `GENUI_USER` | unset | no | no | User the terminal studio signs in as (`--user` overrides); unset shows a picker. | `apps/tui/src/cli.tsx:34` |
+| `GENUI_DASHBOARD` | unset | no | no | Dashboard the terminal studio opens. | `apps/tui/src/cli.tsx:32` |
+| `PROBE_URL` | `http://localhost:8787` | no | no | Target of `scripts/prober.mjs` (the first argument overrides). | `scripts/prober.mjs:23` |
+| `PROBE_USER` | `alice` | no | no | User the prober signs in as. | `scripts/prober.mjs:26` |
+| `PROBE_TIMEOUT_MS` | `15000` | no | no | Per-request prober timeout. | `scripts/prober.mjs:27` |
+
+## Database setup scripts
+
+Read by `scripts/db-setup.sh` and `scripts/pg-local.sh` only (the server never reads them).
+`db-setup.sh` sources `.env`, so you can put these there.
+
+| Variable | Default | Prod | Secret | What it does | Read at |
+|---|---|---|---|---|---|
+| `PGHOST` | `localhost` | no | no | Host `db:setup` connects to. | `scripts/db-setup.sh:24` |
+| `PGPORT` | `5432` | no | no | Port `db:setup` connects to. Use `5433` for the local cluster. | `scripts/db-setup.sh:25` |
+| `PGBIN` | `/Library/PostgreSQL/17/bin`, else the directory of `psql` / `pg_ctl` on `PATH` | no | no | Directory of the Postgres client and server binaries. | `scripts/db-setup.sh:22`, `scripts/pg-local.sh:12` |
+| `PGSUPERUSER` | `postgres` | no | no | Superuser `db:setup` creates the role and databases as. | `scripts/db-setup.sh:26` |
+| `PGSUPERPASS` | empty | no | yes | Password for that superuser. Empty is right for the trust-auth local cluster; there is no interactive prompt. | `scripts/db-setup.sh:31` |
+| `GENUI_PGDATA` | `$HOME/.genui/pgdata` | no | no | Data directory of the dedicated local cluster. | `scripts/pg-local.sh:14` |
+| `GENUI_PG_LOCAL_PORT` | `5433` | no | no | Port the dedicated local cluster listens on. | `scripts/pg-local.sh:15` |
+
+## Test, e2e and CI only
+
+Never set these in production. See [TESTING.md](../TESTING.md) and the
+[ports and databases table](./getting-started.md#ports-and-databases).
+
+| Variable | Default | Prod | Secret | What it does | Read at |
+|---|---|---|---|---|---|
+| `TEST_DATABASE_URL_LOOM` | unset | no | yes (password) | Server on which the integration and e2e runs create their scratch pair (then `DATABASE_URL_*`, then the `:5433` dev default). Runs never use the named database itself. | `apps/server/test/db.ts:36`, `apps/server/test/scratchDb.cjs:32` |
+| `TEST_DATABASE_URL_DOMAIN` | unset | no | yes (password) | Same, for the domain database. | `apps/server/test/db.ts:38` |
+| `GENUI_LLM_CORPUS` | unset | no | no | Directory of golden plans the offline provider serves by name (`corpus:<name>`). | `apps/server/app/llm/corpus.ts:107` |
+| `GENUI_UPDATE_GOLDEN` | unset | no | no | `1` rewrites the planner golden file. A diff there is a behaviour change. | `apps/server/app/planner/planEquivalence.test.ts:133` |
+| `GENUI_LIVE_LLM` | unset | no | no | `1` enables the opt-in live-Gemini integration test (needs a real key). | `apps/server/test/a2ui-live.itest.ts:15` |
+| `GENUI_E2E` | unset | no | no | Set by `e2e/boot-server.ts` to mark a test context for the destructive-helper guard. | `e2e/boot-server.ts:14`, `apps/server/test/testDbGuard.ts:57` |
+| `TEST_HTTP_PORT` | `18787` | no | no | HTTP port of the integration test server. | `apps/server/test/server.ts:17` |
+| `TEST_MCP_PORT` | `18788` | no | no | Internal MCP port of the integration test server. | `apps/server/test/server.ts:18` |
+| `TEST_MCP_APPS_PORT` | `18789` | no | no | MCP Apps port of the integration test server. | `apps/server/test/server.ts:19` |
+| `E2E_HTTP_PORT` | `18787` | no | no | HTTP port of the e2e server. | `e2e/playwright.config.ts:11` |
+| `E2E_MCP_PORT` | `18788` | no | no | Internal MCP port of the e2e server. | `e2e/playwright.config.ts:63` |
+| `E2E_MCP_APPS_PORT` | `18789` | no | no | MCP Apps port of the e2e server. | `e2e/playwright.config.ts:65` |
+| `E2E_SCRATCH_LOOM_URL` | set by the run | no | yes (password) | The e2e run's scratch loom database URL; workers inherit it. Do not set by hand. | `e2e/lib/scratchDbs.ts:23` |
+| `E2E_SCRATCH_DOMAIN_URL` | set by the run | no | yes (password) | The e2e run's scratch domain database URL. | `e2e/lib/scratchDbs.ts:24` |
+| `E2E_SCRATCH_NAMES` | set by the run | no | no | `loom,domain` names the creating process drops at the end. | `e2e/lib/scratchDbs.ts:52` |
+| `E2E_SCRATCH_OWNER` | set by the run | no | no | Pid of the Playwright main process that owns the scratch pair. | `e2e/lib/scratchDbs.ts:53` |
+
+## Ambient variables
+
+Set by the shell, Node or the test runner, not configuration. They are read in a few places and
+listed here only so the fitness test can tell them from real settings.
+
+| Variable | Read for | Read at |
+|---|---|---|
+| `HOME` | default data directory of the local cluster | `scripts/pg-local.sh:14` |
+| `VITEST` | the test-context check of the destructive-helper guard | `apps/server/test/testDbGuard.ts:57` |
+| `LC_ALL`, `LC_MESSAGES`, `LANG` | the locale of command-line processes when `GENUI_LOCALE` is unset | `packages/i18n/src/node.ts:126` |

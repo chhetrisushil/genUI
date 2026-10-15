@@ -1,26 +1,37 @@
-# server
+# @genui/server
 
-A Loom app scaffolded with `create-loom-app`, following the folder convention:
+The genUI server: a [loom](../../../loom) app (`app/config.ts` is its `defineConfig`) that composes,
+refines, repairs and serves dashboards, and exposes them over HTTP + SSE, an internal domain MCP
+server, an optional MCP Apps server and an optional Slack bot. It runs durable flows on a Postgres
+event log, hydrates widgets through opaque handles, and serves the built studio and authoring apps from
+one origin. This README describes the server's internals; for setup see
+[docs/getting-started.md](../../docs/getting-started.md), for every setting
+[docs/configuration.md](../../docs/configuration.md), and for running it
+[docs/operations.md](../../docs/operations.md).
 
 ```
 app/
-  flows/<name>/flow.ts   your flows (add with: loom new flow <name>)
-  tools/<name>.ts        tools     (loom new tool <name>)
-  agents/<name>.ts       agents    (loom new agent <name>)
-  skills/<name>.ts       skills    (loom new skill <name>)
-  schedules/<name>.ts    schedules (loom new schedule <name>)
-  memories/<name>.ts     memories  (loom new memory <name>)
-  projections/<name>.ts  projections (loom new projection <name>)
-  middleware.ts          cross-cutting effect middleware
-  config.ts              the app (defineConfig)
+  main.ts                boot: legacy guard, migrations, MCP, sweep, HTTP, MCP Apps, Slack
+  config.ts              the app (defineConfig): stores, timers, effects, verify
+  wiring.ts              ports, providers, shared singletons (env-driven)
+  flows/<name>/flow.ts   durable flows (generate, refine, remap, run-workflow, ...)
+  http/                  router, auth, SSE, static serving (web, authoring, locales)
+  services/              access control, dashboards, governance, publish, hydrate, ...
+  store/                 Postgres access, migrations, content store
+  planner/ compose/      GenuiPlanner over loom-ui, prompts and validation
+  authoring/             the authoring surface over loom-ui Experiences
+  slack/ mcp/            the Slack bot and the MCP Apps server
   loom.gen.ts            generated flow registration (pnpm gen)
+bin/                     mcp-stdio.mjs, mcp-app-preview.mjs, slack-preview.mjs
+test/                    integration harnesses and *.itest.ts
 ```
 
 ```sh
-pnpm install
-pnpm start   # run the flow once
-pnpm test    # run the eval
-pnpm gen     # regenerate app/loom.gen.ts after adding flows
+pnpm --filter @genui/server dev    # tsx watch app/main.ts
+pnpm --filter @genui/server start  # tsx app/main.ts
+pnpm --filter @genui/server test   # unit; integration is `pnpm test:integration` at the repo root
+pnpm gen                           # regenerate app/loom.gen.ts after adding flows
+pnpm loom:doctor                   # pre-flight; census / recover also available (see operations.md)
 ```
 
 ## The request path: compose, refine, repair (6.1, Part H)
@@ -65,11 +76,10 @@ A dashboard checkpoint is a sealed loom-ui **Experience**, and since 6.3 D1b it 
 Every process that reads or writes checkpoints calls `attachDurableContent()` once, after the migration. That includes `main.ts`, `scripts/boot-tools.ts` and the in-process test harnesses. Without it, a version written elsewhere is unreadable, and one written here cannot be recorded (`experience_versions` FK-references the blob).
 
 ### The pre-6.3 boot guard
-The legacy artifact model is gone from the code (6.3 F5; history in the root README). `app/main.ts` runs
-`assertNoLegacyObjects` (`app/store/legacyGuard.ts`) FIRST, before any schema migration, sweep or listener: a database
-that still holds `app.blueprint_versions` or the `public_layout` / `private_manifest` checkpoint columns is refused
-(exit 1, nothing changed: "this server cannot open a pre-6.3 database; restore it with a 6.3-era release and run the drop
-first"). It fails closed. `app.checkpoints.version_hash IS NULL` now only means an archived checkpoint, which the viewer
+`app/main.ts` refuses, before any migration or listener, a database that still holds the removed legacy
+model (exit 1, nothing changed). What it checks, the exact message and what an operator does are in
+[docs/operations.md](../../docs/operations.md#the-pre-63-boot-guard); the history of the drop is there
+too. `app.checkpoints.version_hash IS NULL` now only means an archived checkpoint, which the viewer
 routes answer with 410.
 
 ### Retention

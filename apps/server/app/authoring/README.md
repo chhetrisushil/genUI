@@ -2,7 +2,7 @@
 
 **6.3 F5 note.** The A1 bridge from the OLD authoring `Blueprint` to `Experience` (the converter, the identity
 proof, the golden corpus), the A3 rehash migration and the X1 drop were deleted once the legacy drop had run on the
-only database that held legacy data (see the root README, "The legacy drop (history)"). Everything below that
+only database that held legacy data (see [docs/operations.md](../../../../docs/operations.md#the-legacy-drop-history-63-x1--f5), "The legacy drop (history)"). Everything below that
 describes them (Mapping, Findings, Round-trip differences, the rehash migration, the carry rule) is HISTORY: read it
 as the contract the deleted code kept, and `git log -- apps/server/app/store/migrations` for the code. What lives here
 is the runtime: `catalog.ts`, `intent.ts`, `ingest.ts`, `refine.ts`, `ops.ts`, `preview.ts`, `text.ts`, the

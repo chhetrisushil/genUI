@@ -2,6 +2,13 @@
 # Creates the dedicated `genui` Postgres role plus the genui_loom and
 # genui_domain databases, then loads app tables and the sales+inventory seed.
 # Idempotent: safe to re-run (re-runs reset the domain seed data).
+#
+# PORT: this script defaults PGPORT to 5432 (a system Postgres). The dedicated local cluster
+# started by `pnpm db:local:start` (scripts/pg-local.sh) listens on 5433, so for it run
+#   PGPORT=5433 pnpm db:setup
+# (or put PGPORT=5433 in .env, which this script sources). It connects as PGSUPERUSER
+# (default postgres) with PGSUPERPASS (default empty - fine for the trust-auth local cluster);
+# there is no interactive password prompt.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -19,7 +26,8 @@ PGPORT="${PGPORT:-5432}"
 SUPERUSER="${PGSUPERUSER:-postgres}"
 GENUI_PG_PASSWORD="${GENUI_PG_PASSWORD:-genui_dev_password}"
 
-echo "==> Creating role 'genui' + databases (as superuser '$SUPERUSER'; set PGSUPERPASS to skip the prompt)"
+echo "==> Target Postgres: ${PGHOST}:${PGPORT} (the local cluster is on 5433; set PGPORT=5433 for it)"
+echo "==> Creating role 'genui' + databases (as superuser '$SUPERUSER'; password from PGSUPERPASS, default empty)"
 PGPASSWORD="${PGSUPERPASS:-}" "$PGBIN/psql" -h "$PGHOST" -p "$PGPORT" -U "$SUPERUSER" -d postgres -v ON_ERROR_STOP=1 <<SQL
 DO \$\$ BEGIN
   IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'genui') THEN
