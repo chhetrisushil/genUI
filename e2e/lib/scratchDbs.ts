@@ -40,9 +40,13 @@ export function e2eDatabases(): { loom: string; domain: string } {
   if (existing.loom !== undefined && existing.domain !== undefined)
     return { loom: existing.loom, domain: existing.domain };
 
+  // The OWNER pid in each name is this process (Playwright's main process, alive for the whole run), NOT the
+  // short-lived helper child: sweep() keeps a database whose owner is alive, so a concurrent run's sweep
+  // cannot drop this run's databases.
+  const owner = String(process.pid);
   for (const tag of [LOOM_TAG, DOMAIN_TAG]) node("sweep", tag);
-  const loom = JSON.parse(node("create", LOOM_TAG)) as Scratch;
-  const domain = JSON.parse(node("create", DOMAIN_TAG)) as Scratch;
+  const loom = JSON.parse(node("create", LOOM_TAG, owner)) as Scratch;
+  const domain = JSON.parse(node("create", DOMAIN_TAG, owner)) as Scratch;
   process.env[ENV_LOOM] = loom.url;
   process.env[ENV_DOMAIN] = domain.url;
   process.env.E2E_SCRATCH_NAMES = `${loom.name},${domain.name}`;
