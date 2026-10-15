@@ -1,12 +1,15 @@
-// The hard guard in front of `dropLegacyObjectsForTest`. That function DROPs a table and two columns, and
-// its target URL falls back (TEST_DATABASE_URL_LOOM -> DATABASE_URL_LOOM -> the dev default), so a test or
-// e2e run pointed at a real database would silently destroy data. It runs only when BOTH hold:
+// The hard guard in front of every DESTRUCTIVE test helper (test/db.ts): `dropLegacyObjectsForTest`
+// (DROP TABLE / DROP COLUMN), `bootstrapLoomDb`, `resetAppTables` (TRUNCATE ... CASCADE) and
+// `seedDomainDb` (drops + recreates the domain tables). The target URL falls back
+// (TEST_DATABASE_URL_LOOM -> DATABASE_URL_LOOM -> the dev default), so a test or e2e run pointed at a real
+// database would silently destroy data: an integration run used to wipe the developer's dashboards.
+// It runs only when BOTH hold:
 //   (a) a test context: vitest sets VITEST; the e2e server entry sets GENUI_E2E=1;
-//   (b) the target is an explicitly allowed test database:
-//       - the URL IS `TEST_DATABASE_URL_LOOM` (same host, port, database and user), or
-//       - the local dev default `genui_loom` on 127.0.0.1/localhost:5433, or
-//       - a scratch database made by test/scratchDb.cjs (`genui_<tag>_<pid>_<rand>`) on a local host, or
-//         on the host and port of `TEST_DATABASE_URL_LOOM` (where those scratch databases are made).
+//   (b) the target is a SCRATCH database made by test/scratchDb.cjs (`genui_<tag>_<pid>_<rand>`: the
+//       integration run's `intl`/`intd`, e2e's `e2el`/`e2ed`, a test's own) on a local host, or on the
+//       host and port of `TEST_DATABASE_URL_LOOM` (where those scratch databases are made).
+// There is deliberately NO allowance for a named database: not the dev `genui_loom`/`genui_domain`, not a
+// shared CI database. Every suite creates its own scratch pair, so nothing needs one.
 // Anything else throws. A message names the database only: never the URL (it carries credentials).
 
 export interface TestDbTarget {
@@ -19,8 +22,6 @@ export interface TestDbTarget {
 }
 
 const LOCAL_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
-const DEV_DEFAULT_DB = "genui_loom";
-const DEV_DEFAULT_PORT = 5433;
 /** The names `scratchDb.cjs create <tag>` mints: `genui_<tag>_<pid>_<6 base-36 chars>`. */
 export const SCRATCH_NAME = /^genui_[a-z0-9]+_\d+_[a-z0-9]{6}$/;
 
@@ -34,7 +35,7 @@ export function targetFromUrl(url: string): Omit<TestDbTarget, "database"> & { d
   );
   if (redirect.length > 0)
     throw new Error(
-      `refusing to normalise the database: its connection string sets ${redirect.join(", ")} as a query parameter, which can redirect the connection`
+      `refusing to touch the database: its connection string sets ${redirect.join(", ")} as a query parameter, which can redirect the connection`
     );
   return {
     database: decodeURIComponent(u.pathname.replace(/^\//, "")),
@@ -56,7 +57,7 @@ export function assertTestDbTarget(
   const inTestContext = (env.VITEST !== undefined && env.VITEST !== "") || env.GENUI_E2E === "1";
   if (!inTestContext)
     throw new Error(
-      "refusing to normalise the database: not a test context (neither VITEST nor GENUI_E2E=1 is set). dropLegacyObjectsForTest is for the test database only."
+      "refusing to touch the database: not a test context (neither VITEST nor GENUI_E2E=1 is set). The destructive test helpers are for scratch test databases only."
     );
 
   const explicit = env.TEST_DATABASE_URL_LOOM;
@@ -69,29 +70,20 @@ export function assertTestDbTarget(
     }
   }
   const local = LOCAL_HOSTS.has(target.host);
-  const isExplicit =
-    explicitTarget !== undefined &&
-    sameServer(target, explicitTarget) &&
-    target.database === explicitTarget.database &&
-    (target.user === undefined ||
-      explicitTarget.user === undefined ||
-      target.user === explicitTarget.user);
-  const isDevDefault =
-    local && target.port === DEV_DEFAULT_PORT && target.database === DEV_DEFAULT_DB;
   const isScratch =
     SCRATCH_NAME.test(target.database) &&
     (local || (explicitTarget !== undefined && sameServer(target, explicitTarget)));
 
-  if (isExplicit || isDevDefault || isScratch) return;
+  if (isScratch) return;
   throw new Error(
-    `refusing to normalise database "${target.database}": it is not an allowed test database (the TEST_DATABASE_URL_LOOM database, the local dev default "${DEV_DEFAULT_DB}" on 127.0.0.1/localhost:${DEV_DEFAULT_PORT}, or a scratch database). ${local ? "" : "The host is not local. "}Point the tests at a throwaway database.`
+    `refusing to touch database "${target.database}": only a scratch database (genui_<tag>_<pid>_<rand>, made by test/scratchDb.cjs) may be truncated, dropped from or re-seeded by a test. ${local ? "" : "The host is not local. "}Never the developer's genui_loom / genui_domain.`
   );
 }
 
 /**
  * The e2e server's own guard, stricter than {@link assertTestDbTarget}: it may boot ONLY on a scratch
  * database (the run's own pair, e2e/lib/scratchDbs.ts), never on the shared test database or the
- * developer's `genui_loom` — which the general guard permits for the integration suite. An unset,
+ * developer's `genui_loom`. An unset,
  * unparseable or non-scratch URL throws, naming the database only, never the URL.
  */
 export function assertScratchOnly(urls: Record<string, string | undefined>): void {
@@ -107,7 +99,7 @@ export function assertScratchOnly(urls: Record<string, string | undefined>): voi
     }
     if (!SCRATCH_NAME.test(db))
       throw new Error(
-        `e2e refuses to boot on ${label} database "${db}": e2e runs on its own scratch database, never a shared or dev one`
+        `e2e refuses to boot on ${label} database "${db}": this run uses its own scratch database, never a shared or dev one`
       );
   }
 }

@@ -12,8 +12,12 @@ import { assertTestDbTarget, targetFromUrl } from "./testDbGuard";
 // counts/shape are stable — but order DATES are now()-relative, so tests must
 // assert RELATIVE windows/counts, never absolute dates).
 //
-// URLs resolve from TEST_DATABASE_URL_* (dedicated test DBs — set in CI), else
-// DATABASE_URL_* (the local dev DBs). Integration tests carry a `.itest.ts`
+// URLs resolve from TEST_DATABASE_URL_*, which the integration run's globalSetup
+// (integrationGlobalSetup.ts) points at a per-run SCRATCH pair (genui_intl_* / genui_intd_*) —
+// the developer's genui_loom / genui_domain are never touched: every destructive helper below is
+// guarded (testDbGuard.ts) and refuses any database that is not a scratch one. The DATABASE_URL_* /
+// dev-default fallbacks remain only so a run outside the integration config fails CLOSED at the
+// guard instead of reaching a real database. Integration tests carry a `.itest.ts`
 // suffix and run ONLY under `test:integration` (vitest.integration.config.ts) —
 // the default `pnpm test` excludes them, so units stay hermetic and DB-free.
 
@@ -44,6 +48,12 @@ const APP_TABLES_SQL_PATH = path.resolve(__dirname, "../../../scripts/app-tables
  * contract tests. Caller closes the pool (`await pool.end()`). */
 export async function seedDomainDb(): Promise<Pool> {
   const pool = new Pool({ connectionString: TEST_DOMAIN_URL, max: 4 });
+  try {
+    await assertTestPool(pool); // the seed DROPs and recreates the domain tables: scratch only
+  } catch (err) {
+    await pool.end().catch(() => {});
+    throw err;
+  }
   await pool.query(readFileSync(SEED_SQL_PATH, "utf8"));
   return pool;
 }
@@ -87,8 +97,13 @@ export async function dropLegacyObjectsForTest(pool: Pool): Promise<void> {
   );
 }
 
-/** The testDbGuard check for a pool: the database it is connected to must be an allowed test database. */
-async function assertTestPool(pool: Pool): Promise<void> {
+/**
+ * The testDbGuard check for a pool: the database it is connected to must be a scratch test database.
+ * Checked from the pool's own connection string FIRST, so a pool aimed at `genui_loom` is refused
+ * without sending the server a single statement; then confirmed against the server's own
+ * `current_database()`.
+ */
+export async function assertTestPool(pool: Pool): Promise<void> {
   const opts =
     (
       pool as unknown as {
@@ -103,14 +118,18 @@ async function assertTestPool(pool: Pool): Promise<void> {
     ).options ?? {};
   const fromUrl =
     opts.connectionString !== undefined ? targetFromUrl(opts.connectionString) : undefined;
+  const host = fromUrl?.host ?? opts.host ?? "";
+  const port = fromUrl?.port ?? opts.port ?? 5432;
+  const user = fromUrl?.user ?? opts.user;
+  const named = fromUrl?.database ?? opts.database;
+  if (named !== undefined && named !== "")
+    assertTestDbTarget({ database: named, host, port, ...(user !== undefined ? { user } : {}) });
   const { rows } = await pool.query<{ db: string }>("SELECT current_database() AS db");
   assertTestDbTarget({
     database: rows[0]?.db ?? "",
-    host: fromUrl?.host ?? opts.host ?? "",
-    port: fromUrl?.port ?? opts.port ?? 5432,
-    ...(fromUrl?.user !== undefined || opts.user !== undefined
-      ? { user: fromUrl?.user ?? opts.user }
-      : {}),
+    host,
+    port,
+    ...(user !== undefined ? { user } : {}),
   });
 }
 
@@ -120,6 +139,7 @@ const HISTORY_TABLES = ["users", "legacy_archive", "drop_state", "schema_migrati
 /** Truncate the mutable app.* tables between suites, keeping schema + the seeded
  * reference users and the drop's history tables. Discovers tables dynamically so it survives schema changes. */
 export async function resetAppTables(pool: Pool): Promise<void> {
+  await assertTestPool(pool); // TRUNCATE ... CASCADE: scratch databases only, checked before any statement
   const { rows } = await pool.query<{ tablename: string }>(
     "SELECT tablename FROM pg_tables WHERE schemaname = 'app' AND tablename <> ALL($1)",
     [HISTORY_TABLES]
