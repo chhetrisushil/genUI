@@ -7,16 +7,23 @@
 # started by `pnpm db:local:start` (scripts/pg-local.sh) listens on 5433, so for it run
 #   PGPORT=5433 pnpm db:setup
 # (or put PGPORT=5433 in .env, which this script sources). Precedence: command line > .env > default.
-# `scripts/db-setup.sh --print-target` (or DRY_RUN=1) prints the resolved target and exits before connecting.
+# `scripts/db-setup.sh --print-target` prints the resolved target and exits before connecting. It is an
+# ARGUMENT on purpose (no env knob): a variable could be flipped by .env and silently change a destructive run.
 # It connects as PGSUPERUSER
 # (default postgres) with PGSUPERPASS (default empty - fine for the trust-auth local cluster);
-# there is no interactive password prompt.
+# there is no interactive password prompt. The script never prints PGSUPERPASS (xtrace is also suspended
+# while it is handled). The final "Done" URLs DO include the genui role password (GENUI_PG_PASSWORD),
+# on purpose: the output is meant to be pasted into .env.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 # Precedence for PGHOST / PGPORT / PGSUPERUSER / PGSUPERPASS: command line > .env > default.
 # (bash 3.2 compatible: no associative arrays.) Snapshot what the caller exported, source .env,
 # then restore the caller's values.
+# Suspend xtrace so `bash -x` never traces the password; restore only if it was on.
+xt=0
+case $- in *x*) xt=1;; esac
+{ set +x; } 2>/dev/null
 for v in PGHOST PGPORT PGSUPERUSER PGSUPERPASS; do
   if [ -n "${!v+x}" ]; then
     eval "CLI_$v=\${$v}; CLISET_$v=1"
@@ -39,6 +46,7 @@ resolve PGPORT 5432
 resolve PGSUPERUSER postgres
 resolve PGSUPERPASS ""
 export PGHOST PGPORT PGSUPERUSER PGSUPERPASS
+if [ "$xt" = 1 ]; then set -x; fi
 
 PGBIN="${PGBIN:-/Library/PostgreSQL/17/bin}"
 SUPERUSER="$PGSUPERUSER"
@@ -48,10 +56,11 @@ GENUI_PG_PASSWORD="${GENUI_PG_PASSWORD:-genui_dev_password}"
 echo "==> Target Postgres: ${PGHOST}:${PGPORT} as '$SUPERUSER'"
 echo "    PGHOST from ${src_PGHOST}; PGPORT from ${src_PGPORT}; PGSUPERUSER from ${src_PGSUPERUSER}; PGSUPERPASS from ${src_PGSUPERPASS}"
 echo "    (the local cluster is on 5433: PGPORT=5433 pnpm db:setup)"
-if [ "${1:-}" = "--print-target" ] || [ "${DRY_RUN:-}" = "1" ]; then exit 0; fi
+if [ "${1:-}" = "--print-target" ]; then exit 0; fi
 
 if [ ! -x "$PGBIN/psql" ]; then PGBIN="$(dirname "$(command -v psql)")"; fi
 echo "==> Creating role 'genui' + databases (as superuser '$SUPERUSER'; password from PGSUPERPASS, default empty)"
+{ set +x; } 2>/dev/null
 PGPASSWORD="${PGSUPERPASS:-}" "$PGBIN/psql" -h "$PGHOST" -p "$PGPORT" -U "$SUPERUSER" -d postgres -v ON_ERROR_STOP=1 <<SQL
 DO \$\$ BEGIN
   IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'genui') THEN

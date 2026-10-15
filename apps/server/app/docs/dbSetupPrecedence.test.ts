@@ -12,17 +12,30 @@ import { afterAll, describe, expect, it } from "vitest";
 const SCRIPT = path.resolve(__dirname, "../../../../scripts/db-setup.sh");
 const tmpRoots: string[] = [];
 
-function target(envFile: string | null, cli: Record<string, string>): string {
+function run(
+  envFile: string | null,
+  cli: Record<string, string>,
+  bashFlags: string[] = []
+): { stdout: string; stderr: string; status: number | null } {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "dbsetup-"));
   tmpRoots.push(root);
   fs.mkdirSync(path.join(root, "scripts"));
   fs.copyFileSync(SCRIPT, path.join(root, "scripts/db-setup.sh"));
   if (envFile !== null) fs.writeFileSync(path.join(root, ".env"), envFile);
   const env: Record<string, string> = { PATH: process.env.PATH ?? "", HOME: root, ...cli };
-  const r = spawnSync("bash", [path.join(root, "scripts/db-setup.sh"), "--print-target"], {
-    env,
-    encoding: "utf8",
-  });
+  const r = spawnSync(
+    "/bin/bash",
+    [...bashFlags, path.join(root, "scripts/db-setup.sh"), "--print-target"],
+    {
+      env,
+      encoding: "utf8",
+    }
+  );
+  return r;
+}
+
+function target(envFile: string | null, cli: Record<string, string>): string {
+  const r = run(envFile, cli);
   expect(r.status, r.stderr).toBe(0);
   return r.stdout;
 }
@@ -66,5 +79,43 @@ describe("scripts/db-setup.sh target precedence: command line > .env > default",
     const out = target("PGSUPERPASS=sekrit-value\n", {});
     expect(out).not.toContain("sekrit-value");
     expect(out).toContain("PGSUPERPASS from .env");
+  });
+
+  it("CLI PGSUPERPASS='' overrides a non-empty .env value", () => {
+    const r = run("PGSUPERPASS=sekrit-value\n", { PGSUPERPASS: "" });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain("PGSUPERPASS from command line");
+  });
+
+  it("bash -x never traces the superuser password", () => {
+    const r = run("PGSUPERPASS=sekrit-env\n", { PGSUPERPASS: "sekrit-cli" }, ["-x"]);
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stderr).toContain("+"); // tracing was live
+    expect(r.stderr + r.stdout).not.toContain("sekrit-cli");
+    expect(r.stderr + r.stdout).not.toContain("sekrit-env");
+    const r2 = run("PGSUPERPASS=sekrit-env\n", {}, ["-x"]);
+    expect(r2.stderr + r2.stdout).not.toContain("sekrit-env");
+  });
+
+  it("there is no DRY_RUN knob: a DRY_RUN in .env or the environment is just an unknown variable", () => {
+    // without --print-target the script proceeds past the target banner (to psql, which is absent here)
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "dbsetup-"));
+    tmpRoots.push(root);
+    fs.mkdirSync(path.join(root, "scripts"));
+    fs.copyFileSync(SCRIPT, path.join(root, "scripts/db-setup.sh"));
+    fs.writeFileSync(path.join(root, ".env"), "DRY_RUN=1\n");
+    const bin = path.join(root, "bin");
+    fs.mkdirSync(bin);
+    fs.writeFileSync(path.join(bin, "psql"), "#!/bin/sh\nexit 1\n", { mode: 0o755 }); // stub: never a real DB
+    const r = spawnSync("/bin/bash", [path.join(root, "scripts/db-setup.sh")], {
+      env: { PATH: `${bin}:/usr/bin:/bin`, HOME: root, DRY_RUN: "1", PGBIN: bin },
+      encoding: "utf8",
+    });
+    expect(r.stdout).toContain("==> Creating role 'genui'");
+    expect(r.status).not.toBe(0);
+    // and --print-target is unaffected by a DRY_RUN=0 in .env
+    const out = target("DRY_RUN=0\n", {});
+    expect(out).toContain("==> Target Postgres");
+    expect(out).not.toContain("Creating role");
   });
 });

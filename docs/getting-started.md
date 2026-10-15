@@ -130,8 +130,8 @@ then run plain `pnpm db:setup`. If the superuser needs a password, pass it:
 > the URLs at 5433. So for the local cluster always run `PGPORT=5433 pnpm db:setup` (or put
 > `PGPORT=5433` in `.env`, which the script sources). Precedence is **command line > `.env` > default**,
 > so an explicit `PGPORT=...` on the command line always wins over `.env`; the script prints which source
-> each value came from, and `scripts/db-setup.sh --print-target` shows it without connecting. Forgetting it sends `db:setup` to whatever is
-> on 5432, and it prints its target (`==> Target Postgres: host:port`) so you can see that before it
+> each value came from, and `scripts/db-setup.sh --print-target` shows it without connecting.
+> Forgetting it sends `db:setup` to whatever is on 5432, and it prints its target (`==> Target Postgres: host:port`) so you can see that before it
 > does anything. The server's built-in fallback when `DATABASE_URL_*` is unset is also 5432.
 
 What `pnpm db:setup` does (`scripts/db-setup.sh`), and it is safe to re-run:
