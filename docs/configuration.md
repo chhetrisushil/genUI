@@ -184,7 +184,7 @@ Read by `scripts/db-setup.sh` and `scripts/pg-local.sh` only (the server never r
 `PGSUPERUSER` and `PGSUPERPASS`: the command line beats `.env`, which beats the default.**
 `PGPORT=5432 pnpm db:setup` hits 5432 even if `.env` says 5433. The script prints the resolved target and
 where each value came from (never the password) before it does anything, and
-`scripts/db-setup.sh --print-target` (or `DRY_RUN=1`) prints that and exits without connecting. The
+`scripts/db-setup.sh --print-target` (an argument, deliberately not an env var, so `.env` cannot change it) prints that and exits without connecting. The
 script re-seeds the demo domain tables, so check that line. (Other variables in `.env`, such as
 `GENUI_PG_PASSWORD`, are simply sourced.) Covered by `apps/server/app/docs/dbSetupPrecedence.test.ts`.
 
@@ -194,7 +194,6 @@ script re-seeds the demo domain tables, so check that line. (Other variables in 
 | `PGPORT` | `5432` | no | no | Port `db:setup` connects to. Use `5433` for the local cluster. | `scripts/db-setup.sh` |
 | `PGBIN` | `/Library/PostgreSQL/17/bin`, else the directory of `psql` / `pg_ctl` on `PATH` | no | no | Directory of the Postgres client and server binaries. | `scripts/db-setup.sh`, `scripts/pg-local.sh` |
 | `PGSUPERUSER` | `postgres` | no | no | Superuser `db:setup` creates the role and databases as. | `scripts/db-setup.sh` |
-| `DRY_RUN` | unset | no | no | `1` makes `db:setup` print the resolved target and where each value came from, then exit before connecting (same as `--print-target`). | `scripts/db-setup.sh` |
 | `PGSUPERPASS` | empty | no | yes | Password for that superuser. Empty is right for the trust-auth local cluster; there is no interactive prompt. | `scripts/db-setup.sh` |
 | `GENUI_PGDATA` | `$HOME/.genui/pgdata` | no | no | Data directory of the dedicated local cluster. | `scripts/pg-local.sh` |
 | `GENUI_PG_LOCAL_PORT` | `5433` | no | no | Port the dedicated local cluster listens on. | `scripts/pg-local.sh` |
