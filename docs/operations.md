@@ -71,10 +71,18 @@ tool-watch scan single-fires through an advisory lock. Requirements:
 - `NODE_ENV=production`. The server then **refuses to start** without `GENUI_AUTH_SECRET` of at least
   16 characters.
 - Set `GENUI_AUTH_SECRET`, `GENUI_APPROVAL_SECRET`, `GENUI_DELEGATION_SECRET` to long random values from
-  a secret manager. Unset, each falls back to an ephemeral per-boot value and logs a warning.
-- `GENUI_AUTH_MODE=password` (the default `open` lets anyone sign in as any user) and
-  `GENUI_BOOTSTRAP_ADMIN` for the first admin, or put your identity provider behind
-  `verifyCredential()`. Note the bundled sign-in screens are user pickers; see
+  a secret manager, **at least 16 characters each**. A secret that is unset **or shorter than 16
+  characters is ignored and silently replaced by an ephemeral per-boot value** (a warning is logged; only
+  `GENUI_AUTH_SECRET` also refuses to start in production). A too-short secret therefore looks set but
+  changes on every restart: sessions and in-flight grants die on each boot, and replicas never agree.
+- **Sign-in is an open gap for the bundled UIs.** The default `GENUI_AUTH_MODE=open` lets anyone sign in
+  as any known user, so it is not for an exposed deployment. `GENUI_AUTH_MODE=password` (with
+  `GENUI_BOOTSTRAP_ADMIN` for the first admin) works for **API clients only today**: the bundled
+  studio, authoring and terminal UIs post just `{userId}`, get a 401, and their user pickers cannot list
+  users in password mode (`GET /api/users` needs auth). So either front the bundled UIs with something
+  that authenticates before the request reaches genUI (network-level access control, an authenticating
+  reverse proxy), or put your identity provider behind `verifyCredential()` and use your own client. Do
+  not enable password mode and expect the bundled UIs to work. See
   [user-guide.md](./user-guide.md#signing-in).
 - `GENUI_ADMIN_USERS` set to your admins (the default is the demo user `alice`).
 - Real `DATABASE_URL_LOOM` / `DATABASE_URL_DOMAIN` and a changed `GENUI_PG_PASSWORD` (the `.env.example`
@@ -107,6 +115,10 @@ a restart with a new value. What each one invalidates, from the code:
 Recommended rotation of `GENUI_AUTH_SECRET` on a fleet: schedule a short window, change the value on all
 replicas, restart them together (a rolling restart works but leaves a window in which tokens minted by
 a new replica fail on an old one). Tell users they will be signed out.
+
+Every secret above must be **at least 16 characters**. A shorter value is ignored without an error and
+an ephemeral per-boot value is used instead, so rotating to a short value "works" until the next restart
+invalidates everything. Check the boot log for the ephemeral-secret warning after every rotation.
 
 `.env` files hold these secrets: never print, commit or attach them. `.env` is git-ignored.
 
@@ -212,6 +224,23 @@ pg_restore --no-owner --role=genui -d genui_loom_restored   "genui_loom-$stamp.d
 pg_restore --no-owner --role=genui -d genui_domain_restored  "genui_domain-$stamp.dump"
 ```
 
+**Loom's event store carries a trigger function and a sequence that must survive the restore.** From
+loom's Postgres migration (`plugins/postgres/src/schema.ts`, loom ADR 0129): `events` gets an
+`incarnation` column filled by a `BEFORE INSERT` row trigger (`trg_events_incarnation`) that calls
+`events_assign_incarnation()`, a **`SECURITY DEFINER`** function (pinned `search_path`, `EXECUTE`
+revoked from `PUBLIC`) which calls `nextval` on the schema-qualified sequence `events_incarnation_seq`
+in the same schema as `events`. A full `pg_dump` includes the column, trigger, function and sequence
+(with its position), so a plain restore recreates them. What matters is ownership: `SECURITY DEFINER`
+runs as the function's owner, and that owner needs `USAGE` on the sequence. With
+`--no-owner --role=genui` everything is created by, and owned by, `genui`, which is consistent, and the
+migration on the next boot only rewrites the function when it is missing or of an older version, so it
+will not repair a wrong owner. **We have not verified this restore path end to end for that function.**
+Verify it on the scratch restore: `\df+ events_assign_incarnation` (owner `genui`, security definer),
+`\ds events_incarnation_seq` (owner `genui`), and `\d events` (the trigger is listed); then start the
+server against it and create an execution (a new dashboard run) to prove an insert gets an incarnation.
+If you restore as a different role than the one the server connects as, grant that role `INSERT` on
+`events` only; do not grant it the sequence, the definer function covers it.
+
 Then point `DATABASE_URL_LOOM` / `DATABASE_URL_DOMAIN` at the restored databases and start the server.
 Check: the boot log shows no refusal, `GET /api/health` is 200, `pnpm loom:doctor` passes, and
 `pnpm loom:census` shows what you expect in flight. Executions that were running at dump time are
@@ -224,7 +253,9 @@ Notes:
 - A dump from before the 6.3 release is refused at boot; see the next section.
 - The local cluster at `~/.genui/pgdata` (`pnpm db:local:start`) is a development convenience. Back it up
   with `pg_dump` like any other database, not by copying the data directory while it runs.
-- Rehearse a restore into scratch databases (`genui_restore_check`) before you need one.
+- **Rehearse a restore before you need one.** An untested backup is a hope. Restore both dumps into scratch
+  databases (`genui_restore_check`), run the checks above including the trigger/sequence checks and
+  one real execution, then drop them. Repeat after a genUI or loom upgrade.
 
 ## Data-reset safety
 

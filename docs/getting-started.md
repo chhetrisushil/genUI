@@ -100,6 +100,10 @@ Pick one:
   default model is `gemini-2.5-flash` (`GENUI_GEMINI_MODEL`). A live key still falls back to offline
   on a quota or outage error.
 
+Quote any `.env` value containing a space, `$`, `;`, `&`, `(` or an inline `#`
+(`KEY="a value"`): the server reads `.env` with Node's `loadEnvFile` but `db:setup` runs it through
+bash `source`, and the two parse unquoted special characters differently.
+
 The rest of `.env.example` has working dev defaults. Pay attention to the two `DATABASE_URL_*` lines:
 their port must match the Postgres you start next.
 
@@ -124,7 +128,9 @@ then run plain `pnpm db:setup`. If the superuser needs a password, pass it:
 > **The port rule.** `scripts/pg-local.sh` starts the local cluster on **5433**
 > (`GENUI_PG_LOCAL_PORT`). `scripts/db-setup.sh` defaults `PGPORT` to **5432**. `.env.example` points
 > the URLs at 5433. So for the local cluster always run `PGPORT=5433 pnpm db:setup` (or put
-> `PGPORT=5433` in `.env`, which the script sources). Forgetting it sends `db:setup` to whatever is
+> `PGPORT=5433` in `.env`, which the script sources). Precedence is **command line > `.env` > default**,
+> so an explicit `PGPORT=...` on the command line always wins over `.env`; the script prints which source
+> each value came from, and `scripts/db-setup.sh --print-target` shows it without connecting. Forgetting it sends `db:setup` to whatever is
 > on 5432, and it prints its target (`==> Target Postgres: host:port`) so you can see that before it
 > does anything. The server's built-in fallback when `DATABASE_URL_*` is unset is also 5432.
 

@@ -6,27 +6,51 @@
 # PORT: this script defaults PGPORT to 5432 (a system Postgres). The dedicated local cluster
 # started by `pnpm db:local:start` (scripts/pg-local.sh) listens on 5433, so for it run
 #   PGPORT=5433 pnpm db:setup
-# (or put PGPORT=5433 in .env, which this script sources). It connects as PGSUPERUSER
+# (or put PGPORT=5433 in .env, which this script sources). Precedence: command line > .env > default.
+# `scripts/db-setup.sh --print-target` (or DRY_RUN=1) prints the resolved target and exits before connecting.
+# It connects as PGSUPERUSER
 # (default postgres) with PGSUPERPASS (default empty - fine for the trust-auth local cluster);
 # there is no interactive password prompt.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# Precedence for PGHOST / PGPORT / PGSUPERUSER / PGSUPERPASS: command line > .env > default.
+# (bash 3.2 compatible: no associative arrays.) Snapshot what the caller exported, source .env,
+# then restore the caller's values.
+for v in PGHOST PGPORT PGSUPERUSER PGSUPERPASS; do
+  if [ -n "${!v+x}" ]; then
+    eval "CLI_$v=\${$v}; CLISET_$v=1"
+  fi
+done
 if [ -f .env ]; then
   set -a
   # shellcheck disable=SC1091
   source .env
   set +a
 fi
+resolve() { # name default -> sets $name and src_$name
+  local v="$1" def="$2" cs="CLISET_$1" cv="CLI_$1"
+  if [ -n "${!cs+x}" ]; then printf -v "$v" '%s' "${!cv}"; printf -v "src_$v" '%s' "command line"
+  elif [ -n "${!v+x}" ]; then printf -v "src_$v" '%s' ".env"
+  else printf -v "$v" '%s' "$def"; printf -v "src_$v" '%s' "default"; fi
+}
+resolve PGHOST localhost
+resolve PGPORT 5432
+resolve PGSUPERUSER postgres
+resolve PGSUPERPASS ""
+export PGHOST PGPORT PGSUPERUSER PGSUPERPASS
 
 PGBIN="${PGBIN:-/Library/PostgreSQL/17/bin}"
-if [ ! -x "$PGBIN/psql" ]; then PGBIN="$(dirname "$(command -v psql)")"; fi
-PGHOST="${PGHOST:-localhost}"
-PGPORT="${PGPORT:-5432}"
-SUPERUSER="${PGSUPERUSER:-postgres}"
+SUPERUSER="$PGSUPERUSER"
 GENUI_PG_PASSWORD="${GENUI_PG_PASSWORD:-genui_dev_password}"
 
-echo "==> Target Postgres: ${PGHOST}:${PGPORT} (the local cluster is on 5433; set PGPORT=5433 for it)"
+# Printed BEFORE anything destructive (this script resets the domain seed data). Never prints a password.
+echo "==> Target Postgres: ${PGHOST}:${PGPORT} as '$SUPERUSER'"
+echo "    PGHOST from ${src_PGHOST}; PGPORT from ${src_PGPORT}; PGSUPERUSER from ${src_PGSUPERUSER}; PGSUPERPASS from ${src_PGSUPERPASS}"
+echo "    (the local cluster is on 5433: PGPORT=5433 pnpm db:setup)"
+if [ "${1:-}" = "--print-target" ] || [ "${DRY_RUN:-}" = "1" ]; then exit 0; fi
+
+if [ ! -x "$PGBIN/psql" ]; then PGBIN="$(dirname "$(command -v psql)")"; fi
 echo "==> Creating role 'genui' + databases (as superuser '$SUPERUSER'; password from PGSUPERPASS, default empty)"
 PGPASSWORD="${PGSUPERPASS:-}" "$PGBIN/psql" -h "$PGHOST" -p "$PGPORT" -U "$SUPERUSER" -d postgres -v ON_ERROR_STOP=1 <<SQL
 DO \$\$ BEGIN
