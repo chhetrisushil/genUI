@@ -75,15 +75,16 @@ tool-watch scan single-fires through an advisory lock. Requirements:
   characters is ignored and silently replaced by an ephemeral per-boot value** (a warning is logged; only
   `GENUI_AUTH_SECRET` also refuses to start in production). A too-short secret therefore looks set but
   changes on every restart: sessions and in-flight grants die on each boot, and replicas never agree.
-- **Sign-in is an open gap for the bundled UIs.** The default `GENUI_AUTH_MODE=open` lets anyone sign in
-  as any known user, so it is not for an exposed deployment. `GENUI_AUTH_MODE=password` (with
-  `GENUI_BOOTSTRAP_ADMIN` for the first admin) works for **API clients only today**: the bundled
-  studio, authoring and terminal UIs post just `{userId}`, get a 401, and their user pickers cannot list
-  users in password mode (`GET /api/users` needs auth). So either front the bundled UIs with something
-  that authenticates before the request reaches genUI (network-level access control, an authenticating
-  reverse proxy), or put your identity provider behind `verifyCredential()` and use your own client. Do
-  not enable password mode and expect the bundled UIs to work. See
-  [user-guide.md](./user-guide.md#signing-in).
+- **Turn on real sign-in.** The default `GENUI_AUTH_MODE=open` lets anyone sign in as any known user,
+  so it is not for an exposed deployment. Set `GENUI_AUTH_MODE=password` (with `GENUI_BOOTSTRAP_ADMIN`
+  for the first admin and `POST /api/admin/users/:id/password` for the rest): the bundled studio,
+  authoring and terminal UIs then show a user + password form, and a failed attempt is one generic 401
+  that cannot tell an unknown user from a wrong password. Or put your identity provider behind
+  `verifyCredential()`, or front genUI with an authenticating reverse proxy. **Password mode has no
+  login rate limiting or lockout, and each attempt runs a synchronous scrypt, which blocks the event
+  loop for its duration**: rate-limit `POST /api/auth/login` per client IP and per user id at your
+  reverse proxy or gateway, and serve genUI over TLS only (the password travels in the request body).
+  See [user-guide.md](./user-guide.md#signing-in).
 - `GENUI_ADMIN_USERS` set to your admins (the default is the demo user `alice`).
 - Real `DATABASE_URL_LOOM` / `DATABASE_URL_DOMAIN` and a changed `GENUI_PG_PASSWORD` (the `.env.example`
   password is public).

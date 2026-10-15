@@ -5,9 +5,11 @@
 export {
   GenUIClient,
   ApiError,
+  isInvalidCredentials,
   WriteTimeoutError,
   DEFAULT_WRITE_TIMEOUT_MS,
 } from "./GenUIClient.js";
+export { signInWithPassword, type SignInOutcome } from "./signIn.js";
 export { createSignal, type Signal } from "./signals.js";
 export {
   createDashboardHydration,

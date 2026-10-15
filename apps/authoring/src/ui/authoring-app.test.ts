@@ -309,3 +309,73 @@ describe("authoring-app", () => {
     expect(seen.some((s) => s.url.includes("/preview") || s.url.endsWith("/op"))).toBe(false);
   });
 });
+
+describe("authoring-app — password mode", () => {
+  const PASSWORD = "hunter2-secret";
+  let loginBodies: unknown[];
+  beforeEach(() => {
+    loginBodies = [];
+    seen = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: { method?: string; body?: string }) => {
+        seen.push({ method: init?.method ?? "GET", url });
+        const path = url.split("?")[0] as string;
+        if (path === "/api/auth/mode") return json({ authMode: "password" });
+        if (path === "/api/users") return json({ error: "not authenticated" }, 401);
+        if (path === "/api/auth/login") {
+          const body = JSON.parse(init?.body ?? "{}") as { userId: string; password?: string };
+          loginBodies.push(body);
+          return body.userId === "alice" && body.password === PASSWORD
+            ? json({ token: "t", user: { id: "alice", name: "Alice" } })
+            : json({ error: "invalid credentials" }, 401);
+        }
+        if (path === "/api/authoring/blueprints") return json({ blueprints: [] });
+        if (path === "/api/authoring/tools") return json({ tools: [] });
+        return json({ error: `unscripted ${url}` }, 404);
+      })
+    );
+  });
+
+  const submit = async (root: ShadowRoot, user: string, pw: string): Promise<HTMLInputElement> => {
+    await vi.waitFor(() => expect(root.querySelector('input[type="password"]')).not.toBeNull());
+    (root.querySelector('input[name="username"]') as HTMLInputElement).value = user;
+    const pwInput = root.querySelector('input[name="password"]') as HTMLInputElement;
+    pwInput.value = pw;
+    (root.querySelector("form") as HTMLFormElement).requestSubmit();
+    return pwInput;
+  };
+
+  it("shows a password form, never the picker, and never lists users", async () => {
+    const app = document.createElement("authoring-app") as AuthoringApp;
+    document.body.append(app);
+    const root = app.shadowRoot as ShadowRoot;
+    await vi.waitFor(() => expect(root.querySelector('input[type="password"]')).not.toBeNull());
+    expect(root.textContent).not.toMatch(/Sign in as/);
+    expect(seen.some((s) => s.url === "/api/users")).toBe(false);
+  });
+
+  it("a wrong password shows one generic message and clears the field", async () => {
+    const app = document.createElement("authoring-app") as AuthoringApp;
+    document.body.append(app);
+    const root = app.shadowRoot as ShadowRoot;
+    const pwInput = await submit(root, "alice", "wrong");
+    await vi.waitFor(() => expect(root.textContent).toContain("Invalid user or password."));
+    expect(pwInput.value).toBe("");
+    expect(root.textContent).not.toContain("invalid credentials");
+    expect(sessionStorage.length).toBe(0);
+  });
+
+  it("the right password signs in, sends it only in the login body, and stores nothing", async () => {
+    const app = document.createElement("authoring-app") as AuthoringApp;
+    document.body.append(app);
+    const root = app.shadowRoot as ShadowRoot;
+    const pwInput = await submit(root, "alice", PASSWORD);
+    await vi.waitFor(() => expect(root.textContent).toContain("Alice"));
+    expect(loginBodies).toEqual([{ userId: "alice", password: PASSWORD }]);
+    expect(pwInput.value).toBe("");
+    expect(seen.some((s) => s.url.includes(PASSWORD))).toBe(false);
+    expect(JSON.stringify({ ...sessionStorage })).not.toContain(PASSWORD);
+    expect(JSON.stringify({ ...localStorage })).not.toContain(PASSWORD);
+  });
+});

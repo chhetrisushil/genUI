@@ -234,6 +234,16 @@ export interface VoteResult {
   votes: VoteRecord[];
 }
 
+/** A failed request, carrying the HTTP status so a caller can tell a 401 from an outage. */
+export class AuthoringApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number
+  ) {
+    super(message);
+  }
+}
+
 /** Transport client — Bearer-token auth, same scheme as the studio's GenUIClient. */
 export class AuthoringClient {
   private token: string | undefined;
@@ -261,7 +271,10 @@ export class AuthoringClient {
     // A 422 from `/op` is a typed refusal ({ ok:false, error }) the caller shows; every other
     // failure is an error.
     if (!res.ok && !(res.status === 422 && typeof (data as { ok?: unknown }).ok === "boolean"))
-      throw new Error((data as { error?: string }).error ?? `${res.status} ${method} ${path}`);
+      throw new AuthoringApiError(
+        (data as { error?: string }).error ?? `${res.status} ${method} ${path}`,
+        res.status
+      );
     return data as T;
   }
 
@@ -270,12 +283,32 @@ export class AuthoringClient {
     return r.users;
   }
 
-  async login(userId: string): Promise<UserInfo> {
+  /** Which sign-in the server expects (public; no token needed). */
+  async authMode(): Promise<"open" | "password"> {
+    const r = await this.request<{ authMode?: string }>("GET", "/api/auth/mode");
+    return r.authMode === "password" ? "password" : "open";
+  }
+
+  /** `password` is sent in the request body only when given (password mode); never retained. */
+  async login(userId: string, password?: string): Promise<UserInfo> {
     const r = await this.request<{ token: string; user: UserInfo }>("POST", "/api/auth/login", {
       userId,
+      ...(password !== undefined && password !== "" && { password }),
     });
     this.token = r.token;
     return r.user;
+  }
+
+  /** Revoke the token server-side (best effort) and forget it. */
+  async logout(): Promise<void> {
+    const had = this.token !== undefined;
+    try {
+      if (had) await this.request("POST", "/api/auth/logout", {});
+    } catch {
+      /* the token is forgotten locally either way; expiry bounds it server-side */
+    } finally {
+      this.token = undefined;
+    }
   }
 
   listBlueprints(): Promise<{ blueprints: LineageRecord[] }> {

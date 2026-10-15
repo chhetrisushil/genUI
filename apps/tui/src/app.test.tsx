@@ -54,3 +54,61 @@ describe("tui App — login screen smoke", () => {
     expect(lastFrame()).toContain("db:setup");
   });
 });
+
+describe("tui App — password-mode sign-in", () => {
+  const pwClient = (login: GenUIClient["login"]): GenUIClient =>
+    stubClient({
+      authMode: async () => ({ authMode: "password" as const }),
+      listUsers: async () => {
+        throw new Error("401: /api/users needs auth in password mode");
+      },
+      login,
+    });
+
+  it("shows a user + password prompt instead of the picker, and never lists users", async () => {
+    const { lastFrame } = render(
+      <App
+        client={pwClient(async () => ({ token: "t", user: USERS[0] as UserInfo }))}
+        user={null}
+        initialDashboardId={null}
+      />
+    );
+    await until(() => (lastFrame() ?? "").includes("Password"));
+    expect(lastFrame()).toContain("User");
+    expect(lastFrame()).not.toContain("Bob");
+  });
+
+  it("masks the password, sends it once, and shows one generic line on a 401", async () => {
+    const { ApiError } = await import("@genui/client");
+    const calls: unknown[][] = [];
+    const login = (async (...a: unknown[]) => {
+      calls.push(a);
+      throw new ApiError("invalid credentials", 401);
+    }) as unknown as GenUIClient["login"];
+    const { lastFrame, stdin } = render(
+      <App client={pwClient(login)} user={null} initialDashboardId={null} />
+    );
+    await until(() => (lastFrame() ?? "").includes("Password"));
+    // Ink attaches its stdin listener after the first commit: probe with one key until it lands.
+    await until(() => {
+      if (!(lastFrame() ?? "").includes("User: z")) stdin.write("z");
+      return (lastFrame() ?? "").includes("User: z");
+    });
+    await until(() => {
+      if ((lastFrame() ?? "").includes("User: z")) stdin.write("\x7f"); // erase the probe(s)
+      return !(lastFrame() ?? "").includes("User: z");
+    });
+    stdin.write("alice");
+    await until(() => (lastFrame() ?? "").includes("alice"));
+    stdin.write("\r");
+    await until(() => (lastFrame() ?? "").includes("› Password")); // focus moved to the password
+    stdin.write("hunter2-secret");
+    await until(() => (lastFrame() ?? "").includes("**************"));
+    expect(lastFrame()).not.toContain("hunter2-secret"); // echo is masked
+    stdin.write("\r");
+    await until(() => (lastFrame() ?? "").includes("Invalid user or password."));
+    expect(calls).toEqual([["alice", "hunter2-secret"]]);
+    expect(lastFrame()).not.toContain("hunter2-secret");
+    expect(lastFrame()).not.toContain("**************"); // the field was cleared after submit
+  });
+});

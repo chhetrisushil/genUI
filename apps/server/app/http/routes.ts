@@ -4,6 +4,7 @@ import { messageOf } from "@genui/i18n";
 import { type TranslateFn, msg } from "@genui/i18n";
 import { SOURCE_LOCALE } from "@genui/i18n";
 import type {
+  AuthModeResponse,
   CanonicalDataShape,
   CreateExperimentRequest,
   DashboardDetail,
@@ -287,6 +288,15 @@ export function createApiRouter(
         const token = tokenOf(req);
         if (token !== undefined) await revoke(token);
         json(res, 200, { ok: true });
+      });
+    }
+    // The sign-in surface asks this BEFORE anyone is authenticated, to choose between the demo
+    // user picker (open) and a username + password form (password). It returns the mode and
+    // nothing else: no user list, no version, no config.
+    if (method === "GET" && path === "/api/auth/mode") {
+      return handle(async () => {
+        const body: AuthModeResponse = { authMode: AUTH_MODE };
+        json(res, 200, body);
       });
     }
     // The user directory backs the demo login picker, which must load BEFORE

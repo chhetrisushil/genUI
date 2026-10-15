@@ -47,12 +47,17 @@ password (dev and demo only). With `GENUI_AUTH_MODE=password`, `POST /api/auth/l
 per-user scrypt hash, an admin sets passwords with `POST /api/admin/users/:id/password`, and
 `GENUI_BOOTSTRAP_ADMIN=userId:password` seeds the first admin.
 
-**Known gap: the bundled UIs cannot sign in at all under `GENUI_AUTH_MODE=password`.** The studio
-(`packages/client`), authoring app and terminal studio post only `{userId}` to `/api/auth/login`, the
-server answers 401 without a password, and `GET /api/users` also requires auth in this mode, so their
-user pickers cannot even list users. Password mode is therefore usable today only by API clients that
-call `POST /api/auth/login` with a password; do not switch it on for a deployment whose users rely on
-the bundled screens. A real identity provider plugs into
+**Signing in under password mode.** Every bundled UI asks the server which mode it is in
+(`GET /api/auth/mode`, public, returns only `{"authMode":"password"}`) and, in password mode, shows a
+user id and password form instead of the user picker: the studio and authoring app in the browser,
+and the terminal studio with a masked password prompt. A failed attempt shows one message, "Invalid
+user or password.", whether the user does not exist, has no password yet, or typed the wrong one. The
+password is sent once in the login request body and is never stored, logged or put in a URL; the
+field is cleared after every attempt. Because the password is not kept, a reload signs you out and
+asks again, and the **viewing as** switcher is replaced by a **Sign out** button (switching identity
+is the demo-mode lever, not a password-mode feature). The terminal studio's `--user` fast path is
+skipped in password mode. API clients call `POST /api/auth/login` with `{ "userId", "password" }`
+(`GenUIClient.login(userId, password)` does this). A real identity provider plugs into
 `verifyCredential()` in `apps/server/app/http/auth.ts`. Tokens last 12 hours by default
 (`GENUI_AUTH_TTL_SECONDS`) and logging out revokes the token durably.
 
