@@ -8,6 +8,8 @@ export default defineConfig({
   resolve: { conditions: ["require", "default"] },
   test: {
     environment: "node",
+    // Points every DB URL at an unreachable address: a unit test must never touch a database.
+    setupFiles: ["./test/unitDbBackstop.ts"],
     exclude: ["**/node_modules/**", "**/dist/**", "**/*.itest.ts", ".loom/**"],
     coverage: {
       provider: "v8",

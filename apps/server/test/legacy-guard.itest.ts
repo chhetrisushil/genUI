@@ -25,7 +25,9 @@ let pool: Pool;
 
 beforeAll(async () => {
   scratch = JSON.parse(
-    execFileSync("node", [SCRATCH, "create", "legacyguard"], { encoding: "utf8" })
+    execFileSync("node", [SCRATCH, "create", "legacyguard", String(process.pid)], {
+      encoding: "utf8",
+    })
   );
   pool = new Pool({ connectionString: scratch.url, max: 2 });
   await bootstrapLoomDb(pool);

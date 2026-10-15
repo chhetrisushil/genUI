@@ -1,7 +1,12 @@
 import { ProviderSpec } from "@loom-ui/core";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { NAMED_RESHAPER_KEYS } from "../experience/reshapers";
 import { toolProviderSpec } from "./hydrate";
+
+// toolProviderSpec is pure, but ./hydrate imports the composition root, whose stores open pools and start
+// the loom migration AT IMPORT. A unit test must not do that (it used to reach the developer's genui_loom
+// silently; the unit run's DB backstop now makes it fail), so the root is stubbed.
+vi.mock("../config", () => ({ effectRuntime: {} }));
 
 const tool = { name: "sales.summary", schemaHash: "sha256:pin" };
 

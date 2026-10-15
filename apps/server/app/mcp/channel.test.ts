@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseChannel } from "./server";
+import { parseChannel } from "./channel";
 
 // The URL is the only channel a remote host always controls: Claude's web
 // connectors take a URL and OAuth, and nothing in between. So the token may ride

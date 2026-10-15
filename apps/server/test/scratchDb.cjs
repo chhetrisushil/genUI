@@ -4,7 +4,13 @@
 // module loads (the app opens its pools at import time), i.e. synchronously, inside `vi.hoisted`.
 // That is only possible by running this as a child process (`execFileSync`).
 //
-//   node scratchDb.cjs create <tag>   -> prints {"name":..., "url":...}
+//   node scratchDb.cjs create <tag> <ownerPid>  -> prints {"name":..., "url":...}
+//                                        <ownerPid> is the LONG-LIVED process that owns the database for the
+//                                        whole run (vitest's main process, Playwright's main process): the pid
+//                                        in the name is what sweep() tests for liveness. NEVER this helper's own
+//                                        pid (it exits at once, so every database would look dead-owned and a
+//                                        concurrent run's sweep would drop a LIVE run's databases). Omitted, it
+//                                        defaults to the helper's parent, i.e. the caller.
 //   node scratchDb.cjs drop <name>
 //   node scratchDb.cjs sweep <tag>    -> drops every genui_<tag>_<pid>_* whose pid is no longer alive
 //                                        (what a crashed run leaves behind); prints the names dropped
@@ -40,8 +46,14 @@ const candidates = [
   { url: withDatabase(base, "postgres", "postgres"), asOwner: false },
 ];
 
-async function create(tag) {
-  const name = `genui_${tag}_${process.pid}_${Math.random().toString(36).slice(2, 8)}`;
+function parseOwner(ownerPid) {
+  const pid = ownerPid === undefined ? process.ppid : Number(ownerPid);
+  if (!Number.isInteger(pid) || pid <= 0) throw new Error(`bad owner pid ${ownerPid}`);
+  return pid;
+}
+
+async function create(tag, ownerPid) {
+  const name = `genui_${tag}_${parseOwner(ownerPid)}_${Math.random().toString(36).slice(2, 8)}`;
   if (!/^[a-z0-9_]+$/.test(name)) throw new Error(`bad scratch name ${name}`);
   let lastErr;
   for (const cand of candidates) {
@@ -79,48 +91,64 @@ async function drop(name) {
   throw new Error(`could not drop scratch database ${name}; drop it by hand`);
 }
 
+function pidAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return e.code === "EPERM"; // exists but not ours: alive
+  }
+}
+
 // ASSUMPTION: the sweeper shares a pid namespace with every run that uses this cluster (one dev
-// machine, or a per-job CI database service). A database whose creating pid is not alive HERE is a
-// leftover of a dead run. Do not point two hosts/containers at one cluster's scratch databases: a
-// live run elsewhere would look dead here and its database would be dropped.
-async function sweep(tag) {
+// machine, or a per-job CI database service). A database whose OWNER pid (the one `create` was given,
+// see above) is not alive HERE is a leftover of a dead run. Do not point two hosts/containers at one
+// cluster's scratch databases: a live run elsewhere would look dead here and its database would be dropped.
+// `deps` is injectable for the unit test: { list(tag) -> names, isAlive(pid), drop(name) }.
+async function sweepWith(tag, deps) {
   if (!/^[a-z0-9]+$/.test(tag ?? "")) throw new Error(`bad tag ${tag}`);
   const dropped = [];
+  const re = new RegExp(`^genui_${tag}_(\\d+)_[a-z0-9]{6}$`);
+  for (const name of await deps.list(tag)) {
+    const m = re.exec(name);
+    if (!m) continue;
+    if (deps.isAlive(Number(m[1]))) continue;
+    await deps.drop(name);
+    dropped.push(name);
+  }
+  return dropped;
+}
+
+async function listScratch(tag) {
   const admin = new Pool({ connectionString: candidates[0].url, max: 1 });
-  let names;
   try {
     const { rows } = await admin.query("SELECT datname FROM pg_database WHERE datname LIKE $1", [
       `genui\\_${tag}\\_%`,
     ]);
-    names = rows.map((r) => r.datname);
+    return rows.map((r) => r.datname);
   } finally {
     await admin.end().catch(() => {});
   }
-  for (const name of names) {
-    const m = new RegExp(`^genui_${tag}_(\\d+)_[a-z0-9]{6}$`).exec(name);
-    if (!m) continue;
-    let alive = true;
-    try {
-      process.kill(Number(m[1]), 0);
-    } catch (e) {
-      alive = e.code === "EPERM"; // exists but not ours: alive
-    }
-    if (alive) continue;
-    await drop(name);
-    dropped.push(name);
-  }
+}
+
+async function sweep(tag) {
+  const dropped = await sweepWith(tag, { list: listScratch, isAlive: pidAlive, drop });
   process.stdout.write(JSON.stringify(dropped));
 }
 
-const [op, arg] = process.argv.slice(2);
-(op === "create"
-  ? create(arg)
-  : op === "drop"
-    ? drop(arg)
-    : op === "sweep"
-      ? sweep(arg)
-      : Promise.reject(new Error("usage: create <tag> | drop <name> | sweep <tag>"))
-).catch((e) => {
-  console.error(e.message);
-  process.exit(1);
-});
+if (require.main !== module) {
+  module.exports = { sweepWith, pidAlive, parseOwner };
+} else {
+  const [op, arg, arg2] = process.argv.slice(2);
+  (op === "create"
+    ? create(arg, arg2)
+    : op === "drop"
+      ? drop(arg)
+      : op === "sweep"
+        ? sweep(arg)
+        : Promise.reject(new Error("usage: create <tag> [ownerPid] | drop <name> | sweep <tag>"))
+  ).catch((e) => {
+    console.error(e.message);
+    process.exit(1);
+  });
+}
