@@ -1,29 +1,42 @@
 import type { Pool } from "pg";
 import { describe, expect, it } from "vitest";
-import { bootstrapLoomDb, dropLegacyObjectsForTest } from "./db";
+import { assertTestPool, bootstrapLoomDb, dropLegacyObjectsForTest, resetAppTables } from "./db";
 import { assertScratchOnly, assertTestDbTarget, targetFromUrl } from "./testDbGuard";
 
 const T = { VITEST: "true" } as const;
 const dev = { database: "genui_loom", host: "127.0.0.1", port: 5433 };
 
 describe("the test-DB guard in front of dropLegacyObjectsForTest", () => {
-  it("allows the local dev default, a scratch database, and the explicit test URL", () => {
-    expect(() => assertTestDbTarget(dev, T)).not.toThrow();
-    expect(() => assertTestDbTarget({ ...dev, host: "localhost" }, T)).not.toThrow();
+  it("allows only a scratch database (local, or on the explicit test URL's server)", () => {
+    for (const host of ["127.0.0.1", "localhost"])
+      expect(() =>
+        assertTestDbTarget({ ...dev, host, database: "genui_intl_4242_ab12cd" }, T)
+      ).not.toThrow();
     expect(() =>
       assertTestDbTarget({ ...dev, database: "genui_legacyguard_4242_ab12cd", port: 6000 }, T)
     ).not.toThrow();
     const env = { ...T, TEST_DATABASE_URL_LOOM: "postgres://u:secret@db.ci.internal:5432/ci_loom" };
     const ci = { database: "ci_loom", host: "db.ci.internal", port: 5432, user: "u" };
-    expect(() => assertTestDbTarget(ci, env)).not.toThrow();
     // a scratch database on the explicit test URL's server
+    expect(() => assertTestDbTarget({ ...ci, database: "genui_intl_9_zz09aa" }, env)).not.toThrow();
+    // ...but NOT the named database that URL points at, and NOT the developer's databases
+    expect(() => assertTestDbTarget(ci, env)).toThrow(/not an allowed|only a scratch/);
+    expect(() => assertTestDbTarget(dev, T)).toThrow(/only a scratch database/);
+    expect(() => assertTestDbTarget({ ...dev, database: "genui_domain" }, T)).toThrow(
+      /only a scratch database/
+    );
     expect(() =>
-      assertTestDbTarget({ ...ci, database: "genui_localization_9_zz09aa" }, env)
-    ).not.toThrow();
+      assertTestDbTarget(dev, {
+        ...T,
+        TEST_DATABASE_URL_LOOM: "postgres://u@127.0.0.1:5433/genui_loom",
+      })
+    ).toThrow(/only a scratch database/);
   });
 
   it("e2e context (GENUI_E2E=1) counts as a test context", () => {
-    expect(() => assertTestDbTarget(dev, { GENUI_E2E: "1" })).not.toThrow();
+    expect(() =>
+      assertTestDbTarget({ ...dev, database: "genui_e2el_1_abcdef" }, { GENUI_E2E: "1" })
+    ).not.toThrow();
   });
 
   it("refuses outside a test context", () => {
@@ -34,16 +47,14 @@ describe("the test-DB guard in front of dropLegacyObjectsForTest", () => {
 
   it("refuses a database that is not allowed, and names only the database", () => {
     expect(() => assertTestDbTarget({ ...dev, database: "genui_prod" }, T)).toThrow(
-      /database "genui_prod".*not an allowed test database/
+      /database "genui_prod".*only a scratch database/
     );
-    // allowed name, wrong port
-    expect(() => assertTestDbTarget({ ...dev, port: 5432 }, T)).toThrow(/not an allowed/);
     // a name that merely resembles a scratch name
     expect(() => assertTestDbTarget({ ...dev, database: "genui_loom_backup" }, T)).toThrow(
-      /not an allowed/
+      /only a scratch/
     );
     expect(() => assertTestDbTarget({ ...dev, database: "genui_x_1_abcde" }, T)).toThrow(
-      /not an allowed/
+      /only a scratch/
     );
   });
 
@@ -56,7 +67,7 @@ describe("the test-DB guard in front of dropLegacyObjectsForTest", () => {
         { database: "genui_a_1_abcdef", host: "prod-db.example.com", port: 5433 },
         T
       )
-    ).toThrow(/not an allowed/);
+    ).toThrow(/only a scratch/);
   });
 
   it("an explicit URL allows only its own database, and an error never carries the URL or password", () => {
@@ -106,7 +117,7 @@ describe("the test-DB guard in front of dropLegacyObjectsForTest", () => {
       },
     } as unknown as Pool;
     await expect(bootstrapLoomDb(pool)).rejects.toThrow(/not allowed|refusing/);
-    expect(seen).toEqual(["SELECT current_database() AS db"]);
+    expect(seen).toEqual([]); // refused from the connection string: not even a SELECT was sent
   });
 
   it("dropLegacyObjectsForTest throws BEFORE any DROP on a pool aimed at a disallowed database", async () => {
@@ -124,17 +135,79 @@ describe("the test-DB guard in front of dropLegacyObjectsForTest", () => {
       dropLegacyObjectsForTest(
         fakePool("postgres://u:pw@prod.example.com:5432/genui_loom", "genui_loom")
       )
-    ).rejects.toThrow(/not an allowed test database/);
+    ).rejects.toThrow(/only a scratch database/);
     // an allowed host with a name outside the allowlist
     await expect(
       dropLegacyObjectsForTest(fakePool("postgres://u:pw@127.0.0.1:5433/genui_prod", "genui_prod"))
     ).rejects.toThrow(/genui_prod/);
     expect(statements.filter((q) => /DROP|ALTER/i.test(q))).toEqual([]);
-    // and the allowed dev default does run
+    // the developer's own database is refused too, with no statement sent at all
+    await expect(
+      dropLegacyObjectsForTest(fakePool("postgres://u:pw@127.0.0.1:5433/genui_loom", "genui_loom"))
+    ).rejects.toThrow(/only a scratch database/);
+    expect(statements).toEqual([]);
+    // a scratch database does run
     await dropLegacyObjectsForTest(
-      fakePool("postgres://u:pw@127.0.0.1:5433/genui_loom", "genui_loom")
+      fakePool("postgres://u:pw@127.0.0.1:5433/genui_intl_1_abcdef", "genui_intl_1_abcdef")
     );
     expect(statements.some((q) => /DROP TABLE/.test(q))).toBe(true);
+  });
+});
+
+describe("resetAppTables and the pool guard refuse the developer's database WITHOUT executing SQL", () => {
+  const spyPool = (url: string, db: string) => {
+    const statements: string[] = [];
+    const pool = {
+      options: { connectionString: url },
+      query: async (sql: string) => {
+        statements.push(sql);
+        return { rows: [{ db, tablename: "dashboards" }] };
+      },
+    } as unknown as Pool;
+    return { pool, statements };
+  };
+
+  it.each([
+    ["genui_loom", "postgres://genui:pw@127.0.0.1:5433/genui_loom?sslmode=disable"],
+    ["genui_loom", "postgres://genui:pw@localhost:5433/genui_loom"],
+    ["genui_domain", "postgres://genui:pw@127.0.0.1:5433/genui_domain"],
+    ["genui_loom", "postgres://genui:pw@db.ci.internal:5432/genui_loom"],
+  ])("resetAppTables on %s (%s) throws before any statement", async (db, url) => {
+    const { pool, statements } = spyPool(url, db);
+    await expect(resetAppTables(pool)).rejects.toThrow(/only a scratch database/);
+    expect(statements).toEqual([]); // no SELECT, and above all no TRUNCATE
+  });
+
+  it("a URL that LIES (scratch-looking) is still caught by the server's own current_database()", async () => {
+    const { pool, statements } = spyPool(
+      "postgres://genui:pw@127.0.0.1:5433/genui_intl_1_abcdef",
+      "genui_loom"
+    );
+    await expect(resetAppTables(pool)).rejects.toThrow(/only a scratch database/);
+    expect(statements.filter((q) => /TRUNCATE/i.test(q))).toEqual([]);
+    expect(statements).toEqual(["SELECT current_database() AS db"]);
+  });
+
+  it("resetAppTables DOES truncate on a scratch database (the guard is not vacuous)", async () => {
+    const { pool, statements } = spyPool(
+      "postgres://genui:pw@127.0.0.1:5433/genui_intl_1_abcdef",
+      "genui_intl_1_abcdef"
+    );
+    await resetAppTables(pool);
+    expect(statements.some((q) => /^TRUNCATE app\.dashboards/.test(q))).toBe(true);
+  });
+
+  it("assertTestPool refuses a pool configured by host/database options only", async () => {
+    const statements: string[] = [];
+    const pool = {
+      options: { host: "127.0.0.1", port: 5433, database: "genui_loom" },
+      query: async (sql: string) => {
+        statements.push(sql);
+        return { rows: [{ db: "genui_loom" }] };
+      },
+    } as unknown as Pool;
+    await expect(assertTestPool(pool)).rejects.toThrow(/only a scratch database/);
+    expect(statements).toEqual([]);
   });
 });
 

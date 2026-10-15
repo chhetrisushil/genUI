@@ -118,7 +118,7 @@ pnpm probe https://genui.example.com --skip-generate   # read-only, safe to poll
 | Knob | Effect |
 |---|---|
 | `GENUI_LLM_OFFLINE=1` | Deterministic `OfflineLlmProvider` — no Gemini, no key needed. **Required** for hermetic runs. |
-| `TEST_DATABASE_URL_LOOM` / `_DOMAIN` | Dedicated test DBs (CI). The harness reads these first, then `DATABASE_URL_*`, then the `:5433` dev default. |
+| `TEST_DATABASE_URL_LOOM` / `_DOMAIN` | Tell the integration run WHICH SERVER to create its scratch pair on (then `DATABASE_URL_*`, then the `:5433` dev default). The run overrides all four with the scratch URLs; it never uses the named database they point at. |
 | `GENUI_LLM_TIMING=1` | Logs per-model-call latency + thinking tokens (perf investigation). |
 | `GENUI_AUTH_MODE=open` (default) | Any known userId logs in with no password — `alice` (all regions) / `bob` (EMEA-only). |
 
@@ -196,8 +196,12 @@ READY PR (open PRs as drafts). It is hermetic (`GENUI_LLM_OFFLINE=1`, a Postgres
   CI checks it out + builds it (needs `LOOM_REPO_TOKEN`).
 - **PGPORT mismatch**: `db-setup.sh` defaults to `:5432`, but the local cluster runs
   on `:5433` — run `PGPORT=5433 pnpm db:setup`.
-- **Integration runs re-seed the domain DB** (idempotent drop+recreate) and migrate
-  the loom DB — harmless (always the deterministic seed), but don't point them at a DB
-  whose data you care about; CI uses dedicated `TEST_DATABASE_URL_*` DBs.
+- **Integration runs use their own scratch databases.** `vitest.integration.config.ts`'s globalSetup
+  (`test/integrationGlobalSetup.ts`) creates `genui_intl_<pid>_<rand>` (loom + app schema) and
+  `genui_intd_<pid>_<rand>` (domain) with `test/scratchDb.cjs`, points every URL at them, and drops them
+  at the end; a SIGKILL'd run is swept by dead pid at the next start. Your dev `genui_loom` /
+  `genui_domain` are never touched: `resetAppTables`, `seedDomainDb`, `bootstrapLoomDb` and
+  `dropLegacyObjectsForTest` all go through `test/testDbGuard.ts`, which refuses any database that is not a
+  scratch one (before sending a single statement). The server must be up (`pnpm db:local:start`).
 - **e2e is selector-only by design** — brittle to copy/markup changes. Prefer
   role/text; keep any nested-shadow paths in one place.
