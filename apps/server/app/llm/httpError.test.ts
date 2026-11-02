@@ -4,13 +4,13 @@ import { TypedFailure } from "@loom/core";
 import { LlmHttpError } from "@loom/llm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { middleware } from "../middleware";
-import { GeminiJsonProvider, isApiKeyInvalid, isClientHttpError } from "./provider";
+import { GeminiJsonProvider, googleCodesOf, isClientHttpError } from "./provider";
 
 // ── A non-retryable Gemini answer is loom's typed LlmHttpError, never the body ──
 // The body of an error response can echo the prompt, and an Error message lands
-// in logs and in the event log, so nothing of it may ride on the thrown error.
-// `kind: "auth"` is what makes agentLoop$ stop on a refused key instead of
-// handing the failure back to the model as a tool error.
+// in logs and in the event log, so nothing of it may ride on the thrown error
+// except Google's fixed enum codes (error.status, ErrorInfo.reason), which are
+// what an operator needs to tell "bad key" from "model not found".
 
 const PROMPT_ECHO = "SECRET-PROMPT-TEXT-7f3a";
 
@@ -78,6 +78,7 @@ describe("GeminiJsonProvider non-retryable errors", () => {
     expect(err).toBeInstanceOf(LlmHttpError);
     expect(err).toMatchObject({ status: 400, provider: "gemini", kind: "auth" });
     expect((err as Error).message).not.toContain(PROMPT_ECHO);
+    expect((err as Error).message).toBe("Gemini API error 400 (INVALID_ARGUMENT, API_KEY_INVALID)");
   });
 
   it("a 403 is kind auth", async () => {
@@ -99,20 +100,36 @@ describe("GeminiJsonProvider non-retryable errors", () => {
   });
 });
 
-describe("isApiKeyInvalid", () => {
-  it("reads only the ErrorInfo reason", () => {
-    expect(isApiKeyInvalid(BAD_KEY_BODY)).toBe(true);
-    expect(isApiKeyInvalid(BAD_REQUEST_BODY)).toBe(false);
-    expect(isApiKeyInvalid("not json")).toBe(false);
-    expect(isApiKeyInvalid("null")).toBe(false);
+describe("googleCodesOf", () => {
+  it("returns only Google's enum codes, never the free-text message", () => {
+    expect(googleCodesOf(BAD_KEY_BODY)).toEqual({
+      status: "INVALID_ARGUMENT",
+      reasons: ["API_KEY_INVALID"],
+    });
+    expect(googleCodesOf(BAD_REQUEST_BODY)).toEqual({ status: "INVALID_ARGUMENT", reasons: [] });
+    expect(googleCodesOf("not json")).toEqual({ reasons: [] });
+    expect(googleCodesOf("null")).toEqual({ reasons: [] });
+  });
+
+  it("drops a code field that carries anything but an upper-snake enum", () => {
+    const body = JSON.stringify({
+      error: {
+        status: `echo ${PROMPT_ECHO}`,
+        details: [{ "@type": "type.googleapis.com/google.rpc.ErrorInfo", reason: PROMPT_ECHO }],
+      },
+    });
+    expect(googleCodesOf(body)).toEqual({ reasons: [] });
   });
 });
 
 describe("retry middleware skips a model-API client error", () => {
-  it("classifies 3xx/4xx (but not 429 or 5xx) as client errors", () => {
+  it("classifies 3xx/4xx as client errors, but not the transient 408/409/429/499 or 5xx", () => {
     expect(isClientHttpError(new LlmHttpError("gemini", 400, "auth"))).toBe(true);
+    expect(isClientHttpError(new LlmHttpError("gemini", 404))).toBe(true);
     expect(isClientHttpError(new LlmHttpError("gemini", 302))).toBe(true);
-    expect(isClientHttpError(new LlmHttpError("gemini", 429))).toBe(false);
+    for (const transient of [408, 409, 429, 499]) {
+      expect(isClientHttpError(new LlmHttpError("gemini", transient))).toBe(false);
+    }
     expect(isClientHttpError(new LlmHttpError("gemini", 500))).toBe(false);
     expect(isClientHttpError(new TypedFailure("x", {}))).toBe(false);
   });

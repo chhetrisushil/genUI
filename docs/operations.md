@@ -165,6 +165,12 @@ pnpm loom:recover                # dry run: what a recovery pass WOULD re-drive
 pnpm loom:recover -- --apply     # re-drive executions whose lease expired
 ```
 
+Run `loom:recover -- --apply` with the **production environment**, `GENUI_DELEGATION_SECRET`
+included. It loads `app/config.ts`, whose child supervisor restores a recovered capability child's
+grants from a ref MACed under that secret. From a shell without it (and without `NODE_ENV=production`,
+so nothing refuses), the secret is a fresh random value, no child's ref verifies, and every
+re-driven child has all its effects denied: the work is lost, not escalated.
+
 `doctor` is the CI gate: every check that reads the composition runs against the real one, so a
 skipped check means an input genuinely is not wired, not that the config was never loaded. Two are
 skipped by design (no agent memory store, no encrypting store), which is what "2 could not run" means.
