@@ -172,40 +172,51 @@ export function isQuotaError(err: unknown): boolean {
 }
 
 /**
- * A non-retryable HTTP answer from the model API: a 3xx or a 4xx other than the
- * 429 the provider already backed off on. Asking again sends the same request to
- * the same endpoint and gets the same answer, so the retry middleware skips it.
+ * A non-retryable HTTP answer from the model API: a 3xx, or a 4xx that asking
+ * again cannot fix (same request, same endpoint, same answer), so the retry
+ * middleware skips it. NOT included: 429 (the provider already backed off on it),
+ * and the 4xx that ARE transient: 408 (request timeout), 409 (Google's ABORTED,
+ * which Google documents as retry-able) and 499 (Google's CANCELLED).
  */
 export function isClientHttpError(err: unknown): boolean {
-  return err instanceof LlmHttpError && err.status < 500 && err.status !== 429;
+  return err instanceof LlmHttpError && err.status < 500 && !TRANSIENT_4XX.has(err.status);
 }
+
+const TRANSIENT_4XX = new Set([408, 409, 429, 499]);
 
 const ERROR_INFO_TYPE = "type.googleapis.com/google.rpc.ErrorInfo";
 
+/** A Google error code is an enum: upper-snake ASCII. Anything else is not echoed. */
+const GOOGLE_CODE = /^[A-Z][A-Z0-9_]{0,63}$/;
+
 /**
- * Does a Gemini error body name the API key itself as refused? Google answers a
- * bad key with a 400 (not 401) carrying `google.rpc.ErrorInfo.reason ===
- * "API_KEY_INVALID"`, the same signal loom's own GeminiProvider reads. Only the
- * reason is looked at; nothing of the body is kept.
+ * The fixed codes in a Gemini error body: `error.status` (e.g. INVALID_ARGUMENT,
+ * NOT_FOUND) and every `google.rpc.ErrorInfo.reason` (e.g. API_KEY_INVALID).
+ * Enum values, never prompt text, and each one is checked against GOOGLE_CODE
+ * before it is returned, so a body that put free text in those fields leaks
+ * nothing. The free-text `error.message` is never read.
  */
-export function isApiKeyInvalid(body: string): boolean {
+export function googleCodesOf(body: string): { status?: string; reasons: string[] } {
   let parsed: unknown;
   try {
     parsed = JSON.parse(body);
   } catch {
-    return false;
+    return { reasons: [] };
   }
-  const details = (parsed as { error?: { details?: unknown } } | null)?.error?.details;
-  return (
-    Array.isArray(details) &&
-    details.some(
-      (d) =>
-        typeof d === "object" &&
-        d !== null &&
-        (d as { "@type"?: unknown })["@type"] === ERROR_INFO_TYPE &&
-        (d as { reason?: unknown }).reason === "API_KEY_INVALID"
-    )
-  );
+  const error = (parsed as { error?: { status?: unknown; details?: unknown } } | null)?.error;
+  const code = (v: unknown): v is string => typeof v === "string" && GOOGLE_CODE.test(v);
+  const reasons = Array.isArray(error?.details)
+    ? error.details
+        .filter(
+          (d): d is { reason?: unknown } =>
+            typeof d === "object" &&
+            d !== null &&
+            (d as { "@type"?: unknown })["@type"] === ERROR_INFO_TYPE
+        )
+        .map((d) => d.reason)
+        .filter(code)
+    : [];
+  return { ...(code(error?.status) && { status: error.status }), reasons };
 }
 
 const sleep = (ms: number, signal?: AbortSignal): Promise<void> =>
@@ -425,17 +436,30 @@ export class GeminiJsonProvider implements LlmProvider {
 
       if (resp.ok) return resp;
 
-      // Bounded: enough for Google's error JSON (the key check parses it) and the
-      // retry hint; never kept on a thrown error except the short quota excerpt.
+      // Cut to 16 KB: enough for Google's error JSON (googleCodesOf parses it) and
+      // the retry hint. The read itself is bounded only in TIME (requestTimeoutMs),
+      // not memory: `text()` buffers the whole body before the slice.
       const text = (await resp.text()).slice(0, 16_384);
       const retryable = resp.status === 429 || resp.status === 503;
       if (!retryable) {
         // loom's typed HTTP error, NOT the body: an error body can echo the prompt,
-        // and an Error message ends up in logs and the event log. `kind: "auth"`
-        // (401/403 are set by the constructor; Google answers a bad key with a 400
-        // whose ErrorInfo names API_KEY_INVALID) makes agentLoop$ stop on a refused
-        // credential instead of feeding it back to the model as a tool error.
-        throw new LlmHttpError("gemini", resp.status, isApiKeyInvalid(text) ? "auth" : undefined);
+        // and an Error message ends up in logs and the event log (STEP_FAILED).
+        // What IS kept is Google's fixed codes (`error.status`, ErrorInfo
+        // `reason`): enum values, never prompt text, and the only clue an
+        // operator has for "model not found" vs "bad key" vs "region".
+        // `kind: "auth"` (401/403 are set by the constructor; Google answers a bad
+        // key with a 400 naming API_KEY_INVALID) is loom's classification of a
+        // refused credential. A failed MODEL call already ends an agentLoop$ turn
+        // whatever its kind, so in genUI today it is metadata, not a behaviour switch.
+        const codes = googleCodesOf(text);
+        const err = new LlmHttpError(
+          "gemini",
+          resp.status,
+          codes.reasons.includes("API_KEY_INVALID") ? "auth" : undefined
+        );
+        const shown = [codes.status, ...codes.reasons].filter((c) => c !== undefined);
+        if (shown.length > 0) err.message += ` (${shown.join(", ")})`;
+        throw err;
       }
 
       // Backoff: prefer the server's own hint, else exponential (1s,2s,4s…),

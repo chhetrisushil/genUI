@@ -96,7 +96,7 @@ counts as unset. What rotating each one invalidates is in
 | `GENUI_BOOTSTRAP_ADMIN` | unset | password mode, first boot | yes | `userId:password` seeded at boot so an admin exists to set the others' passwords. Applied only if that user has no password yet. | `apps/server/app/http/auth.ts` |
 | `GENUI_ADMIN_USERS` | `alice` | required (set it) | no | Comma-separated user ids allowed to call the `/api/admin/*` operations hooks. | `apps/server/app/http/auth.ts` |
 | `GENUI_APPROVAL_SECRET` | ephemeral per boot | recommended | yes | HMAC key for the grant that authenticates the resume settling an approval gate (K12.2). | `apps/server/app/human/approvalGrant.ts` |
-| `GENUI_DELEGATION_SECRET` | ephemeral per boot | recommended | yes | HMAC key for the delegated capability grants a child execution carries (K12.4). | `apps/server/app/capabilities/authz.ts` |
+| `GENUI_DELEGATION_SECRET` | ephemeral per boot | required (`NODE_ENV=production` refuses to start without it, >= 16 chars) | yes | HMAC key for the delegated capability grants a child execution carries (K12.4). A child that outlives a restart restores its grants from a ref MACed under it, so it must be stable across restarts and equal on every replica, and on any `loom:recover` run (see [operations.md](./operations.md#production-checklist)). | `apps/server/app/capabilities/authz.ts` |
 | `GENUI_ALLOW_SELF_APPROVAL` | unset (rule on) | no | no | `1` switches the two-person approval rule off (single-user and dev installs). Read once at boot; logged as a warning. | `apps/server/app/services/approvalPolicy.ts` |
 | `GENUI_RBAC_TTL_MS` | `5000` | no | no | Cache lifetime of a user's allowed-regions lookup, ms. | `apps/server/app/store/users.ts` |
 
@@ -104,7 +104,7 @@ counts as unset. What rotating each one invalidates is in
 
 | Variable | Default | Prod | Secret | What it does | Read at |
 |---|---|---|---|---|---|
-| `NODE_ENV` | unset | set `production` | no | `production` makes `GENUI_AUTH_SECRET` mandatory and requires the loom-ui placeholder key. `test` is used by the test seam in `apps/server/app/services/approvalPolicy.ts`. | `apps/server/app/http/auth.ts`, `apps/server/app/services/experience.ts`, `apps/server/app/services/approvalPolicy.ts` |
+| `NODE_ENV` | unset | set `production` | no | `production` makes `GENUI_AUTH_SECRET` and `GENUI_DELEGATION_SECRET` mandatory and requires the loom-ui placeholder key. `test` is used by the test seam in `apps/server/app/services/approvalPolicy.ts`. | `apps/server/app/http/auth.ts`, `apps/server/app/capabilities/authz.ts`, `apps/server/app/services/experience.ts`, `apps/server/app/services/approvalPolicy.ts` |
 | `GENUI_SANDBOX_WORKERS` | `min(4, cpus - 1)`, at least 1 | no | no | Worker threads for the QuickJS sandbox that runs script-reshaped widgets. `0` evaluates in-process (escape hatch). Anything but a non-negative integer aborts boot. | `apps/server/app/wiring.ts` |
 | `GENUI_PROFILE` | `1` | no | no | `0` removes the request profiling wrappers entirely. | `apps/server/app/profile.ts` |
 
