@@ -49,14 +49,20 @@ export { AGENT_EFFECT_IDS, AGENT_MODEL_TOOL_ID };
 /**
  * executionId → the viewer this run's MCP calls are scoped to.
  *
- * WHY A MAP AND NOT THE PRINCIPAL. `agentLoop$` dispatches tools through the
+ * WHY A MAP AND NOT ONLY THE PRINCIPAL. `agentLoop$` dispatches tools through the
  * APP's runtime, so the effect has no per-request registry to close over and the
- * viewer has to reach it some other way. K12.1's principal looks like the answer
- * and is not: loom carries it in `RunOptions`, per CALL, and does not persist it
- * — so an execution that parks on a gate and is RESUMED arrives with none. Every
- * genUI agent turn is preceded by a clarification gate, so that is the normal
- * path, not an edge case. It failed closed in production with
- * "ran with no principal" after the model had already chosen its tool.
+ * viewer has to reach it some other way. Before loom 252cf914 the K12.1 principal
+ * rode `RunOptions` per CALL and was not persisted, so an execution that parked on
+ * a gate and was RESUMED arrived with none. Every genUI agent turn is preceded by
+ * a clarification gate, so that was the normal path: it failed closed in
+ * production with "ran with no principal".
+ *
+ * loom now records the principal on EXECUTION_STARTED and rehydrates it on every
+ * resume (ADR 0111; pinned by "the principal recorded at start survives a gate
+ * resume on its own" in run-workflow/agent.test.ts). This map is kept ONLY as a
+ * bridge for runs that started under the older loom and are still parked on a
+ * gate: their log holds no principal, and a gate can wait days for a human. Remove
+ * it once no such run can remain; `ctx.principal.actor` alone is then sufficient.
  *
  * The runner body re-runs from the top on every resume and re-drive (completed
  * frames are served from the log, but the runner still executes), so populating

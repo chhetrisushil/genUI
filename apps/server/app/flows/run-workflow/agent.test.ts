@@ -230,4 +230,44 @@ describe("run-workflow — agent step (ReAct leaf)", () => {
     expect(seen).toHaveLength(1);
     expect(seen[0].__user).toBe("u_alice");
   });
+
+  it("the principal recorded at start survives a gate resume on its own (loom ADR 0111)", async () => {
+    // loom now records the principal on EXECUTION_STARTED and rehydrates it on
+    // resume. This run carries NO context.userId, so the viewerByExecution bridge
+    // in agents/loop.ts has nothing to register: __user can only come from the
+    // persisted principal. When no pre-252cf914 run can still be parked, the bridge
+    // can go and this test is what proves that is safe.
+    const seen: Record<string, unknown>[] = [];
+    const runtime = build(new StubToolProvider(), undefined, undefined, (_id, args) => {
+      seen.push(args);
+    });
+    const executionId = `wf-principal-${Math.random().toString(36).slice(2)}`;
+    await runtime.start(
+      RunWorkflowFlow as unknown as Parameters<WorkflowRuntime["start"]>[0],
+      {
+        spec: {
+          goal: "analyze after a gate",
+          steps: [
+            { id: "clarify", kind: "gate", inputs: {} },
+            { id: "a", kind: "agent", ref: "data-analyst", inputs: { prompt: "revenue?" } },
+          ],
+        },
+        context: {},
+      },
+      { executionId, principal: { actor: "u_bob" } }
+    );
+    for (let i = 0; i < 400; i++) {
+      if ((await runtime.loadState(executionId))?.status === "suspended") break;
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    // The resume carries no principal: what scopes the tool call is what the log holds.
+    await runtime.resume(executionId, { eventType: "gate", payload: { ok: true } });
+    const out = await settle(runtime, executionId);
+
+    expect(out.ok, `agent step failed: ${JSON.stringify(out.steps.map((s) => s.error))}`).toBe(
+      true
+    );
+    expect(seen).toHaveLength(1);
+    expect(seen[0].__user).toBe("u_bob");
+  });
 });

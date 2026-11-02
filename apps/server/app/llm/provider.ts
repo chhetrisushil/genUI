@@ -1,5 +1,6 @@
 import {
   type LlmCapabilities,
+  LlmHttpError,
   type LlmMediaPart,
   type LlmMessage,
   type LlmProvider,
@@ -168,6 +169,43 @@ export class LlmTimeoutError extends Error {
 
 export function isQuotaError(err: unknown): boolean {
   return err instanceof LlmQuotaError || (err as { noRetry?: boolean })?.noRetry === true;
+}
+
+/**
+ * A non-retryable HTTP answer from the model API: a 3xx or a 4xx other than the
+ * 429 the provider already backed off on. Asking again sends the same request to
+ * the same endpoint and gets the same answer, so the retry middleware skips it.
+ */
+export function isClientHttpError(err: unknown): boolean {
+  return err instanceof LlmHttpError && err.status < 500 && err.status !== 429;
+}
+
+const ERROR_INFO_TYPE = "type.googleapis.com/google.rpc.ErrorInfo";
+
+/**
+ * Does a Gemini error body name the API key itself as refused? Google answers a
+ * bad key with a 400 (not 401) carrying `google.rpc.ErrorInfo.reason ===
+ * "API_KEY_INVALID"`, the same signal loom's own GeminiProvider reads. Only the
+ * reason is looked at; nothing of the body is kept.
+ */
+export function isApiKeyInvalid(body: string): boolean {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    return false;
+  }
+  const details = (parsed as { error?: { details?: unknown } } | null)?.error?.details;
+  return (
+    Array.isArray(details) &&
+    details.some(
+      (d) =>
+        typeof d === "object" &&
+        d !== null &&
+        (d as { "@type"?: unknown })["@type"] === ERROR_INFO_TYPE &&
+        (d as { reason?: unknown }).reason === "API_KEY_INVALID"
+    )
+  );
 }
 
 const sleep = (ms: number, signal?: AbortSignal): Promise<void> =>
@@ -387,10 +425,17 @@ export class GeminiJsonProvider implements LlmProvider {
 
       if (resp.ok) return resp;
 
-      const text = (await resp.text()).slice(0, 2000);
+      // Bounded: enough for Google's error JSON (the key check parses it) and the
+      // retry hint; never kept on a thrown error except the short quota excerpt.
+      const text = (await resp.text()).slice(0, 16_384);
       const retryable = resp.status === 429 || resp.status === 503;
       if (!retryable) {
-        throw new Error(`Gemini API error ${resp.status}: ${text}`);
+        // loom's typed HTTP error, NOT the body: an error body can echo the prompt,
+        // and an Error message ends up in logs and the event log. `kind: "auth"`
+        // (401/403 are set by the constructor; Google answers a bad key with a 400
+        // whose ErrorInfo names API_KEY_INVALID) makes agentLoop$ stop on a refused
+        // credential instead of feeding it back to the model as a tool error.
+        throw new LlmHttpError("gemini", resp.status, isApiKeyInvalid(text) ? "auth" : undefined);
       }
 
       // Backoff: prefer the server's own hint, else exponential (1s,2s,4s…),

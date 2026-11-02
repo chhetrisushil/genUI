@@ -17,22 +17,39 @@ import { FLOW_GRANTS } from "./grants";
 // falls through to the ceiling alone, which is the behaviour genUI needs for the
 // paths that were never delegated to begin with.
 
-export const DELEGATION_SECRET = (() => {
-  const fromEnv = process.env.GENUI_DELEGATION_SECRET;
+/**
+ * The delegation secret. Production (NODE_ENV=production) REFUSES to start without a
+ * configured GENUI_DELEGATION_SECRET (>= 16 chars), same shape as `resolveAuthSecret`.
+ *
+ * Why it is load-bearing: a capability child is a durable execution that can outlive a
+ * restart. The kernel never logs its delegation token; on resume/recovery loom's
+ * `orchestrationPrincipalCodec` re-mints it from a ref the log DOES hold, and that ref is
+ * MACed under a key derived from THIS secret (loom R3k / ADR 0111). A per-boot secret
+ * cannot verify the ref the previous boot wrote, so the recovered child's principal is
+ * unrestorable and every effect it attempts is denied: fail-closed, but the work is lost.
+ * Across a fleet, the minting replica and the running one must agree for the same reason.
+ * Dev falls back to an ephemeral per-boot secret and warns once. Exported for tests.
+ */
+export function resolveDelegationSecret(
+  env: NodeJS.ProcessEnv,
+  warn: (msg: string) => void = console.warn
+): string {
+  const fromEnv = env.GENUI_DELEGATION_SECRET;
   if (fromEnv && fromEnv.length >= 16) return fromEnv;
-  // Dev fallback, same shape as http/auth.ts. A delegation is minted when a child
-  // starts and verified while it runs, so an ephemeral secret is coherent within
-  // one process — but a child that OUTLIVES a restart (these are durable
-  // executions, so that is normal, not exotic) would present a token minted under
-  // the old secret. loom re-derives the mint on recovery, so this stays correct;
-  // set the env var in production anyway, and across a fleet, where two replicas
-  // must agree.
-  console.warn(
-    "[authz] GENUI_DELEGATION_SECRET not set (or too short) — using an ephemeral " +
-      "per-boot secret. Set GENUI_DELEGATION_SECRET in production."
+  if (env.NODE_ENV === "production") {
+    throw new Error(
+      "[authz] GENUI_DELEGATION_SECRET is required in production (>= 16 chars): a capability " +
+        "child that outlives a restart restores its delegated grants from a ref MACed under it."
+    );
+  }
+  warn(
+    "[authz] GENUI_DELEGATION_SECRET not set (or too short) — using an ephemeral per-boot " +
+      "secret; a capability child that outlives a restart loses its grants. Set it in production."
   );
   return randomBytes(32).toString("hex");
-})();
+}
+
+export const DELEGATION_SECRET = resolveDelegationSecret(process.env);
 
 /**
  * The app's capability authorizer: delegation-aware at runtime, and INSPECTABLE

@@ -68,12 +68,13 @@ tool-watch scan single-fires through an advisory lock. Requirements:
 
 ## Production checklist
 
-- `NODE_ENV=production`. The server then **refuses to start** without `GENUI_AUTH_SECRET` of at least
-  16 characters.
+- `NODE_ENV=production`. The server then **refuses to start** without `GENUI_AUTH_SECRET` and
+  `GENUI_DELEGATION_SECRET`, each at least 16 characters.
 - Set `GENUI_AUTH_SECRET`, `GENUI_APPROVAL_SECRET`, `GENUI_DELEGATION_SECRET` to long random values from
   a secret manager, **at least 16 characters each**. A secret that is unset **or shorter than 16
-  characters is ignored and silently replaced by an ephemeral per-boot value** (a warning is logged; only
-  `GENUI_AUTH_SECRET` also refuses to start in production). A too-short secret therefore looks set but
+  characters is ignored and silently replaced by an ephemeral per-boot value** (a warning is logged; `GENUI_AUTH_SECRET`
+  and `GENUI_DELEGATION_SECRET` also refuse to start in production, because a capability child that
+  outlives a restart restores its delegated grants from a ref MACed under the delegation secret). A too-short secret therefore looks set but
   changes on every restart: sessions and in-flight grants die on each boot, and replicas never agree.
 - **Turn on real sign-in.** The default `GENUI_AUTH_MODE=open` lets anyone sign in as any known user,
   so it is not for an exposed deployment. Set `GENUI_AUTH_MODE=password` (with `GENUI_BOOTSTRAP_ADMIN`
