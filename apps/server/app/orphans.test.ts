@@ -1,14 +1,16 @@
 import { flow$, handler$, step$ } from "@loom/core";
 import { EffectRuntime } from "@loom/effect-runtime";
-import { InMemoryAsyncEventStore } from "@loom/event-runtime";
+import { InMemoryAsyncEventStore, InMemoryLeaseStore, type LeaseStore } from "@loom/event-runtime";
 import { InMemoryAsyncSnapshotStore } from "@loom/snapshot-runtime";
 import { type FlowRunner, type RegisteredFlow, WorkflowRuntime } from "@loom/workflow-runtime";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
   type FullPassState,
   type SweepWatermark,
+  clusteredPolicy,
   clusteredRule,
+  leaseEvidenceRule,
   singleNodeRule,
   startOrphanSweeper,
   sweepOrphans,
@@ -123,6 +125,7 @@ describe("sweepOrphans on a single node", () => {
       orphans: 1,
       retired: 1,
       failed: 0,
+      contended: 0,
       unreadable: 0,
       mode: "full",
     });
@@ -155,6 +158,7 @@ describe("sweepOrphans on a single node", () => {
       orphans: 0,
       retired: 0,
       failed: 0,
+      contended: 0,
       unreadable: 0,
       mode: "full",
     });
@@ -182,6 +186,7 @@ describe("sweepOrphans on a single node", () => {
       orphans: 0,
       retired: 0,
       failed: 0,
+      contended: 0,
       unreadable: 0,
       mode: "full",
     });
@@ -204,6 +209,7 @@ describe("sweepOrphans on a single node", () => {
       orphans: 1,
       retired: 0,
       failed: 0,
+      contended: 0,
       unreadable: 0,
       mode: "full",
     });
@@ -588,5 +594,225 @@ describe("startOrphanSweeper", () => {
     expect(
       lines.some((l) => /orphan sweep \(boot, full\): 1 scanned, 1 in flight, 1 retired/.test(l))
     ).toBe(true);
+  });
+});
+
+// ── Lease evidence (clustered) ───────────────────────────────────────────────
+
+describe("leaseEvidenceRule", () => {
+  const TTL = 30_000;
+  const STALE = 15 * 60_000;
+  // The lease store's clock and the replica's wall clock are DIFFERENT on purpose: the rule must
+  // judge expiry on the former only (a skewed replica must not flip a live lease to expired).
+  let storeClock: number;
+  let replicaClock: number;
+  let mono: number;
+  let leases: InMemoryLeaseStore;
+  const fallback = () => clusteredRule(STALE, () => replicaClock);
+  const rule = (store: LeaseStore = leases) =>
+    leaseEvidenceRule({
+      leases: store,
+      fallback: fallback(),
+      quietMs: TTL,
+      monotonicNow: () => mono,
+    });
+  const cand = (idleMs: number, id = "e1") => ({
+    executionId: id,
+    workflowId: "w",
+    status: "running",
+    updatedAt: replicaClock - idleMs,
+    startedAt: 0,
+  });
+
+  beforeEach(() => {
+    storeClock = 1_000_000_000;
+    replicaClock = storeClock;
+    mono = 0;
+    leases = new InMemoryLeaseStore({ now: () => storeClock });
+  });
+
+  it("EXPIRED lease → cancel at once, even though the run is fresh (no 15-minute wait)", async () => {
+    await leases.acquire("e1", "node-a", TTL);
+    storeClock += TTL + 5_000;
+    replicaClock = storeClock;
+    const reason = await rule()(cand(1_000));
+    expect(reason).toMatch(/heartbeat lease \(owner node-a\) expired 5s ago/);
+  });
+
+  it("LIVE lease + idle past the stale threshold → NOT an orphan (the veto)", async () => {
+    replicaClock += 2 * STALE;
+    await leases.acquire("e1", "node-a", TTL); // renewed "just now" on the store clock
+    // The staleness rule alone WOULD claim it ...
+    expect(fallback()(cand(STALE + 1))).toBeDefined();
+    // ... the live lease vetoes it.
+    expect(await rule()(cand(STALE + 1))).toBeUndefined();
+  });
+
+  it("NO lease + stale → falls back to the staleness rule → cancel", async () => {
+    expect(await rule()(cand(STALE + 1))).toMatch(/no event for \d+s/);
+  });
+
+  it("NO lease + fresh → keep (a driver inside loom's lazy grace window)", async () => {
+    expect(await rule()(cand(5_000))).toBeUndefined();
+  });
+
+  it("judges expiry on the STORE clock, not the replica's (skew cannot expire a live lease)", async () => {
+    await leases.acquire("e1", "node-a", TTL);
+    replicaClock += 10 * TTL; // this replica's clock races ahead; the store's does not
+    expect(await rule()(cand(1_000))).toBeUndefined();
+  });
+
+  it("an expired lease from a heuristic ('continue') owner proves nothing → staleness decides", async () => {
+    await leases.acquire("e1", "node-a~continue", TTL);
+    storeClock += TTL + 1;
+    replicaClock = storeClock;
+    expect(await rule()(cand(1_000))).toBeUndefined(); // fresh → keep
+    expect(await rule()(cand(STALE + 1))).toMatch(/no event for/); // stale → fallback cancels
+  });
+
+  it("fails closed on a store error, then waits one TTL before trusting an expired lease", async () => {
+    await leases.acquire("e1", "node-a", TTL);
+    storeClock += TTL + 1;
+    replicaClock = storeClock;
+    let broken = true;
+    const flaky: LeaseStore = Object.create(leases, {
+      get: {
+        value: async (id: string) => {
+          if (broken) throw new Error("lease store down");
+          return leases.get(id);
+        },
+      },
+    });
+    const r = rule(flaky);
+    await expect(r(cand(1_000))).rejects.toThrow(/lease store down/);
+    broken = false;
+    // Quiet period: the lease is expired but the outage just ended — a live driver may be
+    // about to renew it.
+    expect(await r(cand(1_000))).toBeUndefined();
+    mono += TTL - 1;
+    expect(await r(cand(1_000))).toBeUndefined();
+    mono += 2;
+    expect(await r(cand(1_000))).toMatch(/expired/);
+  });
+
+  it("a store with no `get` cannot tell absent from live → the staleness rule alone", async () => {
+    const noGet = Object.create(leases, { get: { value: undefined } }) as LeaseStore;
+    await leases.acquire("e1", "node-a", TTL);
+    const r = rule(noGet);
+    expect(await r(cand(1_000))).toBeUndefined();
+    expect(await r(cand(STALE + 1))).toMatch(/no event for/);
+  });
+});
+
+describe("sweepOrphans with lease evidence", () => {
+  const TTL = 30_000;
+
+  /** A sweeping runtime whose heartbeat keeper reads `leases`, over the dead process's event store. */
+  function sweeperOver(w: World, leases: LeaseStore): WorkflowRuntime {
+    const rt = new WorkflowRuntime({
+      eventStore: w.eventStore,
+      snapshotStore: new InMemoryAsyncSnapshotStore(),
+      effectRuntime: new EffectRuntime(),
+      heartbeat: { leaseStore: leases, ttlMs: TTL, nodeId: "sweeper" },
+      onWarn: () => {},
+    });
+    rt.registerFlow(HangFlow.definition, HangFlow.runner);
+    return rt;
+  }
+
+  it("cancels a run whose lease expired, even though its newest event is fresh", async () => {
+    const w = world();
+    const id = await startHanging(w);
+    let clock = Date.now();
+    const leases = new InMemoryLeaseStore({ now: () => clock });
+    await leases.acquire(id, "dead-node", TTL);
+    clock += TTL + 1_000;
+    const rt = sweeperOver(w, leases);
+    const policy = clusteredPolicy(rt, 15 * 60_000);
+
+    const summary = await sweepOrphans({ runtime: rt, source: w.eventStore, ...policy });
+
+    expect(summary).toMatchObject({ orphans: 1, retired: 1, contended: 0, failed: 0 });
+    expect((await rt.loadState(id))?.status).toBe("cancelled");
+    // The sweep's claim was released; nothing is left behind to read as live.
+    expect(await leases.get(id)).toBeNull();
+  });
+
+  it("leaves a run with a live lease alone, even when it is idle past the threshold", async () => {
+    const w = world();
+    const id = await startHanging(w);
+    const leases = new InMemoryLeaseStore();
+    await leases.acquire(id, "live-node", 10 * 60_000);
+    const rt = sweeperOver(w, leases);
+    // Threshold 1 ms: by the staleness rule alone this run is long overdue.
+    await new Promise((r) => setTimeout(r, 5));
+    const policy = clusteredPolicy(rt, 1);
+
+    const summary = await sweepOrphans({ runtime: rt, source: w.eventStore, ...policy });
+
+    expect(summary).toMatchObject({ inFlight: 1, orphans: 0, retired: 0 });
+    expect((await rt.loadState(id))?.status).toBe("running");
+  });
+
+  it("falls back to staleness with no lease: stale → cancelled, fresh → kept", async () => {
+    const w = world();
+    const stale = await startHanging(w);
+    await new Promise((r) => setTimeout(r, 15));
+    const fresh = await startHanging(w);
+    const rt = sweeperOver(w, new InMemoryLeaseStore());
+    const policy = clusteredPolicy(rt, 10);
+
+    const summary = await sweepOrphans({ runtime: rt, source: w.eventStore, ...policy });
+
+    expect(summary.retired).toBe(1);
+    expect((await rt.loadState(stale))?.status).toBe("cancelled");
+    expect((await rt.loadState(fresh))?.status).toBe("running");
+  });
+
+  it("claims before it cancels: a node that took the lease after the read wins, the run survives", async () => {
+    const w = world();
+    const id = await startHanging(w);
+    const clock = Date.now();
+    const leases = new InMemoryLeaseStore({ now: () => clock });
+    const rt = sweeperOver(w, leases);
+    // The rule saw an expired lease ...
+    const rule = async () => "lease expired";
+    // ... but by the claim another node has resumed the run and holds a live lease.
+    const claim = async (executionId: string) => {
+      await leases.acquire(executionId, "resumer", TTL);
+      return rt.acquireDriverLease(executionId);
+    };
+
+    const summary = await sweepOrphans({ runtime: rt, source: w.eventStore, rule, claim });
+
+    expect(summary).toMatchObject({ orphans: 1, retired: 0, contended: 1, failed: 0 });
+    expect((await rt.loadState(id))?.status).toBe("running");
+  });
+
+  it("a rule that throws fails closed: reported, counted failed, run left, sweep continues", async () => {
+    const w = world();
+    const a = await startHanging(w);
+    const b = await startHanging(w);
+    const errors: string[] = [];
+    let calls = 0;
+    const summary = await sweepOrphans({
+      runtime: w.after,
+      source: w.eventStore,
+      rule: async () => {
+        if (++calls === 1) throw new Error("lease store down");
+        return "orphan";
+      },
+      onError: (id) => errors.push(id),
+    });
+    expect(summary).toMatchObject({ failed: 1, retired: 1 });
+    expect(errors).toHaveLength(1);
+    const states = [(await w.after.loadState(a))?.status, (await w.after.loadState(b))?.status];
+    expect(states.sort()).toEqual(["cancelled", "running"]);
+  });
+
+  it("clusteredPolicy without a heartbeat keeper is the staleness rule alone, with no claim", () => {
+    const w = world();
+    const policy = clusteredPolicy(w.after, 60_000);
+    expect(policy.claim).toBeUndefined();
   });
 });

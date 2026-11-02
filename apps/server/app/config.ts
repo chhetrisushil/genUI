@@ -71,6 +71,32 @@ if (eventStore !== undefined) bindWriteProfiler(eventStore);
 // NOTE: main.ts runs migratePostgresStores BEFORE importing this module.
 export const app = defineConfig({
   storage: eventStore !== undefined ? { ...storage, eventStore } : storage,
+  durability: {
+    heartbeat: {
+      // Heartbeat leases (loom ADR 0130 D11) are ON by default on the `postgresStorage` preset's
+      // co-located lease store; this block only PINS the one choice genUI makes about them, so a
+      // loom default change cannot silently move it.
+      //
+      // `acquire: "lazy"` — a fresh run takes its lease only after ~10 s (resume, restore,
+      // successors and timer fires lease eagerly). Why not "eager":
+      //  - Cost. loom measured eager at 25-30% no-op overhead on Postgres (a lease write plus a
+      //    delete per run). genUI's runs include many SHORT ones — dashboard hydration starts one per
+      //    view and finishes in well under 10 s — so lazy makes the
+      //    bulk of them cost the lease store nothing, while eager would add two writes to the hot
+      //    read path to protect almost none of them.
+      //  - What eager would buy is small. Runs longer than 10 s (generation, agent loops, the ones
+      //    worth protecting) are leased either way. The only runs eager adds evidence for are
+      //    drivers that die INSIDE their first 10 s: the orphan sweep (orphans.ts) cancels those on
+      //    its staleness rule (GENUI_ORPHAN_STALE_MS) instead of at lease expiry — late, never
+      //    wrong, and the same outcome as before leases existed. A lease-less run is never READ as
+      //    live, so a run that is silently live in that window is vetoed by nothing — but it is
+      //    also < 10 s old, far inside the staleness threshold, so it cannot be claimed.
+      //  - The wrong-claim risk (cancelling a slow LIVE run) lives in long runs, which are leased.
+      // Flip to "eager" if the no-lease band shows up in `pnpm loom:census` as a real population of
+      // long-lived stuck runs; `pnpm loom:doctor` reports the active mode.
+      acquire: "lazy",
+    },
+  },
   // Determinism gate: loom analyzes every registered flow for nondeterminism
   // (Date.now/Math.random leaking into recorded steps), loop-identity issues and
   // suspension safety, reporting at boot.

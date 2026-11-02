@@ -198,8 +198,21 @@ instead: durable, audited with a reason, fenced so a zombie cannot write, and th
 it.
 
 - On a single node the rule is exact (newest event predates this boot).
-- Under `GENUI_CLUSTER=1` it is a staleness threshold (`GENUI_ORPHAN_STALE_MS`, default 15 min) applied
-  at boot and every `GENUI_ORPHAN_SWEEP_MS` (default 10 min; `0` means boot only).
+- Under `GENUI_CLUSTER=1` it reads the run's **heartbeat lease** (loom ADR 0130 D11) as evidence, applied
+  at boot and every `GENUI_ORPHAN_SWEEP_MS` (default 10 min; `0` means boot only):
+  - a **live** lease (unexpired on the lease store's own DB clock) means the run is **not** an orphan,
+    however long it has been idle, so a slow but live run on another replica is never cancelled;
+  - an **expired** lease means the driver stopped renewing for a full TTL (30 s): the run is cancelled
+    at once, with no wait for the staleness threshold;
+  - **no lease** (a driver that died in loom's first ~10 s lazy-acquire window, `acquire: "lazy"` in
+    `app/config.ts`, or a run from before leases) falls back to staleness: no event for
+    `GENUI_ORPHAN_STALE_MS` (default 15 min).
+
+  The sweep claims the lease before cancelling, so a node that resumes the run in between wins and the
+  run is left alone (logged as "held by a live owner"). A lease-store read error leaves the run untouched
+  (fail closed), and for one TTL after the store recovers expired leases are not yet trusted. With
+  heartbeat disabled the rule is the staleness threshold alone. The sweep only ever cancels; it never
+  re-drives.
 - `GENUI_ORPHAN_SWEEP=0` turns it off.
 - It runs after the listener is up, detached, folds one execution at a time with a yield each batch, and
   is incremental (only executions touched since the last complete sweep's watermark), so it does not
