@@ -226,6 +226,17 @@ export async function setApprovalStatus(
   return (r.rowCount ?? 0) > 0;
 }
 
+/** Retire a PENDING approval that can no longer be settled (its gate cannot be located), so it is
+ * not left wedged: `superseded` is history, never authority, and the boot sweep cancels its gate.
+ * False when it was no longer pending. */
+export async function supersedePendingApproval(id: string): Promise<boolean> {
+  const r = await appDb.query(
+    "UPDATE app.approvals SET status = 'superseded', decided_at = now() WHERE id = $1 AND status = 'pending'",
+    [id]
+  );
+  return (r.rowCount ?? 0) > 0;
+}
+
 export interface VoteRecord {
   id: string;
   approvalId: string;

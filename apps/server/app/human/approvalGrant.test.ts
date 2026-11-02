@@ -168,8 +168,12 @@ describe("approvalAuthenticator", () => {
     expect(verify(resumePayload({ viewDigest: { x: 1 } })).status).toBe("rejected");
   });
 
-  it("form gates stay not-applicable with or without a park context", () => {
-    expect(verify({ focus: "x" }, GATE_SIGNAL, null).status).toBe("not-applicable");
+  it("form gates stay not-applicable with a context; with NO context a gate resume fails closed", () => {
+    expect(verify({ focus: "x" }).status).toBe("not-applicable");
+    expect(verify({ focus: "x" }, GATE_SIGNAL, null).status).toBe("rejected");
+    expect(verify(null, GATE_SIGNAL, null).status).toBe("rejected");
+    // a different event type is still none of our business
+    expect(verify({ focus: "x" }, "TIMER_FIRED", null).status).toBe("not-applicable");
   });
 
   it("refuses a grant that has aged past its TTL", () => {

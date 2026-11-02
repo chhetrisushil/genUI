@@ -43,6 +43,7 @@ import {
   putReport,
   recordVote,
   setApprovalStatus,
+  supersedePendingApproval,
 } from "../store/governance";
 import { listToolInfo } from "../wiring";
 import { hasSecondPersonApproval, mayReview, mayVote, selfApprovalAllowed } from "./approvalPolicy";
@@ -337,8 +338,16 @@ export async function castVote(input: {
 
   if (final) {
     parkedAtSequence ??= await app.runtime.parkedAtSequence(approval.executionId);
-    if (parkedAtSequence === undefined)
-      throw new UserFacingError("this approval's gate cannot be located in its log", 409);
+    if (parkedAtSequence === undefined) {
+      // The ballot is recorded but the gate cannot be answered (the race the pre-check cannot
+      // close). Leaving the approval pending would wedge it forever: retire it, so the creator
+      // sees it must be resubmitted.
+      await supersedePendingApproval(input.approvalId);
+      throw new UserFacingError(
+        "this approval's gate cannot be located in its log, so it was retired — ask the creator to resubmit it",
+        409
+      );
+    }
     const decision: ApprovalDecision = {
       status: final,
       // Echoed for the runtime's own check against the park, and signed into the grant. Only
@@ -546,6 +555,19 @@ export async function previewForApprover(input: {
 const TWO_PERSON_MESSAGE =
   "this approval has no vote from a listed approver other than its creator — it needs re-approval under the two-person rule";
 
+/**
+ * The digest the approvers voted on is recorded in the settled gate's output (`ApprovalDecision`
+ * keeps the echoed `viewDigest`). True when the stored approval still digests to it. An approval
+ * that settled before digests existed recorded none: it is accepted (stranding every such approval
+ * would be worse than the gap, which closes as they are resubmitted).
+ */
+async function renderInputsUnchanged(a: ApprovalRecord): Promise<boolean> {
+  const state = await app.runtime.loadState(a.executionId);
+  const voted = (state?.variables?._output as { viewDigest?: unknown } | undefined)?.viewDigest;
+  if (typeof voted !== "string") return true;
+  return digestsEqual(voted, await currentReviewDigest(a));
+}
+
 /** Whether `a` satisfies the two-person rule (always, while the opt-out is on). */
 async function twoPersonOk(a: ApprovalRecord): Promise<boolean> {
   if (selfApprovalAllowed()) return true;
@@ -575,12 +597,24 @@ export async function promote(input: {
   // Two-person provenance is re-checked HERE, not only at vote time: an approval created in the
   // opt-out era (or carried by the A3 migration) is not grandfathered.
   let approved: ApprovalRecord | undefined;
+  let renderStale = false;
   for (const a of forVersion) {
-    if (await twoPersonOk(a)) {
-      approved = a;
-      break;
+    if (!(await twoPersonOk(a))) continue;
+    // What the approvers were shown must still be what is promoted: the creator can edit the
+    // title or a user component after approval. A stale approval is skipped, so a fresh
+    // resubmission for the same version still promotes.
+    if (!(await renderInputsUnchanged(a))) {
+      renderStale = true;
+      continue;
     }
+    approved = a;
+    break;
   }
+  if (!approved && renderStale)
+    throw new UserFacingError(
+      "the title or components this version is drawn with changed since it was approved — resubmit it for approval",
+      409
+    );
   if (!approved) throw new UserFacingError(TWO_PERSON_MESSAGE, 422);
 
   const { lineage, version } = await subjectOf(input.blueprintId, input.versionHash);

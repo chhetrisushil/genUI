@@ -212,7 +212,10 @@ export const approvalAuthenticator: ResumeAuthenticator = {
       // An approval gate is settled ONLY with a grant: GATE_SIGNAL is shared with every form gate,
       // so without this a bare `{status:"approved",…}` resume of `approval-<id>` (reachable by any
       // route that resumes an arbitrary executionId) would complete the promotion gate unvoted.
-      if (context?.executionId?.startsWith(APPROVAL_EXECUTION_PREFIX))
+      // No verification context means we cannot tell which execution this answers: fail closed.
+      if (context === undefined)
+        return { status: "rejected", reason: "a gate resume without a verification context" };
+      if (context.executionId.startsWith(APPROVAL_EXECUTION_PREFIX))
         return {
           status: "rejected",
           reason: "an approval gate is settled only with an approval grant",
