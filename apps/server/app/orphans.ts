@@ -64,6 +64,18 @@ import { type WorkflowRuntime, isHeuristicOwner } from "@loom/workflow-runtime";
 //      `acquireDriverLease`, the same step `recoverAbandoned` takes before it fences). A live
 //      owner makes the claim refuse and the run is left alone. A run THIS process drives holds
 //      its own live lease, so I1 has already kept it.
+//  I5. An expired lease alone is not enough: the run must also have had no event for
+//      EXPIRED_IDLE_TTLS (2) lease TTLs (60 s by default). A live driver WITHOUT a lease (a
+//      mixed-version rolling deploy, heartbeat off on one node, a row a failed cancel forgot) can sit
+//      behind a stale expired row while it keeps writing events; "still writing" refutes the
+//      evidence. 2 TTLs: a lease is already >= 1 TTL stale when it reads expired, so the floor adds
+//      about a TTL of margin for event-clock vs. DB-clock skew while keeping the cancel to about a
+//      minute, not 15. It is a floor, not a veto: a leaseless run in a single 60 s+ model call is the
+//      residual (it is what the old rule risked at 15 min, now at 1 min, and only for runs with a
+//      stale expired row). Evidence is also used ONLY when the keeper's leases are true evidence
+//      (not `onStoreError: "continue"`) and the lease store is cluster-visible; else staleness alone.
+//  I6. A claim whose cancel threw is forgotten (row left to expire), not released.
+//  I7. A run THIS process drives is never claimed or cancelled by the lease path.
 //  I4. Only ever `cancel` (which fences) — never re-drive. A claimed-then-cancelled run releases
 //      the lease afterwards; a failed release just lets it expire.
 //
@@ -71,6 +83,12 @@ import { type WorkflowRuntime, isHeuristicOwner } from "@loom/workflow-runtime";
 // first, so a live holder's next append is rejected rather than racing: the log
 // stays correct, and the run dies. That is why the clustered rule is a policy
 // with headroom rather than a default anyone would call tight.
+
+/** A claim on a run. `forget` (loom's `DriverLease`) leaves the row to expire instead of deleting it. */
+export interface ClaimHold {
+  release(): Promise<void>;
+  forget?(): void;
+}
 
 export interface OrphanCandidate {
   executionId: string;
@@ -130,12 +148,35 @@ export function clusteredPolicy(
 ): Pick<SweepOptions, "rule" | "claim"> {
   const stale = clusteredRule(staleMs);
   const keeper = runtime.leaseKeeper;
-  if (keeper === undefined) return { rule: stale };
+  // loom's own gate (`defaultLeaseEvidence`, leaseEvidence.ts): "a lease expired" proves a driver is
+  // gone only if this node's leases are true evidence (not `onStoreError: "continue"`) AND every
+  // node reads the same lease table (`scope: "cluster"`). Otherwise staleness alone.
+  if (keeper === undefined || keeper.heuristic || keeper.leaseStore.scope !== "cluster") {
+    return { rule: stale };
+  }
   return {
-    rule: leaseEvidenceRule({ leases: keeper.leaseStore, fallback: stale, quietMs: keeper.ttlMs }),
-    claim: (id) => runtime.acquireDriverLease(id),
+    rule: leaseEvidenceRule({
+      leases: keeper.leaseStore,
+      fallback: stale,
+      quietMs: keeper.ttlMs,
+      expiredIdleMs: EXPIRED_IDLE_TTLS * keeper.ttlMs,
+    }),
+    claim: async (id) => {
+      // Never claim a run THIS process drives (loom's recoverAbandoned does the same): the keeper
+      // answers TRUE for a lease its own owner holds, so the claim would not stop us cancelling our
+      // own live handle. `drivesLocally` is @internal in loom (kernel-shared, used by
+      // recoverAbandoned and the timer poll); no public equivalent exists. Pinned by a test.
+      if (runtime.drivesLocally(id)) return null;
+      return runtime.acquireDriverLease(id);
+    },
   };
 }
+
+/**
+ * An expired lease condemns a run only once the run has also been silent for this many TTLs.
+ * See the header, invariant I5.
+ */
+export const EXPIRED_IDLE_TTLS = 2;
 
 export interface LeaseEvidenceRuleOptions {
   /** The runtime's heartbeat lease store (`runtime.leaseKeeper.leaseStore`). Needs `get`. */
@@ -144,6 +185,13 @@ export interface LeaseEvidenceRuleOptions {
   fallback: OrphanRule;
   /** Quiet period after a lease-store outage ends; pass the keeper's TTL. */
   quietMs: number;
+  /**
+   * An expired lease is evidence only if the run has had no event for at least this long (default
+   * 0: immediately). Guards a live run driven WITHOUT a lease whose stale row is still around.
+   */
+  expiredIdleMs?: number;
+  /** Wall clock for the idle floor (default `Date.now`). */
+  now?: () => number;
   /** Monotonic clock for the quiet period (default `performance.now`). Injectable for tests. */
   monotonicNow?: () => number;
 }
@@ -154,6 +202,8 @@ export interface LeaseEvidenceRuleOptions {
  */
 export function leaseEvidenceRule(options: LeaseEvidenceRuleOptions): OrphanRule {
   const { leases, fallback, quietMs } = options;
+  const expiredIdleMs = options.expiredIdleMs ?? 0;
+  const wall = options.now ?? Date.now;
   const mono = options.monotonicNow ?? (() => performance.now());
   if (leases.get === undefined) {
     // Cannot tell an absent lease from a live one: no evidence either way, so a veto is impossible
@@ -184,6 +234,7 @@ export function leaseEvidenceRule(options: LeaseEvidenceRuleOptions): OrphanRule
     if (lease.expiresAt > storeNow) return undefined; // I1: a live driver vetoes everything
     if (isHeuristicOwner(lease.owner)) return fallback(c); // proves nothing
     if (mono() < quietUntil) return undefined; // I2: just back from an outage — wait
+    if (wall() - c.updatedAt < expiredIdleMs) return undefined; // I5: still writing — not abandoned
     return `retired by the orphan sweep: its heartbeat lease (owner ${lease.owner}) expired ${Math.round(
       (storeNow - lease.expiresAt) / 1000
     )}s ago on the lease store's clock — the driver stopped renewing it under GENUI_CLUSTER=1`;
@@ -253,7 +304,7 @@ export interface SweepOptions {
    * this process drives it): leave the run alone. The hold is released after the cancel. Omit to
    * cancel on the rule alone (single node, or no heartbeat).
    */
-  claim?: (executionId: string) => Promise<{ release(): Promise<void> } | null>;
+  claim?: (executionId: string) => Promise<ClaimHold | null>;
   /** Select and report; cancel nothing (and never move the watermark). */
   dryRun?: boolean;
   pageSize?: number;
@@ -396,7 +447,8 @@ export async function sweepOrphans(options: SweepOptions): Promise<SweepSummary>
     }
     summary.orphans++;
     if (options.dryRun === true) continue;
-    let hold: { release(): Promise<void> } | null = null;
+    let hold: ClaimHold | null = null;
+    let settled = false;
     try {
       if (options.claim !== undefined) {
         hold = await options.claim(executionId);
@@ -412,13 +464,20 @@ export async function sweepOrphans(options: SweepOptions): Promise<SweepSummary>
         summary.retired++;
         options.onRetired?.(executionId, reason);
       }
+      settled = true;
     } catch (err) {
       summary.failed++;
       leftBehind();
       options.onError?.(executionId, err);
     } finally {
-      // A release that fails just lets the lease expire; it must not mask the outcome.
-      await hold?.release().catch(() => {});
+      // Cancelled (or nothing left to cancel): release. A claim whose cancel THREW is FORGOTTEN,
+      // not released (I6): the row is left to expire, and an expired lease is the retry's
+      // evidence — a deleted row would be "no lease", which proves nothing (loom's recoverAbandoned
+      // does the same). A release that fails just lets the lease expire.
+      if (hold !== null) {
+        if (settled || hold.forget === undefined) await hold.release().catch(() => {});
+        else hold.forget();
+      }
     }
   }
   // Only a sweep that ran to the end (an abort throws past this) and changed what it claimed may

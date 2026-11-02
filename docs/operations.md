@@ -203,7 +203,7 @@ it.
   - a **live** lease (unexpired on the lease store's own DB clock) means the run is **not** an orphan,
     however long it has been idle, so a slow but live run on another replica is never cancelled;
   - an **expired** lease means the driver stopped renewing for a full TTL (30 s): the run is cancelled
-    at once, with no wait for the staleness threshold;
+    as soon as the run has also been silent for 2 lease TTLs (60 s), with no wait for the staleness threshold (the silence floor protects a live run driven without a lease);
   - **no lease** (a driver that died in loom's first ~10 s lazy-acquire window, `acquire: "lazy"` in
     `app/config.ts`, or a run from before leases) falls back to staleness: no event for
     `GENUI_ORPHAN_STALE_MS` (default 15 min).
@@ -211,7 +211,7 @@ it.
   The sweep claims the lease before cancelling, so a node that resumes the run in between wins and the
   run is left alone (logged as "held by a live owner"). A lease-store read error leaves the run untouched
   (fail closed), and for one TTL after the store recovers expired leases are not yet trusted. With
-  heartbeat disabled the rule is the staleness threshold alone. The sweep only ever cancels; it never
+  heartbeat disabled, a `onStoreError: "continue"` keeper, or a lease store that is not cluster-visible, the rule is the staleness threshold alone. A run this process drives is never claimed, and a cancel that fails leaves the lease to expire (so the next sweep retries on the evidence). The sweep only ever cancels; it never
   re-drives.
 - `GENUI_ORPHAN_SWEEP=0` turns it off.
 - It runs after the listener is up, detached, folds one execution at a time with a yield each batch, and
