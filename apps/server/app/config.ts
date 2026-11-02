@@ -26,8 +26,10 @@ import {
 import { ENVELOPE, middleware } from "./middleware";
 import { bindPlannerRuntime } from "./planner/instance";
 import { PROFILE_ENABLED, bindWriteProfiler } from "./profile";
-import { env, loomDb } from "./store/db";
+import { approvalEvidencePin } from "./retention";
+import { appDb, env, loomDb } from "./store/db";
 import { INSTANCE_ID } from "./store/instance";
+import { postgresApprovalOwnsExecution } from "./store/retentionStore";
 import { handleAgentSurfacePatch } from "./surface/agentSurface";
 import { VERIFY_REACH } from "./verifyReach";
 import { SANDBOX_LIMITS, SANDBOX_WORKERS, agentLlm, llm, mcpClient, scripts } from "./wiring";
@@ -130,6 +132,17 @@ export const app = defineConfig({
       // fan-out, child orchestration, genUI's fold). Without it every hand-off is an unresolved
       // warn and the tools behind it are never checked against FLOW_GRANTS. See verifyReach.ts.
       reach: VERIFY_REACH,
+    },
+  },
+  // Retention (retention.ts) is OFF unless GENUI_RETENTION_TTL is set, and nothing here schedules it:
+  // `app.lifecycle` only carries what retention must never delete. loom's `pinParkedChildren` is added
+  // by `app.supervise` below. `pinned` is consulted only for an execution that is otherwise eligible.
+  // Compaction is deliberately NOT configured (no `pinnedEventTypes`, never called): see
+  // docs/operations.md "Retention".
+  durability: {
+    retention: {
+      // Approval gates: their APPROVAL_GRANTED is the durable record of who approved a promotion.
+      pinned: approvalEvidencePin(postgresApprovalOwnsExecution(appDb)),
     },
   },
   security: {
@@ -257,16 +270,21 @@ export const app = defineConfig({
 // Wire the supervisor now that the runtime exists. Capability flows are already
 // registered via flowModules; this map only lets the supervisor look up which
 // RegisteredFlow to start for a recorded child flowId.
-childSupervisor = superviseChildren({
-  runtime: app.runtime,
-  flows: capabilityChildFlows(),
-  // R9 — a child past these limits is never started and the parent's step fails with a
-  // SpawnLimitExceededError, instead of the supervisor happily starting it.
-  limits: app.envelope?.spawn,
-  // K12.4 — mint the child's delegated grant at start time, bound to its own
-  // execution id. The signed token is never written to the log (an append-only,
-  // archived log is the wrong place for a bearer credential); the log records the
-  // conferred subset and the mint is re-derived on recovery.
-  delegation: { secret: DELEGATION_SECRET },
-  onError: (err) => console.error(`[genui] child supervision: ${String(err).slice(0, 200)}`),
-});
+//
+// `app.supervise` registers it with the log lifecycle (ADR 0118 D3): retention then leaves a finished
+// child its parent is still parked on until that parent is answered or terminal.
+childSupervisor = app.supervise(
+  superviseChildren({
+    runtime: app.runtime,
+    flows: capabilityChildFlows(),
+    // R9 — a child past these limits is never started and the parent's step fails with a
+    // SpawnLimitExceededError, instead of the supervisor happily starting it.
+    limits: app.envelope?.spawn,
+    // K12.4 — mint the child's delegated grant at start time, bound to its own
+    // execution id. The signed token is never written to the log (an append-only,
+    // archived log is the wrong place for a bearer credential); the log records the
+    // conferred subset and the mint is re-derived on recovery.
+    delegation: { secret: DELEGATION_SECRET },
+    onError: (err) => console.error(`[genui] child supervision: ${String(err).slice(0, 200)}`),
+  })
+);

@@ -137,6 +137,17 @@ counts as unset. What rotating each one invalidates is in
 | `GENUI_ORPHAN_STALE_MS` | `900000` (15 min) | no | no | Clustered only: a run with NO heartbeat lease and no event for this long is orphaned. A live lease vetoes it; an expired lease cancels it at once, regardless of this. | `apps/server/app/main.ts` |
 | `GENUI_ORPHAN_SWEEP_MS` | `600000` (10 min) | no | no | Clustered only: how often the sweep re-runs. `0` means boot only. | `apps/server/app/main.ts` |
 
+## Log retention
+
+Off unless `GENUI_RETENTION_TTL` is set. See [operations.md](./operations.md#log-retention) for what it deletes, what it never deletes, and how to preview it.
+
+| Variable | Default | Prod | Secret | What it does | Read at |
+|---|---|---|---|---|---|
+| `GENUI_RETENTION_TTL` | unset (retention off) | decide | no | How long a finished execution stays in the loom event log before the retention sweep deletes it, e.g. `90d`, `36h`, or milliseconds. `off` or empty disables. At least `1h`; anything unparseable aborts boot. Approval evidence and runs a parent is still parked on are never deleted. | `apps/server/app/retention.ts`, `apps/server/scripts/retention.ts` |
+| `GENUI_RETENTION_SNAPSHOTS_KEEP` | `2` | no | no | Snapshots kept per surviving finished execution (integer, at least `1`); older ones are pruned. Only read when the TTL is set. | `apps/server/app/retention.ts` |
+| `GENUI_RETENTION_SWEEP_MS` | `21600000` (6 h) | no | no | How often the server's retention sweep runs (first pass 5 minutes after boot). `0` means one pass after boot only; otherwise at least `60000`. Under `GENUI_CLUSTER=1` one replica at a time runs it (Postgres advisory lock). | `apps/server/app/retention.ts` |
+| `LOOM_NO_AUTOSTART` | set by the script | no | no | `pnpm loom:retention` sets it to `1` before loading the app composition, so inspecting the composition does not start its timer service. loom's own variable; do not set it on the server. | `apps/server/scripts/retention.ts` |
+
 ## Ports and the internal MCP server
 
 | Variable | Default | Prod | Secret | What it does | Read at |

@@ -7,8 +7,11 @@ import { domainMcpSecret } from "./http/auth";
 import { startBus, stopBus } from "./http/bus";
 import { applyRemoteSse, closeAllClients } from "./http/sse";
 import { clusteredPolicy, singleNodeRule, startOrphanSweeper } from "./orphans";
+import { parseRetentionSettings, startRetentionSweeper } from "./retention";
+import { appRetentionPass } from "./retentionRun";
 import { DOMAIN_DB_URL, LOOM_DB_URL, appDb, closePools, domainDb, loomDb } from "./store/db";
 import { postgresSweepWatermark } from "./store/orphanWatermark";
+import { postgresAdvisoryPassLock } from "./store/retentionStore";
 import { cachedAllowedRegions } from "./store/users";
 import { composeRegionResolver } from "./store/viewerScope";
 import { MCP_HOST, MCP_PORT, SANDBOX_WORKERS, gemini, mcpClient } from "./wiring";
@@ -127,6 +130,9 @@ async function main(): Promise<void> {
   // Taken before anything can start an execution: the single-node orphan rule
   // is "newest event predates this instant", so it must precede the config import.
   const bootAt = Date.now();
+  // Parsed first so a mistyped GENUI_RETENTION_* refuses the boot before anything is migrated or served,
+  // rather than leaving a deployment silently un-retained (or retained on a number nobody meant).
+  const retentionSettings = parseRetentionSettings();
   try {
     // The pre-6.3 boot guard (6.3 F5): the legacy artifact model is gone from the code, so a
     // database that still holds its objects (an old backup restored, or an estate that never ran
@@ -335,6 +341,24 @@ async function main(): Promise<void> {
           log: (message) => console.log(`[genui] ${message}`),
         });
 
+  // Log retention: OFF unless GENUI_RETENTION_TTL is set (see retention.ts for what it may delete and
+  // what is pinned). A first pass shortly after boot, then every GENUI_RETENTION_SWEEP_MS. Clustered,
+  // the pass runs under a Postgres advisory lock, so exactly one replica works at a time and the others
+  // skip; a replica that dies releases it with its connection. The settings were parsed (and a bad
+  // value refused) before the listener came up.
+  const retentionSweeper =
+    retentionSettings === undefined
+      ? undefined
+      : startRetentionSweeper({
+          run: appRetentionPass(app.lifecycle, retentionSettings, {
+            apply: true,
+            log: (message) => console.error(`[genui] ${message}`),
+          }),
+          everyMs: retentionSettings.everyMs,
+          ...(clustered && { lock: postgresAdvisoryPassLock(appDb) }),
+          log: (message) => console.log(`[genui] ${message}`),
+        });
+
   // genUI as an MCP Apps server: any MCP host (Claude among them) can open a
   // published dashboard and render it inline from the pinned ui:// template.
   const mcpApps = await startMcpAppsServer();
@@ -368,6 +392,7 @@ async function main(): Promise<void> {
       setTimeout(resolve, 10_000).unref(); // hard cap on the drain
     });
     sweeper?.stop();
+    retentionSweeper?.stop();
     await Promise.allSettled([
       stopBus(),
       // The pool holds live threads; a terminated worker mid-reshape only costs
