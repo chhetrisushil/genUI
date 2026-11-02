@@ -296,6 +296,46 @@ export type ScanFn = (
   limit: number
 ) => Promise<ScanPage>;
 
+/** A scan page whose id query succeeded but whose idle lookup failed: carries where the page ended, so a stuck walk can skip it. */
+export class ScanPageError extends Error {
+  constructor(
+    readonly last: string,
+    cause: unknown
+  ) {
+    super(`scan page ending at ${JSON.stringify(last)} failed: ${String(cause).slice(0, 200)}`);
+    this.name = "ScanPageError";
+  }
+}
+
+/** Consecutive aborts at one cursor before the walk skips the page that keeps failing. */
+export const MAX_STUCK_ABORTS = 3;
+
+/**
+ * Detects a walk wedged on one page (e.g. a statement timeout on a pathological execution). After
+ * {@link MAX_STUCK_ABORTS} consecutive failures at the same cursor it names where to skip to - only for
+ * a {@link ScanPageError}, which knows where its page ended. Skipping delays judgment of that page's
+ * executions to the next cycle; it never deletes anything, `evaluate` still decides each one.
+ */
+export class StuckWalkGuard {
+  private at: string | undefined;
+  private n = 0;
+  failed(cursor: string | undefined, err: unknown): { skipTo: string } | undefined {
+    if (this.n > 0 && this.at === cursor) this.n++;
+    else {
+      this.at = cursor;
+      this.n = 1;
+    }
+    if (this.n >= MAX_STUCK_ABORTS && err instanceof ScanPageError) {
+      this.n = 0;
+      return { skipTo: err.last };
+    }
+    return undefined;
+  }
+  succeeded(): void {
+    this.n = 0;
+  }
+}
+
 export interface CandidateStream {
   ids: AsyncIterable<string>;
   /** Where the walk stood: `position` after the last page read; `exhausted` once it ran off the end. */
@@ -353,8 +393,8 @@ export interface RetentionSweeperOptions {
   everyMs: number;
   /** Delay before the first pass, so a boot's own load is not joined by a log scan (default 5 min). */
   initialDelayMs?: number;
-  /** Clustered deployments pass the Postgres advisory lock; a single node needs none. */
-  lock?: PassLock;
+  /** REQUIRED, single node included: the operator's `--apply` takes the same lock. */
+  lock: PassLock;
   log?: (message: string) => void;
 }
 
@@ -371,8 +411,7 @@ export function startRetentionSweeper(options: RetentionSweeperOptions): { stop(
         const s = await options.run();
         log(`retention (${label}): ${describeSummary(s)} in ${Date.now() - startedAt}ms`);
       };
-      if (options.lock === undefined) await body();
-      else if (!(await options.lock.tryRun(body)).ran) {
+      if (!(await options.lock.tryRun(body)).ran) {
         log(`retention (${label}) skipped: another replica is running it`);
       }
     } catch (err) {

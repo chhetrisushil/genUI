@@ -14,8 +14,11 @@ import { ApprovalGateFlow } from "./flows/approval-gate/flow";
 import { GATE_SIGNAL } from "./human/effects";
 import {
   APPROVAL_EXECUTION_PREFIX,
+  MAX_STUCK_ABORTS,
   MIN_TTL_MS,
   type ScanFn,
+  ScanPageError,
+  StuckWalkGuard,
   anyPin,
   approvalEvidencePin,
   describeSummary,
@@ -456,6 +459,28 @@ describe("the bounded candidate walk", () => {
 });
 
 describe("the sweeper", () => {
+  const passthrough = {
+    tryRun: async <T>(fn: () => Promise<T>) => ({ ran: true as const, value: await fn() }),
+  };
+
+  it("always runs the pass under the lock it is given (single node included)", async () => {
+    let entered = 0;
+    const sw = startRetentionSweeper({
+      run: async () => summary,
+      everyMs: 0,
+      initialDelayMs: 1,
+      lock: {
+        tryRun: async (fn) => {
+          entered++;
+          return { ran: true, value: await fn() };
+        },
+      },
+    });
+    await new Promise((r) => setTimeout(r, 30));
+    sw.stop();
+    expect(entered).toBe(1);
+  });
+
   const summary = {
     apply: true,
     scanned: 0,
@@ -478,6 +503,7 @@ describe("the sweeper", () => {
       },
       everyMs: 20,
       initialDelayMs: 5,
+      lock: passthrough,
       log: (m) => logs.push(m),
     });
     await new Promise((r) => setTimeout(r, 90));
@@ -501,6 +527,7 @@ describe("the sweeper", () => {
       },
       everyMs: 10,
       initialDelayMs: 1,
+      lock: passthrough,
     });
     await new Promise((r) => setTimeout(r, 120));
     sw.stop();
@@ -534,11 +561,36 @@ describe("the sweeper", () => {
       },
       everyMs: 15,
       initialDelayMs: 1,
+      lock: passthrough,
       log: (m) => logs.push(m),
     });
     await new Promise((r) => setTimeout(r, 80));
     sw.stop();
     expect(logs[0]).toMatch(/aborted.*db down/);
     expect(n).toBeGreaterThan(1);
+  });
+});
+
+describe("a wedged walk", () => {
+  it("skips past the page that keeps failing, only after MAX_STUCK_ABORTS in a row at one cursor", () => {
+    const g = new StuckWalkGuard();
+    const err = new ScanPageError("p9", new Error("statement timeout"));
+    for (let i = 1; i < MAX_STUCK_ABORTS; i++) expect(g.failed("p1", err)).toBeUndefined();
+    expect(g.failed("p1", err)).toEqual({ skipTo: "p9" });
+    // counting starts over after a skip
+    expect(g.failed("p9", err)).toBeUndefined();
+  });
+
+  it("a different cursor, a success, or an error that cannot name its page resets or never skips", () => {
+    const g = new StuckWalkGuard();
+    const page = new ScanPageError("p9", new Error("x"));
+    g.failed("p1", page);
+    g.failed("p1", page);
+    expect(g.failed("p2", page)).toBeUndefined(); // moved: counting restarts
+    g.failed("p2", page);
+    g.succeeded();
+    expect(g.failed("p2", page)).toBeUndefined();
+    const plain = new Error("ids query timed out");
+    for (let i = 0; i < MAX_STUCK_ABORTS + 2; i++) expect(g.failed("p3", plain)).toBeUndefined();
   });
 });

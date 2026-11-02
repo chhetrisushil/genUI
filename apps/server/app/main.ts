@@ -342,9 +342,9 @@ async function main(): Promise<void> {
         });
 
   // Log retention: OFF unless GENUI_RETENTION_TTL is set (see retention.ts for what it may delete and
-  // what is pinned). A first pass shortly after boot, then every GENUI_RETENTION_SWEEP_MS. Clustered,
-  // the pass runs under a Postgres advisory lock, so exactly one replica works at a time and the others
-  // skip; a replica that dies releases it with its connection. The settings were parsed (and a bad
+  // what is pinned). A first pass shortly after boot, then every GENUI_RETENTION_SWEEP_MS. The pass
+  // always runs under a Postgres advisory lock, so exactly one process (a replica, or the operator's
+  // `loom:retention --apply`) works at a time and the others skip; a replica that dies releases it with its connection. The settings were parsed (and a bad
   // value refused) before the listener came up.
   const retentionSweeper =
     retentionSettings === undefined
@@ -356,7 +356,9 @@ async function main(): Promise<void> {
             log: (message) => console.error(`[genui] ${message}`),
           }),
           everyMs: retentionSettings.everyMs,
-          ...(clustered && { lock: postgresAdvisoryPassLock(appDb) }),
+          // ALWAYS locked, single node included: `pnpm loom:retention -- --apply` takes the same lock, so
+          // the operator's pass can never overlap the server's (duplicate lifecycle facts, doubled cost).
+          lock: postgresAdvisoryPassLock(appDb),
           log: (message) => console.log(`[genui] ${message}`),
         });
 

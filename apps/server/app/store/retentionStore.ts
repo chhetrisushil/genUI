@@ -1,4 +1,4 @@
-import type { PassLock, ScanFn } from "../retention";
+import { type PassLock, type ScanFn, ScanPageError } from "../retention";
 
 // ── The Postgres side of retention ───────────────────────────────────────────────────────────────
 //
@@ -38,8 +38,9 @@ export function postgresRetentionScan(loom: Queryable): ScanFn {
           );
     const ids = rows.slice(0, limit).map((r) => r.id);
     if (ids.length === 0) return { idle: [], covered: 0, last: undefined, done: true };
-    const idle = await loom.query<{ id: string }>(
-      `SELECT i.id AS id
+    const idle = await loom
+      .query<{ id: string }>(
+        `SELECT i.id AS id
          FROM unnest($1::text[]) AS i(id)
          CROSS JOIN LATERAL (
            SELECT e."timestamp" AS ts FROM events e
@@ -47,8 +48,11 @@ export function postgresRetentionScan(loom: Queryable): ScanFn {
          ) t
         WHERE t.ts < $2
         ORDER BY i.id COLLATE "C"`,
-      [ids, Math.floor(cutoffMs)]
-    );
+        [ids, Math.floor(cutoffMs)]
+      )
+      .catch((err) => {
+        throw new ScanPageError(ids[ids.length - 1]!, err);
+      });
     return {
       idle: idle.rows.map((r) => r.id),
       covered: ids.length,

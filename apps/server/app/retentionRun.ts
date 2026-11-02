@@ -1,8 +1,10 @@
 import type { LogLifecycle } from "@loom/workflow-runtime";
 import {
   DEFAULT_SCAN_BUDGET,
+  MAX_STUCK_ABORTS,
   type RetentionSettings,
   type RetentionSummary,
+  StuckWalkGuard,
   approvalEvidencePin,
   genuiRetentionPolicy,
   nextCursor,
@@ -40,30 +42,50 @@ export function appRetentionPass(
   const policy = genuiRetentionPolicy(settings);
   const scan = postgresRetentionScan(loomDb);
   const pin = approvalEvidencePin(postgresApprovalOwnsExecution(appDb));
+  const guard = new StuckWalkGuard();
   const cursors =
     options.scheduled === true ? (options.cursor ?? postgresRetentionCursor(appDb)) : undefined;
   return async () => {
     const now = Date.now();
-    const after = await cursors?.load();
+    const started = await cursors?.load();
     const stream = scanCandidates({
       scan,
       cutoffMs: now - policy.terminalTtlMs,
-      ...(after !== undefined && { after }),
+      ...(started !== undefined && { after: started }),
       ...(options.scheduled === true && { maxScanned: DEFAULT_SCAN_BUDGET }),
     });
-    const summary = await runRetentionPass({
-      lifecycle,
-      policy,
-      pin,
-      apply: options.apply,
-      maxReclaim: settings.maxPerPass,
-      now,
-      candidates: stream.ids,
-      onError: (id, err) =>
-        options.log?.(`retention: could not process ${id}: ${String(err).slice(0, 200)}`),
-    });
-    // Saved only after the pass ran to a stopping point: a throw above leaves the cursor where it was.
-    if (cursors !== undefined) await cursors.save(nextCursor(summary, stream, after));
+    let summary: RetentionSummary;
+    try {
+      summary = await runRetentionPass({
+        lifecycle,
+        policy,
+        pin,
+        apply: options.apply,
+        maxReclaim: settings.maxPerPass,
+        now,
+        candidates: stream.ids,
+        onError: (id, err) =>
+          options.log?.(`retention: could not process ${id}: ${String(err).slice(0, 200)}`),
+      });
+    } catch (err) {
+      if (cursors !== undefined) {
+        // Every page before the failing one was fully handled: keep that progress, so the next pass
+        // resumes AT the page that failed. After MAX_STUCK_ABORTS in a row there, skip past it.
+        const at = stream.state.position;
+        await cursors.save(at);
+        const skip = guard.failed(at, err);
+        if (skip !== undefined) {
+          options.log?.(
+            `retention: the walk is STUCK at cursor ${JSON.stringify(at ?? null)} (${MAX_STUCK_ABORTS} aborts in a row: ${String(err).slice(0, 200)}); skipping past ${JSON.stringify(skip.skipTo)}. Those executions are judged next cycle; the skip deletes nothing.`
+          );
+          await cursors.save(skip.skipTo);
+        }
+      }
+      throw err;
+    }
+    guard.succeeded();
+    // Saved only after the pass ran to a stopping point.
+    if (cursors !== undefined) await cursors.save(nextCursor(summary, stream, started));
     return summary;
   };
 }

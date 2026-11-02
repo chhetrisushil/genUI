@@ -332,15 +332,25 @@ execution ids: each query reads at most 250 ids and one index tip event per id, 
 stopped (`app.retention_cursor`) and the next pass resumes there, wrapping to the start at the end of the
 log. A full cycle therefore reads every execution once (a tip read each, plus a fold of each one idle past
 the TTL), spread across passes: a pinned approval or a gate parked for good is re-judged once per cycle,
-not once per pass. It is serial and yields to the event loop every batch. The scan does grow with the
-log (cycle length is log size / 5000 passes), but no single pass or query does.
+not once per pass. It is serial and yields to the event loop every batch.
 
-Under `GENUI_CLUSTER=1` the pass holds a Postgres advisory lock for its whole run: one replica works,
-the others log `skipped` and wait for their next tick, and a replica that dies releases it with its
-connection. The lock is a **session** lock on one pooled `appDb` connection (one of the 12) that sits idle
+**Cycle length, stated plainly.** A full cycle takes about *executions / 5000* passes. At the default
+6 h sweep that is about 4 passes a day, so 1,000,000 executions take ~200 passes, **roughly 50 days**,
+before the walk has judged every run once. Lower `GENUI_RETENTION_SWEEP_MS` (minimum 60000) to go faster.
+A pass that stops at the deletion cap, or a long cycle, slows how quickly space is reclaimed; it never
+affects safety: nothing is deleted without `evaluate` and the pins agreeing, whenever the run is reached.
+
+**A wedged walk.** If a scan page fails every time (say a statement timeout on one pathological
+execution), the pass logs `aborted` and the next one retries at the same cursor. After 3 aborts in a row
+at one cursor the walk logs `retention: the walk is STUCK at cursor ...` with that cursor and skips past
+the failing page. The skipped executions are simply judged on the next cycle; the skip deletes nothing.
+
+The pass always holds a Postgres advisory lock for its whole run, on a single node too: one process works
+(a replica, or the operator's `--apply`), the others log `skipped` / exit 3, and a process that dies releases
+it with its connection. The lock is a **session** lock on one pooled `appDb` connection (one of the 12) that sits idle
 for the pass. It needs a direct or session-mode connection: behind transaction-mode PgBouncer the lock
 would not hold across statements, and a pass could overlap another. Point `DATABASE_URL_LOOM` at Postgres
-directly (or a session-mode pooler) if you run replicas.
+directly (or a session-mode pooler).
 
 **Preview before enabling, and verify after.** Run from `apps/server` with the production environment:
 
