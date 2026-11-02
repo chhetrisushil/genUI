@@ -88,6 +88,9 @@ export class GovernancePanel extends LitElement {
       this.dispatchEvent(new CustomEvent("governance-changed", { bubbles: true, composed: true }));
     } catch (e) {
       this.err = (e as Error).message;
+      // 409: what this row showed is stale (or the approval settled). Re-read so the next vote is
+      // on the current approval; the message stays.
+      if ((e as { status?: number }).status === 409) await this.load().catch(() => undefined);
     } finally {
       this.busy = false;
     }
@@ -171,8 +174,8 @@ export class GovernancePanel extends LitElement {
             ${
               mayVote
                 ? html`<div class="row">
-                  <button ?disabled=${this.busy} @click=${() => this.run(() => client.vote(a.id, "approve"))}>${t("approve")}</button>
-                  <button ?disabled=${this.busy} style="border-color:var(--gx-red);color:var(--gx-red)" @click=${() => this.run(() => client.vote(a.id, "reject"))}>${t("reject")}</button>
+                  <button ?disabled=${this.busy || a.viewDigest === undefined} @click=${() => this.run(() => client.vote(a.id, "approve", a.viewDigest ?? ""))}>${t("approve")}</button>
+                  <button ?disabled=${this.busy || a.viewDigest === undefined} style="border-color:var(--gx-red);color:var(--gx-red)" @click=${() => this.run(() => client.vote(a.id, "reject", a.viewDigest ?? ""))}>${t("reject")}</button>
                 </div>`
                 : ""
             }

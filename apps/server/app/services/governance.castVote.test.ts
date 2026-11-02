@@ -1,56 +1,172 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-// A lost settle (the approval was superseded between the vote and the tally) must NEVER resume the
-// parked execution: the caller is told 409, so the run cannot proceed as approved.
-const state = vi.hoisted(() => ({ settle: true, order: [] as string[] }));
-
-vi.mock("../store/governance", () => ({
-  getApproval: async () => ({
+// castVote's ordering and its ADR 0117 binding:
+//  - a lost settle (the approval was superseded between the vote and the tally) must NEVER resume
+//    the parked execution: the caller is told 409, so the run cannot proceed as approved;
+//  - a vote must echo the digest of what is stored NOW; a stale or missing one is refused BEFORE
+//    the ballot is recorded, so it counts for nothing.
+const state = vi.hoisted(() => ({
+  settle: true,
+  order: [] as string[],
+  approval: {
     id: "ap1",
+    blueprintId: "bp1",
+    versionHash: "ver-1",
+    reportHash: "rep-1",
     executionId: "exec1",
     status: "pending",
-    approvers: [],
+    approvers: [] as string[],
     requiredQuorum: 1,
-  }),
-  recordVote: async () => undefined,
+    createdBy: "carol",
+  },
+  versions: new Set<string>(["ver-1", "ver-2"]),
+  mintArgs: [] as unknown[],
+}));
+
+vi.mock("../store/governance", () => ({
+  getApproval: async () => ({ ...state.approval }),
+  recordVote: async () => {
+    state.order.push("record");
+  },
   listVotes: async () => [{ approver: "alice", decision: "approve" }],
   setApprovalStatus: async () => {
     state.order.push("settle");
     return state.settle;
   },
 }));
+vi.mock("../store/authoringVersions", () => ({
+  getAuthoringVersion: async (h: string) =>
+    state.versions.has(h) ? { versionHash: h } : undefined,
+}));
 vi.mock("../http/settle", () => ({ waitForExecutionChange: async () => undefined }));
-vi.mock("../human/approvalGrant", () => ({ mintApprovalGrant: () => ({}) }));
+vi.mock("../human/approvalGrant", () => ({
+  mintApprovalGrant: (a: unknown) => {
+    state.mintArgs.push(a);
+    return {};
+  },
+}));
 vi.mock("../wiring", () => ({ listToolInfo: async () => [] }));
 
 import { setSelfApprovalAllowed } from "./approvalPolicy";
 import { bindGovernanceApp, castVote } from "./governance";
+import { reviewDigest, subjectOfApproval } from "./reviewDigest";
 
-const resume = vi.fn(async () => {
+const resume = vi.fn(async (_id: string, _event: unknown) => {
   state.order.push("resume");
 });
+const gate = vi.hoisted(() => ({
+  parked: { status: "suspended", suspendedOn: { viewDigest: undefined as string | undefined } } as {
+    status: string;
+    suspendedOn?: { viewDigest?: string | undefined };
+  } | null,
+  seq: 5 as number | undefined,
+}));
+const runtime = {
+  resume,
+  loadState: async () => gate.parked,
+  parkedAtSequence: async () => gate.seq,
+};
 
-describe("castVote ordering", () => {
+const digestOf = (over: Record<string, unknown> = {}) =>
+  reviewDigest(subjectOfApproval({ ...state.approval, ...over } as never));
+
+const vote = (viewDigest: string | undefined) =>
+  castVote({ approvalId: "ap1", approver: "alice", decision: "approve", viewDigest });
+
+describe("castVote", () => {
   beforeEach(() => {
-    setSelfApprovalAllowed(true); // these cases are about settle ordering, not who may vote
+    setSelfApprovalAllowed(true); // these cases are about ordering and binding, not who may vote
     state.order.length = 0;
+    state.mintArgs.length = 0;
+    state.settle = true;
+    state.approval.versionHash = "ver-1";
+    state.approval.status = "pending";
+    gate.parked = { status: "suspended", suspendedOn: { viewDigest: digestOf() } };
+    gate.seq = 5;
     resume.mockClear();
-    bindGovernanceApp({ runtime: { resume } } as never);
+    bindGovernanceApp({ runtime } as never);
   });
 
   it("a lost settle returns 409 and never resumes the execution", async () => {
     state.settle = false;
-    await expect(
-      castVote({ approvalId: "ap1", approver: "alice", decision: "approve" })
-    ).rejects.toMatchObject({ status: 409 });
+    await expect(vote(digestOf())).rejects.toMatchObject({ status: 409 });
     expect(resume).not.toHaveBeenCalled();
-    expect(state.order).toEqual(["settle"]);
+    expect(state.order).toEqual(["record", "settle"]);
   });
 
   it("a won settle resumes, and only after the settle", async () => {
-    state.settle = true;
-    const r = await castVote({ approvalId: "ap1", approver: "alice", decision: "approve" });
+    const r = await vote(digestOf());
     expect(r.status).toBe("approved");
-    expect(state.order).toEqual(["settle", "resume"]);
+    expect(state.order).toEqual(["record", "settle", "resume"]);
+  });
+
+  it("a matching digest counts, is echoed to the runtime, and the grant is bound to the park", async () => {
+    await vote(digestOf());
+    expect(resume).toHaveBeenCalledTimes(1);
+    expect((resume.mock.calls[0]?.[1] as { payload: unknown }).payload).toMatchObject({
+      status: "approved",
+      viewDigest: digestOf(),
+    });
+    expect(state.mintArgs[0]).toMatchObject({
+      executionId: "exec1",
+      approvalId: "ap1",
+      parkedAtSequence: 5,
+    });
+  });
+
+  it("refuses a vote with no digest (400), recording nothing", async () => {
+    for (const d of [undefined, ""]) {
+      await expect(vote(d)).rejects.toMatchObject({ status: 400 });
+    }
+    expect(state.order).toEqual([]);
+  });
+
+  it("refuses a STALE digest (409): the artifact changed after the approver looked", async () => {
+    const shown = digestOf(); // the approver reviewed ver-1 ...
+    state.approval.versionHash = "ver-2"; // ... which is no longer what is stored
+    await expect(vote(shown)).rejects.toMatchObject({ status: 409 });
+    expect(state.order).toEqual([]);
+    expect(resume).not.toHaveBeenCalled();
+  });
+
+  it("refuses when the version under review no longer resolves", async () => {
+    const shown = digestOf();
+    state.versions.delete("ver-1");
+    await expect(vote(shown)).rejects.toMatchObject({ status: 409 });
+    expect(state.order).toEqual([]);
+    state.versions.add("ver-1");
+  });
+
+  it("refuses when the gate parked on a different proposal than the one now stored", async () => {
+    gate.parked = {
+      status: "suspended",
+      suspendedOn: { viewDigest: digestOf({ reportHash: "x" }) },
+    };
+    await expect(vote(digestOf())).rejects.toMatchObject({ status: 409 });
+    expect(state.order).toEqual([]);
+  });
+
+  it("an in-flight gate that parked before digests existed is still settled (fail-closed on the stored artifact, no echo)", async () => {
+    gate.parked = { status: "suspended", suspendedOn: {} };
+    await vote(digestOf());
+    const payload = (resume.mock.calls[0]?.[1] as { payload: Record<string, unknown> }).payload;
+    expect(Object.hasOwn(payload, "viewDigest")).toBe(false);
+    await expect(vote("v2:wrong")).rejects.toMatchObject({ status: 409 });
+  });
+
+  it("refuses when the gate is not parked or its park cannot be located", async () => {
+    gate.parked = { status: "completed" };
+    await expect(vote(digestOf())).rejects.toMatchObject({ status: 409 });
+    gate.parked = { status: "suspended", suspendedOn: { viewDigest: digestOf() } };
+    gate.seq = undefined;
+    await expect(vote(digestOf())).rejects.toMatchObject({ status: 409 });
+    expect(state.order).toEqual([]);
+  });
+
+  it("a non-approver gets the same 404 whatever digest they send", async () => {
+    state.approval.approvers = ["bob"];
+    await expect(vote(digestOf())).rejects.toMatchObject({ status: 404 });
+    await expect(vote(undefined)).rejects.toMatchObject({ status: 404 });
+    state.approval.approvers = [];
   });
 });

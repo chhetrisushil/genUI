@@ -823,8 +823,15 @@ describe("every viewer-reachable route, as a viewer (fix round 1)", () => {
       `/api/authoring/blueprints/${id}/approvals`,
       { quorum: 1, approvers: ["bob"] }
     );
-    await bob.json("POST", `/api/authoring/approvals/${approval.approval?.id as string}/vote`, {
+    const approvalId = approval.approval?.id as string;
+    const shown = (await (
+      await bob("GET", `/api/authoring/approvals/${approvalId}/preview`)
+    ).json()) as {
+      viewDigest: string;
+    };
+    await bob.json("POST", `/api/authoring/approvals/${approvalId}/vote`, {
       decision: "approve",
+      viewDigest: shown.viewDigest,
     });
     await alice.json("POST", `/api/authoring/blueprints/${id}/promote`, {});
     const { token } = await alice.json<{ token: string }>(

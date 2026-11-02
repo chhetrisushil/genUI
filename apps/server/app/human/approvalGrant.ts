@@ -1,5 +1,10 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import type { ResumeAuthenticator, ResumeEvent, ResumeVerdict } from "@loom/workflow-runtime";
+import type {
+  ResumeAuthenticator,
+  ResumeEvent,
+  ResumeVerdict,
+  ResumeVerificationContext,
+} from "@loom/workflow-runtime";
 import { GATE_SIGNAL } from "./effects";
 
 // ── K12.2 — an approval resume is authenticated, not merely authorized ───────
@@ -18,12 +23,28 @@ import { GATE_SIGNAL } from "./effects";
 // K12 finding passed vacuously over genUI. Runner-body reach analysis gave it one,
 // and the finding fired.
 //
-// SHAPE. `ResumeAuthenticator.verify` receives only `{ eventType, payload }` — no
-// executionId, no principal. So the evidence has to ride INSIDE the payload:
-// castVote mints an HMAC envelope over the decision it just computed
-// authoritatively from the durable votes table, and this verifies it. What that
-// proves is the useful property: a caller who reaches `runtime.resume` directly
-// cannot mint one, because it does not hold the secret.
+// SHAPE. The evidence rides INSIDE the payload: castVote mints an HMAC envelope over
+// the decision it just computed authoritatively from the durable votes table, and
+// this verifies it. A caller who reaches `runtime.resume` directly cannot mint one,
+// because it does not hold the secret.
+//
+// PARK BINDING (loom ADR 0117 D2). `verify` also receives the PARK the runtime is
+// answering — `{ executionId, parkedAtSequence }`, the sequence of the parking
+// EXECUTION_SUSPENDED. The envelope signs both and `verify` compares them to the
+// runtime's own values, so a grant is good for exactly ONE park of ONE execution: it
+// cannot settle another execution (a fork of the gate included — it has its own id),
+// nor a later park of the same one. It also signs the `viewDigest` the vote echoed,
+// so the durable fact says WHAT was approved. A grant verified without a park
+// context, or for an unlocated park, is refused (fail closed).
+//
+// WHY NOT loom's `signedResumeAuthenticator`. It would give the same park binding, but
+// (1) `GATE_SIGNAL` is shared with every clarification/wizard form gate, and it
+// rejects an unsigned event on a listed gate, where this returns `not-applicable` so
+// those resumes stay untouched; (2) it models a per-approver key held by the approver,
+// whereas here the server mints after tallying the durable votes table (the tally is
+// signed too, which a per-event signature over a client-built payload would not give);
+// (3) switching schemes would change the `verifiedBy` fact of every future approval for
+// no new property. The park binding is the part worth having, and it is ~10 lines here.
 //
 // The envelope never lands in the log. loom runs the authenticator BEFORE the
 // ADR 0077 resume-schema parse — deliberately, so "the authenticator must see the
@@ -38,7 +59,7 @@ const ENVELOPE = "__approval";
 
 /** Names the recipe in the durable `APPROVAL_GRANTED` fact, so a later reader can
  * tell WHICH scheme verified an approval if this one is ever rotated out. */
-const SCHEME = "genui-hmac-sha256-v1";
+const SCHEME = "genui-hmac-sha256-v2";
 
 /** Seconds a grant stays valid. castVote resumes microseconds after minting, so
  * this is a blast-radius bound on a leaked grant, not a real latency budget. */
@@ -65,6 +86,8 @@ interface ApprovalGrant {
   executionId: string;
   /** The approval record the votes were tallied from. */
   approvalId: string;
+  /** Sequence of the EXECUTION_SUSPENDED that parked the gate this decision answers. */
+  parkedAtSequence: number;
   /** The voter whose ballot REACHED the decision — the one APPROVAL_GRANTED names. */
   actor: string;
   /** Epoch seconds. */
@@ -77,6 +100,8 @@ interface ApprovalGrant {
  * silently narrowing what is signed. */
 interface SignedDecision {
   status: "approved" | "rejected";
+  /** The review digest the settling vote echoed (ADR 0117); signed so it cannot be swapped. */
+  viewDigest?: string | undefined;
   votes: readonly { approver: string; decision: "approve" | "reject" }[];
 }
 
@@ -97,9 +122,11 @@ function material(grant: Omit<ApprovalGrant, "sig">, decision: SignedDecision): 
     SCHEME,
     grant.executionId,
     grant.approvalId,
+    String(grant.parkedAtSequence),
     grant.actor,
     String(grant.exp),
     decision.status,
+    decision.viewDigest ?? "",
     votes,
   ].join("\n");
 }
@@ -119,12 +146,15 @@ function sign(body: string): string {
 export function mintApprovalGrant(args: {
   executionId: string;
   approvalId: string;
+  /** `runtime.parkedAtSequence(executionId)` — the park this grant may settle. */
+  parkedAtSequence: number;
   actor: string;
   decision: SignedDecision;
 }): { [ENVELOPE]: ApprovalGrant } {
   const grant = {
     executionId: args.executionId,
     approvalId: args.approvalId,
+    parkedAtSequence: args.parkedAtSequence,
     actor: args.actor,
     exp: Math.floor(Date.now() / 1000) + TTL_SECONDS,
   };
@@ -142,6 +172,7 @@ function readGrant(payload: unknown): ApprovalGrant | undefined {
   if (typeof g.executionId !== "string" || typeof g.approvalId !== "string") return undefined;
   if (typeof g.actor !== "string" || typeof g.sig !== "string") return undefined;
   if (typeof g.exp !== "number") return undefined;
+  if (typeof g.parkedAtSequence !== "number") return undefined;
   return g as unknown as ApprovalGrant;
 }
 
@@ -161,7 +192,7 @@ function readGrant(payload: unknown): ApprovalGrant | undefined {
  * the key is `__`-prefixed rather than something a form could plausibly name.
  */
 export const approvalAuthenticator: ResumeAuthenticator = {
-  verify(event: ResumeEvent): ResumeVerdict {
+  verify(event: ResumeEvent, context?: ResumeVerificationContext): ResumeVerdict {
     if (event.eventType !== GATE_SIGNAL) return { status: "not-applicable" };
     const grant = readGrant(event.payload);
     if (grant === undefined) return { status: "not-applicable" };
@@ -172,6 +203,10 @@ export const approvalAuthenticator: ResumeAuthenticator = {
     }
     if (!Array.isArray(decision.votes)) {
       return { status: "rejected", reason: "grant present but the payload carries no votes" };
+    }
+
+    if (decision.viewDigest !== undefined && typeof decision.viewDigest !== "string") {
+      return { status: "rejected", reason: "grant present but the viewDigest is not a string" };
     }
 
     const { sig, ...signed } = grant;
@@ -187,6 +222,16 @@ export const approvalAuthenticator: ResumeAuthenticator = {
     }
     if (grant.exp < Math.floor(Date.now() / 1000)) {
       return { status: "rejected", reason: "approval grant expired" };
+    }
+    // The park binding. Checked AFTER the signature so a forger learns nothing about the park.
+    if (context === undefined || context.parkedAtSequence === undefined) {
+      return { status: "rejected", reason: "approval grant cannot be bound to a park" };
+    }
+    if (grant.executionId !== context.executionId) {
+      return { status: "rejected", reason: "approval grant was minted for another execution" };
+    }
+    if (grant.parkedAtSequence !== context.parkedAtSequence) {
+      return { status: "rejected", reason: "approval grant was minted for another park" };
     }
     return { status: "verified", actor: grant.actor, verifiedBy: SCHEME };
   },

@@ -250,7 +250,11 @@ export async function routeAuthoring(h: AuthoringHttp): Promise<boolean> {
   const voteMatch = /^\/api\/authoring\/approvals\/([^/]+)\/vote$/.exec(path);
   if (voteMatch && method === "POST") {
     return route(async () => {
-      const body = (await parseBody(req)) as { decision?: string; comment?: string };
+      const body = (await parseBody(req)) as {
+        decision?: string;
+        comment?: string;
+        viewDigest?: unknown;
+      };
       if (body.decision !== "approve" && body.decision !== "reject") {
         return json(res, 400, { error: msg("decision must be 'approve' or 'reject'") });
       }
@@ -261,6 +265,7 @@ export async function routeAuthoring(h: AuthoringHttp): Promise<boolean> {
           approvalId: voteMatch[1] as string,
           approver: userId,
           decision: body.decision,
+          viewDigest: typeof body.viewDigest === "string" ? body.viewDigest : undefined,
           ...(body.comment && { comment: body.comment }),
         })
       );

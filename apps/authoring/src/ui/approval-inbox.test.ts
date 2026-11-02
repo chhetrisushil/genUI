@@ -14,8 +14,9 @@ const item = (n: number, over: Partial<InboxItem> = {}): InboxItem => ({
   votes: [],
   ...over,
 });
-const preview = (): PreviewPayload => ({
+const preview = (viewDigest: string | null = "v2:shown"): PreviewPayload => ({
   versionHash: "sha256:x",
+  ...(viewDigest !== null && { viewDigest }),
   title: "Board",
   blueprint: null as never,
   inventory: { handles: [] },
@@ -94,9 +95,48 @@ describe("approval-inbox", () => {
     btn(root, "reject").click();
     await tick();
     await el.updateComplete;
-    expect(vote).toHaveBeenCalledWith("appr_1", "reject");
+    // What the approver was shown: the digest of the preview on screen rides the vote.
+    expect(vote).toHaveBeenCalledWith("appr_1", "reject", "v2:shown");
     expect(root.textContent).not.toContain("Board 1");
     expect(root.textContent).toContain("Board 2");
+  });
+
+  it("offers no vote on a preview that carries no digest (nothing to bind the vote to)", async () => {
+    vi.spyOn(client, "approvalPreview").mockResolvedValue(preview(null));
+    const vote = vi.spyOn(client, "vote").mockResolvedValue({ status: "approved", votes: [] });
+    const { root, el } = await mount([{ items: [item(1)] }]);
+    (root.querySelector(".item") as HTMLElement).click();
+    await tick();
+    await el.updateComplete;
+    expect(btn(root, "approve").disabled).toBe(true);
+    btn(root, "approve").click();
+    await tick();
+    expect(vote).not.toHaveBeenCalled();
+  });
+
+  it("a 409 (stale view) re-draws the preview so the next vote is on the current one", async () => {
+    const prev = vi
+      .spyOn(client, "approvalPreview")
+      .mockResolvedValueOnce(preview("v2:old"))
+      .mockResolvedValueOnce(preview("v2:new"));
+    const { AuthoringApiError } = await import("../api.js");
+    const vote = vi
+      .spyOn(client, "vote")
+      .mockRejectedValueOnce(new AuthoringApiError("what you reviewed has changed", 409))
+      .mockResolvedValue({ status: "pending", votes: [] });
+    const { root, el } = await mount([{ items: [item(1)] }]);
+    (root.querySelector(".item") as HTMLElement).click();
+    await tick();
+    await el.updateComplete;
+    btn(root, "approve").click();
+    await tick();
+    await tick();
+    await el.updateComplete;
+    expect(prev).toHaveBeenCalledTimes(2);
+    expect(root.textContent).toContain("what you reviewed has changed");
+    btn(root, "approve").click();
+    await tick();
+    expect(vote).toHaveBeenLastCalledWith("appr_1", "approve", "v2:new");
   });
 
   it("a refused vote keeps the item and shows the error", async () => {

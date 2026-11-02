@@ -316,6 +316,19 @@ Single-user and dev installs can restore the old behaviour (empty approvers mean
 may vote; self-votes count) by starting the server with `GENUI_ALLOW_SELF_APPROVAL=1`. It is read
 once at boot and the server logs a warning while it is on. Leave it off anywhere real.
 
+### A vote is on what you were shown
+
+Every vote carries a **review digest**: a fingerprint of the approval you were looking at (the
+blueprint, the exact version and presubmit report, the quorum and the approver list). The server
+recomputes it from what is stored when your vote arrives. If it no longer matches, because the
+approval was re-pointed or its version is gone, your vote is refused with a 409 and **not counted**;
+the app redraws the approval so you can review it again. A vote with no digest is refused (400).
+The approval gate records the same digest when it parks, and the settling grant is bound to that one
+park, so it cannot settle a different gate or a later park. The digest covers the sealed version and
+report, not renderer inputs outside it (your component catalogue, translations); those are re-checked
+when the version is promoted. An approval that was already waiting before this existed needs no
+action: its digest is computed from the stored approval rather than read from the gate.
+
 ## What a viewer can see
 
 "Viewer" means *whoever is reading the dashboard in this request* (a review or snapshot link, a

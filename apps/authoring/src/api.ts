@@ -123,6 +123,8 @@ export interface UserInfo {
 /** What `GET …/preview` serves: the version compiled for the public audience plus samples. */
 export interface PreviewPayload {
   versionHash: string;
+  /** Approver preview only (`GET …/approvals/:id/preview`): echo it with the vote (ADR 0117). */
+  viewDigest?: string;
   title: string;
   blueprint: Blueprint;
   /** The handles `POST …/hydrate` serves (the version's own bound providers). */
@@ -197,7 +199,8 @@ export interface PromotionRecord {
 export interface GovernanceView {
   production?: PromotionRecord;
   headReport?: StoredReport;
-  approvals: (ApprovalRecord & { votes: VoteRecord[] })[];
+  /** A pending approval carries the `viewDigest` a vote on it must echo. */
+  approvals: (ApprovalRecord & { votes: VoteRecord[]; viewDigest?: string })[];
   promotions: PromotionRecord[];
   publicToken?: string;
   /** The head carries another lineage's id: it can be neither submitted nor promoted from here. */
@@ -430,9 +433,19 @@ export class AuthoringClient {
       `/api/authoring/approvals/${encodeURIComponent(approvalId)}/preview?${q}`
     );
   }
-  vote(approvalId: string, decision: "approve" | "reject", comment?: string): Promise<VoteResult> {
+  /**
+   * `viewDigest` is what the approver was SHOWN (the preview's / the governance row's); the server
+   * refuses (409) a vote whose digest no longer matches the stored artifact, and a missing one (400).
+   */
+  vote(
+    approvalId: string,
+    decision: "approve" | "reject",
+    viewDigest: string,
+    comment?: string
+  ): Promise<VoteResult> {
     return this.request("POST", `/api/authoring/approvals/${approvalId}/vote`, {
       decision,
+      viewDigest,
       ...(comment && { comment }),
     });
   }

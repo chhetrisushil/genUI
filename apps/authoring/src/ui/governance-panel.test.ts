@@ -36,6 +36,7 @@ const approval = (
   createdBy: "alice",
   createdAt: "2026-10-11T00:00:00Z",
   votes: [],
+  viewDigest: "v2:row",
   ...over,
 });
 const view = (over: Partial<GovernanceView> = {}): GovernanceView => ({
@@ -135,7 +136,16 @@ describe("governance-panel: who is offered a vote (two-person rule)", () => {
     const { root } = await mount("bob", pending);
     find(root, "approve").click();
     await tick();
-    expect(vote).toHaveBeenCalledWith("appr_1", "approve");
+    // The digest the row was served with rides the vote (ADR 0117).
+    expect(vote).toHaveBeenCalledWith("appr_1", "approve", "v2:row");
+  });
+
+  it("a pending approval served without a digest offers no vote", async () => {
+    const { root } = await mount(
+      "bob",
+      view({ approvals: [approval({ viewDigest: undefined as never })] })
+    );
+    expect(find(root, "approve").disabled).toBe(true);
   });
 });
 

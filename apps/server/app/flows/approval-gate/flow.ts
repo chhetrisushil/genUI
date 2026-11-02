@@ -22,6 +22,13 @@ export const ApprovalGateInput = z.object({
   reportHash: z.string(),
   requiredQuorum: z.number(),
   approvers: z.array(z.string()),
+  /**
+   * `reviewDigest` of what the approver is shown (services/reviewDigest.ts), recorded on the
+   * park via `ctx.suspend({ viewDigest })` (loom ADR 0117) so the runtime itself refuses a resume
+   * that does not echo it. Optional ONLY so an approval that parked before this field existed
+   * still replays: its input has none, so it re-parks with no digest, exactly as it did.
+   */
+  viewDigest: z.string().optional(),
 });
 export type ApprovalGateInput = z.infer<typeof ApprovalGateInput>;
 
@@ -38,6 +45,9 @@ export type ApprovalGateInput = z.infer<typeof ApprovalGateInput>;
  */
 export const ApprovalDecision = z.object({
   status: z.enum(["approved", "rejected"]),
+  /** The digest the settling vote echoed (ADR 0117). Kept in the log as the durable record of
+   * WHAT was approved; absent on a gate that parked before digests existed. */
+  viewDigest: z.string().optional(),
   votes: z.array(
     z.object({
       approver: z.string(),
@@ -47,11 +57,15 @@ export const ApprovalDecision = z.object({
 });
 export type ApprovalDecision = z.infer<typeof ApprovalDecision>;
 
-const runner: FlowRunner<ApprovalGateInput, ApprovalDecision> = async (ctx, _input) => {
+const runner: FlowRunner<ApprovalGateInput, ApprovalDecision> = async (ctx, input) => {
   // Park until a decision arrives. The type argument names what the gate delivers;
   // `resumeSchemas` below is what actually enforces it, so the static type and the
   // runtime contract come from one declaration rather than a cast nobody checks.
-  return ctx.suspend<ApprovalDecision>({ on: GATE_SIGNAL, correlationKey: "approval" });
+  return ctx.suspend<ApprovalDecision>({
+    on: GATE_SIGNAL,
+    correlationKey: "approval",
+    ...(input.viewDigest !== undefined && { viewDigest: input.viewDigest }),
+  });
 };
 
 export const ApprovalGateFlow: RegisteredFlow = {
