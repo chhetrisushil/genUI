@@ -20,7 +20,6 @@ import { PresubmitFlow, type PresubmitInput, type PresubmitOutput } from "../flo
 import { waitForExecutionChange } from "../http/settle";
 import { APPROVAL_EXECUTION_PREFIX, mintApprovalGrant } from "../human/approvalGrant";
 import { GATE_SIGNAL } from "../human/effects";
-import { APPROVAL_EXECUTION_PREFIX } from "../retention";
 import { createOrGetLink, getLinkByBlueprint } from "../store/authoringPublic";
 import { getAuthoringVersion, legacyFloorsOf } from "../store/authoringVersions";
 import { getLineage } from "../store/blueprintLineage";

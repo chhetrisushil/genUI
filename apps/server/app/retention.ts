@@ -1,6 +1,7 @@
 import { isReservedStream } from "@loom/event-runtime";
 import { type PinPredicate, type RetentionPolicy, retentionPolicy } from "@loom/workflow-runtime";
 import type { LogLifecycle } from "@loom/workflow-runtime";
+import { APPROVAL_EXECUTION_PREFIX } from "./human/approvalGrant";
 
 // ── Retention: what the durable log may forget, and what it must never ───────────────────────────
 //
@@ -34,7 +35,8 @@ import type { LogLifecycle } from "@loom/workflow-runtime";
 // `pnpm loom:retention` runs this module's pass over the app's own lifecycle instead.
 
 /** The execution id `services/governance.ts` gives an approval gate: `approval-<approvalId>`. */
-export const APPROVAL_EXECUTION_PREFIX = "approval-";
+// The prefix is owned by the approval grant (human/approvalGrant.ts), which also seals these gates.
+export { APPROVAL_EXECUTION_PREFIX } from "./human/approvalGrant";
 
 /** A terminal run is read by the request that awaited it for at most a few minutes (settle: 5 min). */
 export const MIN_TTL_MS = 3_600_000;
