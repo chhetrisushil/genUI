@@ -886,6 +886,79 @@ describe("lease-evidence hardening", () => {
     expect(clusteredPolicy(ok, 60_000).claim).toBeDefined();
   });
 
+  it("a store with no storeNow() is never judged on the replica's clock: staleness alone", async () => {
+    const leases = new InMemoryLeaseStore();
+    await leases.acquire("e1", "node-a", TTL);
+    const noClock = Object.create(leases, { storeNow: { value: undefined } }) as LeaseStore;
+    const rule = leaseEvidenceRule({
+      leases: noClock,
+      fallback: clusteredRule(60_000, () => 1_000_000 + 61_000),
+      quietMs: TTL,
+    });
+    // Fallback decides: stale → cancel, regardless of the (live) lease.
+    expect(await rule({ ...cand(1_000_000), executionId: "e1" })).toMatch(/no event for/);
+    expect(await rule({ ...cand(1_000_000 + 30_000), executionId: "e1" })).toBeUndefined();
+  });
+
+  it("after a storeNow() error an expired lease is not trusted until one TTL after the first good read", async () => {
+    let clock = 1_000_000_000;
+    let mono = 0;
+    const leases = new InMemoryLeaseStore({ now: () => clock });
+    await leases.acquire("e1", "node-a", TTL);
+    clock += TTL + 1;
+    let broken = true;
+    const flaky = Object.create(leases, {
+      storeNow: {
+        value: async () => {
+          if (broken) throw new Error("clock read failed");
+          return clock;
+        },
+      },
+    }) as LeaseStore;
+    const rule = leaseEvidenceRule({
+      leases: flaky,
+      fallback: () => undefined,
+      quietMs: TTL,
+      monotonicNow: () => mono,
+    });
+    const c = cand(0);
+    await expect(rule(c)).rejects.toThrow(/clock read failed/);
+    broken = false;
+    expect(await rule(c)).toBeUndefined(); // first good read opens the quiet period
+    mono += TTL - 1;
+    expect(await rule(c)).toBeUndefined(); // still inside it
+    mono += 2;
+    expect(await rule(c)).toMatch(/expired/); // trusted after one TTL
+  });
+
+  it("clusteredPolicy wires the 2-TTL silence floor: expired + silent < 2 TTLs kept, > 2 TTLs cancelled", async () => {
+    const w = world();
+    const id = await startHanging(w);
+    const state = await w.after.loadState(id);
+    const wrote = state?.updatedAt ?? 0;
+    const real = Date.now;
+    const leases = new InMemoryLeaseStore();
+    const rt = build(w, clusterScoped(leases));
+    await leases.acquire(id, "dead-node", 1); // already expired
+    await new Promise((r) => setTimeout(r, 5));
+    const { rule } = clusteredPolicy(rt, 15 * 60_000);
+    const c = {
+      executionId: id,
+      workflowId: "w",
+      status: "running",
+      updatedAt: wrote,
+      startedAt: 0,
+    };
+    try {
+      Date.now = () => wrote + 2 * TTL - 1_000;
+      expect(await rule(c)).toBeUndefined();
+      Date.now = () => wrote + 2 * TTL + 1_000;
+      expect(await rule(c)).toMatch(/expired/);
+    } finally {
+      Date.now = real;
+    }
+  });
+
   it("a store whose storeNow() throws fails closed", async () => {
     const leases = new InMemoryLeaseStore();
     await leases.acquire("e1", "node-a", TTL);
