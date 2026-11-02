@@ -217,7 +217,9 @@ describe("genUI-owned helpers declare what they really reach", () => {
         return turn === 1
           ? {
               content: "calling",
-              toolCalls: [{ id: "c1", name: tool, input: {} }],
+              toolCalls: [
+                { id: "c1", name: tool, input: { from: "2026-01-01", to: "2026-02-01" } },
+              ],
               stopReason: "tool_use",
             }
           : { content: "done", stopReason: "end_turn" };

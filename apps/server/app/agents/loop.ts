@@ -96,7 +96,7 @@ function viewerOf(ctx: EffectContext, toolId: string): string {
 /**
  * Resolve the relative-time tokens the tool descriptions invite the model to use.
  *
- * `AGENT_TOOL_SPECS` advertises "from, to (ISO or relative like $now-30d)", and
+ * The agent tool schemas (agents/tools.ts) describe `from` / `to` as "ISO or relative like $now-30d", and
  * nothing on the agent path ever resolved them — the old `agent.run` adapter
  * forwarded the model's arguments verbatim too. So a model that took the hint
  * sent `$now-30d` to Postgres and got

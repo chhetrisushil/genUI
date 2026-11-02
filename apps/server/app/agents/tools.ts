@@ -1,21 +1,91 @@
 import { tool$ } from "@loom/core";
 import type { ToolDefinition } from "@loom/core";
 import { z } from "zod";
+import { makeDomainTools } from "../domain/tools";
 
 // ── Agent tool surface ───────────────────────────────────────────────────────
 // genUI's read-only MCP tools, exposed to ReAct agents. Each tool's `id` MUST
 // match the MCP tool name, because ADR 0087's loop dispatches a tool call as
 // `ctx.execute({ toolId: <the model's chosen name> })` — so the id is what has to
 // resolve to a registered effect (agents/loop.ts registers one per spec here) AND
-// what the K2 grant row authorizes. The model sees only the id + description (no
-// input schema), so the description carries the parameter hints. These are the
-// sampling/read tools — no mutating tools are exposed to agents.
+// what the K2 grant row authorizes. These are the sampling/read tools — no
+// mutating tools are exposed to agents.
+//
+// INPUT SCHEMAS ARE DERIVED, NOT COPIED. The domain MCP server (domain/tools.ts)
+// is the one source of truth for each tool's arguments; `zodFromJsonSchema` turns
+// its JSON Schema into the Zod schema loom needs. loom (R4/R4b) shows the model
+// that schema's structure, validates every call against it BEFORE the effect runs,
+// and returns a failure as an `isError` tool result the model can correct. A
+// hand-written copy would drift (the old prose hints already had: they offered
+// `granularity` on inventory.timeseries and `category` on sales.top_products, which
+// the server does not take). Adding a property to a domain tool reaches the model
+// with no edit here; a type the converter does not know throws at import.
+//
+// Descriptions: these are first-party tools (no `origin: "remote"`, no
+// `jsonInputSchema`), so loom's third-party stripping does not apply — the model
+// sees both the tool description and each property's `.describe()` text. That is
+// deliberate: the text is genUI-authored and static, and the property notes (enum
+// meaning, "default 10") are exactly what a model needs to call correctly.
+// Do NOT route these through MCP discovery with `trustDescriptions: true`; that
+// would extend trust to whatever the server announces.
+//
+// Two deliberate departures from the server's schema:
+//  - `__user` (the RBAC key) is OMITTED and the object is `.strict()`: the model
+//    can neither see nor supply it (a call carrying it fails validation). loop.ts
+//    additionally drops it and injects the verified viewer, as defence in depth.
+//  - `from` / `to` are described as "ISO timestamp OR relative token" because
+//    loop.ts resolves `$now-30d` style tokens before the call; the server itself
+//    only understands ISO. They stay plain strings so the token passes validation.
 
-const anyInput = z.record(z.unknown());
-const anyOutput = z.unknown();
+/** The server-only RBAC property; never part of the model-facing schema. */
+const RESERVED_KEY = "__user";
+
+/** Properties that take a time bound, which loop.ts resolves relative tokens for. */
+const TIME_PROPS: Readonly<Record<string, string>> = {
+  from: "start of the window (inclusive): ISO timestamp, or relative token like $now-30d",
+  to: "end of the window (exclusive): ISO timestamp, or relative token like $now",
+};
+
+interface JsonProp {
+  type?: string;
+  enum?: unknown[];
+  items?: JsonProp;
+  description?: string;
+}
+
+function zodFromProp(name: string, p: JsonProp): z.ZodTypeAny {
+  let t: z.ZodTypeAny;
+  if (Array.isArray(p.enum) && p.enum.every((v) => typeof v === "string") && p.enum.length > 0) {
+    t = z.enum(p.enum as [string, ...string[]]);
+  } else if (p.type === "string") t = z.string();
+  else if (p.type === "number") t = z.number().finite();
+  else if (p.type === "boolean") t = z.boolean();
+  else if (p.type === "array" && p.items?.type === "string") t = z.array(z.string());
+  else throw new Error(`agent tool schema: unsupported type for property "${name}"`);
+  const description = TIME_PROPS[name] ?? p.description;
+  return description !== undefined ? t.describe(description) : t;
+}
+
+/**
+ * Convert a domain tool's JSON Schema (flat object of scalars / string arrays,
+ * as `domain/tools.ts` `schema()` builds) to a strict Zod object, dropping the
+ * reserved RBAC key. Exported for the drift test.
+ */
+export function zodFromJsonSchema(schema: Record<string, unknown>): z.ZodObject<z.ZodRawShape> {
+  const props = (schema.properties ?? {}) as Record<string, JsonProp>;
+  const required = new Set((schema.required as string[] | undefined) ?? []);
+  const shape: z.ZodRawShape = {};
+  for (const [name, prop] of Object.entries(props)) {
+    if (name === RESERVED_KEY) continue;
+    const t = zodFromProp(name, prop);
+    shape[name] = required.has(name) ? t : t.optional();
+  }
+  return z.object(shape).strict();
+}
 
 interface AgentToolSpec {
   id: string;
+  /** What the tool is for, from the agent's point of view. Arguments live in the schema. */
   description: string;
 }
 
@@ -23,39 +93,47 @@ export const AGENT_TOOL_SPECS: AgentToolSpec[] = [
   {
     id: "sales.summary",
     description:
-      "Aggregate sales KPIs (gross revenue, order count, average order value) for a window. Params: from, to (ISO or relative like $now-30d), optional region (NA|EMEA|APAC|LATAM).",
+      "Aggregate sales KPIs (gross revenue, order count, average order value) for a window.",
   },
   {
     id: "sales.revenue_timeseries",
-    description:
-      "Revenue and orders bucketed over time. Params: from, to, granularity (hour|day|week), optional region.",
+    description: "Revenue and orders bucketed over time.",
   },
   {
     id: "sales.revenue_by_region",
-    description: "Gross revenue grouped by region for a window. Params: from, to.",
+    description: "Gross revenue grouped by region for a window.",
   },
   {
     id: "sales.top_products",
-    description:
-      "Top-selling products by units and revenue. Params: from, to, limit, optional region, optional category.",
+    description: "Top-selling products by units and revenue.",
   },
   {
     id: "inventory.levels",
-    description:
-      "Current inventory levels per SKU/warehouse. Params: optional low_stock_only (bool), optional skus (string[]).",
+    description: "Current inventory levels per SKU/warehouse.",
   },
   {
     id: "inventory.timeseries",
-    description: "Total stock-on-hand bucketed over time. Params: from, to, granularity.",
+    description: "Total stock-on-hand bucketed over time.",
   },
 ];
+
+const domainSchemas = new Map(makeDomainTools().map((t) => [t.name, t.inputSchema]));
+
+/** The model-facing input schema for an agent tool, derived from the domain server's. */
+export function agentInputSchema(id: string): z.ZodObject<z.ZodRawShape> {
+  const schema = domainSchemas.get(id);
+  if (schema === undefined) throw new Error(`agent tool "${id}" has no domain tool of that name`);
+  return zodFromJsonSchema(schema);
+}
+
+const anyOutput = z.unknown();
 
 export const AGENT_TOOLS: ToolDefinition[] = AGENT_TOOL_SPECS.map((t) =>
   tool$({
     id: t.id,
     name: t.id,
     description: t.description,
-    inputSchema: anyInput,
+    inputSchema: agentInputSchema(t.id),
     outputSchema: anyOutput,
   })
 );
