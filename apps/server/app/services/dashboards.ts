@@ -98,6 +98,7 @@ import {
 } from "./experience";
 import { forkOrGone } from "./forkGuard";
 import { hydrateTarget, repairsOnLoad } from "./hydrateTarget";
+import { type RunKind, isRunWorkflowRun, ownsRun } from "./runOwnership";
 import {
   GENERATED_LABEL,
   PRD_CHAT,
@@ -214,6 +215,13 @@ async function parkedGateForm(executionId: string): Promise<FormSpec | undefined
   return gateStep?.inputs.form as FormSpec | undefined;
 }
 
+/** The caller owns this run and it is the kind the route serves, or the SAME 404 an unknown id
+ * gets (no existence oracle). See services/runOwnership.ts for why. */
+async function assertOwnedRun(executionId: string, userId: string, kind: RunKind): Promise<void> {
+  const state = await app.runtime.loadState(executionId);
+  if (!ownsRun(state, executionId, userId, kind)) throw new UserFacingError("run not found", 404);
+}
+
 /** Deliver a human's response to a parked gate and settle the workflow again
  * (it runs until the next gate or completion). The suspension is durable, so
  * this works even after a server restart — the executionId addresses it. */
@@ -227,6 +235,9 @@ export async function respondToGate(
   // Capture the gate we're resuming, so the settle loop waits PAST it rather than
   // returning the same (still-suspended, mid-resume) gate as if it were new.
   const before = await app.runtime.loadState(executionId);
+  // Only a run-workflow run (its spec rides `_input`) has a form gate to answer here. Any other
+  // execution (an `approval-<id>` promotion gate, above all) is not ours to resume.
+  if (!isRunWorkflowRun(before)) throw new UserFacingError("run not found", 404);
   const resumedGateId = before?.suspendedOn?.correlationKey;
   // Server-authoritative backstop: NEVER resume a form gate with values that fail
   // its own validation, even if a caller skipped pre-validation (defense in depth
@@ -361,12 +372,14 @@ export async function askDashboard(
  * agent runs and post its answer; cancel → abandon the parked run. */
 export async function respondAsk(
   dashboardId: string,
+  userId: string,
   executionId: string,
   payload: { cancel?: boolean; values?: Record<string, unknown> },
   /** Request locale for the validation messages; English when omitted. */
   t?: Translate
 ): Promise<AskResult> {
   const startedAt = Date.now(); // server time to answer this query (shown per message)
+  await assertOwnedRun(executionId, userId, { ask: dashboardId });
   if (payload.cancel === true) {
     await appendChatMessage(dashboardId, { author: "system", text: "Analysis cancelled." });
     return { status: "rejected" };
@@ -845,6 +858,7 @@ export async function respondWizard(
   /** Request locale for the validation messages; English when omitted. */
   t?: Translate
 ): Promise<WizardResponse> {
+  await assertOwnedRun(executionId, userId, { wizard: true });
   if (payload.cancel === true) {
     wizardSessions.delete(executionId);
     return { status: "cancelled" };

@@ -1332,6 +1332,7 @@ export function createApiRouter(
             200,
             await svc.respondAsk(
               dashboardId,
+              userId,
               body.executionId,
               {
                 ...(body.cancel !== undefined && { cancel: body.cancel }),

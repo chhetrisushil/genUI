@@ -21,14 +21,17 @@ const state = vi.hoisted(() => ({
   },
   versions: new Set<string>(["ver-1", "ver-2"]),
   mintArgs: [] as unknown[],
+  recorded: false,
 }));
 
 vi.mock("../store/governance", () => ({
   getApproval: async () => ({ ...state.approval }),
   recordVote: async () => {
     state.order.push("record");
+    state.recorded = true;
   },
-  listVotes: async () => [{ approver: "alice", decision: "approve" }],
+  // Before alice's ballot is recorded there are no votes; after, hers.
+  listVotes: async () => (state.recorded ? [{ approver: "alice", decision: "approve" }] : []),
   setApprovalStatus: async () => {
     state.order.push("settle");
     return state.settle;
@@ -38,6 +41,10 @@ vi.mock("../store/authoringVersions", () => ({
   getAuthoringVersion: async (h: string) =>
     state.versions.has(h) ? { versionHash: h } : undefined,
 }));
+vi.mock("../store/blueprintLineage", () => ({
+  getLineage: async () => ({ id: "bp1", ownerId: "carol", title: "Board" }),
+}));
+vi.mock("./userComponents", () => ({ getUserComponents: async () => [] }));
 vi.mock("../http/settle", () => ({ waitForExecutionChange: async () => undefined }));
 vi.mock("../human/approvalGrant", () => ({
   mintApprovalGrant: (a: unknown) => {
@@ -49,7 +56,7 @@ vi.mock("../wiring", () => ({ listToolInfo: async () => [] }));
 
 import { setSelfApprovalAllowed } from "./approvalPolicy";
 import { bindGovernanceApp, castVote } from "./governance";
-import { reviewDigest, subjectOfApproval } from "./reviewDigest";
+import { renderingDigest, reviewDigest, subjectOfApproval } from "./reviewDigest";
 
 const resume = vi.fn(async (_id: string, _event: unknown) => {
   state.order.push("resume");
@@ -67,14 +74,18 @@ const runtime = {
   parkedAtSequence: async () => gate.seq,
 };
 
+let RENDERING = "";
 const digestOf = (over: Record<string, unknown> = {}) =>
-  reviewDigest(subjectOfApproval({ ...state.approval, ...over } as never));
+  reviewDigest(subjectOfApproval({ ...state.approval, ...over } as never, RENDERING));
 
 const vote = (viewDigest: string | undefined) =>
   castVote({ approvalId: "ap1", approver: "alice", decision: "approve", viewDigest });
 
 describe("castVote", () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    RENDERING = await renderingDigest({ ownerId: "carol", title: "Board" });
+    state.recorded = false;
+    state.approval.requiredQuorum = 1;
     setSelfApprovalAllowed(true); // these cases are about ordering and binding, not who may vote
     state.order.length = 0;
     state.mintArgs.length = 0;
@@ -112,6 +123,24 @@ describe("castVote", () => {
       approvalId: "ap1",
       parkedAtSequence: 5,
     });
+  });
+
+  it("looks the park up only when the ballot settles the approval", async () => {
+    const seq = vi.fn(async () => 5);
+    bindGovernanceApp({ runtime: { ...runtime, parkedAtSequence: seq } } as never);
+    state.approval.requiredQuorum = 2; // one approve of two: pending, nothing to settle
+    gate.parked = {
+      status: "suspended",
+      suspendedOn: { viewDigest: digestOf({ requiredQuorum: 2 }) },
+    };
+    await vote(digestOf({ requiredQuorum: 2 }));
+    expect(seq).not.toHaveBeenCalled();
+    expect(resume).not.toHaveBeenCalled();
+    state.approval.requiredQuorum = 1;
+    state.recorded = false;
+    gate.parked = { status: "suspended", suspendedOn: { viewDigest: digestOf() } };
+    await vote(digestOf());
+    expect(seq).toHaveBeenCalledTimes(1);
   });
 
   it("refuses a vote with no digest (400), recording nothing", async () => {

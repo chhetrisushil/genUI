@@ -18,7 +18,7 @@ import {
 } from "../flows/approval-gate/flow";
 import { PresubmitFlow, type PresubmitInput, type PresubmitOutput } from "../flows/presubmit/flow";
 import { waitForExecutionChange } from "../http/settle";
-import { mintApprovalGrant } from "../human/approvalGrant";
+import { APPROVAL_EXECUTION_PREFIX, mintApprovalGrant } from "../human/approvalGrant";
 import { GATE_SIGNAL } from "../human/effects";
 import { APPROVAL_EXECUTION_PREFIX } from "../retention";
 import { createOrGetLink, getLinkByBlueprint } from "../store/authoringPublic";
@@ -48,7 +48,7 @@ import { listToolInfo } from "../wiring";
 import { hasSecondPersonApproval, mayReview, mayVote, selfApprovalAllowed } from "./approvalPolicy";
 import { authoringPreviewWire } from "./experience";
 import { evaluateReleaseLocales, releasePolicy } from "./release-locales";
-import { currentReviewDigest, reviewDigest } from "./reviewDigest";
+import { currentReviewDigest, renderingDigest, reviewDigest } from "./reviewDigest";
 
 // ── Governance service: presubmit → approval → promote (design §7/§8) ────────
 // The pipeline that gates production: an automated machine-checkable presubmit,
@@ -211,6 +211,7 @@ export async function submitForApproval(input: {
       reportHash: report.reportHash,
       requiredQuorum,
       approvers,
+      rendering: await renderingDigest(lineage),
     }),
   };
   // Start the run and wait until it is durably parked before recording the
@@ -281,7 +282,7 @@ export async function castVote(input: {
   const current = await currentReviewDigest(approval);
   if (!digestsEqual(input.viewDigest, current))
     throw new UserFacingError(
-      "what you reviewed has changed since you looked at it — reload the approval and review it again",
+      "what you reviewed has changed since you looked at it (the version, or the title or components it is drawn with) — reload and review again; if the owner changed it after submitting, ask them to resubmit",
       409
     );
   // The gate must still be parked on the same proposal, and we need its park identity to bind the
@@ -297,8 +298,19 @@ export async function castVote(input: {
       "the approval gate was parked on a different proposal than the one now stored — it cannot be settled",
       409
     );
-  const parkedAtSequence = await app.runtime.parkedAtSequence(approval.executionId);
-  if (parkedAtSequence === undefined)
+  // The park identity is a log walk: look it up only when this ballot will settle the approval,
+  // and BEFORE recording it so a gate that cannot be located leaves no trace. (A concurrent vote
+  // can still turn a predicted non-settling ballot into the settling one; that case looks it up
+  // below, after the record.)
+  const prior = await listVotes(input.approvalId);
+  const willSettle =
+    input.decision === "reject" ||
+    prior.some((v) => v.decision === "reject") ||
+    prior.filter((v) => v.decision === "approve").length + 1 >= approval.requiredQuorum;
+  let parkedAtSequence = willSettle
+    ? await app.runtime.parkedAtSequence(approval.executionId)
+    : undefined;
+  if (willSettle && parkedAtSequence === undefined)
     throw new UserFacingError("this approval's gate cannot be located in its log", 409);
 
   try {
@@ -324,6 +336,9 @@ export async function castVote(input: {
       : undefined;
 
   if (final) {
+    parkedAtSequence ??= await app.runtime.parkedAtSequence(approval.executionId);
+    if (parkedAtSequence === undefined)
+      throw new UserFacingError("this approval's gate cannot be located in its log", 409);
     const decision: ApprovalDecision = {
       status: final,
       // Echoed for the runtime's own check against the park, and signed into the grant. Only
