@@ -301,8 +301,15 @@ server behaves as before.
   record of who approved a promotion; the votes table alone does not carry that. loom refuses kernel
   event kinds in `pinByEventTypes`, so this is an execution pin (`apps/server/app/retention.ts`),
   checked both by `app.lifecycle` (`config.ts`) and by the sweep itself.
-- A finished child its parent is still parked on (loom's `pinParkedChildren`, via `app.supervise`),
-  and a parent with a live fork.
+- An orchestration child whose **recorded** parent (read from the child's first event) is still live,
+  including a parent re-opened after failing. This is loom's default `awaitedByParent` pin (loom
+  `ca14242a`, ADR 0145). It is durable, so it holds in `pnpm loom:retention` too, where no supervisor
+  holds in-memory state. Such children are kept past the TTL until the parent ends, then reclaim
+  normally, so dry runs show more "pinned" while parents are suspended. A perpetual (continued) child
+  keeps only a few generations (about 2·log2(H)+2, at most 32). When the pin cannot decide (an
+  unreadable parent or child), it keeps the child and warns once with an `awaitedByParent:` prefix.
+  `app.supervise` (loom's `pinParkedChildren`) is still registered as the in-process layer.
+- A parent with a live fork.
 
 Everything else genUI reads lives in its own `app.*` tables (dashboards, checkpoints, the published
 checkpoint, shares, experiments, chat, versions, the authoring op log), not in the loom log. Each run's
