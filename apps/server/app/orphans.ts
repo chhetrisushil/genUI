@@ -203,14 +203,16 @@ export interface LeaseEvidenceRuleOptions {
 export function leaseEvidenceRule(options: LeaseEvidenceRuleOptions): OrphanRule {
   const { leases, fallback, quietMs } = options;
   const expiredIdleMs = options.expiredIdleMs ?? 0;
-  const wall = options.now ?? Date.now;
+  const wall = options.now ?? (() => Date.now());
   const mono = options.monotonicNow ?? (() => performance.now());
-  if (leases.get === undefined) {
-    // Cannot tell an absent lease from a live one: no evidence either way, so a veto is impossible
-    // and "expired" is unreadable. Staleness alone, exactly as without leases.
+  if (leases.get === undefined || leases.storeNow === undefined) {
+    // No `get`: cannot tell an absent lease from a live one. No `storeNow`: expiry could only be
+    // judged on this replica's clock, which skew can flip (I1). Either way no usable evidence:
+    // staleness alone, exactly as without leases.
     return fallback;
   }
   const get = leases.get.bind(leases);
+  const storeClock = leases.storeNow.bind(leases);
   if (!Number.isFinite(quietMs) || quietMs < 0) {
     throw new Error(`leaseEvidenceRule: quietMs must be a non-negative number (got ${quietMs})`);
   }
@@ -221,7 +223,7 @@ export function leaseEvidenceRule(options: LeaseEvidenceRuleOptions): OrphanRule
     let storeNow: number;
     try {
       lease = await get(c.executionId);
-      storeNow = lease === null ? 0 : await (leases.storeNow?.() ?? Promise.resolve(Date.now()));
+      storeNow = lease === null ? 0 : await storeClock();
     } catch (err) {
       erroredSinceOk = true;
       throw err;
