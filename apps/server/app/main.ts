@@ -6,7 +6,7 @@ import { applyRevocation, initAuth } from "./http/auth";
 import { domainMcpSecret } from "./http/auth";
 import { startBus, stopBus } from "./http/bus";
 import { applyRemoteSse, closeAllClients } from "./http/sse";
-import { clusteredRule, singleNodeRule, startOrphanSweeper } from "./orphans";
+import { clusteredPolicy, singleNodeRule, startOrphanSweeper } from "./orphans";
 import { DOMAIN_DB_URL, LOOM_DB_URL, appDb, closePools, domainDb, loomDb } from "./store/db";
 import { postgresSweepWatermark } from "./store/orphanWatermark";
 import { cachedAllowedRegions } from "./store/users";
@@ -309,7 +309,8 @@ async function main(): Promise<void> {
   // this cancels rather than re-drives. After the listener is up, detached: the
   // scan folds every execution in the log, and a client should not wait on that.
   // The rules never touch a run this process started (single node: the newest
-  // event predates bootAt; clustered: idle past the threshold), so running beside
+  // event predates bootAt; clustered: a live heartbeat lease vetoes, an expired one
+  // condemns, no lease falls back to idle past the threshold), so running beside
   // live traffic is safe. GENUI_ORPHAN_SWEEP=0 is the kill switch.
   //
   // It must also not SLOW live traffic. It folds one execution at a time (one pool connection at
@@ -323,9 +324,9 @@ async function main(): Promise<void> {
       : startOrphanSweeper({
           runtime: app.runtime,
           source: app.stores.eventStore,
-          rule: clustered
-            ? clusteredRule(Number(process.env.GENUI_ORPHAN_STALE_MS ?? 15 * 60_000))
-            : singleNodeRule(bootAt),
+          ...(clustered
+            ? clusteredPolicy(app.runtime, Number(process.env.GENUI_ORPHAN_STALE_MS ?? 15 * 60_000))
+            : { rule: singleNodeRule(bootAt) }),
           // A replica that dies while others live is noticed by nobody's boot, so
           // clustered deployments sweep periodically; a single node cannot orphan
           // anything while it is up, so once at boot is complete.

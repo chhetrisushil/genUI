@@ -114,7 +114,7 @@ counts as unset. What rotating each one invalidates is in
 |---|---|---|---|---|---|
 | `GENUI_CLUSTER` | unset | required with 2+ replicas | no | `1` fans SSE events, generation progress and token revocations over Postgres LISTEN/NOTIFY and single-fires the tool-watch scan. Needs a shared `GENUI_AUTH_SECRET`. | `apps/server/app/main.ts` |
 | `GENUI_ORPHAN_SWEEP` | on | no | no | `0` disables the boot-time cancel of runs a dead process left `running`. | `apps/server/app/main.ts` |
-| `GENUI_ORPHAN_STALE_MS` | `900000` (15 min) | no | no | Clustered only: a run idle longer than this is orphaned. | `apps/server/app/main.ts` |
+| `GENUI_ORPHAN_STALE_MS` | `900000` (15 min) | no | no | Clustered only: a run with NO heartbeat lease and no event for this long is orphaned. A live lease vetoes it; an expired lease cancels it at once, regardless of this. | `apps/server/app/main.ts` |
 | `GENUI_ORPHAN_SWEEP_MS` | `600000` (10 min) | no | no | Clustered only: how often the sweep re-runs. `0` means boot only. | `apps/server/app/main.ts` |
 
 ## Ports and the internal MCP server

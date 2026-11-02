@@ -3,7 +3,8 @@ import {
   isReservedStream,
   iterateExecutionIds,
 } from "@loom/event-runtime";
-import type { WorkflowRuntime } from "@loom/workflow-runtime";
+import type { Lease, LeaseStore } from "@loom/event-runtime";
+import { type WorkflowRuntime, isHeuristicOwner } from "@loom/workflow-runtime";
 
 // ── Retiring the runs nothing is coming back for ─────────────────────────────
 //
@@ -21,10 +22,9 @@ import type { WorkflowRuntime } from "@loom/workflow-runtime";
 // free-tier quota they come out of). The right lever is `cancel()`: durable,
 // audited (`EXECUTION_CANCELLED` carries the reason), fence-then-cancel so a
 // zombie holder can no longer write, and free. The run stops reading as
-// in-flight — which is what the census counts, what retention refuses to collect,
-// and what a lease store would otherwise never learn about, because loom does not
-// yet lease a whole run (loom #408): these are exactly the census's
-// "no lease at all" band.
+// in-flight — which is what the census counts and what retention refuses to collect.
+// (loom's heartbeat leases, ADR 0130 D11, now cover most runs; the sweep READS them as
+// evidence below, but still cancels where loom's recovery would re-drive.)
 //
 // What makes a run an orphan is a fact about the DEPLOYMENT, not the log, so the
 // rule is injected:
@@ -32,12 +32,40 @@ import type { WorkflowRuntime } from "@loom/workflow-runtime";
 //  • single node — an execution whose newest event predates this process's boot
 //    cannot be owned by anything alive: there is no other process. Sound, with no
 //    threshold to tune.
-//  • clustered — a running execution may belong to another replica, so only
-//    staleness can say. The threshold is generous relative to the longest gap a
-//    healthy run leaves between events, which is ONE effect: a 60 s model call
-//    with two retries (≈3 min), an MCP invoke, a 1 s sandbox eval. A gate does
-//    not count — a parked run is `suspended`, and suspended runs are never
-//    candidates.
+//  • clustered — a running execution may belong to another replica, so the log alone cannot say.
+//    The judgement uses the strongest evidence there is, in this order (leaseEvidenceRule):
+//      1. a LIVE heartbeat lease (unexpired on the lease store's own clock) → NOT an orphan, however
+//         long the run has been idle. A veto: it protects the slow-but-live run (a 4-minute model
+//         call on another replica) that the staleness rule alone would wrongly claim.
+//      2. an EXPIRED lease owned by a node whose leases are true evidence → abandoned: the driver
+//         stopped saying it was alive for a full TTL. Cancelled at once, no 15-minute wait.
+//      3. NO lease (or an expired one from a `onStoreError: "continue"` node, which proves nothing)
+//         → fall back to staleness: no event for GENUI_ORPHAN_STALE_MS. This covers a driver that
+//         died inside loom's lazy-acquire grace window (a fresh start leases only after ~10 s; see
+//         config.ts) and any run started before leases existed. The threshold is generous relative
+//         to the longest gap a healthy run leaves between events, which is ONE effect: a 60 s model
+//         call with two retries (≈3 min), an MCP invoke, a 1 s sandbox eval. A gate does not count —
+//         a parked run is `suspended`, and suspended runs are never candidates.
+//    Without a heartbeat keeper (heartbeat disabled) there is no lease to read and the rule is the
+//    staleness rule alone, as before.
+//
+// Invariants the lease path keeps (the sweep is concurrency control: it ends other processes' runs):
+//
+//  I1. Never cancel a run with an unexpired lease. The lease is read, and expiry judged against the
+//      STORE's clock (`storeNow`, DB time), never this replica's — replica clock skew cannot turn a
+//      live lease into an expired one.
+//  I2. Fail closed. A lease read that throws is not "no lease": that run is reported and left, and
+//      the first successful read after an outage opens a quiet period of one TTL in which an expired
+//      lease is still not acted on (live drivers re-establish theirs first; a `renew` succeeds on an
+//      expired-but-untaken row, so a driver that merely rode out the outage is not usurped). The
+//      same discipline as loom's own `judgeLease`, which is not exported.
+//  I3. Claim before cancel. Between reading an expired lease and fencing, another node could resume
+//      the run and take the lease. So the sweep claims the lease itself (`claim`: loom's
+//      `acquireDriverLease`, the same step `recoverAbandoned` takes before it fences). A live
+//      owner makes the claim refuse and the run is left alone. A run THIS process drives holds
+//      its own live lease, so I1 has already kept it.
+//  I4. Only ever `cancel` (which fences) — never re-drive. A claimed-then-cancelled run releases
+//      the lease afterwards; a failed release just lets it expire.
 //
 // The predicate wrongly claiming a live run is the failure mode. `cancel` fences
 // first, so a live holder's next append is rejected rather than racing: the log
@@ -54,8 +82,14 @@ export interface OrphanCandidate {
   startedAt: number;
 }
 
-/** Decide whether a candidate is orphaned; return the reason to record, or undefined to leave it. */
-export type OrphanRule = (candidate: OrphanCandidate) => string | undefined;
+/**
+ * Decide whether a candidate is orphaned; return the reason to record, or undefined to leave it.
+ * May be async (a lease read). A rule that THROWS is failing closed: the run is reported via
+ * `onError`, counted `failed`, and left for the next sweep.
+ */
+export type OrphanRule = (
+  candidate: OrphanCandidate
+) => string | undefined | Promise<string | undefined>;
 
 /**
  * Single-node rule: the newest event predates this process, and this process is
@@ -82,6 +116,77 @@ export function clusteredRule(staleMs: number, now: () => number = Date.now): Or
     return idle > staleMs
       ? `retired by the orphan sweep: no event for ${Math.round(idle / 1000)}s (threshold ${Math.round(staleMs / 1000)}s) under GENUI_CLUSTER=1`
       : undefined;
+  };
+}
+
+/**
+ * The clustered policy for this runtime: lease evidence over the staleness rule when the runtime
+ * has a heartbeat keeper (the lease is read through the keeper's own store), the staleness rule
+ * alone when it does not. Returns the `rule` and `claim` for {@link sweepOrphans}.
+ */
+export function clusteredPolicy(
+  runtime: WorkflowRuntime,
+  staleMs: number
+): Pick<SweepOptions, "rule" | "claim"> {
+  const stale = clusteredRule(staleMs);
+  const keeper = runtime.leaseKeeper;
+  if (keeper === undefined) return { rule: stale };
+  return {
+    rule: leaseEvidenceRule({ leases: keeper.leaseStore, fallback: stale, quietMs: keeper.ttlMs }),
+    claim: (id) => runtime.acquireDriverLease(id),
+  };
+}
+
+export interface LeaseEvidenceRuleOptions {
+  /** The runtime's heartbeat lease store (`runtime.leaseKeeper.leaseStore`). Needs `get`. */
+  leases: LeaseStore;
+  /** Decides when there is no usable lease evidence: absent lease, or a heuristic owner's. */
+  fallback: OrphanRule;
+  /** Quiet period after a lease-store outage ends; pass the keeper's TTL. */
+  quietMs: number;
+  /** Monotonic clock for the quiet period (default `performance.now`). Injectable for tests. */
+  monotonicNow?: () => number;
+}
+
+/**
+ * Clustered rule with lease EVIDENCE (see the header): live lease → keep; expired lease → cancel;
+ * no usable lease → `fallback` (the staleness rule). Fails closed on a store error (I2).
+ */
+export function leaseEvidenceRule(options: LeaseEvidenceRuleOptions): OrphanRule {
+  const { leases, fallback, quietMs } = options;
+  const mono = options.monotonicNow ?? (() => performance.now());
+  if (leases.get === undefined) {
+    // Cannot tell an absent lease from a live one: no evidence either way, so a veto is impossible
+    // and "expired" is unreadable. Staleness alone, exactly as without leases.
+    return fallback;
+  }
+  const get = leases.get.bind(leases);
+  if (!Number.isFinite(quietMs) || quietMs < 0) {
+    throw new Error(`leaseEvidenceRule: quietMs must be a non-negative number (got ${quietMs})`);
+  }
+  let erroredSinceOk = false;
+  let quietUntil = Number.NEGATIVE_INFINITY;
+  return async (c) => {
+    let lease: Lease | null;
+    let storeNow: number;
+    try {
+      lease = await get(c.executionId);
+      storeNow = lease === null ? 0 : await (leases.storeNow?.() ?? Promise.resolve(Date.now()));
+    } catch (err) {
+      erroredSinceOk = true;
+      throw err;
+    }
+    if (erroredSinceOk) {
+      erroredSinceOk = false;
+      quietUntil = mono() + quietMs;
+    }
+    if (lease === null) return fallback(c);
+    if (lease.expiresAt > storeNow) return undefined; // I1: a live driver vetoes everything
+    if (isHeuristicOwner(lease.owner)) return fallback(c); // proves nothing
+    if (mono() < quietUntil) return undefined; // I2: just back from an outage — wait
+    return `retired by the orphan sweep: its heartbeat lease (owner ${lease.owner}) expired ${Math.round(
+      (storeNow - lease.expiresAt) / 1000
+    )}s ago on the lease store's clock — the driver stopped renewing it under GENUI_CLUSTER=1`;
   };
 }
 
@@ -143,6 +248,12 @@ export interface SweepOptions {
   /** The event store to enumerate; loom's Postgres store pages by keyset. */
   source: ExecutionEnumerable;
   rule: OrphanRule;
+  /**
+   * Taken on a run the rule claimed, BEFORE cancelling it (I3). `null` = a live owner holds it (or
+   * this process drives it): leave the run alone. The hold is released after the cancel. Omit to
+   * cancel on the rule alone (single node, or no heartbeat).
+   */
+  claim?: (executionId: string) => Promise<{ release(): Promise<void> } | null>;
   /** Select and report; cancel nothing (and never move the watermark). */
   dryRun?: boolean;
   pageSize?: number;
@@ -183,6 +294,8 @@ export interface SweepSummary {
   retired: number;
   /** Claimed by the rule, but `cancel` threw — left for the next sweep. */
   failed: number;
+  /** Claimed by the rule, but a live owner held (or this process drives) the run — left alone. */
+  contended: number;
   /** Executions whose fold threw — skipped (not retired), reported once each via `onError`. */
   unreadable: number;
   /** `full`: every execution in the log; `incremental`: only those touched since the watermark. */
@@ -228,6 +341,7 @@ export async function sweepOrphans(options: SweepOptions): Promise<SweepSummary>
     orphans: 0,
     retired: 0,
     failed: 0,
+    contended: 0,
     unreadable: 0,
     mode: previous !== undefined ? "incremental" : "full",
   };
@@ -259,20 +373,39 @@ export async function sweepOrphans(options: SweepOptions): Promise<SweepSummary>
     const leftBehind = (): void => {
       low = Math.min(low, Math.max(state.updatedAt, startedAt - maxAgeMs));
     };
-    const reason = options.rule({
-      executionId,
-      workflowId: state.workflowId,
-      status: state.status,
-      updatedAt: state.updatedAt,
-      startedAt: state.startedAt,
-    });
+    let reason: string | undefined;
+    try {
+      reason = await options.rule({
+        executionId,
+        workflowId: state.workflowId,
+        status: state.status,
+        updatedAt: state.updatedAt,
+        startedAt: state.startedAt,
+      });
+    } catch (err) {
+      // The rule could not decide (a lease read failed): fail closed — leave the run, say so, and
+      // keep it inside the next sweep's window.
+      summary.failed++;
+      leftBehind();
+      options.onError?.(executionId, err);
+      continue;
+    }
     if (reason === undefined) {
       leftBehind();
       continue;
     }
     summary.orphans++;
     if (options.dryRun === true) continue;
+    let hold: { release(): Promise<void> } | null = null;
     try {
+      if (options.claim !== undefined) {
+        hold = await options.claim(executionId);
+        if (hold === null) {
+          summary.contended++;
+          leftBehind();
+          continue;
+        }
+      }
       // `false` means it reached a terminal state since the fold — nothing to do,
       // and not a retirement: the count must say what this sweep changed.
       if (await options.runtime.cancel(executionId, reason)) {
@@ -283,6 +416,9 @@ export async function sweepOrphans(options: SweepOptions): Promise<SweepSummary>
       summary.failed++;
       leftBehind();
       options.onError?.(executionId, err);
+    } finally {
+      // A release that fails just lets the lease expire; it must not mask the outcome.
+      await hold?.release().catch(() => {});
     }
   }
   // Only a sweep that ran to the end (an abort throws past this) and changed what it claimed may
@@ -337,6 +473,8 @@ export function startOrphanSweeper(options: SweeperOptions): {
       });
       log(
         `orphan sweep (${label}, ${s.mode}): ${s.scanned} scanned, ${s.inFlight} in flight, ${s.retired} retired${
+          s.contended > 0 ? `, ${s.contended} held by a live owner` : ""
+        }${
           s.failed > 0 ? `, ${s.failed} FAILED` : ""
         }${s.unreadable > 0 ? `, ${s.unreadable} UNREADABLE` : ""} in ${Date.now() - startedAt}ms`
       );
