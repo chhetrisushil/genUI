@@ -76,6 +76,15 @@ if (eventStore !== undefined) bindWriteProfiler(eventStore);
 export const app = defineConfig({
   storage: eventStore !== undefined ? { ...storage, eventStore } : storage,
   durability: {
+    // Retention (retention.ts) is OFF unless GENUI_RETENTION_TTL is set, and nothing here schedules it:
+    // `app.lifecycle` only carries what retention must never delete. loom's `pinParkedChildren` is added
+    // by `app.supervise` below. `pinned` is consulted only for an execution that is otherwise eligible.
+    // Compaction is deliberately NOT configured (no `pinnedEventTypes`, never called): see
+    // docs/operations.md "Retention".
+    retention: {
+      // Approval gates: their APPROVAL_GRANTED is the durable record of who approved a promotion.
+      pinned: approvalEvidencePin(postgresApprovalOwnsExecution(appDb)),
+    },
     heartbeat: {
       // Heartbeat leases (loom ADR 0130 D11) are ON by default on the `postgresStorage` preset's
       // co-located lease store; this block only PINS the one choice genUI makes about them, so a
@@ -132,17 +141,6 @@ export const app = defineConfig({
       // fan-out, child orchestration, genUI's fold). Without it every hand-off is an unresolved
       // warn and the tools behind it are never checked against FLOW_GRANTS. See verifyReach.ts.
       reach: VERIFY_REACH,
-    },
-  },
-  // Retention (retention.ts) is OFF unless GENUI_RETENTION_TTL is set, and nothing here schedules it:
-  // `app.lifecycle` only carries what retention must never delete. loom's `pinParkedChildren` is added
-  // by `app.supervise` below. `pinned` is consulted only for an execution that is otherwise eligible.
-  // Compaction is deliberately NOT configured (no `pinnedEventTypes`, never called): see
-  // docs/operations.md "Retention".
-  durability: {
-    retention: {
-      // Approval gates: their APPROVAL_GRANTED is the durable record of who approved a promotion.
-      pinned: approvalEvidencePin(postgresApprovalOwnsExecution(appDb)),
     },
   },
   security: {
