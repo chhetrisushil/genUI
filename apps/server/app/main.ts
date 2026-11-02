@@ -352,6 +352,7 @@ async function main(): Promise<void> {
       : startRetentionSweeper({
           run: appRetentionPass(app.lifecycle, retentionSettings, {
             apply: true,
+            scheduled: true,
             log: (message) => console.error(`[genui] ${message}`),
           }),
           everyMs: retentionSettings.everyMs,

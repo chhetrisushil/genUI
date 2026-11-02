@@ -38,15 +38,23 @@ export const APPROVAL_EXECUTION_PREFIX = "approval-";
 
 /** A terminal run is read by the request that awaited it for at most a few minutes (settle: 5 min). */
 export const MIN_TTL_MS = 3_600_000;
-/** Snapshots kept per execution unless `GENUI_RETENTION_SNAPSHOTS_KEEP` says otherwise. */
-export const DEFAULT_KEEP_LATEST = 2;
+/**
+ * Deletions per pass unless `GENUI_RETENTION_MAX_PER_PASS` says otherwise. A HARD cap, and the reason
+ * it is small: loom's `LogLifecycle.emitLifecycleFact` reads the whole `__loom_lifecycle__` stream
+ * (an unbounded SELECT) on EVERY deletion to find the next sequence, and that stream is never pruned,
+ * so deletion k costs k-1 rows. See docs/operations.md "Log retention".
+ */
+export const DEFAULT_MAX_PER_PASS = 500;
+/** Executions one scheduled pass may examine (it resumes from a persisted cursor next time). */
+export const DEFAULT_SCAN_BUDGET = 5_000;
 /** How often the sweep re-runs unless `GENUI_RETENTION_SWEEP_MS` says otherwise. */
 export const DEFAULT_SWEEP_MS = 6 * 3_600_000;
 const MIN_SWEEP_MS = 60_000;
 
 export interface RetentionSettings {
   ttlMs: number;
-  keepLatest: number;
+  /** Hard cap on deletions in one pass (the pass stops and the next one continues). */
+  maxPerPass: number;
   everyMs: number;
 }
 
@@ -88,13 +96,10 @@ export function parseRetentionSettings(
       `GENUI_RETENTION_TTL=${raw} is under the 1h floor: a run is read by the request that awaits it for minutes after it ends, and a shorter TTL would race that read. Use "off" to disable retention.`
     );
   }
-  const keepRaw = env.GENUI_RETENTION_SNAPSHOTS_KEEP?.trim();
-  const keepLatest =
-    keepRaw === undefined || keepRaw === "" ? DEFAULT_KEEP_LATEST : Number(keepRaw);
-  if (!Number.isInteger(keepLatest) || keepLatest < 1) {
-    throw new Error(
-      `GENUI_RETENTION_SNAPSHOTS_KEEP=${keepRaw} must be an integer >= 1 (the latest snapshot is never pruned)`
-    );
+  const maxRaw = env.GENUI_RETENTION_MAX_PER_PASS?.trim();
+  const maxPerPass = maxRaw === undefined || maxRaw === "" ? DEFAULT_MAX_PER_PASS : Number(maxRaw);
+  if (!Number.isSafeInteger(maxPerPass) || maxPerPass < 1) {
+    throw new Error(`GENUI_RETENTION_MAX_PER_PASS=${maxRaw} must be an integer >= 1`);
   }
   const everyRaw = env.GENUI_RETENTION_SWEEP_MS?.trim();
   const everyMs = everyRaw === undefined || everyRaw === "" ? DEFAULT_SWEEP_MS : Number(everyRaw);
@@ -103,14 +108,15 @@ export function parseRetentionSettings(
       `GENUI_RETENTION_SWEEP_MS=${everyRaw} must be 0 (boot only) or at least ${MIN_SWEEP_MS} ms`
     );
   }
-  return { ttlMs, keepLatest, everyMs };
+  return { ttlMs, maxPerPass, everyMs };
 }
 
-/** The validated, frozen loom policy for these settings. No `content` section: genUI uses no claim-check blobs in the log. */
-export function genuiRetentionPolicy(
-  s: Pick<RetentionSettings, "ttlMs" | "keepLatest">
-): RetentionPolicy {
-  return retentionPolicy({ terminalTtlMs: s.ttlMs, snapshots: { keepLatest: s.keepLatest } });
+/**
+ * The validated, frozen loom policy for this TTL. No `snapshots` or `content` section: snapshots are
+ * deleted WITH their execution, and genUI keeps no claim-check blobs in the log (operations.md).
+ */
+export function genuiRetentionPolicy(s: Pick<RetentionSettings, "ttlMs">): RetentionPolicy {
+  return retentionPolicy({ terminalTtlMs: s.ttlMs });
 }
 
 /**
@@ -147,22 +153,26 @@ export interface RetentionSummary {
   notTerminal: number;
   /** Everything else loom reported (`kept`, `blocked-by-branch`, `unknown`, ...), by outcome. */
   other: Record<string, number>;
-  /** Superseded snapshots deleted (apply) / that would be (dry run). */
-  snapshotsPruned: number;
   /** Executions whose evaluation or deletion threw; left for the next pass. */
   failed: number;
+  /** The deletion cap stopped the pass: more is reclaimable and the next pass continues. */
+  capped: boolean;
+  /** The last candidate fully handled (the resume point when `capped`). */
+  lastId: string | undefined;
 }
 
 export interface RetentionPassOptions {
   /** The app's own lifecycle (its pins and branch guard). */
-  lifecycle: Pick<LogLifecycle, "evaluate" | "applyRetention" | "pruneSnapshots">;
-  /** Executions worth examining (see `postgresRetentionCandidates`). */
+  lifecycle: Pick<LogLifecycle, "evaluate" | "applyRetention">;
+  /** Executions worth examining, ascending (see `scanCandidates`). */
   candidates: AsyncIterable<string>;
   policy: RetentionPolicy;
   /** The pins, consulted HERE as well as inside the lifecycle: the pass is safe over a pin-less lifecycle. */
   pin: PinPredicate;
   /** Default dry: report, delete nothing. */
   apply?: boolean;
+  /** HARD cap on deletions (dry runs count what they would delete against it). Default {@link DEFAULT_MAX_PER_PASS}. */
+  maxReclaim?: number;
   now?: number;
   /** Executions between two yields to the event loop (default 50). */
   batchSize?: number;
@@ -175,17 +185,22 @@ const yieldFor = (ms: number): Promise<void> =>
 
 /**
  * Classify every candidate with loom's own `evaluate` (so a preview cannot drift from the apply),
- * hold the pinned, delete the rest under `apply`, and prune superseded snapshots of the terminal
- * runs that stay. Serial, yielding every batch: it must never queue live traffic behind it.
+ * hold the pinned, and delete the rest under `apply` until the cap. Serial, yielding every batch: it
+ * must never queue live traffic behind it.
  *
- * Snapshots are pruned only for `kept` / `blocked-by-branch` (terminal, unpinned). Never for a pinned
- * run (audit evidence stays whole) and never for a live one (its writer is still appending).
+ * Snapshots are not pruned separately: loom deletes an execution's snapshots with it, and genUI saves
+ * them only when a run suspends, so a surviving run has a handful. A prune pass over the runs that stay
+ * would cost a log read per run per cycle for nothing; it was removed rather than left unreachable.
  */
 export async function runRetentionPass(options: RetentionPassOptions): Promise<RetentionSummary> {
   const { lifecycle, policy, pin } = options;
   const apply = options.apply === true;
   const now = options.now ?? Date.now();
   const batchSize = options.batchSize ?? 50;
+  const maxReclaim = options.maxReclaim ?? DEFAULT_MAX_PER_PASS;
+  if (!Number.isSafeInteger(maxReclaim) || maxReclaim < 1) {
+    throw new RangeError(`maxReclaim must be an integer >= 1 (got ${maxReclaim})`);
+  }
   const out: RetentionSummary = {
     apply,
     scanned: 0,
@@ -193,18 +208,22 @@ export async function runRetentionPass(options: RetentionPassOptions): Promise<R
     pinned: 0,
     notTerminal: 0,
     other: {},
-    snapshotsPruned: 0,
     failed: 0,
+    capped: false,
+    lastId: undefined,
   };
   let sinceYield = 0;
   for await (const executionId of options.candidates) {
     if (executionId === "" || isReservedStream(executionId)) continue;
-    out.scanned++;
     try {
       const verdict = await lifecycle.evaluate(executionId, policy, now);
       if (verdict === "reclaimable" && (await pin(executionId))) {
         out.pinned++;
       } else if (verdict === "reclaimable") {
+        if (out.reclaimed >= maxReclaim) {
+          out.capped = true; // stop BEFORE this one: it is the next pass's first
+          break;
+        }
         if (apply) {
           const outcome = await lifecycle.applyRetention(executionId, policy, now);
           if (outcome === "reclaimed") out.reclaimed++;
@@ -218,20 +237,13 @@ export async function runRetentionPass(options: RetentionPassOptions): Promise<R
         out.notTerminal++;
       } else {
         count(out, verdict);
-        if (
-          policy.snapshots !== undefined &&
-          (verdict === "kept" || verdict === "blocked-by-branch")
-        ) {
-          out.snapshotsPruned += await lifecycle.pruneSnapshots(executionId, {
-            policy,
-            dryRun: !apply,
-          });
-        }
       }
     } catch (err) {
       out.failed++;
       options.onError?.(executionId, err);
     }
+    out.scanned++;
+    out.lastId = executionId;
     if (++sinceYield >= batchSize) {
       sinceYield = 0;
       await yieldFor(options.pauseMs ?? 0);
@@ -252,9 +264,80 @@ export function describeSummary(s: RetentionSummary): string {
     .join(", ");
   return (
     `${s.scanned} examined, ${verb} ${s.reclaimed}, pinned ${s.pinned}, not terminal ${s.notTerminal}` +
-    `${other === "" ? "" : `, ${other}`}, ${s.apply ? "snapshots pruned" : "snapshots would prune"} ${s.snapshotsPruned}` +
+    `${other === "" ? "" : `, ${other}`}` +
+    `${s.capped ? ", STOPPED AT THE DELETION CAP (the next pass continues)" : ""}` +
     `${s.failed > 0 ? `, ${s.failed} FAILED` : ""}`
   );
+}
+
+// ── Finding candidates without reading the whole log ─────────────────────────────────────────────
+//
+// loom's Postgres schema has no executions table, no status column and no index on time: the only
+// index is (execution_id, sequence). So the walk is a KEYSET over execution ids, a page at a time
+// (each query reads at most `pageSize` ids and their tip events through that index, so none can run
+// into statement_timeout), and a pass keeps a CURSOR: it examines at most `maxScanned` executions,
+// saves where it stopped and resumes there, wrapping to the start at the end of the log. A pinned
+// approval or a gate parked for good is therefore re-judged once per cycle over the log, not once per
+// pass. Cost of a full cycle is one index tip read per execution plus a fold of each idle one.
+
+export interface ScanPage {
+  /** The ids of this page whose newest event is older than the cutoff, ascending. */
+  idle: string[];
+  /** How many ids the page covered (idle or not). */
+  covered: number;
+  /** The last id covered, to resume after. */
+  last: string | undefined;
+  /** No ids remain after `last`. */
+  done: boolean;
+}
+export type ScanFn = (
+  cutoffMs: number,
+  after: string | undefined,
+  limit: number
+) => Promise<ScanPage>;
+
+export interface CandidateStream {
+  ids: AsyncIterable<string>;
+  /** Where the walk stood: `position` after the last page read; `exhausted` once it ran off the end. */
+  state: { position: string | undefined; exhausted: boolean; covered: number };
+}
+
+export function scanCandidates(options: {
+  scan: ScanFn;
+  cutoffMs: number;
+  /** Resume after this id (default: from the start). */
+  after?: string;
+  pageSize?: number;
+  /** Stop after covering this many ids (default: no limit). */
+  maxScanned?: number;
+}): CandidateStream {
+  const pageSize = options.pageSize ?? 250;
+  const budget = options.maxScanned ?? Number.POSITIVE_INFINITY;
+  const state = { position: options.after, exhausted: false, covered: 0 };
+  async function* ids(): AsyncGenerator<string> {
+    while (state.covered < budget) {
+      const limit = Math.max(1, Math.min(pageSize, budget - state.covered));
+      const page = await options.scan(options.cutoffMs, state.position, limit);
+      state.covered += page.covered;
+      for (const id of page.idle) yield id;
+      if (page.last !== undefined) state.position = page.last;
+      if (page.done) {
+        state.exhausted = true;
+        return;
+      }
+    }
+  }
+  return { ids: ids(), state };
+}
+
+/** Where the next scheduled pass resumes: after the last handled id if the cap stopped this one, else the walk's own position; the start again after the end. */
+export function nextCursor(
+  summary: RetentionSummary,
+  stream: CandidateStream,
+  startedAfter: string | undefined
+): string | undefined {
+  if (summary.capped) return summary.lastId ?? startedAfter;
+  return stream.state.exhausted ? undefined : stream.state.position;
 }
 
 // ── The schedule ─────────────────────────────────────────────────────────────────────────────────

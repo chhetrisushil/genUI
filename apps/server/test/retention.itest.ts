@@ -8,7 +8,7 @@ import {
   WorkflowRuntime,
 } from "@loom/workflow-runtime";
 import type { Pool } from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { ApprovalGateFlow } from "../app/flows/approval-gate/flow";
 import { GATE_SIGNAL } from "../app/human/effects";
@@ -16,12 +16,15 @@ import {
   APPROVAL_EXECUTION_PREFIX,
   approvalEvidencePin,
   genuiRetentionPolicy,
+  nextCursor,
   runRetentionPass,
+  scanCandidates,
 } from "../app/retention";
 import {
   postgresAdvisoryPassLock,
   postgresApprovalOwnsExecution,
-  postgresRetentionCandidates,
+  postgresRetentionCursor,
+  postgresRetentionScan,
 } from "../app/store/retentionStore";
 import { TEST_LOOM_URL, migrateLoomDb } from "./db";
 
@@ -33,7 +36,7 @@ import { TEST_LOOM_URL, migrateLoomDb } from "./db";
 
 const HOUR = 3_600_000;
 const TTL = 30 * 24 * HOUR;
-const policy = genuiRetentionPolicy({ ttlMs: TTL, keepLatest: 2 });
+const policy = genuiRetentionPolicy({ ttlMs: TTL });
 /** A clock far enough ahead that every run this file starts is past the TTL. */
 const FUTURE = Date.now() + 2 * TTL;
 
@@ -69,6 +72,8 @@ const id = (name: string): string => `${tag}-${name}`;
 const gateId = `${APPROVAL_EXECUTION_PREFIX}${tag}`;
 const namedGateId = id("named-gate"); // no approval- prefix: only the app.approvals row names it
 const lineageId = id("lineage");
+// The schema admits only content addresses in a version column (newHashChecks.ts).
+const HASH = `sha256:${"0".repeat(64)}`;
 
 let app: Pool;
 const loom = postgresPool({ connectionString: TEST_LOOM_URL, max: 4 });
@@ -88,7 +93,7 @@ const start = (f: RegisteredFlow, executionId: string, input: unknown = {}) =>
 async function approvedGate(executionId: string): Promise<void> {
   const gate = await start(ApprovalGateFlow, executionId, {
     blueprintId: lineageId,
-    versionHash: "v",
+    versionHash: HASH,
     reportHash: "r",
     requiredQuorum: 1,
     approvers: ["ana"],
@@ -101,6 +106,7 @@ async function approvedGate(executionId: string): Promise<void> {
   await r.waitForCompletion();
 }
 
+const cleanup: string[] = [];
 const exists = async (executionId: string): Promise<boolean> =>
   (await storage.eventStore.read(executionId)).length > 0;
 
@@ -112,18 +118,18 @@ beforeAll(async () => {
   app = await migrateLoomDb();
   await app.query(
     `INSERT INTO app.blueprint_lineages (id, title, owner_id, genesis_version, head_version)
-     VALUES ($1, 't', 'u', 'g', 'h')`,
-    [lineageId]
+     VALUES ($1, 't', 'u', $2, $2)`,
+    [lineageId, HASH]
   );
   await app.query(
     `INSERT INTO app.approvals (id, blueprint_id, version_hash, report_hash, execution_id, created_by)
-     VALUES ($1, $3, 'v', 'r', $2, 'u')`,
-    [id("appr"), namedGateId, lineageId]
+     VALUES ($1, $3, $4, 'r', $2, 'u')`,
+    [id("appr"), namedGateId, lineageId, HASH]
   );
 });
 
 afterAll(async () => {
-  for (const e of [id("old"), id("parked"), id("fresh"), gateId, namedGateId]) {
+  for (const e of [id("old"), id("parked"), id("fresh"), gateId, namedGateId, ...cleanup]) {
     await storage.eventStore.deleteExecution?.(e);
     await storage.snapshotStore.deleteExecution?.(e);
   }
@@ -146,7 +152,9 @@ describe("retention over the real Postgres log", () => {
       pinned: pin,
       ...(storage.branchRegistry !== undefined && { branchRegistry: storage.branchRegistry }),
     });
-    const candidates = postgresRetentionCandidates(loom);
+    const scan = postgresRetentionScan(loom);
+    const candidates = (cutoff: number): AsyncIterable<string> =>
+      scanCandidates({ scan, cutoffMs: cutoff }).ids;
 
     // The candidate query itself: everything idle past the cutoff, nothing newer.
     const idle = [];
@@ -225,5 +233,149 @@ describe("retention over the real Postgres log", () => {
     const owns = postgresApprovalOwnsExecution(app);
     expect(await owns(namedGateId)).toBe(true);
     expect(await owns(id("old"))).toBe(false);
+  });
+});
+
+describe("the bounded walk over the real log", () => {
+  it("pages by keyset: a page never covers more than its limit, and a cursor resumes after it", async () => {
+    const scan = postgresRetentionScan(loom);
+    const names = ["w1", "w2", "w3"].map(id);
+    for (const n of names) {
+      cleanup.push(n);
+      await (await start(DoneFlow, n)).waitForCompletion();
+    }
+    const first = await scan(FUTURE, undefined, 2);
+    expect(first.covered).toBe(2);
+    expect(first.idle.length).toBeLessThanOrEqual(2);
+    expect(first.done).toBe(false);
+    // every id the walk covers is eventually seen exactly once, in ascending code point order
+    const seen: string[] = [];
+    let after: string | undefined;
+    for (;;) {
+      const page = await scan(FUTURE, after, 50);
+      seen.push(...page.idle);
+      if (page.done) break;
+      after = page.last;
+    }
+    const mineSeen = seen.filter((x) => x.includes(tag));
+    expect(mineSeen).toEqual(expect.arrayContaining(names));
+    expect(mineSeen).toEqual([...mineSeen].sort());
+    expect(new Set(seen).size).toBe(seen.length);
+    // idle is judged on the newest event: nothing started now is idle against the real clock
+    const none = await scan(Date.now() - TTL, undefined, 100000);
+    expect(none.idle.filter((x) => x.includes(tag))).toEqual([]);
+  });
+
+  it("the deletion cap stops a real apply, and the saved cursor resumes it", async () => {
+    const names = ["k1", "k2", "k3"].map(id);
+    for (const n of names) {
+      cleanup.push(n);
+      await (await start(DoneFlow, n)).waitForCompletion();
+    }
+    const lifecycle = new LogLifecycle(storage.eventStore, storage.snapshotStore, {});
+    const scan = postgresRetentionScan(loom);
+    const cursors = postgresRetentionCursor(app, id("cursor"));
+    expect(await cursors.load()).toBeUndefined();
+
+    const stream = scanCandidates({ scan, cutoffMs: FUTURE - TTL, after: `${tag}-k`.slice(0, -1) });
+    // only this test's three runs, in order
+    const only = async function* (): AsyncIterable<string> {
+      for await (const x of stream.ids) if (names.includes(x)) yield x;
+    };
+    const summary = await runRetentionPass({
+      lifecycle,
+      candidates: only(),
+      policy,
+      pin: async () => false,
+      apply: true,
+      maxReclaim: 2,
+      now: FUTURE,
+    });
+    expect(summary).toMatchObject({ reclaimed: 2, capped: true, lastId: names[1] });
+    expect(await exists(names[0]!)).toBe(false);
+    expect(await exists(names[1]!)).toBe(false);
+    expect(await exists(names[2]!)).toBe(true); // the cap left it for the next pass
+
+    await cursors.save(nextCursor(summary, stream, undefined));
+    expect(await cursors.load()).toBe(names[1]);
+    await cursors.save(undefined);
+    expect(await cursors.load()).toBeUndefined();
+    await app.query("DELETE FROM app.retention_cursor WHERE name = $1", [id("cursor")]);
+  });
+});
+
+// The composed `app.lifecycle` from config.ts - NOT a hand-built LogLifecycle. These fail if
+// `durability.retention.pinned` or the `app.supervise(...)` wrap is removed from the config.
+describe("the real composed app.lifecycle", () => {
+  let real: typeof import("../app/config");
+  let closePools: () => Promise<void>;
+
+  beforeAll(async () => {
+    real = await import("../app/config");
+    closePools = (await import("../app/store/db")).closePools;
+  }, 60_000);
+  afterAll(async () => {
+    await closePools?.();
+  });
+
+  async function approvedGateOnApp(executionId: string): Promise<void> {
+    cleanup.push(executionId);
+    const gate = await real.app.runtime.start(
+      ApprovalGateFlow as Parameters<WorkflowRuntime["start"]>[0],
+      {
+        blueprintId: lineageId,
+        versionHash: HASH,
+        reportHash: HASH,
+        requiredQuorum: 1,
+        approvers: ["ana"],
+      },
+      { executionId }
+    );
+    await gate.waitForSuspend();
+    // The real resume authenticator demands the app's HMAC grant; a cancel gives a terminal run with the
+    // same log shape for this test's purpose (it is the pin, not the grant, that is under test).
+    await real.app.runtime.cancel(executionId, "retention itest: terminal approval run");
+  }
+
+  it("keeps an approval run by id shape and by an app.approvals row, and reclaims a plain run", async () => {
+    const byPrefix = `${APPROVAL_EXECUTION_PREFIX}${tag}-cfg`;
+    await approvedGateOnApp(byPrefix);
+    const byRow = id("cfg-named");
+    await app.query(
+      `INSERT INTO app.approvals (id, blueprint_id, version_hash, report_hash, execution_id, created_by)
+       VALUES ($1, $2, $3, 'r', $4, 'u')`,
+      [id("appr-cfg"), lineageId, HASH, byRow]
+    );
+    await approvedGateOnApp(byRow);
+    const plain = id("cfg-plain");
+    cleanup.push(plain);
+    await (await start(DoneFlow, plain)).waitForCompletion();
+    // the plain run must exist in the APP's store too: it is the same database
+    expect(await exists(plain)).toBe(true);
+
+    expect(await real.app.lifecycle.evaluate(byPrefix, policy, FUTURE)).toBe("pinned");
+    expect(await real.app.lifecycle.evaluate(byRow, policy, FUTURE)).toBe("pinned");
+    expect(await real.app.lifecycle.applyRetention(byPrefix, policy, FUTURE)).toBe("pinned");
+    expect(await real.app.lifecycle.applyRetention(byRow, policy, FUTURE)).toBe("pinned");
+    expect(await real.app.lifecycle.applyRetention(plain, policy, FUTURE)).toBe("reclaimed");
+    expect(await exists(byPrefix)).toBe(true);
+    expect(await exists(byRow)).toBe(true);
+    expect(await exists(plain)).toBe(false);
+  });
+
+  it("keeps a finished child its parent is parked on (the app.supervise registration)", async () => {
+    const child = id("cfg-child");
+    cleanup.push(child);
+    await (await start(DoneFlow, child)).waitForCompletion();
+    const spy = vi.spyOn(real.registeredChildSupervisor(), "parkedOnChild");
+    try {
+      spy.mockResolvedValue(true);
+      expect(await real.app.lifecycle.evaluate(child, policy, FUTURE)).toBe("pinned");
+      expect(spy).toHaveBeenCalledWith(child);
+      spy.mockResolvedValue(false);
+      expect(await real.app.lifecycle.evaluate(child, policy, FUTURE)).toBe("reclaimable");
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

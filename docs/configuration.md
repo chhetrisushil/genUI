@@ -139,13 +139,15 @@ counts as unset. What rotating each one invalidates is in
 
 ## Log retention
 
+**Do not enable retention on a large existing log** until loom's `LogLifecycle.emitLifecycleFact` (`packages/workflow-runtime/src/LogLifecycle.ts`) reads the tip of the `__loom_lifecycle__` stream instead of the whole stream. Today it runs `eventStore.read("__loom_lifecycle__")` (an unbounded `SELECT`) on every deletion to compute the next sequence, and that stream is never pruned, so deletion *k* reads *k-1* rows: the cost of each deletion grows with the total ever deleted. genUI contains it with `GENUI_RETENTION_MAX_PER_PASS`, not fixes it.
+
 Off unless `GENUI_RETENTION_TTL` is set. See [operations.md](./operations.md#log-retention) for what it deletes, what it never deletes, and how to preview it.
 
 | Variable | Default | Prod | Secret | What it does | Read at |
 |---|---|---|---|---|---|
 | `GENUI_RETENTION_TTL` | unset (retention off) | decide | no | How long a finished execution stays in the loom event log before the retention sweep deletes it, e.g. `90d`, `36h`, or milliseconds. `off` or empty disables. At least `1h`; anything unparseable aborts boot. Approval evidence and runs a parent is still parked on are never deleted. | `apps/server/app/retention.ts`, `apps/server/scripts/retention.ts` |
-| `GENUI_RETENTION_SNAPSHOTS_KEEP` | `2` | no | no | Snapshots kept per surviving finished execution (integer, at least `1`); older ones are pruned. Only read when the TTL is set. | `apps/server/app/retention.ts` |
-| `GENUI_RETENTION_SWEEP_MS` | `21600000` (6 h) | no | no | How often the server's retention sweep runs (first pass 5 minutes after boot). `0` means one pass after boot only; otherwise at least `60000`. Under `GENUI_CLUSTER=1` one replica at a time runs it (Postgres advisory lock). | `apps/server/app/retention.ts` |
+| `GENUI_RETENTION_MAX_PER_PASS` | `500` | no | no | HARD cap on executions deleted in one pass (integer, at least `1`); the pass stops and the next one continues. Deliberately small: each deletion's cost grows with the total ever deleted (see the warning above). Also settable per run as `pnpm loom:retention -- --max N`. | `apps/server/app/retention.ts`, `apps/server/scripts/retention.ts` |
+| `GENUI_RETENTION_SWEEP_MS` | `21600000` (6 h) | no | no | How often the server's retention sweep runs (first pass 5 minutes after boot); each pass examines at most 5000 executions and resumes from a saved cursor. `0` means one pass after boot only; otherwise at least `60000`. Under `GENUI_CLUSTER=1` one replica at a time runs it (Postgres advisory lock). | `apps/server/app/retention.ts` |
 | `LOOM_NO_AUTOSTART` | set by the script | no | no | `pnpm loom:retention` sets it to `1` before loading the app composition, so inspecting the composition does not start its timer service. loom's own variable; do not set it on the server. | `apps/server/scripts/retention.ts` |
 
 ## Ports and the internal MCP server
