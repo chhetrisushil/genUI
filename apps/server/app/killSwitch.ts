@@ -25,17 +25,25 @@ import { appDb } from "./store/db";
 // effect. `system` stops EVERY effect, including the dashboard data reads (mcp.invoke) that serve a
 // published page; for an LLM runaway prefer `workflow`.
 //
-// COST. `check` runs before every effect, so it never queries on that path: it reads an in-memory
-// snapshot refreshed at most once per `ttlMs` (single flight). A stop therefore takes effect on other
-// replicas within `ttlMs` (default 2 s), and immediately on the replica that received it.
+// COST. `check` runs before every effect and must never wait on the database. It serves an in-memory
+// snapshot and, once the snapshot is older than `ttlMs`, starts a BACKGROUND refresh (single flight)
+// without awaiting it. A stop therefore reaches other replicas within about `ttlMs` plus one query,
+// and immediately on the replica that received it. The refresh query has its own SHORT timeout
+// (`queryTimeoutMs`, default 1.5 s) instead of the pool's 5 s connect / 15 s statement limits, so a
+// hung database costs the next refresh a short wait in the background, not the caller.
 //
-// FAILURE. If the table cannot be read and the snapshot is older than `staleMaxMs`, `check` throws,
-// which loom treats as a refusal (fail closed): a switch that errors open is off exactly when the
-// store it reads is down. The event store lives in the same database, so effects would be failing
-// anyway. A short blip inside `staleMaxMs` keeps serving the last snapshot.
+// FAILURE. Only the very first read (nothing cached yet) and a snapshot older than `staleMaxMs`
+// (default 30 s: the registry has been unreadable that long) make `check` wait for / surface a read.
+// If that read fails `check` throws, which loom treats as a refusal (fail closed): a switch that
+// errors open is off exactly when the store it reads is down. The refusal reads "registry
+// unavailable" (refusal.ts), distinct from an administrator's stop. The event store lives in the
+// same database, so effects would be failing anyway. Inside `staleMaxMs` the last snapshot is used.
 
-/** The scopes loom understands. `system` carries no key; the other two name what to stop. */
-export const KILL_SCOPES: readonly KillScope[] = ["system", "tenant", "workflow"];
+/**
+ * The scopes the admin API accepts. loom also has `tenant`, but genUI never sets a principal
+ * `tenant`, so a tenant stop would be accepted, listed, and never match anything: refused instead.
+ */
+export const KILL_SCOPES: readonly KillScope[] = ["system", "workflow"];
 
 export interface KillFlag {
   scope: KillScope;
@@ -58,6 +66,8 @@ export interface KillSwitchOptions {
   ttlMs?: number;
   /** How long a failed refresh may keep serving the last snapshot before failing closed. Default 30000. */
   staleMaxMs?: number;
+  /** Timeout of the refresh query, ms. Default 1500. */
+  queryTimeoutMs?: number;
   /** Injectable clock (tests). */
   now?: () => number;
 }
@@ -79,6 +89,7 @@ export class PgKillSwitch implements KillSwitchRegistry {
   private refreshing: Promise<void> | undefined;
   private readonly ttlMs: number;
   private readonly staleMaxMs: number;
+  private readonly queryTimeoutMs: number;
   private readonly now: () => number;
 
   constructor(
@@ -87,11 +98,19 @@ export class PgKillSwitch implements KillSwitchRegistry {
   ) {
     this.ttlMs = options.ttlMs ?? 2_000;
     this.staleMaxMs = options.staleMaxMs ?? 30_000;
+    this.queryTimeoutMs = options.queryTimeoutMs ?? 1_500;
     this.now = options.now ?? Date.now;
   }
 
   async check(ctx: EffectContext): Promise<KillVerdict | undefined> {
-    if (this.now() - this.loadedAt >= this.ttlMs) await this.refresh();
+    const age = this.now() - this.loadedAt;
+    if (age >= this.staleMaxMs) {
+      // Never loaded, or unreadable for too long: wait for a read, and fail closed if it fails.
+      await this.refresh();
+    } else if (age >= this.ttlMs) {
+      // Serve the snapshot; refresh behind it. Errors are the next check's problem (it ages out).
+      void this.refresh().catch(() => undefined);
+    }
     const tenant = ctx.principal?.tenant;
     // Broadest first, like InMemoryKillSwitch: a system stop wins over a narrower one.
     const system = this.flags.find((f) => f.scope === "system");
@@ -105,35 +124,55 @@ export class PgKillSwitch implements KillSwitchRegistry {
     return undefined;
   }
 
-  /** Re-read the flags now (single flight). Throws only when the snapshot is too stale to trust. */
-  async refresh(): Promise<void> {
+  /** Re-read the flags now (single flight). Rejects when the table cannot be read within the timeout. */
+  refresh(): Promise<void> {
     this.refreshing ??= this.load().finally(() => {
       this.refreshing = undefined;
     });
     return this.refreshing;
   }
 
-  /** Refresh strictly AFTER a write: a read already in flight may predate it. */
+  /** Refresh strictly AFTER a write (a read already in flight may predate it). Never fails the caller. */
   private async reload(): Promise<void> {
-    await this.refreshing?.catch(() => undefined);
-    await this.refresh();
-  }
-
-  private async load(): Promise<void> {
     try {
-      this.flags = await this.read();
-      this.loadedAt = this.now();
+      await this.refreshing?.catch(() => undefined);
+      await this.refresh();
     } catch (err) {
-      if (this.now() - this.loadedAt >= this.staleMaxMs) throw err;
-      // Within the grace window: keep the last snapshot and retry on the next effect.
+      // The write committed; the flag is in the table and every replica (this one included) picks it up
+      // on its next refresh. Reporting the stop as failed would make an operator retry a done thing.
+      console.error(`[genui] kill switch: written, but the reload failed (${String(err)})`);
     }
   }
 
+  private async load(): Promise<void> {
+    this.flags = await this.read();
+    this.loadedAt = this.now();
+  }
+
   private async read(): Promise<KillFlag[]> {
-    const { rows } = await this.db.query(
-      "SELECT scope, key, reason, set_by, set_at FROM app.kill_switch ORDER BY set_at"
-    );
-    return rows.map(toFlag);
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(
+        () =>
+          reject(
+            new Error(
+              `kill-switch registry unavailable: read timed out after ${this.queryTimeoutMs}ms`
+            )
+          ),
+        this.queryTimeoutMs
+      );
+    });
+    try {
+      const { rows } = await Promise.race([
+        this.db.query(
+          "SELECT scope, key, reason, set_by, set_at FROM app.kill_switch ORDER BY set_at"
+        ),
+        timeout,
+      ]);
+      return rows.map(toFlag);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   /** Engage a stop. Idempotent: stopping what is stopped replaces its reason. Takes effect here at once. */

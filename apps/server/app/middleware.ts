@@ -1,6 +1,6 @@
 import { TypedFailure } from "@loom/core";
 import { retryMiddleware } from "@loom/middleware";
-import { llmRateLimit, resolveEnvelope } from "./envelope";
+import { llmRateLimit, resolveEnvelope, transientBudget } from "./envelope";
 import { isClientHttpError, isQuotaError } from "./llm/provider";
 import { PROFILE_ENABLED, effectProfiler } from "./profile";
 import { offlineForced } from "./wiring";
@@ -21,19 +21,22 @@ export const ENVELOPE = resolveEnvelope(process.env, { offline: offlineForced })
 //    gets the same answer every time)
 //  - anything marked `retryable: false` (loom's control-plane refusals)
 // ORDER, outermost first, as loom composes it with this list:
-//   kill switch -> secret redaction -> envelope budget -> [this list: profiler, retry, LLM rate limit] -> effect
+//   kill switch -> secret redaction -> envelope budget -> [this list: profiler, planner budget, retry, LLM rate limit] -> effect
 //  - The kill switch and the budget sit OUTSIDE everything here (loom places them): a stopped or
 //    over-budget effect is refused before it is timed, retried or rate-counted, and is never retried
 //    (both errors carry `retryable: false`).
-//  - The LLM rate limit sits INSIDE the retry on purpose. Its job is the provider's quota, and every
-//    retry attempt is another upstream request that spends it; outside the retry it would count one
-//    request per logical call and under-count exactly when Gemini is struggling. A refusal there is
+//  - The LLM rate limit sits INSIDE the retry on purpose: every retry attempt of the effect is another
+//    request that spends the provider's quota, so outside the retry it would under-count exactly when
+//    Gemini is struggling. (It still cannot see the provider's own internal backoff re-requests.) A refusal there is
 //    `retryable: false`, so the retry does not loop on it (the predicate below restates that).
 // The timer is OUTERMOST so it measures what an effect actually costs the caller —
 // retries included. Inside the retry it would report the mean duration of one attempt
 // and hide the very thing worth seeing: an effect that is slow because it keeps failing.
 export const middleware = [
   ...(PROFILE_ENABLED ? [effectProfiler.middleware] : []),
+  // The budget for the planner's model calls (loom's own cannot see them; see envelope.ts). Outside
+  // the retry: one admission check per logical call, and a refusal is never retried.
+  ...(ENVELOPE.maxTokens !== undefined ? [transientBudget(ENVELOPE.maxTokens)] : []),
   retryMiddleware({
     maxRetries: 2,
     isRetryable: (err) =>

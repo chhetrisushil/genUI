@@ -9,7 +9,8 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { catalog } from "../../capabilities/registry";
 import { singleStepSpec } from "../../compose/workflow";
-import { ENVELOPE_DEFAULTS, describeRefusal } from "../../envelope";
+import { ENVELOPE_DEFAULTS } from "../../envelope";
+import { describeRefusal } from "../../refusal";
 import type { RunWorkflowOutput } from "./flow";
 import { RunWorkflowFlow } from "./flow";
 
@@ -48,11 +49,31 @@ const refusedFlow = {
     steps: [],
   },
   runner: (async () => {
-    throw new Error("Quota exceeded: execution budget exceeded (e-1)");
+    // loom's QuotaExceededError, by name (the class crosses the flow boundary only as `String(err)`).
+    throw Object.assign(new Error("Quota exceeded: execution budget exceeded (e-1)"), {
+      name: "QuotaExceededError",
+    });
+  }) as FlowRunner<unknown, unknown>,
+} as unknown as RegisteredFlow;
+
+// A child that fails for an ordinary reason whose text must never reach a user.
+const leakyFlow = {
+  definition: { ...refusedFlow.definition, id: "leaky-child", name: "leaky" },
+  runner: (async () => {
+    throw new Error('relation "app.secret_table" does not exist (user=genui host=10.0.0.5)');
   }) as FlowRunner<unknown, unknown>,
 } as unknown as RegisteredFlow;
 
 beforeAll(() => {
+  catalog.register(
+    capability$({
+      id: "leaky-cap",
+      name: "leaky",
+      intent: "always fails with internals",
+      inputSchema: z.object({}).passthrough(),
+      flow: leakyFlow,
+    })
+  );
   catalog.register(
     capability$({
       id: "refused-cap",
@@ -89,9 +110,10 @@ function build(
   runtime.registerFlow(RunWorkflowFlow.definition, RunWorkflowFlow.runner);
   runtime.registerFlow(echoFlow.definition, echoFlow.runner);
   runtime.registerFlow(refusedFlow.definition, refusedFlow.runner);
+  runtime.registerFlow(leakyFlow.definition, leakyFlow.runner);
   holder.supervisor = superviseChildren({
     runtime,
-    flows: { "echo-child": echoFlow, "refused-child": refusedFlow },
+    flows: { "echo-child": echoFlow, "refused-child": refusedFlow, "leaky-child": leakyFlow },
     ...(limits !== undefined && { limits }),
   });
   return runtime;
@@ -235,6 +257,16 @@ describe("run-workflow — spawn limits (the execution envelope)", () => {
     expect(out.ok).toBe(false);
     expect(out.error).toMatch(/execution budget exceeded/);
     expect(describeRefusal(out.error)).toMatch(/model budget/);
+  });
+
+  it("an ordinary child failure is NOT forwarded to the user: generic text, no internals", async () => {
+    const out = await run(
+      { goal: "g", steps: [{ id: "a", kind: "capability", ref: "leaky-cap", inputs: {} }] },
+      { userId: "u" }
+    );
+    expect(out.ok).toBe(false);
+    expect(out.error).not.toMatch(/secret_table|10\.0\.0\.5|genui/);
+    expect(describeRefusal(out.error)).toBeUndefined();
   });
 
   it("the shipped default (maxDepth 2) lets a capability child through", async () => {

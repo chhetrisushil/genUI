@@ -1,24 +1,33 @@
 import { defineConfig } from "@loom/app";
 import { step$ } from "@loom/core";
+import { EffectRuntime } from "@loom/effect-runtime";
 import { ToolEffect } from "@loom/effect-runtime";
 import type { EffectContext } from "@loom/effect-runtime";
+import { InMemoryAsyncEventStore } from "@loom/event-runtime";
 import type { LlmProvider, LlmRequest, LlmResponse } from "@loom/llm";
 import { retryMiddleware } from "@loom/middleware";
+import { InMemoryAsyncSnapshotStore } from "@loom/snapshot-runtime";
+import { WorkflowRuntime } from "@loom/workflow-runtime";
 import type { FlowRunner, RegisteredFlow } from "@loom/workflow-runtime";
+import { afterEach } from "vitest";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
+import { offlineComposeEffects, offlineTools } from "../test/fixtures";
 import { registerAgentLoopEffects } from "./agents/loop";
 import {
   ENVELOPE_DEFAULTS,
   LLM_EFFECT_IDS,
-  describeRefusal,
   envelopeConfig,
-  failureMessage,
   llmRateLimit,
   resolveEnvelope,
+  transientBudget,
 } from "./envelope";
+import { GenerateDashboardFlow } from "./flows/generate-dashboard/flow";
+import type { GenerateInput, GenerateOutput } from "./flows/generate-dashboard/flow";
 import { RunWorkflowFlow } from "./flows/run-workflow/flow";
 import { type KillSwitchDb, PgKillSwitch } from "./killSwitch";
+import { bindPlannerRuntime, setPlannerForTests } from "./planner/instance";
+import { classifyRefusal, describeRefusal, failureMessage } from "./refusal";
 
 // The execution envelope, through loom's real `defineConfig` composition (in-memory storage) so the
 // ORDER the config comments claim — kill switch -> budget -> profiler/retry -> LLM rate limit — is
@@ -66,30 +75,44 @@ describe("resolveEnvelope", () => {
 });
 
 describe("describeRefusal", () => {
-  it("maps each loom refusal to a plain sentence and leaves other errors alone", () => {
-    expect(describeRefusal('workflow "run-workflow" stopped: incident')).toMatch(
-      /paused by an administrator/
-    );
-    expect(describeRefusal('Rate limit exceeded for global "*" — retry after ~900ms')).toMatch(
+  it("recognises each loom refusal by its CLASS NAME and says it plainly", () => {
+    const kill =
+      'KillSwitchEngagedError: Safety violation [kill-switch]: workflow "x" stopped: incident';
+    expect(describeRefusal(kill)).toMatch(/paused by an administrator/);
+    expect(describeRefusal(`child failed: ${kill}`)).toMatch(/paused by an administrator/);
+    expect(describeRefusal("RateLimitExceededError: Rate limit exceeded for global")).toMatch(
       /too many requests/
     );
-    expect(describeRefusal("Quota exceeded: execution budget exceeded (wf-1)")).toMatch(
-      /model budget/
-    );
-    expect(describeRefusal("Spawn limit exceeded: maxDepth 2 (requested 3)")).toMatch(
+    expect(
+      describeRefusal("QuotaExceededError: Quota exceeded: execution budget exceeded (wf-1)")
+    ).toMatch(/model budget/);
+    expect(describeRefusal("SpawnLimitExceededError: Spawn limit exceeded: maxDepth 2")).toMatch(
       /nested steps/
     );
+    // The unreadable-registry stop is NOT "paused by an administrator".
+    const down =
+      "KillSwitchEngagedError: Safety violation [kill-switch]: system stopped: kill-switch registry unavailable: db down";
+    expect(classifyRefusal(down)).toBe("registryUnavailable");
+    expect(describeRefusal(down)).toMatch(/temporarily unavailable/);
+    expect(describeRefusal(down)).not.toMatch(/administrator/);
     // No ids leak into the sentence.
-    expect(describeRefusal("Quota exceeded: execution budget exceeded (wf-secret-id)")).not.toMatch(
-      /wf-secret-id/
-    );
+    expect(
+      describeRefusal(
+        "QuotaExceededError: Quota exceeded: execution budget exceeded (wf-secret-id)"
+      )
+    ).not.toMatch(/wf-secret-id/);
+  });
+
+  it("does NOT recognise look-alike text: only the class name counts", () => {
     expect(describeRefusal("plan had no ops")).toBeUndefined();
-    expect(failureMessage("plan had no ops", "x")).toBe("plan had no ops");
-    expect(failureMessage(undefined, "generation failed")).toBe("generation failed");
-    // Gemini's own provider quota text is NOT ours: it degrades to offline, never reaches here as a refusal.
+    expect(describeRefusal('the batch stopped: relation "x" does not exist')).toBeUndefined();
+    expect(describeRefusal("error: rate limit exceeded by the tool's own API")).toBeUndefined();
+    expect(describeRefusal("the model said: execution budget exceeded")).toBeUndefined();
     expect(
       describeRefusal("Quota exceeded for quota metric 'generate_content_free_tier'")
     ).toBeUndefined();
+    expect(failureMessage("plan had no ops", "x")).toBe("plan had no ops");
+    expect(failureMessage(undefined, "generation failed")).toBe("generation failed");
   });
 });
 
@@ -278,6 +301,54 @@ function fakeTable(): { db: KillSwitchDb; rows: Map<string, Record<string, unkno
   return { db, rows };
 }
 
+describe("the kill switch under a slow or dead database", () => {
+  const ctx = { workflowId: "w" } as EffectContext;
+  const hung: KillSwitchDb = { query: () => new Promise(() => {}) };
+
+  it("never makes an effect wait on a hung database once it has a snapshot", async () => {
+    const { db: inner } = fakeTable();
+    let slow = false;
+    const db: KillSwitchDb = { query: (a, b) => (slow ? hung.query(a, b) : inner.query(a, b)) };
+    let t = 0;
+    const ks = new PgKillSwitch(db, {
+      ttlMs: 10,
+      staleMaxMs: 60_000,
+      queryTimeoutMs: 50,
+      now: () => t,
+    });
+    await ks.check(ctx);
+    slow = true;
+    t = 1000; // stale, refresh will hang: the check must still return at once
+    const started = Date.now();
+    expect(await ks.check(ctx)).toBeUndefined();
+    expect(Date.now() - started).toBeLessThan(40);
+  });
+
+  it("the very first read has its own short timeout and then fails CLOSED (not the pool's 15 s)", async () => {
+    const ks = new PgKillSwitch(hung, { queryTimeoutMs: 30 });
+    const started = Date.now();
+    await expect(ks.check(ctx)).rejects.toThrow(/registry unavailable/);
+    expect(Date.now() - started).toBeLessThan(500);
+  });
+
+  it("stop() reports success once the write commits, even if the follow-up reload fails", async () => {
+    const { db: inner, rows } = fakeTable();
+    let failReads = false;
+    const db: KillSwitchDb = {
+      query: (text, v) =>
+        failReads && text.startsWith("SELECT")
+          ? Promise.reject(new Error("read blip"))
+          : inner.query(text, v),
+    };
+    const ks = new PgKillSwitch(db, { ttlMs: 0 });
+    failReads = true;
+    const flag = await ks.stop("workflow", "run-workflow", "incident", "alice");
+    expect(flag).toMatchObject({ scope: "workflow", key: "run-workflow", setBy: "alice" });
+    expect(rows.size).toBe(1); // the write is durable
+    expect(await ks.resume("workflow", "run-workflow")).toBe(true);
+  });
+});
+
 describe("the kill switch", () => {
   it("stops one workflow's next effect, not another's, and resume lifts it", async () => {
     const { db } = fakeTable();
@@ -335,6 +406,9 @@ describe("the kill switch", () => {
     t = 1000;
     expect(await b.check(ctx)).toBeUndefined(); // still inside b's TTL
     t = 2001;
+    // Past the TTL b still answers from its snapshot (it never waits on the database) and refreshes behind it.
+    expect(await b.check(ctx)).toBeUndefined();
+    await b.refresh();
     expect(await b.check(ctx)).toMatchObject({ scope: "workflow", key: "w", reason: "r" });
     expect(a.scope).toBe("shared");
   });
@@ -351,6 +425,7 @@ describe("the kill switch", () => {
     const ctx = { workflowId: "w" } as EffectContext;
     expect(await ks.check(ctx)).toBeUndefined();
     fail = true;
+    t = 1500;
     t = 5000; // refresh fails, snapshot is 5 s old: keep serving it
     expect(await ks.check(ctx)).toBeUndefined();
     t = 40_000; // snapshot older than staleMaxMs: refuse (loom turns a throw into a system stop)
@@ -443,5 +518,113 @@ describe("a runaway agent loop (agentLoop$ in run-workflow)", () => {
     };
     const { out } = await runAgent(provider);
     expect(out?.ok).toBe(true);
+  });
+});
+
+// ── the PLANNER path: where generate / refine / repair actually spend ─────────
+
+describe("the token cap on the planner's model calls (ctx.decide -> invokeTransient)", () => {
+  afterEach(() => setPlannerForTests(undefined));
+
+  /** A model that answers garbage, so the planner keeps retrying, each call reporting `tokens`. */
+  class Garbage implements LlmProvider {
+    calls = 0;
+    constructor(private readonly tokens: number) {}
+    async complete(_r: LlmRequest): Promise<LlmResponse> {
+      this.calls++;
+      return {
+        content: "this is not json",
+        stopReason: "end_turn",
+        usage: { inputTokens: this.tokens, outputTokens: 0 },
+      };
+    }
+  }
+
+  async function generate(provider: LlmProvider, middleware: ReturnType<typeof transientBudget>[]) {
+    const fx = new EffectRuntime(middleware);
+    offlineComposeEffects(fx, provider);
+    bindPlannerRuntime(fx); // the REAL planner: model calls go through ctx.decide's scope
+    setPlannerForTests(undefined);
+    const runtime = new WorkflowRuntime({
+      eventStore: new InMemoryAsyncEventStore(),
+      snapshotStore: new InMemoryAsyncSnapshotStore(),
+      effectRuntime: fx,
+    });
+    runtime.registerFlow(GenerateDashboardFlow.definition, GenerateDashboardFlow.runner);
+    const input: GenerateInput = {
+      userId: "alice",
+      prompt: "sales overview",
+      blueprintId: "bp-env",
+      nowIso: "2026-01-15T00:00:00.000Z",
+      tools: offlineTools(),
+    };
+    const id = `gen-${Math.random().toString(36).slice(2)}`;
+    await runtime.start(GenerateDashboardFlow as never, input, { executionId: id });
+    for (let i = 0; i < 800; i++) {
+      const st = await runtime.loadState(id);
+      if (st?.status === "completed" || st?.status === "failed") {
+        return { st, out: st.variables._output as GenerateOutput | undefined };
+      }
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    throw new Error("generate did not finish");
+  }
+
+  it("CONTROL: without the meter the planner burns every attempt, however much it spends", async () => {
+    const unbounded = new Garbage(60_000);
+    await generate(unbounded, []);
+    expect(unbounded.calls).toBeGreaterThanOrEqual(3);
+  });
+
+  it("a real planner-path generate past the cap is refused, and the user sees the budget sentence", async () => {
+    const provider = new Garbage(60_000);
+    const { st, out } = await generate(provider, [transientBudget(100_000)]);
+    // 60k, 120k (admitted at 60k), then the NEXT call is refused before it reaches the provider.
+    expect(provider.calls).toBe(2);
+    expect(st.status === "failed" || out?.ok === false).toBe(true);
+    // The refusal is in the durable failure, under its class name, so describeRefusal can say it plainly.
+    expect(JSON.stringify(st.variables)).toMatch(/QuotaExceededError|execution budget exceeded/);
+  });
+
+  it("a normal generate (one valid call) is untouched by the shipped default", async () => {
+    const ok = {
+      calls: 0,
+      async complete(req: LlmRequest): Promise<LlmResponse> {
+        ok.calls++;
+        const { OfflineLlmProvider } = await import("./llm/offline");
+        return {
+          ...(await new OfflineLlmProvider().complete(req)),
+          usage: { inputTokens: 20_000, outputTokens: 4_000 },
+        };
+      },
+    };
+    const { out } = await generate(ok, [transientBudget(ENVELOPE_DEFAULTS.maxTokens)]);
+    expect(out?.ok).toBe(true);
+    expect(ok.calls).toBe(1);
+  });
+
+  it("is per execution and ignores durable calls (loom meters those) and non-model effects", async () => {
+    const mw = transientBudget(10);
+    const base = { stepId: "s", workflowId: "w", attempt: 1, emit: () => {} };
+    let ran = 0;
+    const next = async () => {
+      ran++;
+      return { usage: { inputTokens: 100, outputTokens: 0 } };
+    };
+    const planner = (exec: string) =>
+      ({ ...base, executionId: exec, toolId: "llm.generate", callKey: "decide:d:0" }) as never;
+    await mw(planner("a"), {}, next); // spends 100
+    await expect(mw(planner("a"), {}, next)).rejects.toMatchObject({
+      name: "QuotaExceededError",
+      retryable: false,
+    });
+    await mw(planner("b"), {}, next); // another execution has its own allowance
+    await mw({ ...base, executionId: "a", toolId: "llm.generate" } as never, {}, next); // durable: not ours
+    await mw(
+      { ...base, executionId: "a", toolId: "mcp.invoke", callKey: "decide:d:1" } as never,
+      {},
+      next
+    );
+    expect(ran).toBe(4);
   });
 });

@@ -258,7 +258,7 @@ export function registerLlmEffects(fx: EffectRuntime, provider: LlmProvider): vo
         ],
         temperature: 0.2,
       }),
-      parseResponse: (res) => withUsage(parseWith(IntentSpecSchema, res.content), res.usage),
+      parseResponse: (res) => parseWith(IntentSpecSchema, res.content),
     })
   );
 
@@ -283,8 +283,7 @@ export function registerLlmEffects(fx: EffectRuntime, provider: LlmProvider): vo
         ],
         temperature: 0.2,
       }),
-      parseResponse: (res, input) =>
-        withUsage(parseWith(composePlanSchema(input.ownerId), res.content), res.usage),
+      parseResponse: (res, input) => parseWith(composePlanSchema(input.ownerId), res.content),
     })
   );
 
