@@ -9,6 +9,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { catalog } from "../../capabilities/registry";
 import { singleStepSpec } from "../../compose/workflow";
+import { ENVELOPE_DEFAULTS, describeRefusal } from "../../envelope";
 import type { RunWorkflowOutput } from "./flow";
 import { RunWorkflowFlow } from "./flow";
 
@@ -35,7 +36,32 @@ const echoFlow = {
   runner: echoRunner,
 } as unknown as RegisteredFlow;
 
+// A capability child that is refused mid-run, as a stopped or over-budget effect would refuse it.
+const refusedFlow = {
+  definition: {
+    _tag: "FlowDefinition",
+    id: "refused-child",
+    name: "refused",
+    version: "1.0.0",
+    inputSchema: z.object({}).passthrough(),
+    outputSchema: z.object({}).passthrough(),
+    steps: [],
+  },
+  runner: (async () => {
+    throw new Error("Quota exceeded: execution budget exceeded (e-1)");
+  }) as FlowRunner<unknown, unknown>,
+} as unknown as RegisteredFlow;
+
 beforeAll(() => {
+  catalog.register(
+    capability$({
+      id: "refused-cap",
+      name: "refused",
+      intent: "always refused",
+      inputSchema: z.object({}).passthrough(),
+      flow: refusedFlow,
+    })
+  );
   // Register a test capability into the module-singleton catalog (vitest isolates
   // modules per test file, so this doesn't leak into registry.test.ts).
   catalog.register(
@@ -49,7 +75,10 @@ beforeAll(() => {
   );
 });
 
-function build(effectRuntime: EffectRuntime = new EffectRuntime()): WorkflowRuntime {
+function build(
+  effectRuntime: EffectRuntime = new EffectRuntime(),
+  limits?: { maxDepth?: number; maxFanOut?: number }
+): WorkflowRuntime {
   const holder: { supervisor?: ChildSupervisor } = {};
   const runtime = new WorkflowRuntime({
     eventStore: new InMemoryAsyncEventStore(),
@@ -59,16 +88,22 @@ function build(effectRuntime: EffectRuntime = new EffectRuntime()): WorkflowRunt
   });
   runtime.registerFlow(RunWorkflowFlow.definition, RunWorkflowFlow.runner);
   runtime.registerFlow(echoFlow.definition, echoFlow.runner);
-  holder.supervisor = superviseChildren({ runtime, flows: { "echo-child": echoFlow } });
+  runtime.registerFlow(refusedFlow.definition, refusedFlow.runner);
+  holder.supervisor = superviseChildren({
+    runtime,
+    flows: { "echo-child": echoFlow, "refused-child": refusedFlow },
+    ...(limits !== undefined && { limits }),
+  });
   return runtime;
 }
 
 async function run(
   spec: unknown,
   context: Record<string, unknown>,
-  effectRuntime?: EffectRuntime
+  effectRuntime?: EffectRuntime,
+  limits?: { maxDepth?: number; maxFanOut?: number }
 ): Promise<RunWorkflowOutput> {
-  const runtime = build(effectRuntime);
+  const runtime = build(effectRuntime, limits);
   const executionId = `wf-${Math.random().toString(36).slice(2)}`;
   await runtime.start(
     RunWorkflowFlow as unknown as Parameters<WorkflowRuntime["start"]>[0],
@@ -177,6 +212,37 @@ describe("run-workflow — capability step via awaitChild", () => {
     expect(out.ok).toBe(false);
     expect(out.steps[0].status).toBe("ERROR");
     expect(out.steps[0].error).toMatch(/unknown capability/);
+  });
+});
+
+describe("run-workflow — spawn limits (the execution envelope)", () => {
+  const spec = { goal: "g", steps: [{ id: "a", kind: "capability", ref: "echo-cap", inputs: {} }] };
+
+  it("refuses a child past maxDepth: the child never starts and the step fails with a plain reason", async () => {
+    // Root = depth 0, so a child is depth 1; maxDepth 0 forbids every spawn.
+    const out = await run(spec, { userId: "u" }, undefined, { maxDepth: 0 });
+    expect(out.ok).toBe(false);
+    expect(out.steps[0].status).toBe("ERROR");
+    expect(out.steps[0].error).toMatch(/Spawn limit exceeded/);
+    expect(describeRefusal(out.error)).toMatch(/nested steps/);
+  });
+
+  it("a child's refusal reaches the parent's error text, where describeRefusal recognises it", async () => {
+    const out = await run(
+      { goal: "g", steps: [{ id: "a", kind: "capability", ref: "refused-cap", inputs: {} }] },
+      { userId: "u" }
+    );
+    expect(out.ok).toBe(false);
+    expect(out.error).toMatch(/execution budget exceeded/);
+    expect(describeRefusal(out.error)).toMatch(/model budget/);
+  });
+
+  it("the shipped default (maxDepth 2) lets a capability child through", async () => {
+    const out = await run(spec, { userId: "u" }, undefined, {
+      maxDepth: ENVELOPE_DEFAULTS.spawnMaxDepth,
+      maxFanOut: ENVELOPE_DEFAULTS.spawnMaxFanOut,
+    });
+    expect(out.ok).toBe(true);
   });
 });
 

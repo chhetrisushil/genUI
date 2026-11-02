@@ -11,6 +11,7 @@ For people running genUI as a service. Setup from scratch is in
 - [Secrets and rotation](#secrets-and-rotation)
 - [Ports, TLS and reverse proxy](#ports-tls-and-reverse-proxy)
 - [Operator commands](#operator-commands)
+- [The kill switch and the envelope](#the-kill-switch-and-the-envelope)
 - [The orphan sweep](#the-orphan-sweep)
 - [Backup and restore](#backup-and-restore)
 - [Data-reset safety](#data-reset-safety)
@@ -188,6 +189,49 @@ does not yet lease whole runs, loom #408). `census` reports those under `no leas
 
 `recover` is dry by default and only re-drives under `-- --apply`; `-- --stale 15m` narrows the
 candidate set further.
+
+## The kill switch and the envelope
+
+Two protections against a runaway run, both on loom's effect path, so they apply to every flow, agent
+turn and capability child without those knowing about them.
+
+**The envelope** (sizing and environment variables: [configuration.md](./configuration.md#execution-envelope-budget-rate-limit-spawn-kill-switch))
+refuses the next effect of an execution that has spent its token budget, refuses model requests past a
+process-wide rate (to protect the Gemini quota), and stops a capability child nested too deep. A user
+sees a plain sentence ("This request used more of the model budget than one run is allowed ...", "The
+model is receiving too many requests right now ...") and the log carries a durable `QUOTA_EXCEEDED` or
+`SAFETY_BLOCKED` fact. Refusals are never retried and **never answered with the offline provider**:
+the offline fallback is for Gemini being down, and a refusal is a decision.
+
+**The kill switch** is the operator's stop. It is an admin-only API (`GENUI_ADMIN_USERS`), beside the
+other `/api/admin/*` routes. The flags live in the `app.kill_switch` table, so a stop reaches every
+replica within `GENUI_KILLSWITCH_TTL_MS` (2 s) and survives a restart. There is no env var for it on
+purpose: that would need the restart a kill switch exists to avoid.
+
+```bash
+# who is stopped right now
+curl -H "authorization: Bearer $TOKEN" $GENUI/api/admin/kill-switch
+
+# stop one flow: its NEXT effect is refused (the agent: run-workflow; generation: generate-dashboard;
+# refinement: refine-dashboard)
+curl -X POST -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' \
+  -d '{"scope":"workflow","key":"run-workflow","reason":"agent loop burning quota"}' \
+  $GENUI/api/admin/kill-switch/stop
+
+# lift it
+curl -X POST ... -d '{"scope":"workflow","key":"run-workflow"}' $GENUI/api/admin/kill-switch/resume
+```
+
+Scopes: `workflow` (one flow id), `tenant` (a principal's tenant; genUI does not set one today, so
+reserved), `system` (everything, no `key`). Read these limits before reaching for it:
+
+- It refuses the **next effect**. An effect already in flight finishes, and a stopped execution is not
+  cancelled: it fails at its next effect. To end it, cancel it as usual.
+- `system` stops **every** effect, including the data reads that serve published dashboards. For an
+  LLM or agent runaway, stop the `workflow`.
+- The key is not checked against known flows: a typo stops nothing. `GET` shows what is engaged.
+- Every stop and resume is logged with the admin's id (`[genui] kill switch STOPPED by ...`). If the
+  table cannot be read for more than 30 s, effects are refused (fail closed) until it can.
 
 ## The orphan sweep
 

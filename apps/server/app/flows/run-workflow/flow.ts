@@ -1,5 +1,5 @@
-import { SuspendError, flow$ } from "@loom/core";
-import { awaitChild } from "@loom/orchestration";
+import { SuspendError, TypedFailure, flow$ } from "@loom/core";
+import { CHILD_FAILED, awaitChild } from "@loom/orchestration";
 import { MCP_INVOKE_TOOL_ID } from "@loom/plugin-mcp";
 import { mcpInvoke$ } from "@loom/plugin-mcp";
 import type { ExecutionContext, FlowRunner, RegisteredFlow } from "@loom/workflow-runtime";
@@ -157,6 +157,21 @@ async function runStep(
   }
 }
 
+/**
+ * What a failed step says. A capability child that fails reaches the parent as a `childFailed`
+ * TypedFailure whose own message is just `typed failure on channel "childFailed"` — the child's reason
+ * rides in the payload and was dropped. That hid every cause behind the same words, and in particular
+ * hid the envelope's refusals (budget, rate limit, kill switch, spawn limit) from the user: they fail
+ * the child and arrive here. Surface the child's own error so `describeRefusal` can recognise it.
+ */
+function describeStepError(err: unknown): string {
+  if (err instanceof TypedFailure && err.channel === CHILD_FAILED) {
+    const reason = (err.payload as { error?: unknown } | null)?.error;
+    if (typeof reason === "string" && reason !== "") return `child failed: ${reason}`;
+  }
+  return err instanceof Error ? err.message : String(err);
+}
+
 const runner: FlowRunner<RunWorkflowInput, RunWorkflowOutput> = async (ctx, input) => {
   const spec = WorkflowSpecSchema.parse(input.spec);
   const waves = topoWaves(spec.steps);
@@ -187,7 +202,7 @@ const runner: FlowRunner<RunWorkflowInput, RunWorkflowOutput> = async (ctx, inpu
         // suspends and the supervisor can resume us with the child's output. Only
         // genuine step failures become an ERROR result.
         if (err instanceof SuspendError) throw err;
-        const error = err instanceof Error ? err.message : String(err);
+        const error = describeStepError(err);
         results.push({ id: step.id, kind: step.kind, ref: step.ref, status: "ERROR", error });
         errors.push(`${step.id}: ${error}`);
       }
