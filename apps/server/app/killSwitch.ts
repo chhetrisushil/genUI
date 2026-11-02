@@ -183,8 +183,15 @@ export class PgKillSwitch implements KillSwitchRegistry {
        RETURNING scope, key, reason, set_by, set_at`,
       [scope, scope === "system" ? "" : key, reason, setBy]
     );
+    const flag = toFlag(rows[0] as Record<string, unknown>);
+    // Apply the committed write to the local snapshot NOW: "takes effect here at once" must not hinge on
+    // the follow-up read succeeding. The reload below then only reconciles with other writers.
+    this.flags = [
+      ...this.flags.filter((f) => !(f.scope === flag.scope && f.key === flag.key)),
+      flag,
+    ];
     await this.reload();
-    return toFlag(rows[0] as Record<string, unknown>);
+    return flag;
   }
 
   /** Lift a stop. Returns whether one was engaged. */
@@ -193,6 +200,8 @@ export class PgKillSwitch implements KillSwitchRegistry {
       "DELETE FROM app.kill_switch WHERE scope = $1 AND key = $2",
       [scope, scope === "system" ? "" : key]
     );
+    const k = scope === "system" ? "" : key;
+    this.flags = this.flags.filter((f) => !(f.scope === scope && f.key === k));
     await this.reload();
     return (rowCount ?? 0) > 0;
   }

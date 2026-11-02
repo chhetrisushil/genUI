@@ -292,6 +292,23 @@ describe("run-workflow — tool step identity", () => {
     return { seen, fx };
   };
 
+  it("a plain Error whose MESSAGE imitates a refusal is not forwarded as one", async () => {
+    const fx = new EffectRuntime();
+    fx.register(
+      MCP_INVOKE_TOOL_ID,
+      new ToolEffect(async () => {
+        throw new Error("QuotaExceededError: Quota exceeded: leaked row 42 for tenant acme");
+      })
+    );
+    const out = await run(
+      { goal: "g", steps: [{ id: "t", kind: "tool", ref: "sales.summary", inputs: {} }] },
+      { userId: "u" },
+      fx
+    );
+    expect(out.ok).toBe(false);
+    expect(describeRefusal(out.error)).toBeUndefined();
+  });
+
   it("sends the caller's __user from context", async () => {
     const { seen, fx } = recorder();
     const out = await run(

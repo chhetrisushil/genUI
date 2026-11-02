@@ -218,6 +218,10 @@ export function llmRateLimit(
  * fold loom hands the transient context) is added to the planner's own total so one execution that
  * does both is bounded by one cap.
  *
+ * Parallel `decide` calls inside one execution are all admitted before any of them charges (the counter
+ * moves when a call FINISHES), so the overshoot past the cap can be up to N calls wide. That is the
+ * documented shape of admission control, here as in loom's own budget.
+ *
  * Bounded memory: at most `maxExecutions` live counters, least recently used evicted (an evicted
  * execution starts over, which can only err toward permitting). Failed calls report no usage and are
  * not counted, same as loom's.

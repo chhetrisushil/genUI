@@ -103,6 +103,17 @@ describe("describeRefusal", () => {
     ).not.toMatch(/wf-secret-id/);
   });
 
+  it("accepts a refusal only at the START of a reason (after child-failed / step-id prefixes)", () => {
+    const q = "QuotaExceededError: Quota exceeded: execution budget exceeded (e)";
+    expect(classifyRefusal(q)).toBe("budget");
+    expect(classifyRefusal(`child failed: ${q}`)).toBe("budget");
+    expect(classifyRefusal(`a: child failed: ${q}`)).toBe("budget");
+    expect(classifyRefusal(`a: plain failure; b: child failed: ${q}`)).toBe("budget");
+    expect(classifyRefusal(`Error: the tool said ${q}`)).toBeUndefined();
+    expect(classifyRefusal(`Error: boom\n${q}`)).toBeUndefined();
+    expect(classifyRefusal(`a: the model replied with ${q}`)).toBeUndefined();
+  });
+
   it("does NOT recognise look-alike text: only the class name counts", () => {
     expect(describeRefusal("plan had no ops")).toBeUndefined();
     expect(describeRefusal('the batch stopped: relation "x" does not exist')).toBeUndefined();
@@ -329,6 +340,24 @@ describe("the kill switch under a slow or dead database", () => {
     const started = Date.now();
     await expect(ks.check(ctx)).rejects.toThrow(/registry unavailable/);
     expect(Date.now() - started).toBeLessThan(500);
+  });
+
+  it("a stop takes effect on this replica at once even when every reload fails", async () => {
+    const { db: inner } = fakeTable();
+    let failReads = false;
+    const db: KillSwitchDb = {
+      query: (text, v) =>
+        failReads && text.startsWith("SELECT")
+          ? Promise.reject(new Error("blip"))
+          : inner.query(text, v),
+    };
+    const ks = new PgKillSwitch(db, { ttlMs: 60_000 });
+    await ks.check(ctx); // load an empty snapshot
+    failReads = true;
+    await ks.stop("workflow", "w", "incident", "alice");
+    expect(await ks.check(ctx)).toMatchObject({ scope: "workflow", key: "w" });
+    await ks.resume("workflow", "w");
+    expect(await ks.check(ctx)).toBeUndefined();
   });
 
   it("stop() reports success once the write commits, even if the follow-up reload fails", async () => {
@@ -601,6 +630,29 @@ describe("the token cap on the planner's model calls (ctx.decide -> invokeTransi
     const { out } = await generate(ok, [transientBudget(ENVELOPE_DEFAULTS.maxTokens)]);
     expect(out?.ok).toBe(true);
     expect(ok.calls).toBe(1);
+  });
+
+  it("counts the durable spend loom hands the context (ctx.resources.tokens) toward the same cap", async () => {
+    const mw = transientBudget(1_000);
+    const ctx = (tokens: number) =>
+      ({
+        stepId: "s",
+        workflowId: "w",
+        attempt: 1,
+        emit: () => {},
+        executionId: "x",
+        toolId: "llm.generate",
+        callKey: "decide:d:0",
+        resources: { tokens },
+      }) as never;
+    let ran = 0;
+    const next = async () => {
+      ran++;
+      return { usage: { inputTokens: 300, outputTokens: 0 } };
+    };
+    await mw(ctx(600), {}, next); // 600 durable + 0 planner < 1000: admitted, planner total 300
+    await expect(mw(ctx(800), {}, next)).rejects.toMatchObject({ name: "QuotaExceededError" }); // 800 + 300
+    expect(ran).toBe(1);
   });
 
   it("is per execution and ignores durable calls (loom meters those) and non-model effects", async () => {

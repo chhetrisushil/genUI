@@ -13,19 +13,30 @@ export type RefusalKind = "killSwitch" | "registryUnavailable" | "rateLimit" | "
  * `"<ClassName>: <message>"`. So this matches the CLASS NAME that loom gave the error, anchored to
  * start of text or after a separator ("child failed: "), never words inside a message: text a model
  * or a tool produced that happens to contain "stopped:" is not a refusal.
- * `describeStepError` (flows/run-workflow/flow.ts) prefixes the name for a refusal caught in-process, so both
- * paths look the same here.
+ * `describeStepError` (flows/run-workflow/flow.ts) prefixes the name for a refusal caught in-process
+ * (only when `err.name` IS a refusal class), so both paths look the same here.
  */
+const REFUSAL_HEAD =
+  /^(?:[\w.-]+: )?(?:child failed: )?(KillSwitchEngagedError|RateLimitExceededError|QuotaExceededError|SpawnLimitExceededError): /;
+
 export function classifyRefusal(text: string | undefined): RefusalKind | undefined {
   if (text === undefined) return undefined;
-  const m =
-    /(?:^|[\s:;])(KillSwitchEngagedError|RateLimitExceededError|QuotaExceededError|SpawnLimitExceededError): /.exec(
-      text
-    );
+  // Anchored: a refusal's text BEGINS with its class name, optionally after the exact `child failed: `
+  // prefix and/or the single `<stepId>: ` run-workflow puts on each step error (joined with "; ").
+  // The name appearing later in arbitrary text (a tool's output, a model's reply) is not a refusal.
+  let m: RegExpExecArray | null = null;
+  let segment = text;
+  for (const part of text.split("; ")) {
+    m = REFUSAL_HEAD.exec(part);
+    if (m !== null) {
+      segment = part;
+      break;
+    }
+  }
   switch (m?.[1]) {
     case "KillSwitchEngagedError":
       // loom turns a registry that cannot answer into a system-scope stop with this reason.
-      return /registry unavailable/.test(text) ? "registryUnavailable" : "killSwitch";
+      return /registry unavailable/.test(segment) ? "registryUnavailable" : "killSwitch";
     case "RateLimitExceededError":
       return "rateLimit";
     case "QuotaExceededError":
