@@ -285,17 +285,13 @@ loom's Postgres event log keeps every execution genUI ever ran. Retention delete
 after a TTL. It is **off by default**: with `GENUI_RETENTION_TTL` unset nothing is deleted and the
 server behaves as before.
 
-> **Warning: do not enable retention on a large existing log yet.** loom's
-> `LogLifecycle.emitLifecycleFact` (`packages/workflow-runtime/src/LogLifecycle.ts`, the `read(LIFECYCLE_STREAM)`
-> at the top of its retry loop) reads the whole `__loom_lifecycle__` stream with an unbounded `SELECT`
-> on **every deletion** to compute the next sequence, and that stream is never pruned. Deletion *k* reads
-> *k-1* rows, so the cost of each deletion grows with the total ever deleted, and a first pass over a
-> big backlog goes quadratic and runs into the pool's 15 s `statement_timeout`; once the stream is long
-> enough every later pass fails too. genUI cannot fix that; it contains it with a hard per-pass cap
-> (`GENUI_RETENTION_MAX_PER_PASS`, default 500). Wait for loom to read the tip of that stream before
-> turning this on against a backlog of hundreds of thousands of runs, and until then keep the cap low
-> and watch the pass duration in the log. A fresh deployment that enables it from day one deletes a
-> trickle and is not affected.
+> **Deletion cost.** Each deletion appends one audit fact to loom's `__loom_lifecycle__` stream. Before
+> loom `5bb5b133` that append read the whole stream first, so a deletion's cost grew with the total ever
+> deleted and a large first pass could hit the 15 s `statement_timeout`. loom now sequences the fact from
+> the stream tip (an indexed `MAX(sequence)`), so every deletion costs the same however long the stream
+> is, and enabling retention on a large existing log is safe. The per-pass cap
+> (`GENUI_RETENTION_MAX_PER_PASS`, default 500) stays: it bounds how long one pass holds the lock and how
+> much it deletes before an operator can look at the log.
 
 **What is never deleted.**
 

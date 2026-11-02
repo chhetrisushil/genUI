@@ -139,7 +139,7 @@ counts as unset. What rotating each one invalidates is in
 
 ## Log retention
 
-**Do not enable retention on a large existing log** until loom's `LogLifecycle.emitLifecycleFact` (`packages/workflow-runtime/src/LogLifecycle.ts`) reads the tip of the `__loom_lifecycle__` stream instead of the whole stream. Today it runs `eventStore.read("__loom_lifecycle__")` (an unbounded `SELECT`) on every deletion to compute the next sequence, and that stream is never pruned, so deletion *k* reads *k-1* rows: the cost of each deletion grows with the total ever deleted. genUI contains it with `GENUI_RETENTION_MAX_PER_PASS`, not fixes it.
+`GENUI_RETENTION_MAX_PER_PASS` bounds how much one pass deletes (and how long it holds the advisory lock). Each deletion's cost is constant since loom `5bb5b133`, which sequences the lifecycle audit fact from the stream tip instead of reading the whole `__loom_lifecycle__` stream; before it, deletion cost grew with the total ever deleted.
 
 Off unless `GENUI_RETENTION_TTL` is set. See [operations.md](./operations.md#log-retention) for what it deletes, what it never deletes, and how to preview it.
 

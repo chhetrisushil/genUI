@@ -13,7 +13,7 @@
 // session lock on one pooled connection held for the pass: it needs a direct (or session-mode)
 // connection, and behind transaction-mode PgBouncer it would not hold (see docs/operations.md).
 // Deletions per run are capped (GENUI_RETENTION_MAX_PER_PASS or `--max N`; default 500): when the cap
-// stops it, re-run. Each deletion's cost grows with the total ever deleted (loom emitLifecycleFact).
+// stops it, re-run. Each deletion costs the same since loom 5bb5b133 (lifecycle facts from the stream tip).
 //
 // Run it with the production environment (DATABASE_URL_LOOM, DATABASE_URL_DOMAIN, ...), like
 // loom:recover: it loads app/config.ts.

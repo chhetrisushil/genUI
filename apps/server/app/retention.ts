@@ -39,10 +39,10 @@ export const APPROVAL_EXECUTION_PREFIX = "approval-";
 /** A terminal run is read by the request that awaited it for at most a few minutes (settle: 5 min). */
 export const MIN_TTL_MS = 3_600_000;
 /**
- * Deletions per pass unless `GENUI_RETENTION_MAX_PER_PASS` says otherwise. A HARD cap, and the reason
- * it is small: loom's `LogLifecycle.emitLifecycleFact` reads the whole `__loom_lifecycle__` stream
- * (an unbounded SELECT) on EVERY deletion to find the next sequence, and that stream is never pruned,
- * so deletion k costs k-1 rows. See docs/operations.md "Log retention".
+ * Deletions per pass unless `GENUI_RETENTION_MAX_PER_PASS` says otherwise. A HARD cap that bounds one
+ * pass's duration and lock hold. (It was first added to contain loom's `emitLifecycleFact` reading the
+ * whole `__loom_lifecycle__` stream per deletion; loom 5bb5b133 sequences from the stream tip, so each
+ * deletion now costs the same.) See docs/operations.md "Log retention".
  */
 export const DEFAULT_MAX_PER_PASS = 500;
 /** Executions one scheduled pass may examine (it resumes from a persisted cursor next time). */
