@@ -50,7 +50,6 @@ import {
   singleStepSpec,
 } from "../compose/workflow";
 import { effectRuntime } from "../config";
-import { failureMessage } from "../envelope";
 import { UserFacingError } from "../errors";
 import { catalogFor } from "../experience/catalog";
 import { blockingFindings, providerFor } from "../experience/convert";
@@ -76,6 +75,7 @@ import {
 import { createToolFacts } from "../hydrate/toolFacts";
 import { WIZARD_SYSTEM } from "../llm/prompts";
 import { deterministicRefine } from "../refine/deterministic";
+import { failureMessage } from "../refusal";
 import { getApplicationGuide } from "../store/applications";
 import * as store from "../store/dashboards";
 import { appDb, newId } from "../store/db";

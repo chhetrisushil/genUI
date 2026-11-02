@@ -30,6 +30,7 @@ import { STYLE_TOKEN_VARS } from "@genui/shared";
 import { getChat } from "../chat/surface";
 import type { DomainMcpServer } from "../domain/mcpServer";
 import { ArchivedCheckpoint } from "../errors";
+import { KNOWN_FLOW_IDS } from "../flowIds";
 import { serverI18n } from "../i18n";
 import { KILL_SCOPES, killSwitch } from "../killSwitch";
 import {
@@ -596,8 +597,20 @@ export function createApiRouter(
         const body = (await parseBody(req)) as { scope?: unknown; key?: unknown; reason?: unknown };
         const scope = KILL_SCOPES.find((s) => s === body.scope);
         const key = typeof body.key === "string" ? body.key.trim() : "";
-        if (scope === undefined || (scope !== "system" && (key === "" || key.length > 200))) {
-          return json(res, 400, { error: msg("invalid request") });
+        if (body.scope === "tenant") {
+          // loom supports it, genUI cannot use it: no principal here carries a tenant.
+          return json(res, 400, {
+            error: msg(
+              "tenant stops are not supported: genUI principals carry no tenant, so it would never match"
+            ),
+          });
+        }
+        if (scope === undefined) return json(res, 400, { error: msg("invalid request") });
+        if (scope === "workflow" && !path.endsWith("/resume") && !KNOWN_FLOW_IDS.includes(key)) {
+          return json(res, 400, {
+            error: msg("unknown flow id"),
+            knownFlows: KNOWN_FLOW_IDS,
+          });
         }
         if (path.endsWith("/resume")) {
           const lifted = await killSwitch.resume(scope, key);

@@ -16,6 +16,7 @@ import {
 } from "../../compose/workflow";
 import { topoWaves } from "../../dag/executor";
 import { GATE_SIGNAL } from "../../human/effects";
+import { classifyRefusal } from "../../refusal";
 import { reaches$, reachesAll$ } from "../declare";
 
 // ── run-workflow — the task-DAG interpreter (declarative spine) ──────────────
@@ -158,16 +159,32 @@ async function runStep(
 }
 
 /**
- * What a failed step says. A capability child that fails reaches the parent as a `childFailed`
- * TypedFailure whose own message is just `typed failure on channel "childFailed"` — the child's reason
- * rides in the payload and was dropped. That hid every cause behind the same words, and in particular
- * hid the envelope's refusals (budget, rate limit, kill switch, spawn limit) from the user: they fail
- * the child and arrive here. Surface the child's own error so `describeRefusal` can recognise it.
+ * What a failed step says, and what it must not say.
+ *
+ * A failed capability child reaches the parent as a `childFailed` TypedFailure whose own message is
+ * just `typed failure on channel "childFailed"`; the child's reason (`String(error)`, i.e.
+ * `"<ClassName>: <message>"`) rides in the payload. That reason can be a Postgres error, an
+ * authorisation denial naming internal ids, a model's raw text. It must never become end-user text.
+ *
+ * So only a RECOGNISED control-plane refusal (budget, rate limit, kill switch, spawn limit;
+ * `classifyRefusal` matches the class name) is forwarded, with its class name so that
+ * `describeRefusal` can turn it into a plain sentence at the HTTP boundary. Anything else is replaced
+ * by the generic wording and its detail goes to the server log. A refusal caught in-process (an agent
+ * step) has no class name in its `message`, so the name is prefixed.
  */
-function describeStepError(err: unknown): string {
+function describeStepError(err: unknown, stepId: string): string {
   if (err instanceof TypedFailure && err.channel === CHILD_FAILED) {
     const reason = (err.payload as { error?: unknown } | null)?.error;
-    if (typeof reason === "string" && reason !== "") return `child failed: ${reason}`;
+    if (typeof reason === "string" && classifyRefusal(reason) !== undefined) {
+      return `child failed: ${reason}`;
+    }
+    console.error(
+      `[genui] run-workflow step "${stepId}": capability child failed: ${String(reason).slice(0, 500)}`
+    );
+    return err.message;
+  }
+  if (err instanceof Error && classifyRefusal(`${err.name}: ${err.message}`) !== undefined) {
+    return `${err.name}: ${err.message}`;
   }
   return err instanceof Error ? err.message : String(err);
 }
@@ -202,7 +219,7 @@ const runner: FlowRunner<RunWorkflowInput, RunWorkflowOutput> = async (ctx, inpu
         // suspends and the supervisor can resume us with the child's output. Only
         // genuine step failures become an ERROR result.
         if (err instanceof SuspendError) throw err;
-        const error = describeStepError(err);
+        const error = describeStepError(err, step.id);
         results.push({ id: step.id, kind: step.kind, ref: step.ref, status: "ERROR", error });
         errors.push(`${step.id}: ${error}`);
       }

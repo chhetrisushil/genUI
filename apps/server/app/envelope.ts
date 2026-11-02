@@ -1,7 +1,6 @@
-import { msg } from "@genui/i18n";
 import type { AutonomyEnvelopeOptions } from "@loom/app";
 import type { EffectContext, EffectMiddleware } from "@loom/effect-runtime";
-import { rateLimitMiddleware } from "@loom/middleware";
+import { QuotaExceededError, llmUsageTokens, rateLimitMiddleware } from "@loom/middleware";
 import { AGENT_MODEL_TOOL_ID } from "./agents/ids";
 import {
   LLM_COMPOSE,
@@ -17,13 +16,15 @@ import {
 // ── The execution envelope (loom R9) ─────────────────────────────────────────
 // What a runaway can cost, bounded in four places:
 //
-//   per-execution token budget   admission control before each effect (loom's `nestedBudgetMiddleware`
-//                                over the durable fold), so a loop that keeps re-sending a long
-//                                transcript is stopped, not just invoiced.
-//   LLM-effect rate limit        a process-wide token bucket on the model effects ONLY. It exists for
+//   per-execution token budget   admission control before each model call, so a loop that keeps
+//                                re-sending a long transcript is stopped, not just invoiced. TWO
+//                                meters feed ONE cap, because loom meters only part of genUI's spend
+//                                (see "WHERE SPEND IS SEEN" below).
+//   LLM-effect rate limit        a token bucket PER PROCESS on the model effects ONLY. It exists for
 //                                the Gemini quota (the free tier is 20 requests/day PER MODEL), which
 //                                a per-execution cap cannot protect: ten well-behaved executions
-//                                exhaust it just as surely as one runaway.
+//                                exhaust it just as surely as one runaway. It is a brake, not an
+//                                accountant: see the RATE note on what it does not count.
 //   spawn limits                 depth and fan-out of capability children, enforced by the child
 //                                supervisor (the child is never started; the parent's step fails).
 //   kill switch                  an operator stop (killSwitch.ts) — not a limit, a decision.
@@ -37,8 +38,18 @@ import {
 //   - a budget breach means a run is misbehaving; a canned plan on top of it hides the bug;
 //   - a rate-limit refusal means the shared quota is spent; the offline plan is a different
 //     product (and is recorded as a "degraded" generation only when Gemini itself fails).
-// The user gets a clear message instead (`describeRefusal`), and the audit trail gets a durable
-// SAFETY_BLOCKED / QUOTA_EXCEEDED fact written by loom.
+// The user gets a clear message instead (`describeRefusal`). loom writes a durable
+// SAFETY_BLOCKED / QUOTA_EXCEEDED fact for refusals on its durable path; a refusal on the transient
+// (planner) path is a thrown error only, because loom drops the emit there.
+//
+// WHERE SPEND IS SEEN. loom's budget (`envelope.budget`) is a fold of RESOURCE_METERED events, which a
+// DURABLE effect call emits. genUI makes its generate / refine / repair model calls inside
+// `ctx.decide` (the planner), which loom runs as `invokeTransient`; there the emit is a no-op ("the
+// charge is dropped ... spend made here is invisible to the budget", WorkflowContext.ts), so loom's
+// budget admits those calls forever. Durable spend (the agent's `agent.model` turns) is metered by
+// loom; planner spend is metered by `transientBudget` below, a genUI-owned per-execution counter on
+// the same effects, keyed by the execution id the transient context carries, refusing with the same
+// `QuotaExceededError`. Both enforce the SAME cap, each against what it can see.
 //
 // NOT ENABLED: `security.strict`. It additionally requires `security.executionAuthorizer` (who may
 // start/resume/cancel an execution), which genUI does not have — an access-control design of its
@@ -78,22 +89,38 @@ function numberEnv(name: string, fallback: number, source: NodeJS.ProcessEnv): n
  * The defaults, and why each is the size it is.
  *
  * TOKENS. Metering counts what the provider REPORTS (input + output, thinking folded into output) per
- * model effect. One call is bounded by `maxOutputTokens` 16384 plus a prompt of roughly 8-15k (system
+ * model call. One call is bounded by `maxOutputTokens` 16384 plus a prompt of roughly 8-15k (system
  * + widget catalogue + tool docs), so ~30k at the very worst. The heaviest legitimate runs:
- *   - generate / refine: up to ~6 model calls (compose + two "your previous reply was invalid" retries
- *     + a drift repair + a reshape) = ~180k worst case, ~40-60k typical;
+ *   - generate / refine (the planner: `llm.generate` / `llm.refine`, then `llm.repair` on drift): up
+ *     to ~6 calls (the first plus two "your previous reply was invalid" retries, a drift repair and
+ *     its retries) = ~180k worst case, ~40-60k typical;
  *   - the data-analyst agent: GENUI_AGENT_MAX_ITERATIONS (5) turns, each re-sending a growing
  *     transcript = ~100k worst case.
  * 400k leaves >2x headroom over the worst legitimate case and still stops a loop within a few calls of
- * going wrong (admission control: the run that crosses it finishes its current call, the NEXT effect
- * is refused). Each capability child is its own execution with its own budget.
+ * going wrong (admission control: the call that crosses it completes, the NEXT one is refused).
  *
- * RATE. A burst of 30 model requests refilling at 60/minute (1/s), process-wide, counted per upstream
- * attempt (it sits inside the retry). A generate is ~2-6 requests, so this carries several concurrent
- * users without ever being felt, while a runaway tool-loop is capped at ~1 request/second. On the
- * Gemini FREE tier (20/day/model) these defaults are far too loose: set GENUI_LLM_RATE_BURST=15 and
- * GENUI_LLM_RATE_PER_MINUTE=0.014 (~20/day) to refuse before Google does. Not applied to the offline
- * provider, which has no upstream to protect.
+ * THE CAP IS PER EXECUTION, NOT PER USER REQUEST. Every capability child is its own execution and
+ * gets a fresh allowance; loom has no way for a child to inherit its parent's remaining budget (its
+ * `perAgent`/`perTenant` budgets are cumulative since process start, with no reset, so they cannot
+ * express "per run"). A run-workflow spec holds at most 20 steps (`WorkflowSpecSchema`), so the
+ * outer bound on one request is 20 x the cap (~8M tokens at the default). The per-execution cap
+ * bounds a runaway INSIDE one execution; the rate limit and the step cap bound a run of them.
+ * Planner spend is held in memory, so a process restart mid-run forgets it (the cap restarts).
+ *
+ * RATE. A burst of 30 model requests refilling at 60/minute (1/s), PER PROCESS. A generate is ~2-6
+ * requests, so this carries several concurrent users without ever being felt, while a runaway
+ * tool-loop is capped at ~1 request/second. What it does and does not count:
+ *   - it counts requests that reach the `llm.*` / `agent.model` effect, including loom's retry
+ *     attempts of that effect (it sits inside the retry);
+ *   - it does NOT count the provider's own internal 429/503 backoff re-requests, which happen below
+ *     the effect and are invisible here, so actual upstream requests can exceed the bucket;
+ *   - it is per process: N replicas hold N independent buckets and together allow N times the
+ *     configured rate (with GENUI_CLUSTER=1, divide the setting by the replica count);
+ *   - it is not a daily quota. On the Gemini FREE tier (20/day/model) the defaults are far too
+ *     loose: GENUI_LLM_RATE_BURST=15 and GENUI_LLM_RATE_PER_MINUTE=0.014 (~20/day) make a single
+ *     process refuse before Google does, but they do not account for the provider's retries or for
+ *     other replicas.
+ * Not applied to the offline provider, which has no upstream to protect.
  *
  * SPAWN. Root = depth 0, a capability child = 1; no capability spawns grandchildren today, so 2 leaves
  * one level of slack. Fan-out bounds one `awaitChildren`/`awaitAll` group (run-workflow uses sequential
@@ -181,34 +208,44 @@ export function llmRateLimit(
 }
 
 /**
- * A user-facing sentence for a control-plane refusal, or `undefined` when `text` is not one.
+ * Per-execution token meter for the model calls loom's budget cannot see (the planner's, made inside
+ * `ctx.decide` via `invokeTransient`; see "WHERE SPEND IS SEEN" above).
  *
- * A refusal travels as a failed step whose message loom wrote for an operator ("Quota exceeded:
- * execution budget exceeded (wf-ab12)"), possibly wrapped by a parent flow's own text. This maps it
- * to something a person can act on, without leaking ids. It matches on message text because by the
- * time it reaches `UserFacingError` it is a string that has crossed a flow boundary. The sentences
- * are `msg()` catalogue keys, translated at the HTTP boundary like every other UserFacingError.
+ * It acts only on a model effect carrying a `decide:` `callKey` (loom stamps that on exactly the
+ * decider-scope transient path), so a durable `agent.model` call, already metered by loom, is not
+ * counted twice. Admission control like loom's: refuse when what this execution has spent already
+ * reaches the cap, else run and add what the provider reported. `ctx.resources.tokens` (the durable
+ * fold loom hands the transient context) is added to the planner's own total so one execution that
+ * does both is bounded by one cap.
+ *
+ * Bounded memory: at most `maxExecutions` live counters, least recently used evicted (an evicted
+ * execution starts over, which can only err toward permitting). Failed calls report no usage and are
+ * not counted, same as loom's.
  */
-export function describeRefusal(text: string | undefined): string | undefined {
-  if (text === undefined) return undefined;
-  if (/stopped:|kill-switch/i.test(text)) {
-    return msg("This feature has been paused by an administrator. Try again later.");
-  }
-  if (/rate limit exceeded/i.test(text)) {
-    return msg("The model is receiving too many requests right now. Try again in a moment.");
-  }
-  if (/budget exceeded|Quota exceeded: /.test(text)) {
-    return msg(
-      "This request used more of the model budget than one run is allowed, so it was stopped. Try a simpler request."
-    );
-  }
-  if (/spawn limit exceeded/i.test(text)) {
-    return msg("This workflow needs more nested steps than one run is allowed, so it was stopped.");
-  }
-  return undefined;
-}
-
-/** The message a failed run shows its user: the refusal's plain sentence, else the run's own error. */
-export function failureMessage(error: string | undefined, fallback: string): string {
-  return describeRefusal(error) ?? error ?? fallback;
+export function transientBudget(
+  maxTokens: number,
+  opts: { maxExecutions?: number } = {}
+): EffectMiddleware {
+  const maxExecutions = opts.maxExecutions ?? 10_000;
+  const spent = new Map<string, number>();
+  return async (ctx: EffectContext, _input: unknown, next: () => Promise<unknown>) => {
+    const isPlannerCall =
+      ctx.toolId !== undefined &&
+      LLM_EFFECT_IDS.has(ctx.toolId) &&
+      ctx.callKey?.startsWith("decide:") === true;
+    if (!isPlannerCall) return next();
+    const used = (spent.get(ctx.executionId) ?? 0) + (ctx.resources?.tokens ?? 0);
+    if (used >= maxTokens) {
+      throw new QuotaExceededError(`execution budget exceeded (${ctx.executionId})`);
+    }
+    const out = await next();
+    const prior = spent.get(ctx.executionId) ?? 0;
+    spent.delete(ctx.executionId);
+    spent.set(ctx.executionId, prior + llmUsageTokens(out));
+    if (spent.size > maxExecutions) {
+      const oldest = spent.keys().next().value;
+      if (oldest !== undefined) spent.delete(oldest);
+    }
+    return out;
+  };
 }

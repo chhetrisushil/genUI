@@ -197,7 +197,7 @@ turn and capability child without those knowing about them.
 
 **The envelope** (sizing and environment variables: [configuration.md](./configuration.md#execution-envelope-budget-rate-limit-spawn-kill-switch))
 refuses the next effect of an execution that has spent its token budget, refuses model requests past a
-process-wide rate (to protect the Gemini quota), and stops a capability child nested too deep. A user
+per-process rate (to protect the Gemini quota; N replicas allow N times the rate), and stops a capability child nested too deep. A user
 sees a plain sentence ("This request used more of the model budget than one run is allowed ...", "The
 model is receiving too many requests right now ...") and the log carries a durable `QUOTA_EXCEEDED` or
 `SAFETY_BLOCKED` fact. Refusals are never retried and **never answered with the offline provider**:
@@ -212,8 +212,8 @@ purpose: that would need the restart a kill switch exists to avoid.
 # who is stopped right now
 curl -H "authorization: Bearer $TOKEN" $GENUI/api/admin/kill-switch
 
-# stop one flow: its NEXT effect is refused (the agent: run-workflow; generation: generate-dashboard;
-# refinement: refine-dashboard)
+# stop one flow: its NEXT effect is refused. The key must be a registered flow id (400 otherwise,
+# listing them): run-workflow, generate-dashboard, refine-dashboard, repair-experience, ...
 curl -X POST -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' \
   -d '{"scope":"workflow","key":"run-workflow","reason":"agent loop burning quota"}' \
   $GENUI/api/admin/kill-switch/stop
@@ -222,16 +222,27 @@ curl -X POST -H "authorization: Bearer $TOKEN" -H 'content-type: application/jso
 curl -X POST ... -d '{"scope":"workflow","key":"run-workflow"}' $GENUI/api/admin/kill-switch/resume
 ```
 
-Scopes: `workflow` (one flow id), `tenant` (a principal's tenant; genUI does not set one today, so
-reserved), `system` (everything, no `key`). Read these limits before reaching for it:
+Scopes: `workflow` (one flow id) and `system` (everything, no `key`). `tenant`, which loom has, is
+refused with a 400: genUI principals carry no tenant, so it would never match.
+
+**To stop agents, stop `run-workflow`.** The agent loop runs inside that flow, so this also stops
+everything else it runs: ask-the-data, wizards and workflow-driven generation. Direct generate and
+refine run as their own flows (`generate-dashboard`, `refine-dashboard`) and need their own stop; a
+capability child runs under its own flow id, not its parent's. Read these limits before reaching for it:
 
 - It refuses the **next effect**. An effect already in flight finishes, and a stopped execution is not
   cancelled: it fails at its next effect. To end it, cancel it as usual.
 - `system` stops **every** effect, including the data reads that serve published dashboards. For an
   LLM or agent runaway, stop the `workflow`.
-- The key is not checked against known flows: a typo stops nothing. `GET` shows what is engaged.
-- Every stop and resume is logged with the admin's id (`[genui] kill switch STOPPED by ...`). If the
-  table cannot be read for more than 30 s, effects are refused (fail closed) until it can.
+- `GET` shows what is engaged. A stop for a flow id that is not registered is refused, so a typo
+  cannot look like a stop.
+- Every stop and resume is logged with the admin's id (`[genui] kill switch STOPPED by ...`).
+- Effects never wait on the database for this check: they use the last snapshot and a background
+  refresh (1.5 s query timeout). If the table has been unreadable for 30 s (or was never readable
+  since boot) effects are refused (fail closed) and users are told administrative controls are
+  temporarily unavailable, not that an administrator paused the feature.
+- A stop/resume answers 200 once the write has committed, even if this replica's reload failed (it is
+  logged; the next refresh picks the flag up).
 
 ## The orphan sweep
 
