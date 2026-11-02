@@ -3,12 +3,13 @@ import type { DecideScope } from "@loom-ui/planner";
 import { EffectRuntime, ToolEffect } from "@loom/effect-runtime";
 import type { EffectContext } from "@loom/effect-runtime";
 import { signDelegation } from "@loom/effect-runtime";
+import { orchestrationPrincipalCodec } from "@loom/orchestration";
 import { MCP_INVOKE_TOOL_ID } from "@loom/plugin-mcp";
 import { SANDBOX_TOOL_ID } from "@loom/plugin-sandbox";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { LLM_GENERATE, LLM_REPAIR } from "../llm/effects";
 import { bindPlannerRuntime, planner } from "../planner/instance";
-import { DELEGATION_SECRET, capabilityAuthorizer } from "./authz";
+import { DELEGATION_SECRET, capabilityAuthorizer, resolveDelegationSecret } from "./authz";
 import { TRANSIENT_PRINCIPAL } from "./grants";
 
 // ── The ring, exercised through a real EffectRuntime ─────────────────────────
@@ -216,5 +217,41 @@ describe("delegation (K12.4)", () => {
         ctx("repair-experience", { ...held([LLM_REPAIR]), actor: "someone-else" })
       )
     ).rejects.toThrow(/issued to/);
+  });
+});
+
+describe("resolveDelegationSecret", () => {
+  const good = "0123456789abcdef0123";
+  it("uses a configured secret in any mode", () => {
+    expect(resolveDelegationSecret({ GENUI_DELEGATION_SECRET: good, NODE_ENV: "production" })).toBe(
+      good
+    );
+  });
+  it("production refuses to start without (or with a short) secret", () => {
+    expect(() => resolveDelegationSecret({ NODE_ENV: "production" })).toThrow(
+      /GENUI_DELEGATION_SECRET/
+    );
+    expect(() =>
+      resolveDelegationSecret({ NODE_ENV: "production", GENUI_DELEGATION_SECRET: "short" })
+    ).toThrow(/GENUI_DELEGATION_SECRET/);
+  });
+  it("dev falls back to a random secret and warns", () => {
+    const warn = vi.fn();
+    expect(resolveDelegationSecret({}, warn)).toMatch(/^[0-9a-f]{64}$/);
+    expect(warn).toHaveBeenCalledOnce();
+  });
+
+  // WHY production must pin it: loom restores a recovered child's delegated grants from a
+  // ref MACed under this secret. A ref written by one boot does not verify under another
+  // boot's secret, so the child comes back with no grants at all.
+  it("a child's principal ref restores under the same secret and not under a fresh one", async () => {
+    const token = signDelegation(good, "child-1", ["llm.generate"]);
+    const ref = orchestrationPrincipalCodec(good).toRef({ actor: "child-1", delegation: token });
+    expect(ref).toBeTypeOf("string");
+    const at = { executionId: "child-1" };
+    const sameBoot = await orchestrationPrincipalCodec(good).fromRef(ref as string, at);
+    expect(sameBoot).toMatchObject({ actor: "child-1" });
+    const nextBoot = orchestrationPrincipalCodec(resolveDelegationSecret({}, () => {}));
+    expect(await nextBoot.fromRef(ref as string, at)).toBeUndefined();
   });
 });
