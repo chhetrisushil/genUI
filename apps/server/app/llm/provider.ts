@@ -324,7 +324,12 @@ export class GeminiJsonProvider implements LlmProvider {
             functionDeclarations: (request.tools ?? []).map((t) => ({
               name: t.name,
               description: t.description,
-              parameters: t.inputSchema,
+              // `parametersJsonSchema`, not `parameters`: `parameters` is an OpenAPI-subset
+              // field that has rejected `additionalProperties` (which loom emits for the
+              // agent tools' strict Zod objects) with a 400. `parametersJsonSchema` takes
+              // full JSON Schema; loom's own GeminiProvider made the same move (loom
+              // 338a2978).
+              parametersJsonSchema: t.inputSchema,
             })),
           },
         ],
