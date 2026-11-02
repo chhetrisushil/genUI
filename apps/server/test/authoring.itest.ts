@@ -115,6 +115,15 @@ afterAll(async () => {
 });
 
 // ═════════════════════════════════════════════════════════════════════════════════════════════
+/** The digest the approver is shown for an approval (ADR 0117), as that approver: the preview's
+ * `viewDigest`. A preview the caller may not open (not pending, not an approver) yields a
+ * placeholder — castVote refuses those on status/membership BEFORE it looks at the digest. */
+async function shownDigest(who: ApiClient, approvalId: string): Promise<string> {
+  const res = await who("GET", `/api/authoring/approvals/${approvalId}/preview`);
+  if (res.status !== 200) return "v2:not-shown";
+  return ((await res.json()) as { viewDigest: string }).viewDigest;
+}
+
 describe("a clean store: the routes, and who may call them", () => {
   let A: View["lineage"]; // alice's
   let B: View["lineage"]; // bob's
@@ -872,7 +881,7 @@ describe("governance on the new store: presubmit, approval, promote, publish, an
     const vote = await bob.json<{ status: string }>(
       "POST",
       `/api/authoring/approvals/${approvalId}/vote`,
-      { decision: "approve" }
+      { decision: "approve", viewDigest: await shownDigest(bob, approvalId) }
     );
     expect(vote.status).toBe("approved");
     expect(
@@ -988,6 +997,7 @@ describe("governance on the new store: presubmit, approval, promote, publish, an
     );
     await bob.json("POST", `/api/authoring/approvals/${sub.approval.id}/vote`, {
       decision: "approve",
+      viewDigest: await shownDigest(bob, sub.approval.id),
     });
     // the rehash recorded an old floor that asks for a newer SDK than the deployed client has
     await sql(
@@ -1022,6 +1032,7 @@ describe("governance on the new store: presubmit, approval, promote, publish, an
     );
     await bob.json("POST", `/api/authoring/approvals/${sub.approval.id}/vote`, {
       decision: "approve",
+      viewDigest: await shownDigest(bob, sub.approval.id),
     });
     // re-pin the provider to a schema the registry does not serve: the approval is now stale evidence
     const spec = (await view(alice, D.id)).head.providers[bound.handle] as {
@@ -1229,8 +1240,11 @@ describe("the two-person rule (default) and its GENUI_ALLOW_SELF_APPROVAL opt-ou
   };
   const submit = (id: string, body: Record<string, unknown>) =>
     alice("POST", `/api/authoring/blueprints/${id}/approvals`, { quorum: 1, ...body });
-  const vote = (who: ApiClient, approvalId: string, decision: string) =>
-    who("POST", `/api/authoring/approvals/${approvalId}/vote`, { decision });
+  const vote = async (who: ApiClient, approvalId: string, decision: string) =>
+    who("POST", `/api/authoring/approvals/${approvalId}/vote`, {
+      decision,
+      viewDigest: await shownDigest(who, approvalId),
+    });
 
   it("default: empty approvers, and approvers that are only the creator, are refused (422)", async () => {
     await resetAppTables(pool);
@@ -1416,8 +1430,11 @@ describe("the approver inbox, the approver-scoped preview, and the policy route 
     expect(res.status).toBe(200);
     return ((await res.json()) as { approval: { id: string } }).approval.id;
   };
-  const vote = (who: ApiClient, approvalId: string, decision: string) =>
-    who("POST", `/api/authoring/approvals/${approvalId}/vote`, { decision });
+  const vote = async (who: ApiClient, approvalId: string, decision: string) =>
+    who("POST", `/api/authoring/approvals/${approvalId}/vote`, {
+      decision,
+      viewDigest: await shownDigest(who, approvalId),
+    });
   const preview = (who: ApiClient, approvalId: string) =>
     who("GET", `/api/authoring/approvals/${approvalId}/preview`);
 

@@ -1,3 +1,4 @@
+import { timingSafeEqual } from "node:crypto";
 import {
   type ClientFloor,
   type PresubmitReport,
@@ -47,6 +48,7 @@ import { listToolInfo } from "../wiring";
 import { hasSecondPersonApproval, mayReview, mayVote, selfApprovalAllowed } from "./approvalPolicy";
 import { authoringPreviewWire } from "./experience";
 import { evaluateReleaseLocales, releasePolicy } from "./release-locales";
+import { currentReviewDigest, reviewDigest } from "./reviewDigest";
 
 // ── Governance service: presubmit → approval → promote (design §7/§8) ────────
 // The pipeline that gates production: an automated machine-checkable presubmit,
@@ -200,6 +202,16 @@ export async function submitForApproval(input: {
     reportHash: report.reportHash,
     requiredQuorum,
     approvers,
+    // What the approver will be shown, recorded on the park itself (ADR 0117): the runtime
+    // refuses any resume that does not echo it, and castVote re-derives it from storage.
+    viewDigest: reviewDigest({
+      approvalId,
+      blueprintId: input.blueprintId,
+      versionHash: input.versionHash,
+      reportHash: report.reportHash,
+      requiredQuorum,
+      approvers,
+    }),
   };
   // Start the run and wait until it is durably parked before recording the
   // approval, so a vote can never arrive at a not-yet-suspended execution.
@@ -222,6 +234,13 @@ export async function submitForApproval(input: {
   return { ok: true, report, approval };
 }
 
+/** Digests are not secrets, but compare them in constant time anyway: no early-exit oracle. */
+function digestsEqual(a: string, b: string): boolean {
+  const x = Buffer.from(a);
+  const y = Buffer.from(b);
+  return x.length === y.length && timingSafeEqual(x, y);
+}
+
 export interface VoteResult {
   status: ApprovalRecord["status"];
   votes: VoteRecord[];
@@ -236,6 +255,8 @@ export async function castVote(input: {
   approvalId: string;
   approver: string;
   decision: "approve" | "reject";
+  /** The `viewDigest` the approver's client was shown (preview / governance row). REQUIRED. */
+  viewDigest: string | undefined;
   comment?: string;
 }): Promise<VoteResult> {
   const approval = await getApproval(input.approvalId);
@@ -246,6 +267,40 @@ export async function castVote(input: {
     throw new UserFacingError("approval not found", 404);
   if (approval.status !== "pending")
     throw new UserFacingError(`approval already ${approval.status}`, 409);
+
+  // ── Approvals are bound to what the approver SAW (loom ADR 0117) ──────────────────────────
+  // Every check below runs BEFORE the ballot is recorded, so a refusal leaves no trace and
+  // counts for nothing. Fail closed: a vote with no digest is refused outright (there is no
+  // "legacy client" — the bundled UIs send it, and an in-flight gate needs nothing special:
+  // the expected digest is recomputed from the stored approval, not read from the gate).
+  if (typeof input.viewDigest !== "string" || input.viewDigest === "")
+    throw new UserFacingError(
+      "viewDigest is required — reload the approval and vote on what you were shown",
+      400
+    );
+  const current = await currentReviewDigest(approval);
+  if (!digestsEqual(input.viewDigest, current))
+    throw new UserFacingError(
+      "what you reviewed has changed since you looked at it — reload the approval and review it again",
+      409
+    );
+  // The gate must still be parked on the same proposal, and we need its park identity to bind the
+  // settling grant to it. A gate that parked before digests existed records none (accepted: the
+  // recomputed digest above already proves the vote matches the stored artifact); a gate that
+  // records a DIFFERENT one is stale and cannot be settled by this vote.
+  const parked = await app.runtime.loadState(approval.executionId);
+  if (parked === null || parked.status !== "suspended")
+    throw new UserFacingError("this approval's gate is not awaiting a decision", 409);
+  const gateDigest = parked.suspendedOn?.viewDigest;
+  if (gateDigest !== undefined && !digestsEqual(gateDigest, current))
+    throw new UserFacingError(
+      "the approval gate was parked on a different proposal than the one now stored — it cannot be settled",
+      409
+    );
+  const parkedAtSequence = await app.runtime.parkedAtSequence(approval.executionId);
+  if (parkedAtSequence === undefined)
+    throw new UserFacingError("this approval's gate cannot be located in its log", 409);
+
   try {
     await recordVote({
       approvalId: input.approvalId,
@@ -271,6 +326,9 @@ export async function castVote(input: {
   if (final) {
     const decision: ApprovalDecision = {
       status: final,
+      // Echoed for the runtime's own check against the park, and signed into the grant. Only
+      // when the gate declared one: a legacy gate's resume stays exactly what it always was.
+      ...(gateDigest !== undefined && { viewDigest: current }),
       votes: votes.map((v) => ({ approver: v.approver, decision: v.decision })),
     };
     // Resume the durable suspension with the final decision, then settle. The
@@ -283,6 +341,7 @@ export async function castVote(input: {
       ...mintApprovalGrant({
         executionId: approval.executionId,
         approvalId: input.approvalId,
+        parkedAtSequence,
         // The ballot that REACHED the decision — APPROVAL_GRANTED names one actor,
         // and the full roster is already in the recorded decision.
         actor: input.approver,
@@ -463,6 +522,8 @@ export async function previewForApprover(input: {
   if (!lineage || !version) throw new UserFacingError("approval not found", 404);
   return {
     versionHash: approval.versionHash,
+    // What this response shows, as one digest: the vote must echo it (castVote).
+    viewDigest: await currentReviewDigest(approval),
     ...authoringPreviewWire(version, lineage.ownerId, input.locale, lineage.title),
   };
 }
@@ -621,7 +682,8 @@ export async function rollback(input: {
 export interface GovernanceView {
   production?: PromotionRecord;
   headReport?: StoredReport;
-  approvals: (ApprovalRecord & { votes: VoteRecord[] })[];
+  /** A PENDING approval carries the `viewDigest` a vote on it must echo (absent once settled). */
+  approvals: (ApprovalRecord & { votes: VoteRecord[]; viewDigest?: string })[];
   promotions: PromotionRecord[];
   /** The lineage's public-link token, if published (in production). */
   publicToken?: string;
@@ -650,13 +712,27 @@ export async function authoritativeProduction(
   return production;
 }
 
+/** `{ viewDigest }` for a pending approval, or `{}` when its version cannot be resolved (the panel
+ * then cannot vote on it — fail closed — rather than the whole view failing). */
+async function pendingDigest(a: ApprovalRecord): Promise<{ viewDigest?: string }> {
+  try {
+    return { viewDigest: await currentReviewDigest(a) };
+  } catch {
+    return {};
+  }
+}
+
 /** The full governance state for a lineage — for the authoring client's panel. */
 export async function governanceView(blueprintId: string): Promise<GovernanceView> {
   const lineage = await getLineage(blueprintId);
   if (!lineage) throw new UserFacingError(`blueprint "${blueprintId}" not found`, 404);
   const approvals = await listApprovals(blueprintId);
   const withVotes = await Promise.all(
-    approvals.map(async (a) => ({ ...a, votes: await listVotes(a.id) }))
+    approvals.map(async (a) => ({
+      ...a,
+      votes: await listVotes(a.id),
+      ...(a.status === "pending" && (await pendingDigest(a))),
+    }))
   );
   const link = await getLinkByBlueprint(blueprintId);
   const head = await getAuthoringVersion(lineage.headVersion);

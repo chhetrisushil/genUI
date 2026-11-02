@@ -1,3 +1,4 @@
+import type { ResumeVerificationContext } from "@loom/workflow-runtime";
 import { describe, expect, it, vi } from "vitest";
 import { ApprovalDecision } from "../flows/approval-gate/flow";
 import { approvalAuthenticator, mintApprovalGrant } from "./approvalGrant";
@@ -11,26 +12,46 @@ const decision = {
   ],
 };
 
+const DIGEST = "v2:abc";
+
 const resumePayload = (overrides: Record<string, unknown> = {}) => ({
   ...decision,
+  viewDigest: DIGEST,
   ...mintApprovalGrant({
     executionId: "exec-1",
     approvalId: "appr-1",
+    parkedAtSequence: 7,
     actor: "grace",
-    decision,
+    decision: { ...decision, viewDigest: DIGEST },
   }),
   ...overrides,
 });
 
-const verify = (payload: unknown, eventType = GATE_SIGNAL) =>
-  approvalAuthenticator.verify({ eventType, payload });
+/** The park the runtime says it is answering. */
+const park = (over: Partial<ResumeVerificationContext> = {}): ResumeVerificationContext => ({
+  executionId: "exec-1",
+  parkedAtSequence: 7,
+  principal: undefined,
+  ...over,
+});
+
+const verify = (
+  payload: unknown,
+  eventType = GATE_SIGNAL,
+  ...rest: [context?: ResumeVerificationContext | null]
+  // `null` = no context at all (a default parameter would swallow an explicit `undefined`).
+) =>
+  approvalAuthenticator.verify(
+    { eventType, payload },
+    rest.length === 0 ? park() : (rest[0] ?? undefined)
+  );
 
 describe("approvalAuthenticator", () => {
   it("verifies a freshly minted grant and names the deciding voter", () => {
     const verdict = verify(resumePayload());
     expect(verdict.status).toBe("verified");
     // The actor is what loom writes into the durable APPROVAL_GRANTED fact.
-    expect(verdict).toMatchObject({ actor: "grace", verifiedBy: "genui-hmac-sha256-v1" });
+    expect(verdict).toMatchObject({ actor: "grace", verifiedBy: "genui-hmac-sha256-v2" });
   });
 
   it("is not-applicable for the form gates that share GATE_SIGNAL", () => {
@@ -93,8 +114,9 @@ describe("approvalAuthenticator", () => {
     const other = mintApprovalGrant({
       executionId: "exec-2",
       approvalId: "appr-1",
+      parkedAtSequence: 7,
       actor: "grace",
-      decision,
+      decision: { ...decision, viewDigest: DIGEST },
     });
     const payload = resumePayload() as Record<string, unknown>;
     const grant = payload.__approval as Record<string, unknown>;
@@ -104,6 +126,40 @@ describe("approvalAuthenticator", () => {
       __approval: { ...grant, sig: (other.__approval as { sig: string }).sig },
     });
     expect(verdict).toMatchObject({ status: "rejected" });
+  });
+
+  it("a grant for one park cannot settle another park of the same execution", () => {
+    // Genuine, unexpired, correctly signed — and for park #7. The runtime says it is answering
+    // park #12 (a later park of the same gate), so it must not verify.
+    expect(verify(resumePayload(), GATE_SIGNAL, park({ parkedAtSequence: 12 }))).toMatchObject({
+      status: "rejected",
+      reason: "approval grant was minted for another park",
+    });
+    expect(verify(resumePayload()).status).toBe("verified");
+  });
+
+  it("a grant for one execution cannot settle another (a fork included)", () => {
+    expect(verify(resumePayload(), GATE_SIGNAL, park({ executionId: "exec-fork" }))).toMatchObject({
+      status: "rejected",
+      reason: "approval grant was minted for another execution",
+    });
+  });
+
+  it("fails closed when the runtime cannot say which park is being answered", () => {
+    expect(verify(resumePayload(), GATE_SIGNAL, null).status).toBe("rejected");
+    expect(verify(resumePayload(), GATE_SIGNAL, park({ parkedAtSequence: undefined })).status).toBe(
+      "rejected"
+    );
+  });
+
+  it("the echoed viewDigest is signed: swapping it under a valid grant is refused", () => {
+    expect(verify(resumePayload({ viewDigest: "v2:other" })).status).toBe("rejected");
+    expect(verify(resumePayload({ viewDigest: undefined })).status).toBe("rejected");
+    expect(verify(resumePayload({ viewDigest: { x: 1 } })).status).toBe("rejected");
+  });
+
+  it("form gates stay not-applicable with or without a park context", () => {
+    expect(verify({ focus: "x" }, GATE_SIGNAL, null).status).toBe("not-applicable");
   });
 
   it("refuses a grant that has aged past its TTL", () => {
@@ -127,7 +183,8 @@ describe("approvalAuthenticator", () => {
     // The whole reason the envelope is safe to put on the wire: loom parses the
     // resume payload AFTER the authenticator, and z.object strips unknown keys.
     const parsed = ApprovalDecision.parse(resumePayload());
-    expect(parsed).toEqual(decision);
+    // The echoed digest is kept (the durable record of WHAT was approved); the grant is not.
+    expect(parsed).toEqual({ ...decision, viewDigest: DIGEST });
     expect(Object.hasOwn(parsed, "__approval")).toBe(false);
   });
 });

@@ -78,10 +78,14 @@ export class ApprovalInbox extends LitElement {
   }
 
   private async decide(item: InboxItem, decision: "approve" | "reject") {
+    // The digest of the preview on screen: a vote is on what the approver was shown, so no preview,
+    // no vote (the buttons are disabled until it has loaded).
+    const shown = this.preview?.viewDigest;
+    if (this.selectedId !== item.approvalId || shown === undefined) return;
     this.busy = true;
     this.err = "";
     try {
-      const r = await client.vote(item.approvalId, decision);
+      const r = await client.vote(item.approvalId, decision, shown);
       this.dispatchEvent(
         new CustomEvent("inbox-voted", {
           detail: { approvalId: item.approvalId, status: r.status },
@@ -96,6 +100,9 @@ export class ApprovalInbox extends LitElement {
         this.preview = undefined;
       }
     } catch (e) {
+      // A 409 means what was shown is stale: re-draw it so the next vote is on the CURRENT version
+      // (select() clears the error synchronously, so the message is set after it).
+      if ((e as { status?: number }).status === 409) void this.select(item);
       this.err = (e as Error).message;
     } finally {
       this.busy = false;
@@ -133,8 +140,8 @@ export class ApprovalInbox extends LitElement {
                 <div class="bar"><strong>${sel.lineageTitle}</strong> <span class="mono muted">${shortHash(sel.versionHash)}</span></div>
                 <preview-canvas .blueprint=${this.preview?.blueprint ?? null} .scope=${sel.approvalId} .data=${this.canvasData()}></preview-canvas>
                 <div class="row">
-                  <button class="primary" ?disabled=${this.busy} @click=${() => this.decide(sel, "approve")}>${t("approve")}</button>
-                  <button ?disabled=${this.busy} style="border-color:var(--gx-red);color:var(--gx-red)" @click=${() => this.decide(sel, "reject")}>${t("reject")}</button>
+                  <button class="primary" ?disabled=${this.busy || this.preview?.viewDigest === undefined} @click=${() => this.decide(sel, "approve")}>${t("approve")}</button>
+                  <button ?disabled=${this.busy || this.preview?.viewDigest === undefined} style="border-color:var(--gx-red);color:var(--gx-red)" @click=${() => this.decide(sel, "reject")}>${t("reject")}</button>
                 </div>`
               : this.items.length > 0
                 ? html`<p class="muted">${t("Select an approval to review the version.")}</p>`
