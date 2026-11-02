@@ -30,6 +30,7 @@ row to the right table when you add a variable.
 ## Contents
 
 - [LLM (Gemini)](#llm-gemini)
+- [Execution envelope (budget, rate limit, spawn, kill switch)](#execution-envelope-budget-rate-limit-spawn-kill-switch)
 - [Postgres](#postgres)
 - [Authentication and secrets](#authentication-and-secrets)
 - [Runtime](#runtime)
@@ -65,6 +66,25 @@ error.
 | `GENUI_LLM_STREAM` | unset (`.env.example` sets `1`) | no | no | `1` consumes Gemini's SSE stream so the step budget is enforceable mid-generation. Same outcome as the whole-body call. | `apps/server/app/config.ts`, `apps/server/app/llm/effects.ts` |
 | `GENUI_LLM_TIMING` | unset | no | no | `1` logs per-model-call latency and thinking tokens. | `apps/server/app/llm/provider.ts` |
 | `GENUI_VERIFY_STRICT` | unset | no | no | `1` makes loom's pre-flight verify findings fatal. CI sets it; a running server should not. | `apps/server/app/config.ts` |
+
+## Execution envelope (budget, rate limit, spawn, kill switch)
+
+Bounds on what a runaway run can cost, built on loom's `execution.envelope`
+(`apps/server/app/envelope.ts` holds the sizing reasoning; `middleware.ts` shows where each piece sits
+in the effect chain). Every refusal **fails the step with a plain message** and is never retried or
+degraded to the offline provider. `0` turns a bound off. A value that is not a number >= 0 stops the
+server at boot, naming the variable. `security.strict` is deliberately not enabled (it also requires an
+execution authorizer, which genUI does not have). Operating the kill switch: see
+[operations.md](./operations.md#the-kill-switch-and-the-envelope).
+
+| Variable | Default | Prod | Secret | What it does | Read at |
+|---|---|---|---|---|---|
+| `GENUI_BUDGET_MAX_TOKENS` | `400000` | no | no | Tokens (input + output as the provider reports them) one execution may spend before its NEXT model call is refused (`QuotaExceededError`). Admission control, so the run that crosses it finishes its current call. The default is over twice the heaviest legitimate run (about 6 model calls, or 5 agent turns); each capability child is its own execution. | `apps/server/app/envelope.ts` |
+| `GENUI_LLM_RATE_BURST` | `30` | no | no | Bucket size of the process-wide limit on model requests (generate, refine, repair, reshape, the agent's model call; other effects are never limited). Counted per upstream attempt, retries included. Whole number. Off when the offline provider is serving. | `apps/server/app/envelope.ts` |
+| `GENUI_LLM_RATE_PER_MINUTE` | `60` | no | no | Sustained refill of that bucket, requests per minute (fractions allowed). **Gemini free tier is 20 requests per day per model**: set `GENUI_LLM_RATE_BURST=15` and `GENUI_LLM_RATE_PER_MINUTE=0.014` to refuse before Google does. The limit is per process: with `GENUI_CLUSTER=1` each replica has its own bucket, so divide accordingly. | `apps/server/app/envelope.ts` |
+| `GENUI_SPAWN_MAX_DEPTH` | `2` | no | no | Deepest capability child the child supervisor will start (root = 0, a capability child = 1). A deeper child is never started and its parent's step fails. | `apps/server/app/envelope.ts` |
+| `GENUI_SPAWN_MAX_FANOUT` | `8` | no | no | Most children one parallel group may start. run-workflow spawns one at a time today, so this is a ceiling for future use. | `apps/server/app/envelope.ts` |
+| `GENUI_KILLSWITCH_TTL_MS` | `2000` | no | no | How long a replica trusts its cached kill-switch flags before re-reading `app.kill_switch`. A stop reaches the other replicas within this. | `apps/server/app/killSwitch.ts` |
 
 ## Postgres
 

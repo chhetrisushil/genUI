@@ -258,7 +258,7 @@ export function registerLlmEffects(fx: EffectRuntime, provider: LlmProvider): vo
         ],
         temperature: 0.2,
       }),
-      parseResponse: (res) => parseWith(IntentSpecSchema, res.content),
+      parseResponse: (res) => withUsage(parseWith(IntentSpecSchema, res.content), res.usage),
     })
   );
 
@@ -283,7 +283,8 @@ export function registerLlmEffects(fx: EffectRuntime, provider: LlmProvider): vo
         ],
         temperature: 0.2,
       }),
-      parseResponse: (res, input) => parseWith(composePlanSchema(input.ownerId), res.content),
+      parseResponse: (res, input) =>
+        withUsage(parseWith(composePlanSchema(input.ownerId), res.content), res.usage),
     })
   );
 
@@ -346,7 +347,7 @@ export function registerLlmEffects(fx: EffectRuntime, provider: LlmProvider): vo
         ],
         temperature: 0.2,
       }),
-      parseResponse: (res) => parseWith(RepairOutputSchema, res.content),
+      parseResponse: (res) => withUsage(parseWith(RepairOutputSchema, res.content), res.usage),
     })
   );
 

@@ -216,6 +216,17 @@ export async function migrateAppTables(pool: Pool): Promise<void> {
       expires_at timestamptz NOT NULL
     );
 
+    -- Operator kill switch flags (killSwitch.ts): one row per engaged stop, read by every
+    -- replica before each effect. scope system uses key '' (the primary key cannot hold NULL).
+    CREATE TABLE IF NOT EXISTS app.kill_switch (
+      scope   text NOT NULL CHECK (scope IN ('system', 'tenant', 'workflow')),
+      key     text NOT NULL DEFAULT '',
+      reason  text NOT NULL,
+      set_by  text NOT NULL,
+      set_at  timestamptz NOT NULL DEFAULT now(),
+      PRIMARY KEY (scope, key)
+    );
+
     -- Optional per-user password hash (scrypt), used when GENUI_AUTH_MODE=password.
     ALTER TABLE app.users ADD COLUMN IF NOT EXISTS password_hash text;
 

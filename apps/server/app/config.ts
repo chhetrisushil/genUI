@@ -9,10 +9,12 @@ import { registerSandboxEval } from "@loom/plugin-sandbox";
 import { registerAgentLoopEffects } from "./agents/loop";
 import { DELEGATION_SECRET, capabilityAuthorizer } from "./capabilities/authz";
 import { capabilityChildFlows } from "./capabilities/registry";
+import { envelopeConfig } from "./envelope";
 import { EFFECT_CLASSES } from "./flows/declare";
 import { onLoomEvent } from "./http/progress";
 import { notifyExecution } from "./http/settle";
 import { approvalAuthenticator } from "./human/approvalGrant";
+import { killSwitch } from "./killSwitch";
 import { registerLlmEffects } from "./llm/effects";
 import {
   flowModules,
@@ -21,7 +23,7 @@ import {
   skillModules,
   toolModules,
 } from "./loom.gen";
-import { middleware } from "./middleware";
+import { ENVELOPE, middleware } from "./middleware";
 import { bindPlannerRuntime } from "./planner/instance";
 import { PROFILE_ENABLED, bindWriteProfiler } from "./profile";
 import { env, loomDb } from "./store/db";
@@ -115,6 +117,13 @@ export const app = defineConfig({
     // table is cross-checked against ADR 0086 reach analysis in grants.test.ts,
     // so it cannot drift away from what the flows actually invoke.
     authorizer: capabilityAuthorizer(),
+    // R9 — the operator kill switch, consulted before every effect. Postgres-backed so a stop
+    // reaches every replica; engaged through POST /api/admin/kill-switch/stop. See killSwitch.ts.
+    killSwitch,
+    // `strict` is deliberately NOT enabled. It would also demand `security.executionAuthorizer`
+    // (who may start, resume or cancel an execution) — an access-control design genUI does not
+    // have and that is out of scope for the envelope. What strict would default on that we want
+    // (per-execution budget, spawn limits, kill switch) is configured explicitly instead.
   },
   flowModules,
   // Agents are invoked as run-workflow "agent" steps (the loop runs in its runner),
@@ -160,6 +169,10 @@ export const app = defineConfig({
   },
   execution: {
     effectMiddleware: middleware,
+    // R9 — per-execution token budget + spawn limits (envelope.ts holds the sizing and why). The
+    // LLM rate limit is NOT `envelope.rateLimit` (that meters every effect, and hydration fans out
+    // an mcp.invoke per widget); it is a model-only bucket in `middleware`.
+    envelope: envelopeConfig(ENVELOPE),
     registerEffects: (fx) => {
       effectRuntime = fx; // captured for the transient (non-durable) read path
       bindPlannerRuntime(fx); // the planner's transient model/tool calls run on the same runtime
@@ -221,6 +234,9 @@ export const app = defineConfig({
 childSupervisor = superviseChildren({
   runtime: app.runtime,
   flows: capabilityChildFlows(),
+  // R9 — a child past these limits is never started and the parent's step fails with a
+  // SpawnLimitExceededError, instead of the supervisor happily starting it.
+  limits: app.envelope?.spawn,
   // K12.4 — mint the child's delegated grant at start time, bound to its own
   // execution id. The signed token is never written to the log (an append-only,
   // archived log is the wrong place for a bearer credential); the log records the

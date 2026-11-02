@@ -50,6 +50,7 @@ import {
   singleStepSpec,
 } from "../compose/workflow";
 import { effectRuntime } from "../config";
+import { failureMessage } from "../envelope";
 import { UserFacingError } from "../errors";
 import { catalogFor } from "../experience/catalog";
 import { blockingFindings, providerFor } from "../experience/convert";
@@ -498,7 +499,9 @@ export async function generateDashboard(
       });
     }
     if (out === undefined || !out.ok || !out.experience || !out.fields) {
-      throw new UserFacingError(out?.error ?? result.output.error ?? "generation failed");
+      throw new UserFacingError(
+        failureMessage(out?.error ?? result.output.error, "generation failed")
+      );
     }
     await store.createDashboard({
       id: dashboardId,
@@ -951,7 +954,7 @@ export async function refineDashboard(
     if (result.status !== "completed") throw new UserFacingError("refine did not complete");
     const out = stepOutput<RefineFlowOutput>(result.output);
     if (out === undefined || !out.ok || !out.experience || !out.fields) {
-      throw new UserFacingError(out?.error ?? result.output.error ?? "refine failed");
+      throw new UserFacingError(failureMessage(out?.error ?? result.output.error, "refine failed"));
     }
     const written = await writeCheckpoint({
       dashboardId,
@@ -1698,7 +1701,7 @@ export async function remapComponent(
   const out =
     remapResult.status === "completed" ? stepOutput<RemapOutput>(remapResult.output) : undefined;
   if (out === undefined || !out.ok || out.data === undefined) {
-    throw new UserFacingError(out?.error ?? "remap failed");
+    throw new UserFacingError(failureMessage(out?.error, "remap failed"));
   }
 
   // Rebuild just this node's provider; the rest of the Experience is unchanged. A built-in
@@ -1806,7 +1809,7 @@ export async function buildWidgetVariantCheckpoint(
         ? stepOutput<RemapOutput>(variantResult.output)
         : undefined;
     if (out === undefined || !out.ok) {
-      throw new UserFacingError(out?.error ?? "couldn't build the variant widget");
+      throw new UserFacingError(failureMessage(out?.error, "couldn't build the variant widget"));
     }
     const built = providerFor(
       {

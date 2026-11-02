@@ -31,6 +31,7 @@ import { getChat } from "../chat/surface";
 import type { DomainMcpServer } from "../domain/mcpServer";
 import { ArchivedCheckpoint } from "../errors";
 import { serverI18n } from "../i18n";
+import { KILL_SCOPES, killSwitch } from "../killSwitch";
 import {
   localizationReport,
   recordLocalizationEvent,
@@ -575,6 +576,41 @@ export function createApiRouter(
       return handle(async () => {
         if (!isAdmin(userId)) return json(res, 403, { error: msg("admin only") });
         json(res, 200, { drifted: ctx.mcp.driftSummaryTool(), tool: "sales.summary" });
+      });
+    }
+    // The operator kill switch (killSwitch.ts). Admin only. `stop` refuses the NEXT effect of
+    // whatever it names — it does not cancel running executions. Shared through Postgres, so it
+    // reaches every replica within GENUI_KILLSWITCH_TTL_MS. Every change is logged with who made it.
+    if (path === "/api/admin/kill-switch" && method === "GET") {
+      return handle(async () => {
+        if (!isAdmin(userId)) return json(res, 403, { error: msg("admin only") });
+        json(res, 200, { stopped: await killSwitch.status() });
+      });
+    }
+    if (
+      (path === "/api/admin/kill-switch/stop" || path === "/api/admin/kill-switch/resume") &&
+      method === "POST"
+    ) {
+      return handle(async () => {
+        if (!isAdmin(userId)) return json(res, 403, { error: msg("admin only") });
+        const body = (await parseBody(req)) as { scope?: unknown; key?: unknown; reason?: unknown };
+        const scope = KILL_SCOPES.find((s) => s === body.scope);
+        const key = typeof body.key === "string" ? body.key.trim() : "";
+        if (scope === undefined || (scope !== "system" && (key === "" || key.length > 200))) {
+          return json(res, 400, { error: msg("invalid request") });
+        }
+        if (path.endsWith("/resume")) {
+          const lifted = await killSwitch.resume(scope, key);
+          console.warn(`[genui] kill switch RESUMED by ${userId}: ${scope} ${key}`.trimEnd());
+          return json(res, 200, { ok: true, lifted });
+        }
+        const reason =
+          typeof body.reason === "string" && body.reason.trim() !== ""
+            ? body.reason.trim().slice(0, 500)
+            : `stopped by ${userId}`;
+        const flag = await killSwitch.stop(scope, key, reason, userId);
+        console.warn(`[genui] kill switch STOPPED by ${userId}: ${scope} ${key} (${reason})`);
+        json(res, 200, { ok: true, flag });
       });
     }
     // Where the time goes: effect latency vs durable-write latency, with the ADR 0065
