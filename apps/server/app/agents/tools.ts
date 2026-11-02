@@ -49,13 +49,38 @@ const TIME_PROPS: Readonly<Record<string, string>> = {
 interface JsonProp {
   type?: string;
   enum?: unknown[];
-  items?: JsonProp;
+  items?: { type?: string };
   description?: string;
 }
 
+/**
+ * Keywords this converter understands. Anything else on a domain schema (minimum,
+ * maximum, format, pattern, default, nullable, minItems, ...) would reach the
+ * model unenforced if silently ignored, so it throws at import instead: widen the
+ * converter (and the drift test) deliberately when the server grows a constraint.
+ */
+const SCHEMA_KEYS = new Set(["type", "properties", "required"]);
+const PROP_KEYS = new Set(["type", "enum", "items", "description"]);
+const ITEM_KEYS = new Set(["type"]);
+
+function assertKeys(where: string, obj: object, allowed: ReadonlySet<string>): void {
+  for (const k of Object.keys(obj)) {
+    if (!allowed.has(k)) {
+      throw new Error(
+        `agent tool schema: unsupported JSON Schema keyword "${k}" at ${where} — extend zodFromJsonSchema before exposing it to the model`
+      );
+    }
+  }
+}
+
 function zodFromProp(name: string, p: JsonProp): z.ZodTypeAny {
+  assertKeys(`property "${name}"`, p, PROP_KEYS);
+  if (p.items !== undefined) assertKeys(`items of "${name}"`, p.items, ITEM_KEYS);
   let t: z.ZodTypeAny;
-  if (Array.isArray(p.enum) && p.enum.every((v) => typeof v === "string") && p.enum.length > 0) {
+  if (p.enum !== undefined) {
+    if (p.type !== "string" || p.enum.length === 0 || !p.enum.every((v) => typeof v === "string")) {
+      throw new Error(`agent tool schema: only non-empty string enums are supported ("${name}")`);
+    }
     t = z.enum(p.enum as [string, ...string[]]);
   } else if (p.type === "string") t = z.string();
   else if (p.type === "number") t = z.number().finite();
@@ -66,19 +91,25 @@ function zodFromProp(name: string, p: JsonProp): z.ZodTypeAny {
   return description !== undefined ? t.describe(description) : t;
 }
 
+/** Models routinely send "" or null for an optional argument they do not want to set. */
+const absentWhenBlank = (v: unknown): unknown => (v === "" || v === null ? undefined : v);
+
 /**
  * Convert a domain tool's JSON Schema (flat object of scalars / string arrays,
  * as `domain/tools.ts` `schema()` builds) to a strict Zod object, dropping the
- * reserved RBAC key. Exported for the drift test.
+ * reserved RBAC key. `""` / `null` on an OPTIONAL property count as absent (the
+ * server already treats "" as "no filter"); a wrong non-empty value is still
+ * refused. Throws on any keyword it does not map. Exported for the drift test.
  */
 export function zodFromJsonSchema(schema: Record<string, unknown>): z.ZodObject<z.ZodRawShape> {
+  assertKeys("the schema root", schema, SCHEMA_KEYS);
   const props = (schema.properties ?? {}) as Record<string, JsonProp>;
   const required = new Set((schema.required as string[] | undefined) ?? []);
   const shape: z.ZodRawShape = {};
   for (const [name, prop] of Object.entries(props)) {
     if (name === RESERVED_KEY) continue;
     const t = zodFromProp(name, prop);
-    shape[name] = required.has(name) ? t : t.optional();
+    shape[name] = required.has(name) ? t : z.preprocess(absentWhenBlank, t.optional());
   }
   return z.object(shape).strict();
 }

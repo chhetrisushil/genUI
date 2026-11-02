@@ -211,3 +211,54 @@ describe("GeminiJsonProvider.stream", () => {
     }
   }, 15_000);
 });
+
+describe("GeminiJsonProvider tool declarations", () => {
+  it("sends a strict tool schema as parametersJsonSchema, never `parameters`", async () => {
+    // `parameters` is an OpenAPI subset that has 400'd on `additionalProperties`; the agent
+    // tools' strict schemas carry it. Checked on both wire calls.
+    const bodies: Record<string, unknown>[] = [];
+    const s = http.createServer((q, r) => {
+      let b = "";
+      q.on("data", (c: Buffer) => {
+        b += c.toString();
+      });
+      q.on("end", () => {
+        bodies.push(JSON.parse(b));
+        const cand = { content: { parts: [{ text: "ok" }] }, finishReason: "STOP" };
+        if (q.url?.includes(":streamGenerateContent")) {
+          r.writeHead(200, { "content-type": "text/event-stream" });
+          r.end(`data: ${JSON.stringify({ candidates: [cand] })}`);
+        } else {
+          r.writeHead(200, { "content-type": "application/json" });
+          r.end(JSON.stringify({ candidates: [cand] }));
+        }
+      });
+    });
+    await new Promise<void>((r) => s.listen(0, "127.0.0.1", r));
+    const url = `http://127.0.0.1:${(s.address() as AddressInfo).port}`;
+    const strict = {
+      type: "object",
+      properties: { from: { type: "string" } },
+      required: ["from"],
+      additionalProperties: false,
+    };
+    const req: LlmRequest = {
+      messages: [{ role: "user", content: "hi" }],
+      tools: [{ name: "sales.summary", description: "d", inputSchema: strict }],
+    };
+    try {
+      const p = new GeminiJsonProvider({ apiKey: "k", model: "gemini-flash-latest", baseUrl: url });
+      await p.complete(req);
+      for await (const _ of p.stream(req));
+      expect(bodies).toHaveLength(2);
+      for (const body of bodies) {
+        const decl = (body.tools as { functionDeclarations: Record<string, unknown>[] }[])[0]
+          .functionDeclarations[0];
+        expect(decl.parametersJsonSchema).toEqual(strict);
+        expect(decl).not.toHaveProperty("parameters");
+      }
+    } finally {
+      await new Promise<void>((r) => s.close(() => r()));
+    }
+  });
+});

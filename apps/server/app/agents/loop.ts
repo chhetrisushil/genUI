@@ -117,6 +117,9 @@ function resolveAgentParams(input: unknown): Record<string, unknown> {
   for (const [k, v] of Object.entries(input as Record<string, unknown>)) {
     // Never let the model set the RBAC key; viewerOf supplies it below.
     if (k === "__user") continue;
+    // "" / null on an optional argument means "not set" (validation accepts them as
+    // absent); don't forward them for the server to interpret.
+    if (v === "" || v === null) continue;
     out[k] = resolveTimeToken(v, now);
   }
   return out;
