@@ -19,6 +19,7 @@ import { PresubmitFlow, type PresubmitInput, type PresubmitOutput } from "../flo
 import { waitForExecutionChange } from "../http/settle";
 import { mintApprovalGrant } from "../human/approvalGrant";
 import { GATE_SIGNAL } from "../human/effects";
+import { APPROVAL_EXECUTION_PREFIX } from "../retention";
 import { createOrGetLink, getLinkByBlueprint } from "../store/authoringPublic";
 import { getAuthoringVersion, legacyFloorsOf } from "../store/authoringVersions";
 import { getLineage } from "../store/blueprintLineage";
@@ -192,7 +193,7 @@ export async function submitForApproval(input: {
       422
     );
   const approvalId = newId("appr");
-  const executionId = `approval-${approvalId}`;
+  const executionId = `${APPROVAL_EXECUTION_PREFIX}${approvalId}`;
   const gateInput: ApprovalGateInput = {
     blueprintId: input.blueprintId,
     versionHash: input.versionHash,

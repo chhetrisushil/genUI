@@ -13,6 +13,7 @@ For people running genUI as a service. Setup from scratch is in
 - [Operator commands](#operator-commands)
 - [The kill switch and the envelope](#the-kill-switch-and-the-envelope)
 - [The orphan sweep](#the-orphan-sweep)
+- [Log retention](#log-retention)
 - [Backup and restore](#backup-and-restore)
 - [Data-reset safety](#data-reset-safety)
 - [The pre-6.3 boot guard](#the-pre-63-boot-guard)
@@ -156,7 +157,7 @@ Notes for the proxy:
 
 ## Operator commands
 
-Three loom front doors, all resolving their stores from `apps/server/app/config.ts` (run from
+Loom front doors (plus the retention pass, which is genUI's own), all resolving their stores from `apps/server/app/config.ts` (run from
 `apps/server`; the loom database must be reachable):
 
 ```bash
@@ -164,6 +165,7 @@ pnpm loom:doctor                 # pre-flight: flow graph, verify, timers, wake 
 pnpm loom:census                 # what is in flight, by age, and whether anything owns it
 pnpm loom:recover                # dry run: what a recovery pass WOULD re-drive
 pnpm loom:recover -- --apply     # re-drive executions whose lease expired
+pnpm loom:retention -- --ttl 90d # dry run of log retention (see Log retention); add --apply to delete
 ```
 
 Run `loom:recover -- --apply` with the **production environment**, `GENUI_DELEGATION_SECRET`
@@ -271,10 +273,81 @@ it.
 - `GENUI_ORPHAN_SWEEP=0` turns it off.
 - It runs after the listener is up, detached, folds one execution at a time with a yield each batch, and
   is incremental (only executions touched since the last complete sweep's watermark), so it does not
-  slow live traffic. The scan still folds every execution until retention is wired.
+  slow live traffic. Until retention is enabled the scan still folds every execution it has not seen,
+  and the log keeps growing.
 
 A separate hourly retention sweep collects the stored Experience versions and blobs of deleted
 dashboards that no checkpoint references (left by a crash between two steps).
+
+## Log retention
+
+loom's Postgres event log keeps every execution genUI ever ran. Retention deletes the finished ones
+after a TTL. It is **off by default**: with `GENUI_RETENTION_TTL` unset nothing is deleted and the
+server behaves as before.
+
+**What is never deleted.**
+
+- Anything not finished: a parked gate (ask, wizard) or a running execution is not a candidate.
+- **Approval and promotion evidence.** Every `approval-<id>` execution, and any execution an
+  `app.approvals` row names, is pinned for good. Its log holds `APPROVAL_GRANTED`, the authenticated
+  record of who approved a promotion; the votes table alone does not carry that. loom refuses kernel
+  event kinds in `pinByEventTypes`, so this is an execution pin (`apps/server/app/retention.ts`),
+  checked both by `app.lifecycle` (`config.ts`) and by the sweep itself.
+- A finished child its parent is still parked on (loom's `pinParkedChildren`, via `app.supervise`),
+  and a parent with a live fork.
+
+Everything else genUI reads lives in its own `app.*` tables (dashboards, checkpoints, the published
+checkpoint, shares, experiments, chat, versions, the authoring op log), not in the loom log. Each run's
+result is consumed by the request that started it, so a finished run is dead weight once that request
+returns; the 1 h floor on the TTL keeps the sweep clear of that window.
+
+**Enabling it.**
+
+```bash
+GENUI_RETENTION_TTL=90d                # 36h, or milliseconds; at least 1h; `off` disables
+GENUI_RETENTION_SNAPSHOTS_KEEP=2       # snapshots kept per surviving finished execution
+GENUI_RETENTION_SWEEP_MS=21600000      # every 6 h; the first pass runs 5 min after boot
+```
+
+A bad value aborts boot, so a typo cannot leave a deployment silently un-retained. Each pass logs
+`[genui] retention (boot|periodic): N examined, reclaimed N, pinned N, ...`. It is serial, yields to the
+event loop every batch, and only examines executions whose newest event is already older than the TTL
+(one read-only query on loom's `events` table), so it does not scale with the live log. Under
+`GENUI_CLUSTER=1` the pass holds a Postgres advisory lock for its whole run: one replica works, the
+others log `skipped` and wait for their next tick, and a replica that dies releases it with its
+connection.
+
+**Preview before enabling, and verify after.** Run from `apps/server` with the production environment:
+
+```bash
+pnpm loom:retention -- --ttl 90d           # DRY: what would be reclaimed, held by a pin, and pruned
+pnpm loom:retention -- --ttl 90d --apply   # delete
+```
+
+It prints one line, e.g. `412903 examined, would reclaim 411870, pinned 36, not terminal 997, kept 0,
+snapshots would prune 2214`. The dry run uses loom's own `evaluate`, the same gates the apply consults, so
+the two agree. Exit status is `1` when any execution failed (it is retried next pass). `--ttl` falls back
+to `GENUI_RETENTION_TTL`; with neither, it refuses.
+
+**Use `pnpm loom:retention`, not `loom retention run --policy`.** loom's CLI builds its own lifecycle
+from the stores and cannot know this app's pins, so it would delete approval evidence.
+
+To verify after an apply: re-run the dry command (the reclaimed count should be 0 and `pinned` unchanged),
+confirm the approvals you care about still have their run
+(`SELECT count(*) FROM events WHERE execution_id LIKE 'approval-%'`), and note that each deletion leaves an
+`EXECUTION_DELETED` fact on loom's lifecycle stream, which is the audit trail of what was removed.
+
+**What is deliberately not done.**
+
+- **Compaction is not enabled.** It rewrites live logs into checkpoints and loom refuses it without an
+  archive store (`postgresStorage()` supplies one). Nothing in genUI is long enough to need it, so
+  there is no policy for it and nothing calls it.
+- **Executions are deleted, not archived.** No retention archive is configured, so what the sweep removes is
+  gone; take a database backup first if you want a copy.
+- **Snapshots are pruned only for finished, unpinned executions that stay** (inside the TTL window of a
+  pass, or held by a live fork), never for a live or pinned one, and never below `KEEP`.
+- The sweep needs `statement_timeout` (15 s) headroom for one `GROUP BY` over `events`; on a very large
+  log that query is the first thing to watch. A failure aborts that pass and the next tick retries.
 
 ## Backup and restore
 
