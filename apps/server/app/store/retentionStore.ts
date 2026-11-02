@@ -1,11 +1,11 @@
-import type { PassLock } from "../retention";
+import type { PassLock, ScanFn } from "../retention";
 
 // ── The Postgres side of retention ───────────────────────────────────────────────────────────────
 //
-// Two statements read loom's `events` table directly, like orphanWatermark.ts's `touchedSince` (the
+// The scan reads loom's `events` table directly, like orphanWatermark.ts's `touchedSince` (the
 // EventStore SPI lists ids but cannot say "idle since"), and both are covered against the real schema
-// by test/retention.itest.ts so a loom schema change fails a test, not a sweep. The third is the one
-// lock a clustered deployment needs.
+// by test/retention.itest.ts so a loom schema change fails a test, not a sweep. The lock is
+// what keeps two passes (replicas, or the operator script beside the server) from overlapping.
 
 interface Queryable {
   query<R extends Record<string, unknown>>(
@@ -15,21 +15,72 @@ interface Queryable {
 }
 
 /**
- * Ids of executions whose NEWEST event is older than `cutoffMs`. A necessary condition for
- * eligibility, never a sufficient one: retention ages a run from its terminal event, which is never
- * later than its newest event, so a run excluded here (a late outcome was appended after the end)
- * is merely collected on a later pass. It makes a pass cost the old runs, not the whole log.
+ * One keyset page of the log: up to `limit` execution ids after `after` (code point order, the same
+ * `DISTINCT ... COLLATE "C"` query loom's `listExecutionsPage` runs over idx_events_exec), and which of
+ * them are idle - their newest event (an index tip read each) older than the cutoff. Bounded by `limit`
+ * on both statements, so it cannot reach statement_timeout however large the log is.
+ *
+ * The idle test is a necessary condition for eligibility, never a sufficient one: retention ages a run
+ * from its terminal event, which is never later than its newest event, so a run excluded here (a late
+ * outcome was appended after the end) is merely collected on a later pass.
  */
-export function postgresRetentionCandidates(
-  loom: Queryable
-): (cutoffMs: number) => AsyncIterable<string> {
-  return async function* (cutoffMs) {
-    const { rows } = await loom.query<{ id: string }>(
-      `SELECT execution_id COLLATE "C" AS id FROM events
-        GROUP BY execution_id HAVING MAX("timestamp") < $1 ORDER BY 1`,
-      [Math.floor(cutoffMs)]
+export function postgresRetentionScan(loom: Queryable): ScanFn {
+  return async (cutoffMs, after, limit) => {
+    const { rows } =
+      after === undefined
+        ? await loom.query<{ id: string }>(
+            'SELECT DISTINCT execution_id COLLATE "C" AS id FROM events ORDER BY 1 LIMIT $1',
+            [limit + 1]
+          )
+        : await loom.query<{ id: string }>(
+            'SELECT DISTINCT execution_id COLLATE "C" AS id FROM events WHERE execution_id COLLATE "C" > $1 ORDER BY 1 LIMIT $2',
+            [after, limit + 1]
+          );
+    const ids = rows.slice(0, limit).map((r) => r.id);
+    if (ids.length === 0) return { idle: [], covered: 0, last: undefined, done: true };
+    const idle = await loom.query<{ id: string }>(
+      `SELECT i.id AS id
+         FROM unnest($1::text[]) AS i(id)
+         CROSS JOIN LATERAL (
+           SELECT e."timestamp" AS ts FROM events e
+            WHERE e.execution_id = i.id ORDER BY e.sequence DESC LIMIT 1
+         ) t
+        WHERE t.ts < $2
+        ORDER BY i.id COLLATE "C"`,
+      [ids, Math.floor(cutoffMs)]
     );
-    for (const r of rows) yield r.id;
+    return {
+      idle: idle.rows.map((r) => r.id),
+      covered: ids.length,
+      last: ids[ids.length - 1],
+      done: rows.length <= limit,
+    };
+  };
+}
+
+/** Where the scheduled pass resumes (app.retention_cursor): one row, one process-independent cursor. */
+export interface CursorStore {
+  load(): Promise<string | undefined>;
+  /** `undefined` clears it (the next pass starts at the beginning of the log). */
+  save(cursor: string | undefined): Promise<void>;
+}
+
+export function postgresRetentionCursor(app: Queryable, name = "retention"): CursorStore {
+  return {
+    async load() {
+      const { rows } = await app.query<{ cursor: string | null }>(
+        "SELECT cursor FROM app.retention_cursor WHERE name = $1",
+        [name]
+      );
+      return rows[0]?.cursor ?? undefined;
+    },
+    async save(cursor) {
+      await app.query(
+        `INSERT INTO app.retention_cursor (name, cursor) VALUES ($1, $2)
+         ON CONFLICT (name) DO UPDATE SET cursor = EXCLUDED.cursor, updated_at = now()`,
+        [name, cursor ?? null]
+      );
+    },
   };
 }
 

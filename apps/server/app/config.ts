@@ -288,3 +288,9 @@ childSupervisor = app.supervise(
     onError: (err) => console.error(`[genui] child supervision: ${String(err).slice(0, 200)}`),
   })
 );
+
+/** The registered child supervisor: the object `app.lifecycle`'s parked-child pin consults (a test seam). */
+export function registeredChildSupervisor(): ChildSupervisor {
+  if (childSupervisor === undefined) throw new Error("the child supervisor is not wired yet");
+  return childSupervisor;
+}

@@ -165,7 +165,7 @@ pnpm loom:doctor                 # pre-flight: flow graph, verify, timers, wake 
 pnpm loom:census                 # what is in flight, by age, and whether anything owns it
 pnpm loom:recover                # dry run: what a recovery pass WOULD re-drive
 pnpm loom:recover -- --apply     # re-drive executions whose lease expired
-pnpm loom:retention -- --ttl 90d # dry run of log retention (see Log retention); add --apply to delete
+pnpm loom:retention -- --ttl 90d # dry run of log retention (read the Log retention warning first); add --apply to delete
 ```
 
 Run `loom:recover -- --apply` with the **production environment**, `GENUI_DELEGATION_SECRET`
@@ -285,6 +285,18 @@ loom's Postgres event log keeps every execution genUI ever ran. Retention delete
 after a TTL. It is **off by default**: with `GENUI_RETENTION_TTL` unset nothing is deleted and the
 server behaves as before.
 
+> **Warning: do not enable retention on a large existing log yet.** loom's
+> `LogLifecycle.emitLifecycleFact` (`packages/workflow-runtime/src/LogLifecycle.ts`, the `read(LIFECYCLE_STREAM)`
+> at the top of its retry loop) reads the whole `__loom_lifecycle__` stream with an unbounded `SELECT`
+> on **every deletion** to compute the next sequence, and that stream is never pruned. Deletion *k* reads
+> *k-1* rows, so the cost of each deletion grows with the total ever deleted, and a first pass over a
+> big backlog goes quadratic and runs into the pool's 15 s `statement_timeout`; once the stream is long
+> enough every later pass fails too. genUI cannot fix that; it contains it with a hard per-pass cap
+> (`GENUI_RETENTION_MAX_PER_PASS`, default 500). Wait for loom to read the tip of that stream before
+> turning this on against a backlog of hundreds of thousands of runs, and until then keep the cap low
+> and watch the pass duration in the log. A fresh deployment that enables it from day one deletes a
+> trickle and is not affected.
+
 **What is never deleted.**
 
 - Anything not finished: a parked gate (ask, wizard) or a running execution is not a candidate.
@@ -305,49 +317,67 @@ returns; the 1 h floor on the TTL keeps the sweep clear of that window.
 
 ```bash
 GENUI_RETENTION_TTL=90d                # 36h, or milliseconds; at least 1h; `off` disables
-GENUI_RETENTION_SNAPSHOTS_KEEP=2       # snapshots kept per surviving finished execution
+GENUI_RETENTION_MAX_PER_PASS=500       # HARD cap on deletions per pass (see the warning)
 GENUI_RETENTION_SWEEP_MS=21600000      # every 6 h; the first pass runs 5 min after boot
 ```
 
 A bad value aborts boot, so a typo cannot leave a deployment silently un-retained. Each pass logs
-`[genui] retention (boot|periodic): N examined, reclaimed N, pinned N, ...`. It is serial, yields to the
-event loop every batch, and only examines executions whose newest event is already older than the TTL
-(one read-only query on loom's `events` table), so it does not scale with the live log. Under
-`GENUI_CLUSTER=1` the pass holds a Postgres advisory lock for its whole run: one replica works, the
-others log `skipped` and wait for their next tick, and a replica that dies releases it with its
-connection.
+`[genui] retention (boot|periodic): N examined, reclaimed N, pinned N, ...` and says so when the cap
+stopped it (the next pass continues).
+
+**What a pass costs.** loom's Postgres schema has no executions table, no status column and no index on
+time; the only index is `(execution_id, sequence)`. So the scheduled pass walks the log by **keyset** over
+execution ids: each query reads at most 250 ids and one index tip event per id, so none can reach the 15 s
+`statement_timeout` however large the log is. A pass examines at most 5000 executions, saves where it
+stopped (`app.retention_cursor`) and the next pass resumes there, wrapping to the start at the end of the
+log. A full cycle therefore reads every execution once (a tip read each, plus a fold of each one idle past
+the TTL), spread across passes: a pinned approval or a gate parked for good is re-judged once per cycle,
+not once per pass. It is serial and yields to the event loop every batch. The scan does grow with the
+log (cycle length is log size / 5000 passes), but no single pass or query does.
+
+Under `GENUI_CLUSTER=1` the pass holds a Postgres advisory lock for its whole run: one replica works,
+the others log `skipped` and wait for their next tick, and a replica that dies releases it with its
+connection. The lock is a **session** lock on one pooled `appDb` connection (one of the 12) that sits idle
+for the pass. It needs a direct or session-mode connection: behind transaction-mode PgBouncer the lock
+would not hold across statements, and a pass could overlap another. Point `DATABASE_URL_LOOM` at Postgres
+directly (or a session-mode pooler) if you run replicas.
 
 **Preview before enabling, and verify after.** Run from `apps/server` with the production environment:
 
 ```bash
-pnpm loom:retention -- --ttl 90d           # DRY: what would be reclaimed, held by a pin, and pruned
-pnpm loom:retention -- --ttl 90d --apply   # delete
+pnpm loom:retention -- --ttl 90d           # DRY: what would be reclaimed (up to the cap) and held by a pin
+pnpm loom:retention -- --ttl 90d --apply   # delete, up to the cap; re-run if it says it stopped at the cap
+pnpm loom:retention -- --ttl 90d --max 50  # a smaller cap for this run
 ```
 
-It prints one line, e.g. `412903 examined, would reclaim 411870, pinned 36, not terminal 997, kept 0,
-snapshots would prune 2214`. The dry run uses loom's own `evaluate`, the same gates the apply consults, so
-the two agree. Exit status is `1` when any execution failed (it is retried next pass). `--ttl` falls back
-to `GENUI_RETENTION_TTL`; with neither, it refuses.
+It walks the whole log from the start (no cursor), prints one line, e.g. `412903 examined, would reclaim
+500, pinned 36, not terminal 997, STOPPED AT THE DELETION CAP (the next pass continues)`, and reads every
+execution once, so on a big log a dry run takes a while. The dry run uses loom's own `evaluate`, the same
+gates the apply consults, and counts against the same cap, so the two agree. `--apply` takes the same
+advisory lock as the server's sweep: if the server holds it the script says so and exits `3` without
+changing anything. Exit status `1` means some execution failed (it is retried next pass). `--ttl` falls
+back to `GENUI_RETENTION_TTL`; with neither, it refuses.
 
 **Use `pnpm loom:retention`, not `loom retention run --policy`.** loom's CLI builds its own lifecycle
 from the stores and cannot know this app's pins, so it would delete approval evidence.
 
-To verify after an apply: re-run the dry command (the reclaimed count should be 0 and `pinned` unchanged),
-confirm the approvals you care about still have their run
+To verify after an apply: re-run the dry command (the reclaimed count should be 0 or capped, and `pinned`
+unchanged), confirm the approvals you care about still have their run
 (`SELECT count(*) FROM events WHERE execution_id LIKE 'approval-%'`), and note that each deletion leaves an
-`EXECUTION_DELETED` fact on loom's lifecycle stream, which is the audit trail of what was removed.
+`EXECUTION_DELETED` fact on loom's lifecycle stream, which is the audit trail of what was removed (and the
+stream the warning above is about).
 
 **What is deliberately not done.**
 
 - **Compaction is not enabled.** It rewrites live logs into checkpoints and loom refuses it without an
   archive store (`postgresStorage()` supplies one). Nothing in genUI is long enough to need it, so
   there is no policy for it and nothing calls it.
+- **Snapshots are not pruned separately.** loom deletes an execution's snapshots with it, and genUI saves
+  them only when a run suspends, so a surviving run has a handful. A separate prune pass could only reach
+  runs that stay, and would cost a log read per run per cycle for nothing, so there is no policy section
+  and no setting for it.
 - **Executions are deleted, not archived.** No retention archive is configured, so what the sweep removes is
   gone; take a database backup first if you want a copy.
-- **Snapshots are pruned only for finished, unpinned executions that stay** (inside the TTL window of a
-  pass, or held by a live fork), never for a live or pinned one, and never below `KEEP`.
-- The sweep needs `statement_timeout` (15 s) headroom for one `GROUP BY` over `events`; on a very large
-  log that query is the first thing to watch. A failure aborts that pass and the next tick retries.
 
 ## Backup and restore
 

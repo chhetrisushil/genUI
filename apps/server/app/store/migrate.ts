@@ -379,6 +379,12 @@ export async function migrateAppTables(pool: Pool): Promise<void> {
     CREATE INDEX IF NOT EXISTS idx_approvals_pending_inbox ON app.approvals (created_at DESC, id DESC) WHERE status = 'pending';
     -- Retention pins the run an approval names (its APPROVAL_GRANTED is the audit record); the pin asks by execution id.
     CREATE INDEX IF NOT EXISTS idx_approvals_execution ON app.approvals (execution_id);
+    -- Where the scheduled retention pass resumes its walk over the loom log (one row; see retention.ts).
+    CREATE TABLE IF NOT EXISTS app.retention_cursor (
+      name       text PRIMARY KEY,
+      cursor     text,
+      updated_at timestamptz NOT NULL DEFAULT now()
+    );
 
     CREATE TABLE IF NOT EXISTS app.approval_votes (
       id          text PRIMARY KEY,

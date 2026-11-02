@@ -15,13 +15,16 @@ import { GATE_SIGNAL } from "./human/effects";
 import {
   APPROVAL_EXECUTION_PREFIX,
   MIN_TTL_MS,
+  type ScanFn,
   anyPin,
   approvalEvidencePin,
   describeSummary,
   genuiRetentionPolicy,
+  nextCursor,
   parseDuration,
   parseRetentionSettings,
   runRetentionPass,
+  scanCandidates,
   startRetentionSweeper,
 } from "./retention";
 
@@ -82,7 +85,7 @@ async function* ids(...list: string[]): AsyncIterable<string> {
   for (const id of list) yield id;
 }
 
-const policy = genuiRetentionPolicy({ ttlMs: TTL, keepLatest: 2 });
+const policy = genuiRetentionPolicy({ ttlMs: TTL });
 /** Far enough past every run that all of them are older than the TTL. */
 const LATER = Date.now() + 2 * TTL;
 const noPin = async () => false;
@@ -105,16 +108,16 @@ describe("parseRetentionSettings", () => {
   it("reads a TTL with units or milliseconds and defaults the rest", () => {
     expect(parseRetentionSettings({ GENUI_RETENTION_TTL: "90d" })).toEqual({
       ttlMs: 90 * DAY,
-      keepLatest: 2,
+      maxPerPass: 500,
       everyMs: 6 * HOUR,
     });
     expect(
       parseRetentionSettings({
         GENUI_RETENTION_TTL: String(2 * HOUR),
-        GENUI_RETENTION_SNAPSHOTS_KEEP: "5",
+        GENUI_RETENTION_MAX_PER_PASS: "5",
         GENUI_RETENTION_SWEEP_MS: "0",
       })
-    ).toEqual({ ttlMs: 2 * HOUR, keepLatest: 5, everyMs: 0 });
+    ).toEqual({ ttlMs: 2 * HOUR, maxPerPass: 5, everyMs: 0 });
   });
 
   it("refuses a value that is set but wrong, rather than running on a guess", () => {
@@ -124,11 +127,9 @@ describe("parseRetentionSettings", () => {
     expect(() => parseRetentionSettings({ GENUI_RETENTION_TTL: "30m" })).toThrow(/1h floor/);
     expect(MIN_TTL_MS).toBe(HOUR);
     const base = { GENUI_RETENTION_TTL: "7d" };
+    expect(() => parseRetentionSettings({ ...base, GENUI_RETENTION_MAX_PER_PASS: "0" })).toThrow();
     expect(() =>
-      parseRetentionSettings({ ...base, GENUI_RETENTION_SNAPSHOTS_KEEP: "0" })
-    ).toThrow();
-    expect(() =>
-      parseRetentionSettings({ ...base, GENUI_RETENTION_SNAPSHOTS_KEEP: "1.5" })
+      parseRetentionSettings({ ...base, GENUI_RETENTION_MAX_PER_PASS: "1.5" })
     ).toThrow();
     expect(() => parseRetentionSettings({ ...base, GENUI_RETENTION_SWEEP_MS: "1000" })).toThrow();
     expect(() => parseDuration("X", "9999999999999999999d")).toThrow(/out of range/);
@@ -136,8 +137,8 @@ describe("parseRetentionSettings", () => {
 });
 
 describe("the policy", () => {
-  it("is loom's validated, frozen value, with snapshots.keepLatest and no content section", () => {
-    expect(policy).toEqual({ terminalTtlMs: TTL, snapshots: { keepLatest: 2 } });
+  it("is loom's validated, frozen value with only the TTL (no snapshots or content section)", () => {
+    expect(policy).toEqual({ terminalTtlMs: TTL });
     expect(Object.isFrozen(policy)).toBe(true);
     expect(policy.content).toBeUndefined();
   });
@@ -302,76 +303,6 @@ describe("the retention pass", () => {
     expect(await anyPin(b, async () => false)("x")).toBe(false);
   });
 
-  it("prunes superseded snapshots of a terminal run that stays, never below keepLatest", async () => {
-    const h = build();
-    await (await h.start(DoneFlow, "gen-snaps")).waitForCompletion();
-    const base = (await h.snapshotStore.loadLatest("gen-snaps")) ?? {
-      id: "s0",
-      executionId: "gen-snaps",
-      workflowId: "ret-done",
-      sequence: 1,
-      state: (await h.runtime.loadState("gen-snaps"))!,
-      createdAt: 1,
-    };
-    for (const sequence of [1, 2, 3, 4]) {
-      await h.snapshotStore.save({ ...base, id: `s${sequence}`, sequence });
-    }
-    const before = await h.snapshotStore.listSequences?.("gen-snaps");
-    expect(before).toEqual(expect.arrayContaining([1, 2, 3, 4]));
-
-    // still inside the TTL: the run is `kept`, so its snapshots are the only thing the pass touches
-    const dry = await runRetentionPass({
-      lifecycle: h.lifecycle,
-      candidates: ids("gen-snaps"),
-      policy,
-      pin: noPin,
-      now: Date.now() + HOUR,
-    });
-    expect(dry.snapshotsPruned).toBeGreaterThan(0);
-    expect(await h.snapshotStore.listSequences?.("gen-snaps")).toEqual(before);
-
-    const real = await runRetentionPass({
-      lifecycle: h.lifecycle,
-      candidates: ids("gen-snaps"),
-      policy,
-      pin: noPin,
-      apply: true,
-      now: Date.now() + HOUR,
-    });
-    expect(real.snapshotsPruned).toBe(dry.snapshotsPruned);
-    const after = (await h.snapshotStore.listSequences?.("gen-snaps")) ?? [];
-    expect(after.length).toBeGreaterThanOrEqual(2);
-    expect(after).toContain(4); // the latest is never pruned
-    expect((await h.eventStore.read("gen-snaps")).length).toBeGreaterThan(0);
-  });
-
-  it("does not prune the snapshots of a pinned run or a live one", async () => {
-    const h = build();
-    await (await h.start(ParkFlow, "ask-live")).waitForSuspend();
-    const state = (await h.runtime.loadState("ask-live"))!;
-    for (const sequence of [10, 11, 12]) {
-      await h.snapshotStore.save({
-        id: `p${sequence}`,
-        executionId: "ask-live",
-        workflowId: "ret-park",
-        sequence,
-        state,
-        createdAt: 1,
-      });
-    }
-    const before = await h.snapshotStore.listSequences?.("ask-live");
-    const s = await runRetentionPass({
-      lifecycle: h.lifecycle,
-      candidates: ids("ask-live"),
-      policy,
-      pin: noPin,
-      apply: true,
-      now: LATER,
-    });
-    expect(s.snapshotsPruned).toBe(0);
-    expect(await h.snapshotStore.listSequences?.("ask-live")).toEqual(before);
-  });
-
   it("skips reserved streams and blank ids, and counts a per-run failure without stopping", async () => {
     const h = build();
     await (await h.start(DoneFlow, "ok")).waitForCompletion();
@@ -394,6 +325,136 @@ describe("the retention pass", () => {
   });
 });
 
+describe("the deletion cap", () => {
+  it("stops an apply at the cap, deletes exactly that many, and resumes where it stopped", async () => {
+    const h = build();
+    const all = ["c1", "c2", "c3", "c4", "c5"];
+    for (const id of all) await (await h.start(DoneFlow, id)).waitForCompletion();
+
+    const first = await runRetentionPass({
+      lifecycle: h.lifecycle,
+      candidates: ids(...all),
+      policy,
+      pin: noPin,
+      apply: true,
+      maxReclaim: 2,
+      now: LATER,
+    });
+    expect(first).toMatchObject({ reclaimed: 2, capped: true, lastId: "c2" });
+    const left = [];
+    for (const id of all) if ((await h.eventStore.read(id)).length > 0) left.push(id);
+    expect(left).toEqual(["c3", "c4", "c5"]);
+    expect(describeSummary(first)).toMatch(/DELETION CAP/);
+
+    // the next pass resumes after lastId and finishes under the cap
+    const rest = await runRetentionPass({
+      lifecycle: h.lifecycle,
+      candidates: ids(...all.filter((id) => id > first.lastId!)),
+      policy,
+      pin: noPin,
+      apply: true,
+      maxReclaim: 2,
+      now: LATER,
+    });
+    expect(rest).toMatchObject({ reclaimed: 2, capped: true, lastId: "c4" });
+  });
+
+  it("a dry run counts what it would delete against the same cap", async () => {
+    const h = build();
+    for (const id of ["d1", "d2", "d3"]) await (await h.start(DoneFlow, id)).waitForCompletion();
+    const s = await runRetentionPass({
+      lifecycle: h.lifecycle,
+      candidates: ids("d1", "d2", "d3"),
+      policy,
+      pin: noPin,
+      maxReclaim: 1,
+      now: LATER,
+    });
+    expect(s).toMatchObject({ apply: false, reclaimed: 1, capped: true });
+    expect((await h.eventStore.read("d1")).length).toBeGreaterThan(0);
+  });
+
+  it("pinned runs do not spend the cap, and a cap below 1 is refused", async () => {
+    const h = build();
+    for (const id of ["e1", "e2"]) await (await h.start(DoneFlow, id)).waitForCompletion();
+    const s = await runRetentionPass({
+      lifecycle: h.lifecycle,
+      candidates: ids("e1", "e2"),
+      policy,
+      pin: async (id) => id === "e1",
+      apply: true,
+      maxReclaim: 1,
+      now: LATER,
+    });
+    expect(s).toMatchObject({ pinned: 1, reclaimed: 1, capped: false });
+    await expect(
+      runRetentionPass({
+        lifecycle: h.lifecycle,
+        candidates: ids(),
+        policy,
+        pin: noPin,
+        maxReclaim: 0,
+      })
+    ).rejects.toThrow(RangeError);
+  });
+});
+
+describe("the bounded candidate walk", () => {
+  // 10 ids; the even ones are idle. Pages are keyset: ids strictly after `after`.
+  const all = Array.from({ length: 10 }, (_, i) => `x${i}`);
+  const calls: Array<{ after: string | undefined; limit: number }> = [];
+  const scan: ScanFn = async (_cutoff, after, limit) => {
+    calls.push({ after, limit });
+    const rest = all.filter((id) => after === undefined || id > after);
+    const page = rest.slice(0, limit);
+    return {
+      idle: page.filter((_, i) => i % 2 === 0),
+      covered: page.length,
+      last: page[page.length - 1],
+      done: rest.length <= limit,
+    };
+  };
+  const drain = async (it: AsyncIterable<string>): Promise<string[]> => {
+    const out: string[] = [];
+    for await (const x of it) out.push(x);
+    return out;
+  };
+
+  it("pages by keyset, never asks for more than pageSize, and reports exhaustion", async () => {
+    calls.length = 0;
+    const stream = scanCandidates({ scan, cutoffMs: 0, pageSize: 4 });
+    expect(await drain(stream.ids)).toEqual(["x0", "x2", "x4", "x6", "x8"].filter((_, i) => i < 5));
+    expect(calls.map((c) => c.limit)).toEqual([4, 4, 4]);
+    expect(stream.state).toMatchObject({ exhausted: true, covered: 10 });
+  });
+
+  it("stops at the scan budget and resumes from the saved position, wrapping at the end", async () => {
+    const summary = (over: object) => ({
+      apply: true,
+      scanned: 0,
+      reclaimed: 0,
+      pinned: 0,
+      notTerminal: 0,
+      other: {},
+      failed: 0,
+      capped: false,
+      lastId: undefined as string | undefined,
+      ...over,
+    });
+    const a = scanCandidates({ scan, cutoffMs: 0, pageSize: 4, maxScanned: 4 });
+    await drain(a.ids);
+    expect(a.state).toMatchObject({ exhausted: false, covered: 4, position: "x3" });
+    expect(nextCursor(summary({}), a, undefined)).toBe("x3");
+
+    const b = scanCandidates({ scan, cutoffMs: 0, after: "x3", pageSize: 4, maxScanned: 100 });
+    expect((await drain(b.ids))[0]).toBe("x4");
+    expect(nextCursor(summary({}), b, "x3")).toBeUndefined(); // ran off the end: start over
+    // the deletion cap wins over the walk's own position
+    expect(nextCursor(summary({ capped: true, lastId: "x4" }), a, undefined)).toBe("x4");
+    expect(nextCursor(summary({ capped: true }), a, "x3")).toBe("x3");
+  });
+});
+
 describe("the sweeper", () => {
   const summary = {
     apply: true,
@@ -402,7 +463,8 @@ describe("the sweeper", () => {
     pinned: 0,
     notTerminal: 0,
     other: {},
-    snapshotsPruned: 0,
+    capped: false,
+    lastId: undefined,
     failed: 0,
   };
 
