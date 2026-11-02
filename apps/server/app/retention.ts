@@ -26,8 +26,10 @@ import { APPROVAL_EXECUTION_PREFIX } from "./human/approvalGrant";
 //     Kernel event kinds cannot be declared in `pinnedEventTypes` / `pinByEventTypes` (loom refuses
 //     them: compaction keeps app evidence, not kernel facts), so the pin is an execution predicate.
 //  2. A child a parked parent awaits. A capability child that has finished while its parent is still
-//     suspended on it is read by the supervisor to resume the parent. loom's `pinParkedChildren`
-//     covers it; config.ts registers the supervisor with `app.supervise`.
+//     suspended on it is read by the supervisor to resume the parent. Since loom ca14242a the default
+//     `awaitedByParent` pin keeps an orchestration child while its RECORDED parent is live (durable,
+//     so the operator script is covered too); config.ts also registers the supervisor with
+//     `app.supervise` (loom's in-process `pinParkedChildren`). genUI's approval pin is OR-ed with both.
 //  3. A parked run is never terminal, so retention never considers it (`not-terminal`).
 //
 // The loom CLI's `retention run` builds its OWN LogLifecycle from the stores, WITHOUT this app's pins
