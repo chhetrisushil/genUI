@@ -22,6 +22,9 @@ const state = vi.hoisted(() => ({
   versions: new Set<string>(["ver-1", "ver-2"]),
   mintArgs: [] as unknown[],
   recorded: false,
+  twoApproves: false,
+  superseded: 0,
+  listed: [] as unknown[],
 }));
 
 vi.mock("../store/governance", () => ({
@@ -31,7 +34,18 @@ vi.mock("../store/governance", () => ({
     state.recorded = true;
   },
   // Before alice's ballot is recorded there are no votes; after, hers.
-  listVotes: async () => (state.recorded ? [{ approver: "alice", decision: "approve" }] : []),
+  listVotes: async () =>
+    state.recorded
+      ? [
+          { approver: "alice", decision: "approve" },
+          ...(state.twoApproves ? [{ approver: "bob", decision: "approve" }] : []),
+        ]
+      : [],
+  listApprovals: async () => state.listed,
+  supersedePendingApproval: async () => {
+    state.superseded++;
+    return true;
+  },
   setApprovalStatus: async () => {
     state.order.push("settle");
     return state.settle;
@@ -55,7 +69,7 @@ vi.mock("../human/approvalGrant", () => ({
 vi.mock("../wiring", () => ({ listToolInfo: async () => [] }));
 
 import { setSelfApprovalAllowed } from "./approvalPolicy";
-import { bindGovernanceApp, castVote } from "./governance";
+import { bindGovernanceApp, castVote, promote } from "./governance";
 import { renderingDigest, reviewDigest, subjectOfApproval } from "./reviewDigest";
 
 const resume = vi.fn(async (_id: string, _event: unknown) => {
@@ -85,6 +99,9 @@ describe("castVote", () => {
   beforeEach(async () => {
     RENDERING = await renderingDigest({ ownerId: "carol", title: "Board" });
     state.recorded = false;
+    state.twoApproves = false;
+    state.superseded = 0;
+    state.listed = [];
     state.approval.requiredQuorum = 1;
     setSelfApprovalAllowed(true); // these cases are about ordering and binding, not who may vote
     state.order.length = 0;
@@ -197,5 +214,58 @@ describe("castVote", () => {
     await expect(vote(digestOf())).rejects.toMatchObject({ status: 404 });
     await expect(vote(undefined)).rejects.toMatchObject({ status: 404 });
     state.approval.approvers = [];
+  });
+
+  it("a park that vanishes AFTER the ballot is recorded retires the approval instead of wedging it", async () => {
+    state.approval.requiredQuorum = 2;
+    state.twoApproves = true; // a concurrent vote makes this ballot the settling one
+    gate.parked = {
+      status: "suspended",
+      suspendedOn: { viewDigest: digestOf({ requiredQuorum: 2 }) },
+    };
+    let calls = 0;
+    bindGovernanceApp({
+      runtime: { ...runtime, parkedAtSequence: async () => (++calls === 1 ? 5 : undefined) },
+    } as never);
+    // First lookup is skipped (predicted non-settling); make the fallback lookup be the failing one.
+    calls = 1;
+    await expect(vote(digestOf({ requiredQuorum: 2 }))).rejects.toMatchObject({ status: 409 });
+    expect(state.superseded).toBe(1);
+    expect(resume).not.toHaveBeenCalled();
+  });
+});
+
+describe("promote re-checks the render inputs the approval was voted on", () => {
+  const approved = () => ({ ...state.approval, status: "approved" });
+  beforeEach(() => {
+    setSelfApprovalAllowed(true);
+    state.listed = [approved()];
+    state.approval.versionHash = "ver-1";
+  });
+  const withRecorded = (viewDigest: string | undefined) =>
+    bindGovernanceApp({
+      runtime: {
+        loadState: async () => ({
+          status: "completed",
+          variables: { _output: { status: "approved", votes: [], viewDigest } },
+        }),
+      },
+    } as never);
+  const promoteIt = () => promote({ blueprintId: "bp1", versionHash: "ver-1", actor: "carol" });
+
+  it("refuses (409) when the title or components changed since the approval was voted", async () => {
+    withRecorded(digestOf({ reportHash: "what-was-voted" })); // differs from today's digest
+    await expect(promoteIt()).rejects.toMatchObject({
+      status: 409,
+      message: expect.stringContaining("resubmit"),
+    });
+  });
+
+  it("does not refuse on the render check when the digest still matches, or none was recorded", async () => {
+    for (const recorded of [digestOf(), undefined]) {
+      withRecorded(recorded);
+      const err = await promoteIt().catch((e) => e);
+      expect(String(err?.message)).not.toContain("changed since it was approved");
+    }
   });
 });
