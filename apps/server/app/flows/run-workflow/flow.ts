@@ -183,10 +183,15 @@ function describeStepError(err: unknown, stepId: string): string {
     );
     return err.message;
   }
-  if (err instanceof Error && classifyRefusal(`${err.name}: ${err.message}`) !== undefined) {
+  // `err.name` itself must be a refusal class: a plain Error whose MESSAGE says "QuotaExceededError: ..."
+  // is not one.
+  if (err instanceof Error && classifyRefusal(`${err.name}: x`) !== undefined) {
     return `${err.name}: ${err.message}`;
   }
-  return err instanceof Error ? err.message : String(err);
+  const plain = err instanceof Error ? err.message : String(err);
+  // A message that merely BEGINS like a refusal ("QuotaExceededError: ...") must not be read as one
+  // once the step id is prefixed to it: mark it as ordinary text.
+  return classifyRefusal(plain) !== undefined ? `failed: ${plain}` : plain;
 }
 
 const runner: FlowRunner<RunWorkflowInput, RunWorkflowOutput> = async (ctx, input) => {
