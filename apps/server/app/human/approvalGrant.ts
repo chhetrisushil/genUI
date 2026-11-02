@@ -54,6 +54,11 @@ import { GATE_SIGNAL } from "./effects";
 // which is the same reasoning loom applies to its own delegation tokens: an
 // append-only, archived log is the wrong place for a bearer credential.
 
+/** The execution-id prefix of every approval-gate run (`approval-<approvalId>`, minted only in
+ * services/governance.submitForApproval). The authenticator judges "is this an approval gate" by
+ * the id the RUNTIME reports, never by anything in the caller's payload. */
+export const APPROVAL_EXECUTION_PREFIX = "approval-";
+
 /** Where the grant rides on the resume payload. Stripped by `ApprovalDecision`. */
 const ENVELOPE = "__approval";
 
@@ -161,6 +166,10 @@ export function mintApprovalGrant(args: {
   return { [ENVELOPE]: { ...grant, sig: sign(material(grant, args.decision)) } };
 }
 
+function hasEnvelopeKey(payload: unknown): boolean {
+  return typeof payload === "object" && payload !== null && Object.hasOwn(payload, ENVELOPE);
+}
+
 function readGrant(payload: unknown): ApprovalGrant | undefined {
   if (typeof payload !== "object" || payload === null) return undefined;
   // `Object.hasOwn`, not indexing: a hostile payload could otherwise reach a
@@ -184,7 +193,8 @@ function readGrant(payload: unknown): ApprovalGrant | undefined {
  * than approval gates — both on `GATE_SIGNAL`, since one gate signal serves every
  * human gate. Those carry no envelope and return `not-applicable`, which is
  * byte-identical to today's behaviour: loom appends no APPROVAL_GRANTED and
- * resumes normally.
+ * resumes normally — EXCEPT on an approval-gate execution (`approval-` prefix, as
+ * reported by the runtime), where a resume without a valid grant is rejected.
  *
  * A payload that DOES carry an envelope must produce a valid one. A form gate
  * whose user-supplied values happen to include an `__approval` key is therefore
@@ -195,7 +205,20 @@ export const approvalAuthenticator: ResumeAuthenticator = {
   verify(event: ResumeEvent, context?: ResumeVerificationContext): ResumeVerdict {
     if (event.eventType !== GATE_SIGNAL) return { status: "not-applicable" };
     const grant = readGrant(event.payload);
-    if (grant === undefined) return { status: "not-applicable" };
+    if (grant === undefined) {
+      // A payload that CLAIMS an envelope but is malformed is refused, not waved through.
+      if (hasEnvelopeKey(event.payload))
+        return { status: "rejected", reason: "approval grant is malformed" };
+      // An approval gate is settled ONLY with a grant: GATE_SIGNAL is shared with every form gate,
+      // so without this a bare `{status:"approved",…}` resume of `approval-<id>` (reachable by any
+      // route that resumes an arbitrary executionId) would complete the promotion gate unvoted.
+      if (context?.executionId?.startsWith(APPROVAL_EXECUTION_PREFIX))
+        return {
+          status: "rejected",
+          reason: "an approval gate is settled only with an approval grant",
+        };
+      return { status: "not-applicable" };
+    }
 
     const decision = event.payload as SignedDecision;
     if (decision.status !== "approved" && decision.status !== "rejected") {

@@ -318,16 +318,24 @@ once at boot and the server logs a warning while it is on. Leave it off anywhere
 
 ### A vote is on what you were shown
 
-Every vote carries a **review digest**: a fingerprint of the approval you were looking at (the
-blueprint, the exact version and presubmit report, the quorum and the approver list). The server
-recomputes it from what is stored when your vote arrives. If it no longer matches, because the
-approval was re-pointed or its version is gone, your vote is refused with a 409 and **not counted**;
-the app redraws the approval so you can review it again. A vote with no digest is refused (400).
-The approval gate records the same digest when it parks, and the settling grant is bound to that one
-park, so it cannot settle a different gate or a later park. The digest covers the sealed version and
-report, not renderer inputs outside it (your component catalogue, translations); those are re-checked
-when the version is promoted. An approval that was already waiting before this existed needs no
-action: its digest is computed from the stored approval rather than read from the gate.
+Every vote carries a **review digest**: a fingerprint of what the approval screen shows. The server
+recomputes it from what is stored when your vote arrives; if it no longer matches, your vote is
+refused with a 409 and **not counted** (a vote with no digest is refused with a 400). The approval
+gate records the same digest when it parks, and the settling grant is bound to that one park, so it
+cannot settle a different gate or a later park. An approval that was already waiting before this
+existed needs no action: its digest is computed from the stored approval rather than read from the
+gate.
+
+**What the digest binds:** the blueprint, the exact sealed version and presubmit report (both
+content hashes), the quorum and approver list, and the two things the creator can still change after
+submitting and that the approval screen draws: the blueprint's **title** and the owner's **custom
+components**. If the creator edits either, pending votes are refused until they **resubmit**: a new
+approval with a fresh digest (the old one stays pending and can simply be ignored).
+
+**What it does not bind:** your locale and the translation files (they differ per viewer), and the
+built-in widgets (they change only with a deploy, which would otherwise strand every pending
+approval). Renderer coverage, tool drift and required translations are re-checked when the version
+is promoted.
 
 ## What a viewer can see
 

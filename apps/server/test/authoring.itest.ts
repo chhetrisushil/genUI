@@ -871,6 +871,14 @@ describe("governance on the new store: presubmit, approval, promote, publish, an
     const unknownVote = await alice("POST", `/api/authoring/approvals/appr_nope_${RUN}/vote`, {
       decision: "approve",
     });
+    // The unvoted-approval attack: resuming the promotion gate through the wizard route with a
+    // bare decision. It is a 404 (not our run), the gate stays parked, and the real vote below
+    // still works.
+    const attack = await bob("POST", "/api/wizards/respond", {
+      executionId: `approval-${approvalId}`,
+      values: { status: "approved", votes: [], viewDigest: "v2:x" },
+    });
+    expect(attack.status).toBe(404);
     expect(stranger.status).toBe(404);
     expect(unknownVote.status).toBe(404);
     expect(await stranger.text()).toBe(await unknownVote.text());

@@ -66,13 +66,23 @@ describe("approvalAuthenticator", () => {
     expect(verify(resumePayload(), "TIMER_FIRED").status).toBe("not-applicable");
   });
 
-  it("treats a structurally malformed envelope as no envelope at all", () => {
-    // An envelope missing its fields cannot be verified OR rejected on its merits,
-    // so it falls through to not-applicable — and the payload then faces the gate's
-    // own resumeSchemas, which is what refuses it. The forgery that MATTERS (a
-    // well-formed envelope with a bad signature) is covered below.
-    expect(verify({ ...decision, __approval: { sig: "nope" } }).status).toBe("not-applicable");
-    expect(verify({ ...decision, __approval: null }).status).toBe("not-applicable");
+  it("REJECTS a malformed envelope rather than treating it as absent", () => {
+    // An envelope that claims to be a grant but is not one cannot be waved through as a form
+    // payload; on an approval gate, the same payload with NO envelope is refused too (below).
+    expect(verify({ ...decision, __approval: { sig: "nope" } }).status).toBe("rejected");
+    expect(verify({ ...decision, __approval: null }).status).toBe("rejected");
+    expect(verify({ focus: "x", __approval: "y" }).status).toBe("rejected");
+  });
+
+  it("an approval gate cannot be settled without a grant (the unvoted-approval attack)", () => {
+    const attack = { status: "approved", votes: [], viewDigest: DIGEST };
+    const onApprovalGate = park({ executionId: "approval-appr_123" });
+    expect(verify(attack, GATE_SIGNAL, onApprovalGate)).toMatchObject({ status: "rejected" });
+    expect(verify({ focus: "x" }, GATE_SIGNAL, onApprovalGate).status).toBe("rejected");
+    // The same bare payload at a form-gate execution is an ordinary form resume.
+    expect(verify(attack, GATE_SIGNAL, park({ executionId: "wiz-1" })).status).toBe(
+      "not-applicable"
+    );
   });
 
   it("refuses a forged signature", () => {
