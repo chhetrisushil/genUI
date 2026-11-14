@@ -38,7 +38,7 @@ jobs:
       # The loom-ui commit genUI is built and tested against. Bump deliberately: check
       # ../loom-ui out at the new commit, rebuild it (and ../loom at ITS LOOM_REF), run
       # the full suite here, then change this line in the same PR.
-      LOOM_UI_REF: 43318d57f442d4e25c8127c28d5b3a37c6ba7b80
+      LOOM_UI_REF: 5759da4c81e6445d54e5fad9ca9e51014e700d8f
       # Hermetic: no live Gemini — deterministic OfflineLlmProvider.
       GENUI_LLM_OFFLINE: "1"
       # Test DBs on the service (port 5432 here — the local dev cluster uses 5433).
