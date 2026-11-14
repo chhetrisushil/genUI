@@ -1,6 +1,6 @@
 # @genui/server
 
-The genUI server: a [loom](../../../loom) app (`app/config.ts` is its `defineConfig`) that composes,
+The genUI server: a loom app (`app/config.ts` is its `defineConfig`) that composes,
 refines, repairs and serves dashboards, and exposes them over HTTP + SSE, an internal domain MCP
 server, an optional MCP Apps server and an optional Slack bot. It runs durable flows on a Postgres
 event log, hydrates widgets through opaque handles, and serves the built studio and authoring apps from

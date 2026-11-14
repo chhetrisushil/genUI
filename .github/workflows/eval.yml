@@ -92,15 +92,6 @@ jobs:
         with:
           path: genUI
 
-      - name: Checkout loom (sibling dependency)
-        if: steps.key.outputs.run == 'true'
-        uses: actions/checkout@v4
-        with:
-          repository: chhetrisushil/loom
-          ref: main
-          token: ${{ secrets.LOOM_REPO_TOKEN }}
-          path: loom
-
       - if: steps.key.outputs.run == 'true'
         uses: pnpm/action-setup@v4
         with:
@@ -110,16 +101,7 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-          cache-dependency-path: |
-            genUI/pnpm-lock.yaml
-            loom/pnpm-lock.yaml
-
-      - name: Build loom
-        if: steps.key.outputs.run == 'true'
-        working-directory: loom
-        run: |
-          pnpm install --frozen-lockfile
-          pnpm -r build
+          cache-dependency-path: genUI/pnpm-lock.yaml
 
       - name: Install genUI
         if: steps.key.outputs.run == 'true'

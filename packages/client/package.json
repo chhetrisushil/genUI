@@ -28,10 +28,10 @@
   "dependencies": {
     "@genui/i18n": "workspace:*",
     "@genui/shared": "workspace:*",
-    "@loomwork/ui-core": "*",
-    "@loomwork/ui-hydration": "*",
-    "@loomwork/blueprint-runtime": "link:../../../loom/packages/blueprint-runtime",
-    "@loomwork/projection-runtime": "link:../../../loom/packages/projection-runtime",
+    "@loomwork/ui-core": "^0.1.0",
+    "@loomwork/ui-hydration": "^0.1.0",
+    "@loomwork/blueprint-runtime": "^0.1.0",
+    "@loomwork/projection-runtime": "^0.1.0",
     "lit": "^3.2.1"
   },
   "devDependencies": {

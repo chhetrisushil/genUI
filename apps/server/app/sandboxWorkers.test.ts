@@ -8,8 +8,8 @@ import { SANDBOX_LIMITS, SANDBOX_WORKERS, scripts } from "./wiring";
 //
 // Worth its own test because the failure mode is environmental rather than
 // logical: the worker entry is COMPILED OUTPUT, resolved next to loom's pool
-// module, and genUI reaches loom through a pnpm `link:` to a sibling checkout.
-// If that resolution ever breaks — an unbuilt plugin, a changed layout — nothing
+// module inside the installed `@loomwork/plugin-sandbox` package.
+// If that resolution ever breaks — a package published without it, a changed layout — nothing
 // in the unit suites would notice, and the symptom in production is every
 // script-reshaped widget failing at once.
 

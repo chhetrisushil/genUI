@@ -26,8 +26,7 @@ Local DB helpers: `pnpm db:local:start` (Postgres 17 on **:5433**) and
 schema + seed). `pnpm db:local:stop` to tear down. The tests do **not** need `db:setup`: the
 integration and e2e runs create their own scratch databases on that server (see "Ports and
 databases" below), and the unit run needs no database at all. Fresh checkout? Start with
-[docs/getting-started.md](./docs/getting-started.md): the sibling checkouts must be built, and
-`pnpm test` / `pnpm typecheck` build the `packages/*` libraries for you (`pnpm build:libs`).
+[docs/getting-started.md](./docs/getting-started.md): `pnpm test` / `pnpm typecheck` build the `packages/*` libraries for you (`pnpm build:libs`).
 
 ## The layers
 
@@ -231,14 +230,12 @@ READY PR (open PRs as drafts). It is hermetic (`GENUI_LLM_OFFLINE=1`, a Postgres
 **One-time setup** (account-level, required before CI can run):
 
 1. Clear any GitHub **Actions billing / spending-limit** block.
-2. Add a repo/org secret **`LOOM_REPO_TOKEN`** (read access to `chhetrisushil/loom`).
-   genUI consumes loom via filesystem `link:`, so CI checks out loom as a sibling and
-   builds it before installing genUI.
 
 ## Gotchas
 
-- **loom is a sibling checkout** (`../../../loom`). Local runs use your on-disk loom;
-  CI checks it out + builds it (needs `LOOM_REPO_TOKEN`).
+- **loom and loom-ui come from npm** (`@loomwork/*`, `@loomwork/ui-*`). To try an unreleased
+  change, see the optional local-checkout section in
+  [docs/getting-started.md](./docs/getting-started.md); never commit a `link:`.
 - **PGPORT mismatch**: `db-setup.sh` defaults to `:5432`, but the local cluster runs
   on `:5433` — run `PGPORT=5433 pnpm db:setup` (it prints the `host:port` it targets). `.env.example`
   points the URLs at `:5433`.
