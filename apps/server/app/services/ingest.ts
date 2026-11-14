@@ -1,6 +1,6 @@
 import { type IngestIR, IngestIRSchema, heuristicTextToIR } from "@genui/shared";
-import type { Experience } from "@loom-ui/core";
-import type { LoomApp } from "@loom/app";
+import type { LoomApp } from "@loomwork/app";
+import type { Experience } from "@loomwork/ui-core";
 import { irToRoot } from "../authoring/ingest";
 import { UserFacingError } from "../errors";
 import { IngestBlueprintFlow, type IngestFlowOutput } from "../flows/ingest-blueprint/flow";

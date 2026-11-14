@@ -1,7 +1,7 @@
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import type { LlmMessage, LlmRequest } from "@loom/llm";
-import { UnresolvedContentError, UnsupportedModalityError } from "@loom/llm";
+import type { LlmMessage, LlmRequest } from "@loomwork/llm";
+import { UnresolvedContentError, UnsupportedModalityError } from "@loomwork/llm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { OfflineLlmProvider } from "./offline";
 import { GeminiJsonProvider, mapContents } from "./provider";

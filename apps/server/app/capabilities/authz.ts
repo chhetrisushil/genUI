@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
-import { DelegationAuthorizer, GrantTable } from "@loom/effect-runtime";
-import type { CapabilityAuthorizer } from "@loom/effect-runtime";
+import { DelegationAuthorizer, GrantTable } from "@loomwork/effect-runtime";
+import type { CapabilityAuthorizer } from "@loomwork/effect-runtime";
 import { FLOW_GRANTS } from "./grants";
 
 // ── K2 + K12.4 — the protection ring, and delegation on top of it ────────────

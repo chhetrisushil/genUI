@@ -1,6 +1,6 @@
+import type { Blueprint, GridCell, Layout, Widget } from "@loomwork/blueprint-runtime";
 // apps/server/app/experience/blueprintWidgets.ts
-import { HYDRATION_VALUES_PREFIX } from "@loom-ui/core";
-import type { Blueprint, GridCell, Layout, Widget } from "@loom/blueprint-runtime";
+import { HYDRATION_VALUES_PREFIX } from "@loomwork/ui-core";
 
 // ── Reading a compiled Blueprint ─────────────────────────────────────────────
 // The slice-6.2 readers (MCP App payloads, A2UI egress, codegen) project what a VIEWER sees — the

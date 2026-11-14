@@ -5,7 +5,7 @@ import {
   type SemanticNode,
   findNode,
   isContainer,
-} from "@loom-ui/core";
+} from "@loomwork/ui-core";
 import { describe, expect, it } from "vitest";
 import type { PlanComponent, PlanLayout, PlanManifest, PlanStep } from "../planner/plan";
 import { type DashboardFields, experienceToIr, irToExperience, viewContainerId } from "./convert";

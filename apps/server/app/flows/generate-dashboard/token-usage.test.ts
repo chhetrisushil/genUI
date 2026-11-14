@@ -1,4 +1,4 @@
-import type { LlmProvider, LlmRequest, LlmResponse } from "@loom/llm";
+import type { LlmProvider, LlmRequest, LlmResponse } from "@loomwork/llm";
 import { afterEach, describe, expect, it } from "vitest";
 import { offlineTools } from "../../../test/fixtures";
 import { buildHarness, runFlow } from "../../../test/loomHarness";

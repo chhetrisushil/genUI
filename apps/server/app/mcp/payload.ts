@@ -1,6 +1,6 @@
 import { messageOf } from "@genui/i18n";
 import { type CanonicalDataShape, columnLabel } from "@genui/shared";
-import type { Blueprint } from "@loom/blueprint-runtime";
+import type { Blueprint } from "@loomwork/blueprint-runtime";
 import {
   flattenWidgets,
   handleOf,

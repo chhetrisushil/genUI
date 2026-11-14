@@ -1,11 +1,11 @@
-import { agentLoop$, createAgentModelEffect } from "@loom/agent";
-import { createSurfaceEmitter } from "@loom/agent-surface";
-import { tainted } from "@loom/classify";
-import { ToolEffect } from "@loom/effect-runtime";
-import type { EffectContext, EffectRuntime } from "@loom/effect-runtime";
-import type { LlmProvider } from "@loom/llm";
-import { declareReach } from "@loom/verify";
-import type { ExecutionContext } from "@loom/workflow-runtime";
+import { agentLoop$, createAgentModelEffect } from "@loomwork/agent";
+import { createSurfaceEmitter } from "@loomwork/agent-surface";
+import { tainted } from "@loomwork/classify";
+import { ToolEffect } from "@loomwork/effect-runtime";
+import type { EffectContext, EffectRuntime } from "@loomwork/effect-runtime";
+import type { LlmProvider } from "@loomwork/llm";
+import { declareReach } from "@loomwork/verify";
+import type { ExecutionContext } from "@loomwork/workflow-runtime";
 import { resolveTimeToken } from "../hydrate/timeTokens";
 import { agentSurfaceId, answerToView } from "../surface/agentSurface";
 import { mcpClient } from "../wiring";
@@ -40,7 +40,7 @@ export { AGENT_EFFECT_IDS, AGENT_MODEL_TOOL_ID };
 // than one a replay would re-make. genUI has no skill registry, no tiered memory
 // and no reasoning routes, so every one of those seams would record nothing.
 //
-// That is also the answer on `@loom/learning`: its substrate evaluates recorded
+// That is also the answer on `@loomwork/learning`: its substrate evaluates recorded
 // DECISION_RECORDED facts off-policy, and genUI has zero `ctx.decide` call sites
 // — there is no decision to learn from yet. Adopting the substrate first would be
 // machinery ahead of the thing it measures. Wiring `reasoning` here is what would

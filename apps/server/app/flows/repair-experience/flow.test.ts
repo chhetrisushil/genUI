@@ -1,6 +1,6 @@
-import type { Experience } from "@loom-ui/core";
-import { executeProvider } from "@loom-ui/hydration";
-import { type LlmRequest, type LlmResponse, textOf } from "@loom/llm";
+import { type LlmRequest, type LlmResponse, textOf } from "@loomwork/llm";
+import type { Experience } from "@loomwork/ui-core";
+import { executeProvider } from "@loomwork/ui-hydration";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { offlineTools } from "../../../test/fixtures";
 import { buildHarness, runFlow } from "../../../test/loomHarness";

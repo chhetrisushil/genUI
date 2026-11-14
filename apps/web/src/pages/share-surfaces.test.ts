@@ -1,5 +1,5 @@
 import { ApiError } from "@genui/client";
-import { type Blueprint, blueprint$, cell, grid } from "@loom/blueprint-runtime";
+import { type Blueprint, blueprint$, cell, grid } from "@loomwork/blueprint-runtime";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { client } from "../state.js";
 import type { ExperimentPage } from "./experiment-page.js";

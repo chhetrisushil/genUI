@@ -1,4 +1,4 @@
-import { PostgresLeaseStore, postgresPool } from "@loom/plugin-postgres";
+import { PostgresLeaseStore, postgresPool } from "@loomwork/plugin-postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { clusteredRule, leaseEvidenceRule } from "../app/orphans";
 import { TEST_LOOM_URL, migrateLoomDb } from "./db";

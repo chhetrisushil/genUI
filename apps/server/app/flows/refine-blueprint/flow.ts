@@ -1,7 +1,7 @@
 import type { RefinePlan } from "@genui/shared";
-import type { Experience, Operation } from "@loom-ui/core";
-import { flow$ } from "@loom/core";
-import type { FlowRunner, RegisteredFlow } from "@loom/workflow-runtime";
+import { flow$ } from "@loomwork/core";
+import type { Experience, Operation } from "@loomwork/ui-core";
+import type { FlowRunner, RegisteredFlow } from "@loomwork/workflow-runtime";
 import { z } from "zod";
 import { describeExperience, materializeExperienceEdits } from "../../authoring/refine";
 import type { LlmParsed } from "../../compose/validate";

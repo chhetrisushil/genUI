@@ -1,4 +1,4 @@
-import { type Blueprint, blueprint$, cell, grid } from "@loom/blueprint-runtime";
+import { type Blueprint, blueprint$, cell, grid } from "@loomwork/blueprint-runtime";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // Every subscription any module makes through the i18n hook, so a leak is countable.

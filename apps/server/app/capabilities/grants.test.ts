@@ -1,8 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
-import { MCP_INVOKE_TOOL_ID } from "@loom/plugin-mcp";
-import { SANDBOX_TOOL_ID } from "@loom/plugin-sandbox";
-import { readReachDeclaration } from "@loom/verify";
+import { MCP_INVOKE_TOOL_ID } from "@loomwork/plugin-mcp";
+import { SANDBOX_TOOL_ID } from "@loomwork/plugin-sandbox";
+import { readReachDeclaration } from "@loomwork/verify";
 import { describe, expect, it } from "vitest";
 import { AGENT_EFFECT_IDS } from "../agents/ids";
 import { SCAN_TOOLS_STEP_ID } from "../flows/tool-watch/ids";
@@ -294,7 +294,7 @@ describe("FLOW_GRANTS", () => {
     );
   });
 
-  it("agrees with the planner reach declared to @loom/verify (two independent statements)", () => {
+  it("agrees with the planner reach declared to @loomwork/verify (two independent statements)", () => {
     // Scope of this check: it compares two HAND-MAINTAINED tables — the regex derivation above and
     // the declarations in verifyReach.ts — and catches only a DIVERGENCE between them (someone
     // edits one and not the other). It says nothing about whether either matches the code. That is

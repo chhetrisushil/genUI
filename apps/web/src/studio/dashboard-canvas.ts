@@ -2,7 +2,7 @@ import { type DashboardHydration, handleOfWidget } from "@genui/client";
 import { t } from "@genui/i18n/browser";
 import { localized } from "@genui/i18n/lit";
 import type { ExperienceWire, FilterValue, GridPosition, TimeRange } from "@genui/shared";
-import { type DomRenderHandle, renderBlueprintDom } from "@loom-ui/renderer-lit/dom";
+import { type DomRenderHandle, renderBlueprintDom } from "@loomwork/ui-renderer-lit/dom";
 import "../lib/register-elements.js"; // registers the lu-* elements genUI draws (the filter bar's time picker too)
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";

@@ -13,7 +13,7 @@ import {
   fenceUntrustedMedia,
   inlineData,
   textOf,
-} from "@loom/llm";
+} from "@loomwork/llm";
 
 // A Gemini provider with JSON mode. Loom's own GeminiProvider doesn't set
 // generationConfig.responseMimeType (its buildBody is private), so this is the

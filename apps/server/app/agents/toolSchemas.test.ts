@@ -1,10 +1,10 @@
-import { toolSpecFor } from "@loom/agent";
-import { EffectRuntime } from "@loom/effect-runtime";
-import { InMemoryAsyncEventStore } from "@loom/event-runtime";
-import type { LlmProvider, LlmRequest, LlmResponse } from "@loom/llm";
-import { type ChildSupervisor, superviseChildren } from "@loom/orchestration";
-import { InMemoryAsyncSnapshotStore } from "@loom/snapshot-runtime";
-import { type RegisteredFlow, WorkflowRuntime } from "@loom/workflow-runtime";
+import { toolSpecFor } from "@loomwork/agent";
+import { EffectRuntime } from "@loomwork/effect-runtime";
+import { InMemoryAsyncEventStore } from "@loomwork/event-runtime";
+import type { LlmProvider, LlmRequest, LlmResponse } from "@loomwork/llm";
+import { type ChildSupervisor, superviseChildren } from "@loomwork/orchestration";
+import { InMemoryAsyncSnapshotStore } from "@loomwork/snapshot-runtime";
+import { type RegisteredFlow, WorkflowRuntime } from "@loomwork/workflow-runtime";
 import { describe, expect, it } from "vitest";
 import { makeDomainTools } from "../domain/tools";
 import { RunWorkflowFlow } from "../flows/run-workflow/flow";

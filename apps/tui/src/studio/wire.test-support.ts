@@ -1,5 +1,5 @@
 import type { ExperienceWire, HydrateRequest, HydrationResponse } from "@genui/shared";
-import type { Widget } from "@loom/blueprint-runtime";
+import type { Widget } from "@loomwork/blueprint-runtime";
 
 // A served Experience wire for tests, written the way the server compiles one: a 12-col root
 // grid of placed widgets bound to `values.<handle>`.

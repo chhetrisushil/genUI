@@ -1,5 +1,5 @@
-import type { TransientInvoker } from "@loom-ui/hydration";
-import { type DriftReviser, scopeInvoker } from "@loom-ui/planner";
+import type { TransientInvoker } from "@loomwork/ui-hydration";
+import { type DriftReviser, scopeInvoker } from "@loomwork/ui-planner";
 import { activeModelLabel, scripts } from "../wiring";
 import { type DashboardRevision, GenuiPlanner } from "./genuiPlanner";
 import { transientModel } from "./model";

@@ -1,5 +1,5 @@
 // apps/server/app/services/writeCheckpoint.test.ts
-import { contentAddress } from "@loom/plugin-content";
+import { contentAddress } from "@loomwork/plugin-content";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 // DB-free: the store is mocked, so what reaches it (and what does not) is observable.

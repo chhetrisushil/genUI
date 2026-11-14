@@ -1,4 +1,4 @@
-import { type ExperienceNode, type KeyConflict, keyConflicts } from "@loom-ui/core";
+import { type ExperienceNode, type KeyConflict, keyConflicts } from "@loomwork/ui-core";
 
 // ── The localization conflict a three-plane merge cannot see (6.2 / A4a) ─────
 //

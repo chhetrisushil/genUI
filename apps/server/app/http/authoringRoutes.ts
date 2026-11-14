@@ -1,7 +1,7 @@
 import type * as http from "node:http";
 import { msg } from "@genui/i18n";
 import { SourceKind } from "@genui/shared";
-import { Operation as OperationSchema } from "@loom-ui/core";
+import { Operation as OperationSchema } from "@loomwork/ui-core";
 import { authorOpRefusal } from "../authoring/ops";
 import { saltClientOrder } from "../authoring/orderKeys";
 import { UserFacingError } from "../errors";

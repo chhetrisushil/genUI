@@ -1,6 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { type LlmRequest, type LlmResponse, textOf } from "@loom/llm";
+import { type LlmRequest, type LlmResponse, textOf } from "@loomwork/llm";
 import { z } from "zod";
 import { OfflineLlmProvider } from "./offline";
 

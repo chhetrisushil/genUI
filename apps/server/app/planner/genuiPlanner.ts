@@ -1,5 +1,7 @@
 import { messageOf } from "@genui/i18n";
 import { type CanonicalDataShape, pruneFilterCatalogue } from "@genui/shared";
+import { type TaintedValue, tainted, unwrapTainted } from "@loomwork/classify";
+import type { ContentStore } from "@loomwork/plugin-content";
 import {
   type Experience,
   type Finding,
@@ -12,9 +14,9 @@ import {
   replay,
   validateExperience,
   walk,
-} from "@loom-ui/core";
-import { type TransientInvoker, terminalSteps } from "@loom-ui/hydration";
-import { contentRefArgsFrom } from "@loom-ui/planner";
+} from "@loomwork/ui-core";
+import { type TransientInvoker, terminalSteps } from "@loomwork/ui-hydration";
+import { contentRefArgsFrom } from "@loomwork/ui-planner";
 import {
   type AttemptTrace,
   type ComposeInput,
@@ -30,9 +32,7 @@ import {
   planDecisionId,
   readReportedUsage,
   totalUsage,
-} from "@loom-ui/planner";
-import { type TaintedValue, tainted, unwrapTainted } from "@loom/classify";
-import type { ContentStore } from "@loom/plugin-content";
+} from "@loomwork/ui-planner";
 import { z } from "zod";
 import { catalogueDocFor, widgetEntryFor } from "../compose/catalogue";
 import { transientExecutor } from "../compose/executor";

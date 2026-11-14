@@ -1,4 +1,4 @@
-import { defineCatalog } from "@loom/plugin-a2ui";
+import { defineCatalog } from "@loomwork/plugin-a2ui";
 import { describe, expect, it } from "vitest";
 import {
   GENUI_CATALOG_ID,

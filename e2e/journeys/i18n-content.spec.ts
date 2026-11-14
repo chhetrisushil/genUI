@@ -1,4 +1,4 @@
-import type { Blueprint } from "@loom/blueprint-runtime";
+import type { Blueprint } from "@loomwork/blueprint-runtime";
 import { expect, test } from "@playwright/test";
 import { flattenWidgets, handleOf } from "../../apps/server/app/experience/blueprintWidgets";
 

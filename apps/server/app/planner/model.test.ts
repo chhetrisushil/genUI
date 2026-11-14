@@ -1,6 +1,6 @@
-import type { EffectMiddleware } from "@loom/effect-runtime";
-import { EffectRuntime } from "@loom/effect-runtime";
-import type { LlmProvider, LlmRequest, LlmResponse } from "@loom/llm";
+import type { EffectMiddleware } from "@loomwork/effect-runtime";
+import { EffectRuntime } from "@loomwork/effect-runtime";
+import type { LlmProvider, LlmRequest, LlmResponse } from "@loomwork/llm";
 import { describe, expect, it } from "vitest";
 import { LLM_GENERATE, LLM_REFINE, LLM_REPAIR, registerLlmEffects } from "../llm/effects";
 import { OfflineLlmProvider } from "../llm/offline";

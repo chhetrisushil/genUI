@@ -1,4 +1,4 @@
-import { MCP_UI_MIME_TYPE, hashResourceBody } from "@loom/plugin-mcp";
+import { MCP_UI_MIME_TYPE, hashResourceBody } from "@loomwork/plugin-mcp";
 
 // ── The ONE genUI dashboard-host template (MCP Apps / SEP-1865 egress) ───────
 //
@@ -17,7 +17,7 @@ import { MCP_UI_MIME_TYPE, hashResourceBody } from "@loom/plugin-mcp";
 //     arguments, execution graphs — never cross the boundary (vision §7.1/§9),
 //     exactly as for the login-free public page.
 //
-// Why not loom's `@loom/plugin-mcp-app` surface host: that template renders the
+// Why not loom's `@loomwork/plugin-mcp-app` surface host: that template renders the
 // A2UI catalog (Text/Badge/Row/Column/List/Button) folded from SURFACE_PATCH
 // events — the right projection for an agent surface, and the wrong one for a
 // dashboard, which is charts, tables and metrics over CanonicalDataShape. This

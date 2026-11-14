@@ -7,7 +7,7 @@ import {
   localizationSpec,
   scopeFor,
 } from "@genui/i18n";
-import type { ExperienceNode } from "@loom-ui/core";
+import type { ExperienceNode } from "@loomwork/ui-core";
 import type { CanonicalDataShape } from "./data.js";
 import { collectExperienceText } from "./translatable.js";
 import { type TranslatableText, collectDataText, mergeTranslatable } from "./translatable.js";

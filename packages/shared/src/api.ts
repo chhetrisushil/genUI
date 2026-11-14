@@ -1,6 +1,6 @@
-import type { Operation } from "@loom-ui/core";
-import type { HandleInventory } from "@loom-ui/hydration";
-import type { Blueprint } from "@loom/blueprint-runtime";
+import type { Blueprint } from "@loomwork/blueprint-runtime";
+import type { Operation } from "@loomwork/ui-core";
+import type { HandleInventory } from "@loomwork/ui-hydration";
 import type { A2UIView } from "./a2ui.js";
 import type { CanonicalDataShape } from "./data.js";
 import type { FilterCatalogue, FilterValue } from "./filters.js";

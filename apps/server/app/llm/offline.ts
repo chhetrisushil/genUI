@@ -5,7 +5,7 @@ import {
   type LlmResponse,
   type LlmStreamChunk,
   textOf,
-} from "@loom/llm";
+} from "@loomwork/llm";
 import { isQuotaError } from "./provider";
 
 // ── Offline fallback provider ────────────────────────────────────────────────

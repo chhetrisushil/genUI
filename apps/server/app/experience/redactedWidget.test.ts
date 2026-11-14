@@ -1,5 +1,5 @@
 import type { CanonicalDataShape } from "@genui/shared";
-import type { Blueprint } from "@loom/blueprint-runtime";
+import type { Blueprint } from "@loomwork/blueprint-runtime";
 import { describe, expect, it } from "vitest";
 import { generateCode } from "../codegen/generate";
 import { widgetsFromBlueprint } from "../mcp/payload";

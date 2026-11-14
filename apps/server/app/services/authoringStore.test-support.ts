@@ -1,5 +1,5 @@
-import type { Experience } from "@loom-ui/core";
-import { contentAddress } from "@loom/plugin-content";
+import { contentAddress } from "@loomwork/plugin-content";
+import type { Experience } from "@loomwork/ui-core";
 import { UserFacingError } from "../errors";
 import type { AuthoringVersionSummary } from "../store/authoringVersions";
 import type { LineageRecord, OperationRecord } from "../store/blueprintLineage";

@@ -1,9 +1,9 @@
-import type { TransientInvoker } from "@loom-ui/hydration";
-import { type DecideContext, type DecideScope, scopeInvoker } from "@loom-ui/planner";
-import { EffectRuntime } from "@loom/effect-runtime";
-import type { LlmProvider, LlmRequest, LlmResponse } from "@loom/llm";
-import { MCP_INVOKE_TOOL_ID } from "@loom/plugin-mcp";
-import { SANDBOX_TOOL_ID } from "@loom/plugin-sandbox";
+import { EffectRuntime } from "@loomwork/effect-runtime";
+import type { LlmProvider, LlmRequest, LlmResponse } from "@loomwork/llm";
+import { MCP_INVOKE_TOOL_ID } from "@loomwork/plugin-mcp";
+import { SANDBOX_TOOL_ID } from "@loomwork/plugin-sandbox";
+import type { TransientInvoker } from "@loomwork/ui-hydration";
+import { type DecideContext, type DecideScope, scopeInvoker } from "@loomwork/ui-planner";
 import { offlineComposeEffects } from "../../test/fixtures";
 import { OfflineLlmProvider } from "../llm/offline";
 import { scripts } from "../wiring";

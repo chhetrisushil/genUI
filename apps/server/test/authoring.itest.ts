@@ -1,9 +1,9 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { Experience } from "@loom-ui/core";
-import { genesis } from "@loom-ui/core";
-import { seal } from "@loom-ui/core/log";
+import type { Experience } from "@loomwork/ui-core";
+import { genesis } from "@loomwork/ui-core";
+import { seal } from "@loomwork/ui-core/log";
 import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { putAuthoringVersion } from "../app/store/authoringVersions";

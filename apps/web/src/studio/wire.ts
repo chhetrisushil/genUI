@@ -1,5 +1,5 @@
 import type { ExperienceWire, ServedExperience } from "@genui/shared";
-import type { Blueprint, Layout, Widget } from "@loom/blueprint-runtime";
+import type { Blueprint, Layout, Widget } from "@loomwork/blueprint-runtime";
 
 /** The wire a response carries, or null for a legacy-only response (no Experience yet). */
 export function wireOf(r: ServedExperience): ExperienceWire | null {

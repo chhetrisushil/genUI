@@ -1,4 +1,4 @@
-import { SuspendError, TypedFailure } from "@loom/core";
+import { SuspendError, TypedFailure } from "@loomwork/core";
 import { describe, expect, it } from "vitest";
 import { describeEffectFailure, rethrowIfSuspension } from "./errors";
 

@@ -4,7 +4,7 @@ import {
   type SurfaceState as A2UISurfaceState,
   applySurfacePatches,
   createSurfaceEmitter,
-} from "@loom/agent-surface";
+} from "@loomwork/agent-surface";
 
 // ── Shared A2UI durable-surface mechanics ────────────────────────────────────
 // Both the chat and the notifications feed are modeled as A2UI surfaces: an

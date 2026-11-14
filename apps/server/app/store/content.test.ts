@@ -1,4 +1,4 @@
-import { type ContentStore, InMemoryContentStore, contentAddress } from "@loom/plugin-content";
+import { type ContentStore, InMemoryContentStore, contentAddress } from "@loomwork/plugin-content";
 import { describe, expect, it } from "vitest";
 import { TieredContentStore } from "./content";
 

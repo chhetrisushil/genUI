@@ -1,5 +1,5 @@
 import { type MessageLike, isLocalizedValue, keyOf, messageOf, withMessage } from "@genui/i18n";
-import type { ContainerNode, ExperienceNode, SemanticNode } from "@loom-ui/core";
+import type { ContainerNode, ExperienceNode, SemanticNode } from "@loomwork/ui-core";
 import { type CanonicalDataShape, formatFromUnit } from "./data.js";
 
 /**

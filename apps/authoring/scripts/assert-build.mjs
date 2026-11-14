@@ -1,7 +1,7 @@
 // Build assertion for the authoring app (slice 6.2 / A5): `vite build` succeeding is not enough.
 //
-// The browser may import ONLY browser-safe entries of the loom family (`@loom-ui/core/browser`,
-// `@loom-ui/hydration/client`, `@loom-ui/renderer-lit`). A value import of the `@loom-ui/core` MAIN
+// The browser may import ONLY browser-safe entries of the loom family (`@loomwork/ui-core/browser`,
+// `@loomwork/ui-hydration/client`, `@loomwork/ui-renderer-lit`). A value import of the `@loomwork/ui-core` MAIN
 // entry reaches `node:crypto`, which Vite externalizes with a warning and which breaks at runtime
 // the moment the code runs. So this script fails the build when
 //   1. the build log carries Vite's "externalized for browser compatibility" warning, or

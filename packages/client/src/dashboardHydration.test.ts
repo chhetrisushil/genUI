@@ -1,6 +1,6 @@
 import type { HydrateRequest, HydrationResponse } from "@genui/shared";
-import { HYDRATION_VALUES_PREFIX as CORE_PREFIX } from "@loom-ui/core";
-import { HYDRATION_VALUES_PREFIX } from "@loom-ui/hydration/client";
+import { HYDRATION_VALUES_PREFIX as CORE_PREFIX } from "@loomwork/ui-core";
+import { HYDRATION_VALUES_PREFIX } from "@loomwork/ui-hydration/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createDashboardHydration, handleOfWidget } from "./dashboardHydration.js";
 

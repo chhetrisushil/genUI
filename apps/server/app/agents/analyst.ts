@@ -1,4 +1,4 @@
-import { agent$ } from "@loom/core";
+import { agent$ } from "@loomwork/core";
 import { AGENT_TOOLS } from "./tools";
 
 // ── data-analyst — a bounded ReAct agent (the "leaf" of the hybrid model) ─────

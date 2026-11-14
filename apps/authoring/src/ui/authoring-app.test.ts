@@ -1,5 +1,5 @@
 import { i18n } from "@genui/i18n/browser";
-import { type Blueprint, blueprint$, cell, grid } from "@loom/blueprint-runtime";
+import { type Blueprint, blueprint$, cell, grid } from "@loomwork/blueprint-runtime";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Experience, GraphView, PreviewPayload } from "../api.js";
 import type { AuthoringApp } from "./authoring-app.js";

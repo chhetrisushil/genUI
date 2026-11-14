@@ -1,6 +1,6 @@
-import { EffectRuntime } from "@loom/effect-runtime";
-import type { EffectContext } from "@loom/effect-runtime";
-import { SANDBOX_TOOL_ID, registerSandboxEval } from "@loom/plugin-sandbox";
+import { EffectRuntime } from "@loomwork/effect-runtime";
+import type { EffectContext } from "@loomwork/effect-runtime";
+import { SANDBOX_TOOL_ID, registerSandboxEval } from "@loomwork/plugin-sandbox";
 import { afterEach, describe, expect, it } from "vitest";
 import { SANDBOX_LIMITS, SANDBOX_WORKERS, scripts } from "./wiring";
 

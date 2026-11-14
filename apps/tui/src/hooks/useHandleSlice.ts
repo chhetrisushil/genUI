@@ -1,4 +1,4 @@
-import type { HandleSlice, HydrationStore } from "@loom-ui/hydration/client";
+import type { HandleSlice, HydrationStore } from "@loomwork/ui-hydration/client";
 import { useCallback, useRef, useSyncExternalStore } from "react";
 
 // One widget's slice of the hydration store, as React state. `HydrationStore.subscribe` is

@@ -7,7 +7,7 @@ import type {
   ServerEvent,
   UserInfo,
 } from "@genui/shared";
-import type { Widget } from "@loom/blueprint-runtime";
+import type { Widget } from "@loomwork/blueprint-runtime";
 import { render } from "ink-testing-library";
 import { describe, expect, it, vi } from "vitest";
 import { App } from "../app.js";

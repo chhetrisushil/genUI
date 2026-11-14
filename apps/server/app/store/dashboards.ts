@@ -5,7 +5,7 @@ import type {
   CheckpointKind,
   DashboardSummary,
 } from "@genui/shared";
-import type { Experience } from "@loom-ui/core";
+import type { Experience } from "@loomwork/ui-core";
 import { UserFacingError } from "../errors";
 import type { DashboardFields } from "../experience/convert";
 import { appDb, newId } from "./db";

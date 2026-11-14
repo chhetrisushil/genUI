@@ -1,6 +1,6 @@
 import { type IngestIR, figmaToIR, heuristicTextToIR } from "@genui/shared";
-import { flow$ } from "@loom/core";
-import type { FlowRunner, RegisteredFlow } from "@loom/workflow-runtime";
+import { flow$ } from "@loomwork/core";
+import type { FlowRunner, RegisteredFlow } from "@loomwork/workflow-runtime";
 import { z } from "zod";
 import type { LlmParsed } from "../../compose/validate";
 import { sumUsage } from "../../compose/validate";

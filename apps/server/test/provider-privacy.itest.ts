@@ -6,7 +6,7 @@ import type {
   PublishResponse,
   ShareResponse,
 } from "@genui/shared";
-import type { Experience } from "@loom-ui/core";
+import type { Experience } from "@loomwork/ui-core";
 import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { appendChatMessage } from "../app/chat/surface";

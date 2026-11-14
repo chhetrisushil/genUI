@@ -1,4 +1,4 @@
-import { type ContentRef, type ContentStore, contentAddress } from "@loom/plugin-content";
+import { type ContentRef, type ContentStore, contentAddress } from "@loomwork/plugin-content";
 import type { Pool } from "pg";
 
 /** A pool or a transaction's client: writing through the client puts blobs inside that transaction. */

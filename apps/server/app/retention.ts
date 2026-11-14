@@ -1,6 +1,10 @@
-import { isReservedStream } from "@loom/event-runtime";
-import { type PinPredicate, type RetentionPolicy, retentionPolicy } from "@loom/workflow-runtime";
-import type { LogLifecycle } from "@loom/workflow-runtime";
+import { isReservedStream } from "@loomwork/event-runtime";
+import {
+  type PinPredicate,
+  type RetentionPolicy,
+  retentionPolicy,
+} from "@loomwork/workflow-runtime";
+import type { LogLifecycle } from "@loomwork/workflow-runtime";
 import { APPROVAL_EXECUTION_PREFIX } from "./human/approvalGrant";
 
 // ── Retention: what the durable log may forget, and what it must never ───────────────────────────

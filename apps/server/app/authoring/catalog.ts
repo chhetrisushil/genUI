@@ -1,5 +1,5 @@
 // apps/server/app/authoring/catalog.ts
-import { type SemanticCatalog, defineSemanticCatalog } from "@loom-ui/core";
+import { type SemanticCatalog, defineSemanticCatalog } from "@loomwork/ui-core";
 import { catalogFor } from "../experience/catalog";
 
 /**

@@ -2,7 +2,7 @@
 import type { LocaleContext } from "@genui/i18n";
 import type { CanonicalDataShape, HydrateRequest, HydrationResponse } from "@genui/shared";
 import { hydrationErrorText } from "@genui/shared";
-import type { ContentRefTable, Experience, Finding } from "@loom-ui/core";
+import type { ContentRefTable, Experience, Finding } from "@loomwork/ui-core";
 import {
   type ArgumentHook,
   type DriftReport,
@@ -11,7 +11,7 @@ import {
   type LoadParams,
   type TransientInvoker,
   serveHandles,
-} from "@loom-ui/hydration";
+} from "@loomwork/ui-hydration";
 import { resolveRange } from "../compose/timeRange";
 import { catalogFor } from "../experience/catalog";
 import { namedReshapers } from "../experience/reshapers";

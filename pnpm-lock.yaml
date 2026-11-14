@@ -5,11 +5,11 @@ settings:
   excludeLinksFromLockfile: false
 
 overrides:
-  '@loom-ui/core': link:../loom-ui/packages/core
-  '@loom-ui/hydration': link:../loom-ui/packages/hydration
-  '@loom-ui/planner': link:../loom-ui/packages/planner
-  '@loom-ui/renderer-lit': link:../loom-ui/packages/renderer-lit
-  '@loom-ui/renderer-terminal': link:../loom-ui/packages/renderer-terminal
+  '@loomwork/ui-core': link:../loom-ui/packages/core
+  '@loomwork/ui-hydration': link:../loom-ui/packages/hydration
+  '@loomwork/ui-planner': link:../loom-ui/packages/planner
+  '@loomwork/ui-renderer-lit': link:../loom-ui/packages/renderer-lit
+  '@loomwork/ui-renderer-terminal': link:../loom-ui/packages/renderer-terminal
 
 importers:
 
@@ -36,19 +36,19 @@ importers:
       '@genui/shared':
         specifier: workspace:*
         version: link:../../packages/shared
-      '@loom-ui/core':
+      '@loomwork/ui-core':
         specifier: link:../../../loom-ui/packages/core
         version: link:../../../loom-ui/packages/core
-      '@loom-ui/hydration':
+      '@loomwork/ui-hydration':
         specifier: link:../../../loom-ui/packages/hydration
         version: link:../../../loom-ui/packages/hydration
-      '@loom-ui/renderer-lit':
+      '@loomwork/ui-renderer-lit':
         specifier: link:../../../loom-ui/packages/renderer-lit
         version: link:../../../loom-ui/packages/renderer-lit
-      '@loom/blueprint-runtime':
+      '@loomwork/blueprint-runtime':
         specifier: link:../../../loom/packages/blueprint-runtime
         version: link:../../../loom/packages/blueprint-runtime
-      '@loom/projection-runtime':
+      '@loomwork/projection-runtime':
         specifier: link:../../../loom/packages/projection-runtime
         version: link:../../../loom/packages/projection-runtime
       lit:
@@ -76,79 +76,79 @@ importers:
       '@genui/shared':
         specifier: workspace:*
         version: link:../../packages/shared
-      '@loom-ui/core':
+      '@loomwork/ui-core':
         specifier: link:../../../loom-ui/packages/core
         version: link:../../../loom-ui/packages/core
-      '@loom-ui/hydration':
+      '@loomwork/ui-hydration':
         specifier: link:../../../loom-ui/packages/hydration
         version: link:../../../loom-ui/packages/hydration
-      '@loom-ui/planner':
+      '@loomwork/ui-planner':
         specifier: link:../../../loom-ui/packages/planner
         version: link:../../../loom-ui/packages/planner
-      '@loom/agent':
+      '@loomwork/agent':
         specifier: link:../../../loom/packages/agent
         version: link:../../../loom/packages/agent
-      '@loom/agent-surface':
+      '@loomwork/agent-surface':
         specifier: link:../../../loom/packages/agent-surface
         version: link:../../../loom/packages/agent-surface
-      '@loom/app':
+      '@loomwork/app':
         specifier: link:../../../loom/packages/app
         version: link:../../../loom/packages/app
-      '@loom/blueprint-runtime':
+      '@loomwork/blueprint-runtime':
         specifier: link:../../../loom/packages/blueprint-runtime
         version: link:../../../loom/packages/blueprint-runtime
-      '@loom/capability':
+      '@loomwork/capability':
         specifier: link:../../../loom/packages/capability
         version: link:../../../loom/packages/capability
-      '@loom/classify':
+      '@loomwork/classify':
         specifier: link:../../../loom/packages/classify
         version: link:../../../loom/packages/classify
-      '@loom/core':
+      '@loomwork/core':
         specifier: link:../../../loom/packages/core
         version: link:../../../loom/packages/core
-      '@loom/effect-runtime':
+      '@loomwork/effect-runtime':
         specifier: link:../../../loom/packages/effect-runtime
         version: link:../../../loom/packages/effect-runtime
-      '@loom/event-runtime':
+      '@loomwork/event-runtime':
         specifier: link:../../../loom/packages/event-runtime
         version: link:../../../loom/packages/event-runtime
-      '@loom/llm':
+      '@loomwork/llm':
         specifier: link:../../../loom/packages/llm
         version: link:../../../loom/packages/llm
-      '@loom/middleware':
+      '@loomwork/middleware':
         specifier: link:../../../loom/packages/middleware
         version: link:../../../loom/packages/middleware
-      '@loom/orchestration':
+      '@loomwork/orchestration':
         specifier: link:../../../loom/packages/orchestration
         version: link:../../../loom/packages/orchestration
-      '@loom/planner':
+      '@loomwork/planner':
         specifier: link:../../../loom/packages/planner
         version: link:../../../loom/packages/planner
-      '@loom/plugin-a2ui':
+      '@loomwork/plugin-a2ui':
         specifier: link:../../../loom/plugins/a2ui
         version: link:../../../loom/plugins/a2ui
-      '@loom/plugin-content':
+      '@loomwork/plugin-content':
         specifier: link:../../../loom/plugins/content
         version: link:../../../loom/plugins/content
-      '@loom/plugin-mcp':
+      '@loomwork/plugin-mcp':
         specifier: link:../../../loom/plugins/mcp
         version: link:../../../loom/plugins/mcp
-      '@loom/plugin-postgres':
+      '@loomwork/plugin-postgres':
         specifier: link:../../../loom/plugins/postgres
         version: link:../../../loom/plugins/postgres
-      '@loom/plugin-sandbox':
+      '@loomwork/plugin-sandbox':
         specifier: link:../../../loom/plugins/sandbox
         version: link:../../../loom/plugins/sandbox
-      '@loom/projection-runtime':
+      '@loomwork/projection-runtime':
         specifier: link:../../../loom/packages/projection-runtime
         version: link:../../../loom/packages/projection-runtime
-      '@loom/snapshot-runtime':
+      '@loomwork/snapshot-runtime':
         specifier: link:../../../loom/packages/snapshot-runtime
         version: link:../../../loom/packages/snapshot-runtime
-      '@loom/verify':
+      '@loomwork/verify':
         specifier: link:../../../loom/packages/verify
         version: link:../../../loom/packages/verify
-      '@loom/workflow-runtime':
+      '@loomwork/workflow-runtime':
         specifier: link:../../../loom/packages/workflow-runtime
         version: link:../../../loom/packages/workflow-runtime
       '@resvg/resvg-js':
@@ -161,13 +161,13 @@ importers:
         specifier: ^3.23.8
         version: 3.25.76
     devDependencies:
-      '@loom/cli':
+      '@loomwork/cli':
         specifier: link:../../../loom/tools/cli
         version: link:../../../loom/tools/cli
-      '@loom/compiler':
+      '@loomwork/compiler':
         specifier: link:../../../loom/tools/compiler
         version: link:../../../loom/tools/compiler
-      '@loom/conformance':
+      '@loomwork/conformance':
         specifier: link:../../../loom/packages/conformance
         version: link:../../../loom/packages/conformance
       '@types/jsdom':
@@ -209,19 +209,19 @@ importers:
       '@genui/shared':
         specifier: workspace:*
         version: link:../../packages/shared
-      '@loom-ui/core':
+      '@loomwork/ui-core':
         specifier: link:../../../loom-ui/packages/core
         version: link:../../../loom-ui/packages/core
-      '@loom-ui/hydration':
+      '@loomwork/ui-hydration':
         specifier: link:../../../loom-ui/packages/hydration
         version: link:../../../loom-ui/packages/hydration
-      '@loom-ui/renderer-terminal':
+      '@loomwork/ui-renderer-terminal':
         specifier: link:../../../loom-ui/packages/renderer-terminal
         version: link:../../../loom-ui/packages/renderer-terminal
-      '@loom/blueprint-runtime':
+      '@loomwork/blueprint-runtime':
         specifier: link:../../../loom/packages/blueprint-runtime
         version: link:../../../loom/packages/blueprint-runtime
-      '@loom/projection-runtime':
+      '@loomwork/projection-runtime':
         specifier: link:../../../loom/packages/projection-runtime
         version: link:../../../loom/packages/projection-runtime
       ink:
@@ -273,19 +273,19 @@ importers:
       '@genui/shared':
         specifier: workspace:*
         version: link:../../packages/shared
-      '@loom-ui/core':
+      '@loomwork/ui-core':
         specifier: link:../../../loom-ui/packages/core
         version: link:../../../loom-ui/packages/core
-      '@loom-ui/hydration':
+      '@loomwork/ui-hydration':
         specifier: link:../../../loom-ui/packages/hydration
         version: link:../../../loom-ui/packages/hydration
-      '@loom-ui/renderer-lit':
+      '@loomwork/ui-renderer-lit':
         specifier: link:../../../loom-ui/packages/renderer-lit
         version: link:../../../loom-ui/packages/renderer-lit
-      '@loom/blueprint-runtime':
+      '@loomwork/blueprint-runtime':
         specifier: link:../../../loom/packages/blueprint-runtime
         version: link:../../../loom/packages/blueprint-runtime
-      '@loom/projection-runtime':
+      '@loomwork/projection-runtime':
         specifier: link:../../../loom/packages/projection-runtime
         version: link:../../../loom/packages/projection-runtime
       lit:
@@ -313,16 +313,16 @@ importers:
       '@genui/shared':
         specifier: workspace:*
         version: link:../shared
-      '@loom-ui/core':
+      '@loomwork/ui-core':
         specifier: link:../../../loom-ui/packages/core
         version: link:../../../loom-ui/packages/core
-      '@loom-ui/hydration':
+      '@loomwork/ui-hydration':
         specifier: link:../../../loom-ui/packages/hydration
         version: link:../../../loom-ui/packages/hydration
-      '@loom/blueprint-runtime':
+      '@loomwork/blueprint-runtime':
         specifier: link:../../../loom/packages/blueprint-runtime
         version: link:../../../loom/packages/blueprint-runtime
-      '@loom/projection-runtime':
+      '@loomwork/projection-runtime':
         specifier: link:../../../loom/packages/projection-runtime
         version: link:../../../loom/packages/projection-runtime
       lit:
@@ -353,13 +353,13 @@ importers:
       '@genui/i18n':
         specifier: workspace:*
         version: link:../i18n
-      '@loom-ui/core':
+      '@loomwork/ui-core':
         specifier: link:../../../loom-ui/packages/core
         version: link:../../../loom-ui/packages/core
-      '@loom-ui/hydration':
+      '@loomwork/ui-hydration':
         specifier: link:../../../loom-ui/packages/hydration
         version: link:../../../loom-ui/packages/hydration
-      '@loom/blueprint-runtime':
+      '@loomwork/blueprint-runtime':
         specifier: link:../../../loom/packages/blueprint-runtime
         version: link:../../../loom/packages/blueprint-runtime
       zod:

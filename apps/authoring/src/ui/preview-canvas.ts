@@ -1,10 +1,14 @@
 import { t } from "@genui/i18n/browser";
 import { localized } from "@genui/i18n/lit";
-import { HydrationStore } from "@loom-ui/hydration/client";
-import { type DomRenderHandle, litRegistry, renderBlueprintDom } from "@loom-ui/renderer-lit/dom";
-import "@loom-ui/renderer-lit/register"; // registers the lu-* elements
-import type { Blueprint } from "@loom/blueprint-runtime";
-import { InMemoryProjectionRuntime } from "@loom/projection-runtime";
+import { HydrationStore } from "@loomwork/ui-hydration/client";
+import {
+  type DomRenderHandle,
+  litRegistry,
+  renderBlueprintDom,
+} from "@loomwork/ui-renderer-lit/dom";
+import "@loomwork/ui-renderer-lit/register"; // registers the lu-* elements
+import type { Blueprint } from "@loomwork/blueprint-runtime";
+import { InMemoryProjectionRuntime } from "@loomwork/projection-runtime";
 import { LitElement, css, html } from "lit";
 import { customElement, property } from "lit/decorators.js";
 import { tokens } from "./tokens.js";

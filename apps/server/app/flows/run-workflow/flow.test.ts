@@ -1,10 +1,10 @@
-import { capability$ } from "@loom/capability";
-import { EffectRuntime, ToolEffect } from "@loom/effect-runtime";
-import { InMemoryAsyncEventStore } from "@loom/event-runtime";
-import { type ChildSupervisor, superviseChildren } from "@loom/orchestration";
-import { MCP_INVOKE_TOOL_ID } from "@loom/plugin-mcp";
-import { InMemoryAsyncSnapshotStore } from "@loom/snapshot-runtime";
-import { type FlowRunner, type RegisteredFlow, WorkflowRuntime } from "@loom/workflow-runtime";
+import { capability$ } from "@loomwork/capability";
+import { EffectRuntime, ToolEffect } from "@loomwork/effect-runtime";
+import { InMemoryAsyncEventStore } from "@loomwork/event-runtime";
+import { type ChildSupervisor, superviseChildren } from "@loomwork/orchestration";
+import { MCP_INVOKE_TOOL_ID } from "@loomwork/plugin-mcp";
+import { InMemoryAsyncSnapshotStore } from "@loomwork/snapshot-runtime";
+import { type FlowRunner, type RegisteredFlow, WorkflowRuntime } from "@loomwork/workflow-runtime";
 import { beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { catalog } from "../../capabilities/registry";

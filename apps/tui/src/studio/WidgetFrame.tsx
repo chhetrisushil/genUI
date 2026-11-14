@@ -1,8 +1,8 @@
 import { type DashboardHydration, projectValue } from "@genui/client";
 import { messageOf } from "@genui/i18n";
 import { hydrationErrorFor } from "@genui/shared";
-import type { HandleSlice } from "@loom-ui/hydration/client";
-import { terminalRegistry } from "@loom-ui/renderer-terminal";
+import type { HandleSlice } from "@loomwork/ui-hydration/client";
+import { terminalRegistry } from "@loomwork/ui-renderer-terminal";
 import { Box, Text } from "ink";
 import Spinner from "ink-spinner";
 import { memo, useEffect } from "react";

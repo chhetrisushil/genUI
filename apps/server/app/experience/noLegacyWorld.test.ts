@@ -272,7 +272,7 @@ const LEGACY_DECLS: ReadonlySet<string> = new Set([
   "PublicLayout",
   "PublicLayoutSchema",
   // The authoring Blueprint (E1): `Blueprint` the COMPILED IR is imported from
-  // `@loom/blueprint-runtime`, never declared here.
+  // `@loomwork/blueprint-runtime`, never declared here.
   "Blueprint",
   "LayoutNode",
   "WidgetNode",
@@ -862,6 +862,6 @@ describe("G-F (a): no import of a deleted package or a deleted shared symbol", (
     );
     // Allowed: a live symbol from the barrel, and the compiled IR's `Blueprint` from loom.
     expect(run('import { ApiError } from "@genui/shared";')).toEqual([]);
-    expect(run('import type { Blueprint } from "@loom/blueprint-runtime";')).toEqual([]);
+    expect(run('import type { Blueprint } from "@loomwork/blueprint-runtime";')).toEqual([]);
   });
 });

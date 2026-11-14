@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { type Experience, genesis, replay } from "@loom-ui/core";
-import { seal } from "@loom-ui/core/log";
+import { type Experience, genesis, replay } from "@loomwork/ui-core";
+import { seal } from "@loomwork/ui-core/log";
 import { describe, expect, it } from "vitest";
 import { offlineTools } from "../../test/fixtures";
 import { generatePlanSchema } from "../compose/validate";

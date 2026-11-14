@@ -9,7 +9,7 @@ import {
   experienceLocalizationStatus,
   parseReleasePolicy,
 } from "@genui/shared";
-import type { Experience } from "@loom-ui/core";
+import type { Experience } from "@loomwork/ui-core";
 import { serverI18n } from "../i18n";
 
 // ── The one thing git cannot do ──────────────────────────────────────────────

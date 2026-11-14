@@ -1,6 +1,6 @@
-import { type StepDefinition, step$ } from "@loom/core";
-import { MCP_INVOKE_TOOL_ID } from "@loom/plugin-mcp";
-import { SANDBOX_TOOL_ID } from "@loom/plugin-sandbox";
+import { type StepDefinition, step$ } from "@loomwork/core";
+import { MCP_INVOKE_TOOL_ID } from "@loomwork/plugin-mcp";
+import { SANDBOX_TOOL_ID } from "@loomwork/plugin-sandbox";
 import { z } from "zod";
 import { AGENT_MODEL_TOOL_ID } from "../agents/ids";
 import { SCAN_TOOLS_STEP_ID } from "./tool-watch/ids";

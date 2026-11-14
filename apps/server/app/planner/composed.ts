@@ -1,7 +1,7 @@
-import { type Experience, type Finding, type Operation, replay } from "@loom-ui/core";
-import { EXPERIENCE_COMPOSED, encodeValue, seal } from "@loom-ui/core/log";
-import { contentAddress } from "@loom/plugin-content";
-import { declareReach } from "@loom/verify";
+import { contentAddress } from "@loomwork/plugin-content";
+import { type Experience, type Finding, type Operation, replay } from "@loomwork/ui-core";
+import { EXPERIENCE_COMPOSED, encodeValue, seal } from "@loomwork/ui-core/log";
+import { declareReach } from "@loomwork/verify";
 
 // The step every planner-backed flow ends with: fold the decided ops onto the base, seal, and
 // record the result as the app's userspace event. The ref is the content address of the sealed

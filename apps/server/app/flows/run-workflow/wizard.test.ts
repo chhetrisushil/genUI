@@ -1,9 +1,9 @@
 import type { FormSpec } from "@genui/shared";
-import { EffectRuntime } from "@loom/effect-runtime";
-import { InMemoryAsyncEventStore } from "@loom/event-runtime";
-import { type ChildSupervisor, superviseChildren } from "@loom/orchestration";
-import { InMemoryAsyncSnapshotStore } from "@loom/snapshot-runtime";
-import { WorkflowRuntime } from "@loom/workflow-runtime";
+import { EffectRuntime } from "@loomwork/effect-runtime";
+import { InMemoryAsyncEventStore } from "@loomwork/event-runtime";
+import { type ChildSupervisor, superviseChildren } from "@loomwork/orchestration";
+import { InMemoryAsyncSnapshotStore } from "@loomwork/snapshot-runtime";
+import { WorkflowRuntime } from "@loomwork/workflow-runtime";
 import { describe, expect, it } from "vitest";
 import { collectWizardValues, wizardSpec } from "../../compose/wizard";
 import { GATE_SIGNAL } from "../../human/effects";

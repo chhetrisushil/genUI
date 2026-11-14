@@ -1,4 +1,4 @@
-import { type DecideScope, checkPlannerConformance } from "@loom-ui/planner";
+import { type DecideScope, checkPlannerConformance } from "@loomwork/ui-planner";
 import { describe, expect, it } from "vitest";
 import { offlineTools } from "../../test/fixtures";
 import { catalogFor } from "../experience/catalog";

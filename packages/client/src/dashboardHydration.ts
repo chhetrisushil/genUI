@@ -1,4 +1,6 @@
 import type { FilterValue, HydrateRequest, HydrationResponse, TimeRange } from "@genui/shared";
+import type { Blueprint, Layout, Widget } from "@loomwork/blueprint-runtime";
+import { InMemoryProjectionRuntime, type ProjectionRuntime } from "@loomwork/projection-runtime";
 // ONLY the browser-safe subpath (loom-ui gap G3): the package root reaches the sandbox and MCP
 // plugins, so a bundle importing @genui/client must never touch it.
 import {
@@ -10,9 +12,7 @@ import {
   type SplitControllerOptions,
   SplitHydrationController,
   handleOfPath,
-} from "@loom-ui/hydration/client";
-import type { Blueprint, Layout, Widget } from "@loom/blueprint-runtime";
-import { InMemoryProjectionRuntime, type ProjectionRuntime } from "@loom/projection-runtime";
+} from "@loomwork/ui-hydration/client";
 
 // genUI's HandleLoader: today's /api/hydrate body (Decision 9), loom-ui's scheduling. The split
 // controller hands the loader groups of HandleLoadRequests, each with the params it filtered to

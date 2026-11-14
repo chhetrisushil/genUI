@@ -3,7 +3,7 @@ import { dirname, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 // The root barrel is imported by the browser bundle (apps/web). A VALUE import of the
-// `@loom-ui/core` main entry anywhere in its graph reaches `node:crypto` (via core's dist/alias.js),
+// `@loomwork/ui-core` main entry anywhere in its graph reaches `node:crypto` (via core's dist/alias.js),
 // which vite externalizes with a warning and which breaks at runtime if the code runs. The
 // Experience governance family needs such imports, so it lives behind the server-only subpath
 // `@genui/shared/governance`; this test keeps it, and anything like it, out of the barrel.
@@ -54,31 +54,34 @@ function offenders(entry: string, pkg: string): string[] {
 }
 
 describe("the @genui/shared root barrel stays browser-safe", () => {
-  it("has no value import of the @loom-ui/core main entry in its graph", () => {
-    expect(offenders(resolve(__dirname, "index.ts"), "@loom-ui/core")).toEqual([]);
+  it("has no value import of the @loomwork/ui-core main entry in its graph", () => {
+    expect(offenders(resolve(__dirname, "index.ts"), "@loomwork/ui-core")).toEqual([]);
   });
 
   it("the scanner fires: a value import is found, a type-only one is not", () => {
-    expect(valueImportsOf('import { walk } from "@loom-ui/core";', "@loom-ui/core")).toHaveLength(
-      1
-    );
     expect(
-      valueImportsOf('import { type Experience, walk } from "@loom-ui/core";', "@loom-ui/core")
+      valueImportsOf('import { walk } from "@loomwork/ui-core";', "@loomwork/ui-core")
     ).toHaveLength(1);
     expect(
-      valueImportsOf('import type { Experience } from "@loom-ui/core";', "@loom-ui/core")
+      valueImportsOf(
+        'import { type Experience, walk } from "@loomwork/ui-core";',
+        "@loomwork/ui-core"
+      )
+    ).toHaveLength(1);
+    expect(
+      valueImportsOf('import type { Experience } from "@loomwork/ui-core";', "@loomwork/ui-core")
     ).toEqual([]);
     expect(
-      valueImportsOf('import { type Experience } from "@loom-ui/core";', "@loom-ui/core")
+      valueImportsOf('import { type Experience } from "@loomwork/ui-core";', "@loomwork/ui-core")
     ).toEqual([]);
     expect(
-      valueImportsOf('import { walk } from "@loom-ui/core/browser";', "@loom-ui/core")
+      valueImportsOf('import { walk } from "@loomwork/ui-core/browser";', "@loomwork/ui-core")
     ).toEqual([]);
   });
 
   it("the server-only entry is the one place that reaches the value imports", () => {
     expect(
-      offenders(resolve(__dirname, "governance-entry.ts"), "@loom-ui/core").length
+      offenders(resolve(__dirname, "governance-entry.ts"), "@loomwork/ui-core").length
     ).toBeGreaterThan(0);
   });
 });

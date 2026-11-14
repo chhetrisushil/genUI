@@ -1,5 +1,5 @@
 import { KeyRegistry, scopeFor } from "@genui/i18n";
-import type { ExperienceNode } from "@loom-ui/core";
+import type { ExperienceNode } from "@loomwork/ui-core";
 import { type TranslatableText, collectExperienceText } from "./translatable.js";
 
 // ── What an author needs to see, and a reader must not ───────────────────────

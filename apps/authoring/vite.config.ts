@@ -22,8 +22,8 @@ function publicDevRoute(): Plugin {
   };
 }
 
-// The browser bundle imports only browser-safe linked entries (`@loom-ui/core/browser`,
-// `@loom-ui/hydration/client`); loom and loom-ui publish ESM builds for them, so they need no
+// The browser bundle imports only browser-safe linked entries (`@loomwork/ui-core/browser`,
+// `@loomwork/ui-hydration/client`); loom and loom-ui publish ESM builds for them, so they need no
 // CommonJS interop. `scripts/assert-build.mjs` fails the build if the output ever carries the main
 // entry's `node:crypto`.
 
@@ -47,7 +47,7 @@ export default defineConfig({
   build: {
     target: "es2022",
     rollupOptions: {
-      // A Node builtin reaching the browser bundle (`node:crypto` through `@loom-ui/core`'s main
+      // A Node builtin reaching the browser bundle (`node:crypto` through `@loomwork/ui-core`'s main
       // entry) is a Vite WARNING and a runtime failure: fail the build on it instead.
       onwarn(warning, defaultHandler) {
         if (/externalized for browser compatibility/.test(warning.message))

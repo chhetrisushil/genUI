@@ -1,4 +1,4 @@
-import { type ContainerNode, type Experience, type Finding, findNode } from "@loom-ui/core";
+import { type ContainerNode, type Experience, type Finding, findNode } from "@loomwork/ui-core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 // DB-free: `experienceWire` reads the sealed version through `getVersion`, stubbed here.

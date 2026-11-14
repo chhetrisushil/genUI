@@ -1,5 +1,5 @@
-import type { EffectContext } from "@loom/effect-runtime";
-import type { KillScope, KillSwitchRegistry, KillVerdict } from "@loom/middleware";
+import type { EffectContext } from "@loomwork/effect-runtime";
+import type { KillScope, KillSwitchRegistry, KillVerdict } from "@loomwork/middleware";
 import { appDb } from "./store/db";
 
 // ── The operator kill switch ─────────────────────────────────────────────────

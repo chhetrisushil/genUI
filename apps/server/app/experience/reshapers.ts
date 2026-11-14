@@ -1,6 +1,6 @@
 // apps/server/app/experience/reshapers.ts
 import type { CanonicalDataShape } from "@genui/shared";
-import { type ReshaperRegistry, defineReshapers } from "@loom-ui/hydration";
+import { type ReshaperRegistry, defineReshapers } from "@loomwork/ui-hydration";
 
 // ── Built-in reshapers (token optimization) ──────────────────────────────────
 // The LLM's plan only needs a hand-written reshapeScript when wiring a tool the

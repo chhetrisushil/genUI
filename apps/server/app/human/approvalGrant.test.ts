@@ -1,4 +1,4 @@
-import type { ResumeVerificationContext } from "@loom/workflow-runtime";
+import type { ResumeVerificationContext } from "@loomwork/workflow-runtime";
 import { describe, expect, it, vi } from "vitest";
 import { ApprovalDecision } from "../flows/approval-gate/flow";
 import { approvalAuthenticator, mintApprovalGrant } from "./approvalGrant";

@@ -1,4 +1,4 @@
-import { type SemanticCatalog, defineSemanticCatalog } from "@loom-ui/core";
+import { type SemanticCatalog, defineSemanticCatalog } from "@loomwork/ui-core";
 import { describe, expect, it } from "vitest";
 import { cont, experience, prov, sem, step, text } from "./experience.test-support.js";
 import {

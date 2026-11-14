@@ -1,5 +1,5 @@
-import { type Experience, type Operation, genesis } from "@loom-ui/core";
-import { seal } from "@loom-ui/core/log";
+import { type Experience, type Operation, genesis } from "@loomwork/ui-core";
+import { seal } from "@loomwork/ui-core/log";
 import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { reduceAuthoringOp } from "../app/flows/apply-authoring-operation/flow";

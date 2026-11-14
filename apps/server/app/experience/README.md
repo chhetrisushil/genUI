@@ -112,7 +112,7 @@ Experience shape.
 | `component.config` (minus injected keys `a2uiView`/`a2uiCode`) | `SemanticNode.props` | Renamed where the two vocabularies differ: `a2uiData` ↔ `data` (`CONFIG_TO_PROP` / `PROP_TO_CONFIG`). A config key not in the resolved kind's contract is dropped with `undeclared-prop`. `config.text` is a declared (display-text) prop on every kind a **handle-less** legacy component can be — `Note`, `GenuiForm`, `GenuiControls`, `A2UIView`, `SandboxView` — because every legacy reader (web widget-frame, TUI, renderer-terminal, the MCP payload) draws a handle-less component's `config.text` whatever its type. It stays undeclared on the data kinds, whose legacy readers never draw it. |
 | `component.title` | `SemanticNode.label` (a `LocalizedText`) | Via `text.ts`, with the `localized-params-dropped` warning when params would be lost. |
 | a plan step (`PlanStep`, was `ManifestNode`) that some component's handle names | a `ProviderSpec` in `Experience.providers`, keyed by `outputHandle` | Only for **bound** nodes — see [Providers](#manifest-node--provider-inlined-dependency-closure). |
-| `reshape.script` (a QuickJS source string) | `reshaping = { engine: "QuickJS", scriptRef: <content address> }` | `scriptRef` is `contentAddress(script)` (`@loom/plugin-content`) — the content IS the address; the caller persists `script → source` from `ConvertResult.scripts`. |
+| `reshape.script` (a QuickJS source string) | `reshaping = { engine: "QuickJS", scriptRef: <content address> }` | `scriptRef` is `contentAddress(script)` (`@loomwork/plugin-content`) — the content IS the address; the caller persists `script → source` from `ConvertResult.scripts`. |
 | no script (a built-in reshape) | `reshaping = { engine: "Named", scriptRef: "<tool>|<componentType>" }` | Matches the key `reshapers.ts`'s `namedReshapers` registry uses. A `Named` ref with no matching built-in is a `no-reshaper` error. |
 | `node.expectedSchemaHash === ""` | **no provider is built** | A pin is never invented. Reported once per tool as `schema-unpinned` — never `unpinned` guessed at, never a stand-in hash. |
 | `{{nodes.<id>.output.<path>}}` template | `{{steps.<id>.output.<path>}}` | `rewriteTemplates` at every string leaf; `unrewriteTemplates` inverts it with the same grammar (a step reference without a path is refused on the way back: `unprojectable-template`). The grammar is legacy's `DEP_TEMPLATE` **exactly** (`compose/manifest.ts`): the path after `.output` is required. A bare `{{nodes.<id>.output}}` (or any other `{{nodes.…` string that is not one) is what legacy passes to the tool **literally** — so does the converter: no dependency, not rewritten, a `bare-node-template` warning. |
@@ -365,7 +365,7 @@ field; `null` numeric/string cells reshape to `0`/`"null"`, both valid).
 
 ## loom-ui pin
 
-genUI links `@loom-ui/*` via `pnpm.overrides` → `link:../loom-ui/packages/*`,
+genUI links `@loomwork/ui-*` via `pnpm.overrides` → `link:../loom-ui/packages/*`,
 pinned at `ea2c3a9` (Blueprint IR 2.2.0, ADR 0099 — container Layout `role`, the
 mechanism `WIZARD_ROLE` depends on). `apps/server/vitest.config.ts` excludes
 `.loom/**` from unit runs (B0) so `loom-compile` output never leaks into the

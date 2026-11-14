@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import * as path from "node:path";
-import { migratePostgresStores } from "@loom/plugin-postgres";
+import { migratePostgresStores } from "@loomwork/plugin-postgres";
 import { Pool } from "pg";
 import { migrateAppTables } from "../app/store/migrate";
 import { assertTestDbTarget, targetFromUrl } from "./testDbGuard";

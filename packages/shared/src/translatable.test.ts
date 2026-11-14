@@ -1,4 +1,4 @@
-import type { ContainerNode, ExperienceNode } from "@loom-ui/core";
+import type { ContainerNode, ExperienceNode } from "@loomwork/ui-core";
 import { describe, expect, it } from "vitest";
 import { bare, cont, sem, text } from "./experience.test-support.js";
 import { applyExperienceText, collectExperienceText, walkExperienceText } from "./translatable.js";

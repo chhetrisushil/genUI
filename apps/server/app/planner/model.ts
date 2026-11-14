@@ -1,5 +1,5 @@
-import type { TransientInvoker } from "@loom-ui/hydration";
-import type { TransientInvokeOptions } from "@loom/effect-runtime";
+import type { TransientInvokeOptions } from "@loomwork/effect-runtime";
+import type { TransientInvoker } from "@loomwork/ui-hydration";
 import type { ComposePlan, GeneratePlan, LlmParsed, RepairOutput } from "../compose/validate";
 import {
   type GenerateLlmInput,

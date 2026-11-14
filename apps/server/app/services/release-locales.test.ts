@@ -1,4 +1,4 @@
-import type { Experience } from "@loom-ui/core";
+import type { Experience } from "@loomwork/ui-core";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // Only the catalogue source is mocked: everything else under test is real, and

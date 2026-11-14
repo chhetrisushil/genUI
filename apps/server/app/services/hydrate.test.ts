@@ -1,4 +1,4 @@
-import { ProviderSpec } from "@loom-ui/core";
+import { ProviderSpec } from "@loomwork/ui-core";
 import { describe, expect, it, vi } from "vitest";
 import { NAMED_RESHAPER_KEYS } from "../experience/reshapers";
 import { toolProviderSpec } from "./hydrate";

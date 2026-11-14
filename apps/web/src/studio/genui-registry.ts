@@ -1,5 +1,9 @@
-import { type DomRegistry, type DomWidgetRenderer, litRegistry } from "@loom-ui/renderer-lit/dom";
-import { RendererRegistry } from "@loom/blueprint-runtime";
+import { RendererRegistry } from "@loomwork/blueprint-runtime";
+import {
+  type DomRegistry,
+  type DomWidgetRenderer,
+  litRegistry,
+} from "@loomwork/ui-renderer-lit/dom";
 import type { FrameContext } from "./frame-context.js";
 import { TAG_FOR_KIND } from "./kind-tags.js";
 import type { WidgetFrame } from "./widget-frame.js";

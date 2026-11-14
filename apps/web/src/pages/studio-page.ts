@@ -19,9 +19,9 @@ import type {
   ToolCatalogEntry,
 } from "@genui/shared";
 import { formatTokens, trySubWidgetProjection } from "@genui/shared";
-import type { Operation } from "@loom-ui/core";
-import type { Widget } from "@loom/blueprint-runtime";
-import "@loom-ui/renderer-lit/elements/lu-time-range-picker"; // the top bar's lu-time-range-picker
+import type { Widget } from "@loomwork/blueprint-runtime";
+import type { Operation } from "@loomwork/ui-core";
+import "@loomwork/ui-renderer-lit/elements/lu-time-range-picker"; // the top bar's lu-time-range-picker
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { watch } from "../lib/signal-controller.js";

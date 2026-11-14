@@ -1,4 +1,4 @@
-import type { CapabilityRef } from "@loom-ui/planner";
+import type { CapabilityRef } from "@loomwork/ui-planner";
 import { z } from "zod";
 import type { DashboardFields } from "../experience/convert";
 import type { ToolInfo } from "../wiring";

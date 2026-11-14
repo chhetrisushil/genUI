@@ -1,7 +1,7 @@
 import type { EditIntent } from "@genui/shared";
-import { type Experience, findNode, replay } from "@loom-ui/core";
-import { genesis } from "@loom-ui/core";
-import { seal } from "@loom-ui/core/log";
+import { type Experience, findNode, replay } from "@loomwork/ui-core";
+import { genesis } from "@loomwork/ui-core";
+import { seal } from "@loomwork/ui-core/log";
 import { describe, expect, it } from "vitest";
 import { reduceAuthoringOp } from "../flows/apply-authoring-operation/flow";
 import { insert, widget } from "../services/authoringFixtures.test-support";

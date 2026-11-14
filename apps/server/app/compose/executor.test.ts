@@ -1,7 +1,7 @@
-import type { TransientInvoker } from "@loom-ui/hydration";
-import { TypedFailure } from "@loom/core";
-import { EffectRuntime, ToolEffect } from "@loom/effect-runtime";
-import { MCP_INVOKE_TOOL_ID } from "@loom/plugin-mcp";
+import { TypedFailure } from "@loomwork/core";
+import { EffectRuntime, ToolEffect } from "@loomwork/effect-runtime";
+import { MCP_INVOKE_TOOL_ID } from "@loomwork/plugin-mcp";
+import type { TransientInvoker } from "@loomwork/ui-hydration";
 import { describe, expect, it } from "vitest";
 import { transientExecutor } from "./executor";
 

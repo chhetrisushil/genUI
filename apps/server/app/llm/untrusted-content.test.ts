@@ -1,6 +1,6 @@
-import { tainted } from "@loom/classify";
-import { EffectRuntime } from "@loom/effect-runtime";
-import { type LlmProvider, type LlmRequest, type LlmResponse, textOf } from "@loom/llm";
+import { tainted } from "@loomwork/classify";
+import { EffectRuntime } from "@loomwork/effect-runtime";
+import { type LlmProvider, type LlmRequest, type LlmResponse, textOf } from "@loomwork/llm";
 import { describe, expect, it } from "vitest";
 import { LLM_REPAIR, LLM_RESHAPE, registerLlmEffects } from "./effects";
 

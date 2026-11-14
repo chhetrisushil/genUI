@@ -1,6 +1,6 @@
 import type { CanonicalDataShape } from "@genui/shared";
-import type { Blueprint } from "@loom/blueprint-runtime";
-import { A2UI_VERSION } from "@loom/plugin-a2ui";
+import type { Blueprint } from "@loomwork/blueprint-runtime";
+import { A2UI_VERSION } from "@loomwork/plugin-a2ui";
 import { describe, expect, it } from "vitest";
 import { GENUI_CATALOG_ID, a2uiCatalogFor } from "../compose/catalogue";
 import {

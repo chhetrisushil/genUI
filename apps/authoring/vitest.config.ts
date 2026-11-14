@@ -10,6 +10,6 @@ export default defineConfig({
     include: ["src/**/*.test.ts"],
     // The linked loom-ui packages and Lit go through the same module graph as the app, or the
     // externalised copy and the inlined copy are two Lits.
-    server: { deps: { inline: [/@loom-ui\//, /^lit/, /^@lit\//] } },
+    server: { deps: { inline: [/@loomwork\/ui-/, /^lit/, /^@lit\//] } },
   },
 });

@@ -1,6 +1,6 @@
 // apps/server/app/authoring/text.ts
 import { type MessageLike, isLocalizedValue } from "@genui/i18n";
-import type { LocalizedText } from "@loom-ui/core";
+import type { LocalizedText } from "@loomwork/ui-core";
 import { toLocalizedText } from "../experience/text";
 
 // MessageLike → LocalizedText (spec §4.4: a bare string becomes `key = text`), reusing the

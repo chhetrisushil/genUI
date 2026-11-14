@@ -1,4 +1,4 @@
-import type { LogLifecycle } from "@loom/workflow-runtime";
+import type { LogLifecycle } from "@loomwork/workflow-runtime";
 import {
   DEFAULT_SCAN_BUDGET,
   MAX_STUCK_ABORTS,

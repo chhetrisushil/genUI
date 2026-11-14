@@ -1,7 +1,7 @@
 import { cpus } from "node:os";
-import { TypedFailure } from "@loom/core";
-import type { LlmProvider } from "@loom/llm";
-import { McpClient } from "@loom/plugin-mcp";
+import { TypedFailure } from "@loomwork/core";
+import type { LlmProvider } from "@loomwork/llm";
+import { McpClient } from "@loomwork/plugin-mcp";
 import { DOMAIN_MCP_SECRET_HEADER } from "./domain/mcpServer";
 import { domainMcpSecret } from "./http/auth";
 import { CorpusLlmProvider, corpusDirFromEnv } from "./llm/corpus";

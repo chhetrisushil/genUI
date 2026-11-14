@@ -5,7 +5,7 @@ import {
   findNode,
   isContainer,
   orderKeyBetween,
-} from "@loom-ui/core";
+} from "@loomwork/ui-core";
 
 /**
  * The salt every order key the SERVER mints is minted with: the author (loom-ui U4: two authors

@@ -1,4 +1,4 @@
-import { type Blueprint, blueprint$, cell, grid } from "@loom/blueprint-runtime";
+import { type Blueprint, blueprint$, cell, grid } from "@loomwork/blueprint-runtime";
 import { afterEach, describe, expect, it } from "vitest";
 import type { CanvasData, PreviewCanvas } from "./preview-canvas.js";
 import "./preview-canvas.js";

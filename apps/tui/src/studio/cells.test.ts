@@ -1,4 +1,4 @@
-import type { Blueprint, Widget } from "@loom/blueprint-runtime";
+import type { Blueprint, Widget } from "@loomwork/blueprint-runtime";
 import { describe, expect, it } from "vitest";
 import { cellsOf, groupCells } from "./cells.js";
 

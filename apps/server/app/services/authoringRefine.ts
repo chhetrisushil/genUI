@@ -1,4 +1,4 @@
-import type { LoomApp } from "@loom/app";
+import type { LoomApp } from "@loomwork/app";
 import { authorOpRefusal } from "../authoring/ops";
 import { RefineBlueprintFlow, type RefineBpFlowOutput } from "../flows/refine-blueprint/flow";
 import { newId } from "../store/db";

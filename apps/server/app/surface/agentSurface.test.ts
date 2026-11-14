@@ -1,6 +1,6 @@
 import type { AgentSurfaceState } from "@genui/shared";
-import { SURFACE_PATCH } from "@loom/agent-surface";
-import type { EventEnvelope } from "@loom/core";
+import { SURFACE_PATCH } from "@loomwork/agent-surface";
+import type { EventEnvelope } from "@loomwork/core";
 import { describe, expect, it } from "vitest";
 import { type A2UIPatch, foldSurface } from "./a2ui";
 import { agentPatchesFor, agentSurfaceId, answerToView } from "./agentSurface";

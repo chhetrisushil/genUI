@@ -1,11 +1,11 @@
-import { defineConfig } from "@loom/app";
-import type { EffectRuntime } from "@loom/effect-runtime";
-import { ProfilingEventStore } from "@loom/event-runtime";
-import { type ChildSupervisor, superviseChildren } from "@loom/orchestration";
-import { registerMcpInvoke } from "@loom/plugin-mcp";
-import { PostgresLeaseStore, PostgresTimerStore, postgresStorage } from "@loom/plugin-postgres";
-import type { SandboxEvalEffect } from "@loom/plugin-sandbox";
-import { registerSandboxEval } from "@loom/plugin-sandbox";
+import { defineConfig } from "@loomwork/app";
+import type { EffectRuntime } from "@loomwork/effect-runtime";
+import { ProfilingEventStore } from "@loomwork/event-runtime";
+import { type ChildSupervisor, superviseChildren } from "@loomwork/orchestration";
+import { registerMcpInvoke } from "@loomwork/plugin-mcp";
+import { PostgresLeaseStore, PostgresTimerStore, postgresStorage } from "@loomwork/plugin-postgres";
+import type { SandboxEvalEffect } from "@loomwork/plugin-sandbox";
+import { registerSandboxEval } from "@loomwork/plugin-sandbox";
 import { registerAgentLoopEffects } from "./agents/loop";
 import { DELEGATION_SECRET, capabilityAuthorizer } from "./capabilities/authz";
 import { capabilityChildFlows } from "./capabilities/registry";
@@ -52,7 +52,7 @@ export let effectRuntime: EffectRuntime | undefined;
 // biome-ignore lint/style/useConst: assigned inside defineConfig's registerEffects, read by main.ts.
 export let sandbox: SandboxEvalEffect | undefined;
 
-// Child-workflow supervision (@loom/orchestration): run-workflow's capability
+// Child-workflow supervision (@loomwork/orchestration): run-workflow's capability
 // steps call awaitChild, which records a spawn intent + suspends the parent; the
 // supervisor turns those into child executions and resumes the parent with each
 // child's output. It needs `app.runtime`, which defineConfig creates — so it is

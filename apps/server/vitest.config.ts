@@ -4,7 +4,7 @@ import { defineConfig } from "vitest/config";
 // suffix and are EXCLUDED here — they run under vitest.integration.config.ts
 // (`pnpm test:integration`) against a real Postgres.
 export default defineConfig({
-  // @loom/* publish require-only exports — resolve them the same way under Vite.
+  // @loomwork/* publish require-only exports — resolve them the same way under Vite.
   resolve: { conditions: ["require", "default"] },
   test: {
     environment: "node",

@@ -1,5 +1,5 @@
 import type { CanonicalDataShape } from "@genui/shared";
-import { TypedFailure } from "@loom/core";
+import { TypedFailure } from "@loomwork/core";
 import { describeEffectFailure, rethrowIfControl } from "../errors";
 import { builtinReshape } from "../experience/reshapers";
 import { type PlanIr, planToIr } from "../planner/plan";

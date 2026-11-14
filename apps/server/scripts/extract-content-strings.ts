@@ -3,7 +3,7 @@ import { SOURCE_LOCALE } from "@genui/i18n";
 import { DEFAULT_NAMESPACE } from "@genui/i18n/node";
 import type { TranslatableText } from "@genui/shared";
 import { collectDataText, collectExperienceText, mergeTranslatable } from "@genui/shared";
-import { migratePostgresStores } from "@loom/plugin-postgres";
+import { migratePostgresStores } from "@loomwork/plugin-postgres";
 import { Pool } from "pg";
 import { openToolSession } from "./boot-tools";
 

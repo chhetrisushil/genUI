@@ -1,5 +1,5 @@
 import * as path from "node:path";
-import { type Experience, walk } from "@loom-ui/core";
+import { type Experience, walk } from "@loomwork/ui-core";
 import { afterEach, describe, expect, it } from "vitest";
 import { offlineTools } from "../../../test/fixtures";
 import { buildHarness, runFlow } from "../../../test/loomHarness";

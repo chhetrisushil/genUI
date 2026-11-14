@@ -1,7 +1,7 @@
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import { runLlmProviderConformance } from "@loom/conformance";
-import type { LlmRequest } from "@loom/llm";
+import { runLlmProviderConformance } from "@loomwork/conformance";
+import type { LlmRequest } from "@loomwork/llm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { GeminiJsonProvider } from "./provider";
 

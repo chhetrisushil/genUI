@@ -2,6 +2,8 @@
 import type { MessageLike } from "@genui/i18n";
 import { isLocalizedValue } from "@genui/i18n";
 import type { FilterCatalogue } from "@genui/shared";
+import { canonicalJson } from "@loomwork/core";
+import { contentAddress } from "@loomwork/plugin-content";
 import {
   type ContainerNode,
   type Experience,
@@ -19,10 +21,8 @@ import {
   orderKeyAfterAll,
   replay,
   walk,
-} from "@loom-ui/core";
-import { seal } from "@loom-ui/core/log";
-import { canonicalJson } from "@loom/core";
-import { contentAddress } from "@loom/plugin-content";
+} from "@loomwork/ui-core";
+import { seal } from "@loomwork/ui-core/log";
 import type {
   PlanComponent,
   PlanLayout,

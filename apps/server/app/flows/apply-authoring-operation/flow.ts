@@ -1,6 +1,6 @@
-import { type Experience, type Finding, type Operation, applyAt } from "@loom-ui/core";
-import { flow$ } from "@loom/core";
-import type { FlowRunner, RegisteredFlow } from "@loom/workflow-runtime";
+import { flow$ } from "@loomwork/core";
+import { type Experience, type Finding, type Operation, applyAt } from "@loomwork/ui-core";
+import type { FlowRunner, RegisteredFlow } from "@loomwork/workflow-runtime";
 import { z } from "zod";
 
 // ── apply-authoring-operation ────────────────────────────────────────────────

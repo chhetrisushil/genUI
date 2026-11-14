@@ -1,7 +1,7 @@
 # `app/planner/` — `GenuiPlanner`: genUI behind loom-ui's `Planner` SPI
 
 `GenuiPlanner` (`genuiPlanner.ts`) implements loom-ui's `Planner` (`compose`/`revise`,
-`@loom-ui/planner`). It is genUI's existing generate/refine/repair prompts and
+`@loomwork/ui-planner`). It is genUI's existing generate/refine/repair prompts and
 plan validation, unchanged in behaviour, wrapped so that:
 
 - the whole plan — every model call, every tool sample, every sandbox proof —
@@ -70,7 +70,7 @@ flow id is the static anchor `grants.test.ts` reads). A caller-supplied `princip
 
 `compose` and `revise` each make **exactly one** `ctx.decide(decisionId, () => ...)`
 call. Everything that follows runs **inside** that decider, transiently
-(`@loom/effect-runtime`'s `invokeTransient`, ADR 0066 — the registered effect's
+(`@loomwork/effect-runtime`'s `invokeTransient`, ADR 0066 — the registered effect's
 middleware and the provider's own quota/retry handling run; nothing is
 journaled per call):
 
@@ -149,7 +149,7 @@ serve yesterday's "today" into tomorrow's dashboard.
 There are **two** separate "one entry per attempt" records in play, and they
 answer different questions:
 
-- **loom-ui's `AttemptTrace`** (`@loom-ui/planner`: `{ parsed, findings, usage? }`),
+- **loom-ui's `AttemptTrace`** (`@loomwork/ui-planner`: `{ parsed, findings, usage? }`),
   accumulated into `PlanReport.attempts`. **One entry per MODEL CALL** — a
   parse retry (the raw JSON failed the zod gate, asked again) is its own
   attempt, distinct from a validation retry (a well-formed plan whose data
@@ -235,7 +235,7 @@ change" as a failure.
 ## Drift repair: sample provenance
 
 Hydration detects **output drift** per provider **handle** when a reshaped
-value stops satisfying the widget's contract (`executeProvider`, `@loom-ui/hydration`,
+value stops satisfying the widget's contract (`executeProvider`, `@loomwork/ui-hydration`,
 with `captureSample: true`), and hands the planner a `DriftRecord[]` through
 `reviseForDrift`. `repair()` (`genuiPlanner.ts`) re-authors one QuickJS script
 per drifted handle from **that handle's own** raw sample — never a sibling's,
@@ -383,7 +383,7 @@ metering middleware in the stack for either path to be gated by.
 
 ## loom-ui pin
 
-genUI links `@loom-ui/*` via `pnpm.overrides` → `link:../loom-ui/packages/*`,
+genUI links `@loomwork/ui-*` via `pnpm.overrides` → `link:../loom-ui/packages/*`,
 pinned in CI by `LOOM_UI_REF` (`.github/workflows/ci.yml`; `10c3de7` at Part H, which contains
 G4 — a drifted provider's sample is keyed on the step that drifted — and G10/G11). It was
 `c8579c1` when this planner was written (usage helpers `readReportedUsage`/`addUsage`, per-handle

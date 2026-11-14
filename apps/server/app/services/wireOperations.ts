@@ -1,4 +1,4 @@
-import { Operation } from "@loom-ui/core";
+import { Operation } from "@loomwork/ui-core";
 import { UserFacingError } from "../errors";
 
 /** The refusal a legacy layout op gets: the message is an English catalogue key, translated at the route.
