@@ -365,7 +365,7 @@ field; `null` numeric/string cells reshape to `0`/`"null"`, both valid).
 
 ## loom-ui version
 
-genUI now installs `@loomwork/ui-*` from npm (`^0.1.0`, exact versions in `pnpm-lock.yaml`).
+genUI now installs `@loomwork/ui-*` from npm (the `next` dist-tag; exact versions in `pnpm-lock.yaml`).
 Before that it linked `link:../loom-ui/packages/*` through `pnpm.overrides`,
 pinned at `ea2c3a9` (Blueprint IR 2.2.0, ADR 0099 — container Layout `role`, the
 mechanism `WIZARD_ROLE` depends on). `apps/server/vitest.config.ts` excludes
