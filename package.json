@@ -39,14 +39,5 @@
     "@biomejs/biome": "1.9.4",
     "@playwright/test": "^1.61.1"
   },
-  "packageManager": "pnpm@10.10.0",
-  "pnpm": {
-    "overrides": {
-      "@loomwork/ui-core": "link:../loom-ui/packages/core",
-      "@loomwork/ui-hydration": "link:../loom-ui/packages/hydration",
-      "@loomwork/ui-planner": "link:../loom-ui/packages/planner",
-      "@loomwork/ui-renderer-lit": "link:../loom-ui/packages/renderer-lit",
-      "@loomwork/ui-renderer-terminal": "link:../loom-ui/packages/renderer-terminal"
-    }
-  }
+  "packageManager": "pnpm@10.10.0"
 }

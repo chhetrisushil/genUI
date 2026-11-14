@@ -17,12 +17,15 @@ const here = dirname(fileURLToPath(import.meta.url));
 const webRoot = resolve(here, "..");
 const authoringRoot = resolve(here, "../../authoring");
 
-/** `<repo>/packages/core/dist/esm/foo.js` -> { pkg: "<repo>/packages/core", esm: true, rel: "foo" } */
+/** `…/node_modules/@loomwork/ui-core/dist/esm/foo.js`
+ *    -> { pkg: "…/node_modules/@loomwork/ui-core", name: "ui-core", esm: true, rel: "foo" }.
+ * Duplicates are keyed on the package NAME, not its directory: pnpm can install one package
+ * into two store directories (different peer sets), and that is two copies too. */
 const LOOM_MODULE =
-  /^(.*?[\\/](?:loom|loom-ui)[\\/](?:packages|plugins)[\\/][^\\/]+)[\\/]dist[\\/](esm[\\/])?(.+?)\.m?js$/;
+  /^(.*?[\\/]node_modules[\\/]@loomwork[\\/]([^\\/]+))[\\/]dist[\\/](esm[\\/])?(.+?)\.m?js$/;
 
-/** Only a package that publishes BOTH builds can be bundled twice; an ESM-only one (loom-ui's
- * renderer-lit) has a single `dist/` and is exempt. */
+/** Only a package that publishes BOTH builds can be bundled twice; one with a single build
+ * (`@loomwork/ui-renderer-lit`) has a single `dist/` and is exempt. */
 const defaultPublishesEsm = (pkg: string): boolean => existsSync(resolve(pkg, "dist", "esm"));
 
 function findDualPackageCopies(
@@ -34,10 +37,10 @@ function findDualPackageCopies(
   for (const id of moduleIds) {
     const m = LOOM_MODULE.exec(id.split("?")[0]);
     if (!m) continue;
-    const [, pkg, esm, rel] = m;
+    const [, pkg, name, esm, rel] = m;
     if (!publishesEsm(pkg)) continue;
     if (!esm) problems.push(`CommonJS build bundled: ${id}`);
-    const key = `${pkg}::${rel.replace(/\\/g, "/")}`;
+    const key = `@loomwork/${name}::${rel.replace(/\\/g, "/")}`;
     const prior = seen.get(key);
     if (prior !== undefined) problems.push(`two copies of ${key}: ${prior} and ${id}`);
     else seen.set(key, id);
@@ -59,23 +62,25 @@ const moduleIdsOf = async (config: InlineConfig): Promise<string[]> => {
 };
 
 describe("the helper itself (it must be able to fail)", () => {
-  const esm = "/w/loom-ui/packages/core/dist/esm/browser.js";
-  const cjs = "/w/loom-ui/packages/core/dist/browser.js";
+  const nm = "/w/node_modules/.pnpm/@loomwork+ui-core@0.1.0/node_modules/@loomwork";
+  const esm = `${nm}/ui-core/dist/esm/browser.js`;
+  const cjs = `${nm}/ui-core/dist/browser.js`;
   it("accepts a pure-ESM graph", () => {
     expect(
-      findDualPackageCopies(
-        [esm, "/w/loom/packages/core/dist/esm/index.js", "/w/app/x.ts"],
-        () => true
-      )
+      findDualPackageCopies([esm, `${nm}/core/dist/esm/index.js`, "/w/app/x.ts"], () => true)
     ).toEqual([]);
   });
   it("flags a CommonJS module", () => {
     expect(findDualPackageCopies([cjs], () => true)).toEqual([`CommonJS build bundled: ${cjs}`]);
   });
   it("exempts a package that publishes no ESM build", () => {
+    expect(findDualPackageCopies([`${nm}/ui-renderer-lit/dist/a.js`], () => false)).toEqual([]);
+  });
+  it("flags one package installed in two store directories", () => {
+    const other = esm.replace("ui-core@0.1.0", "ui-core@0.1.0_lit@3.3.3");
     expect(
-      findDualPackageCopies(["/w/loom-ui/packages/renderer-lit/dist/a.js"], () => false)
-    ).toEqual([]);
+      findDualPackageCopies([esm, other], () => true).some((p) => p.startsWith("two copies of"))
+    ).toBe(true);
   });
   it("flags the same source present as CJS and ESM", () => {
     expect(
@@ -102,15 +107,13 @@ describe("one copy of every loom / loom-ui package per bundle", () => {
       const ids = await moduleIdsOf(config);
       // Not vacuous: the graph really contains both packages whose duplication matters.
       expect(
-        ids.some((i) => /loom-ui[\\/]packages[\\/]core[\\/]dist[\\/]esm[\\/]/.test(i)),
+        ids.some((i) => /@loomwork[\\/]ui-core[\\/]dist[\\/]esm[\\/]/.test(i)),
         "@loomwork/ui-core is not in the graph"
       ).toBe(true);
       // The loom side too, where the target reaches it (a missing dist/esm must not exempt it silently).
       for (const pkg of LOOM_PRESENT[name] ?? [])
         expect(
-          ids.some((i) =>
-            new RegExp(`loom[\\\\/]packages[\\\\/]${pkg}[\\\\/]dist[\\\\/]esm[\\\\/]`).test(i)
-          ),
+          ids.some((i) => new RegExp(`@loomwork[\\\\/]${pkg}[\\\\/]dist[\\\\/]esm[\\\\/]`).test(i)),
           `@loomwork/${pkg} is not in the graph as ESM`
         ).toBe(true);
       expect(findDualPackageCopies(ids)).toEqual([]);

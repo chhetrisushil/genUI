@@ -381,9 +381,10 @@ a provider or `FallbackProvider`, below the middleware layer, so it applies to
 a transient call exactly as it would to a durable one; there is simply no
 metering middleware in the stack for either path to be gated by.
 
-## loom-ui pin
+## loom-ui version
 
-genUI links `@loomwork/ui-*` via `pnpm.overrides` → `link:../loom-ui/packages/*`,
+genUI now installs `@loomwork/ui-*` from npm (`^0.1.0`, exact versions in `pnpm-lock.yaml`).
+Before that it linked `link:../loom-ui/packages/*` through `pnpm.overrides`,
 pinned in CI by `LOOM_UI_REF` (`.github/workflows/ci.yml`; `10c3de7` at Part H, which contains
 G4 — a drifted provider's sample is keyed on the step that drifted — and G10/G11). It was
 `c8579c1` when this planner was written (usage helpers `readReportedUsage`/`addUsage`, per-handle

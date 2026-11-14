@@ -11,79 +11,51 @@ setting does see [configuration.md](./configuration.md); for running it in produ
 | Node.js | 22 (what CI uses) | Anything older than 20.12 lacks `process.loadEnvFile`, which the server uses to read `.env`. The terminal studio also needs `--experimental-eventsource` (its scripts pass it). |
 | pnpm | 10.10.0 | Pinned by `packageManager` in `package.json`. `corepack enable` picks it up. |
 | Postgres | 17 locally | CI runs a 16 service. `pnpm db:local:start` needs the server binaries (`initdb`, `pg_ctl`, `psql`): `scripts/pg-local.sh` looks in `/Library/PostgreSQL/17/bin` and falls back to the ones on your `PATH`. |
-| Git | any | For the sibling checkouts below. |
 
 You do not need a Gemini key to run or test genUI: without one it serves deterministic offline
 dashboards (see [LLM](#env-minimum)).
 
-## The sibling layout
+## Dependencies
 
-genUI is an app built on two **unpublished** sibling repositories. It consumes them through
-filesystem links (`link:../loom-ui/...` in `pnpm.overrides`, `link:../../../loom/...` in
-`apps/server/package.json`), so all three must sit side by side:
+genUI is built on [loom](https://www.npmjs.com/package/@loomwork/core) (the durable-workflow
+framework) and loom-ui (the experience / rendering runtime). Both are published to npm under the
+`@loomwork` scope:
 
-```text
-workspace/
-├── loom/       the durable-workflow framework   (built: pnpm -r build)
-├── loom-ui/    the experience / rendering runtime (built: pnpm build)
-└── genUI/      this repo
-```
+| Source | Package names |
+|---|---|
+| loom | `@loomwork/<name>`, for example `@loomwork/core`, `@loomwork/agent-surface`, `@loomwork/cli` |
+| loom-ui | `@loomwork/ui-<name>`, for example `@loomwork/ui-core`, `@loomwork/ui-renderer-lit` |
+| loom plugins | `@loomwork/plugin-<name>` |
 
-Both siblings are consumed as **built** `dist/`, so a checkout that was never built, or whose
-source moved after the last build, fails with `TS2307` (typecheck) or `Failed to resolve entry for
-package` (vitest).
-
-### Which commits
-
-Two pins decide which sibling commits genUI is built and tested against. Only one is written in this
-repo.
-
-1. **loom-ui** is pinned by `LOOM_UI_REF` in `.github/workflows/ci.yml` (the `env:` block of the
-   `build-test` job):
-
-   ```bash
-   grep -E '^[[:space:]]*LOOM_UI_REF:' .github/workflows/ci.yml
-   ```
-
-2. **loom** is *not* pinned here. loom-ui's own workflow records the loom commit it was built and
-   tested against as a full 40-hex `LOOM_REF` line, and genUI's CI reads that value out of its loom-ui
-   checkout (the "Derive the loom revision from loom-ui's pin" step in `ci.yml`). It requires exactly
-   one such line and fails otherwise. Do the same locally, after checking out loom-ui at its pin:
-
-   ```bash
-   grep -E '^[[:space:]]*LOOM_REF:[[:space:]]*[0-9a-f]{40}[[:space:]]*$' \
-     ../loom-ui/.github/workflows/ci.yml
-   ```
-
-   Never add a second, independent loom pin in genUI: it could drift from the loom that loom-ui
-   actually ran against.
-
-Check each sibling out at its pin:
+Every package.json declares them as `^0.1.0`, and `pnpm-lock.yaml` records the exact versions,
+so a plain install is all you need. No sibling checkout is needed.
 
 ```bash
-cd ../loom-ui && git fetch && git checkout <LOOM_UI_REF>
-cd ../loom    && git fetch && git checkout <LOOM_REF from loom-ui>
+pnpm install --frozen-lockfile && pnpm build:libs
 ```
 
-Bumping `LOOM_UI_REF` is deliberate: check loom-ui out at the new commit, rebuild it (and loom at the
-`LOOM_REF` that commit carries), run the full suite here, then change the line in the same PR.
-
-### Build order
-
-Order matters: loom first, then loom-ui (its `dist` embeds types from loom's `.d.ts`), then genUI.
-
-```bash
-cd ../loom    && pnpm install --frozen-lockfile && pnpm -r build
-cd ../loom-ui && pnpm install --frozen-lockfile && pnpm build
-cd ../genUI   && pnpm install --frozen-lockfile && pnpm build:libs
-```
+To move to a newer loom or loom-ui, bump the range (or run `pnpm update '@loomwork/*'`), run the
+full suite, and commit the lockfile change in the same PR.
 
 `pnpm build:libs` builds the `packages/*` libraries (`@genui/shared`, `@genui/client`,
 `@genui/i18n`). Each is consumed from its `dist/` (its `types` and `exports` point there), so a
 fresh checkout cannot typecheck or test until they are built. `pnpm typecheck`, `pnpm test` and
 `pnpm test:integration` run it for you; running `pnpm -r typecheck` or `pnpm -r test` directly
-skips it and fails with `TS2307`. If you later edit loom or loom-ui source, rebuild that sibling
-before genUI sees the change.
+skips it and fails with `TS2307`.
+
+### Optional: developing against a local loom or loom-ui checkout
+
+This is only for trying an unreleased loom or loom-ui change in genUI; it is never committed. Build
+the checkout (loom: `pnpm -r build`; loom-ui: `pnpm build`, after loom), then point genUI at it
+with a temporary `pnpm.overrides` entry in the root `package.json`, for example:
+
+```json
+"pnpm": { "overrides": { "@loomwork/ui-core": "link:../loom-ui/packages/core" } }
+```
+
+Run `pnpm install`, test, then remove the override and run `pnpm install` again before committing,
+so neither `package.json` nor `pnpm-lock.yaml` carries a `link:`. Clear `node_modules/.vite` after
+switching between a linked and a published copy: vitest's cache can keep resolving the old one.
 
 ## Env minimum
 
@@ -237,8 +209,7 @@ See [operations.md](./operations.md#operator-commands) for how to read them.
 | Symptom | Cause and fix |
 |---|---|
 | `TS2307` on `@genui/shared`, `@genui/client`, `@genui/i18n`; vitest `Failed to resolve entry for package` | The `packages/*` libraries have no `dist/`. Run `pnpm build:libs`, or use `pnpm typecheck` / `pnpm test`, which do. Do not call `pnpm -r typecheck` directly on a fresh checkout. |
-| `TS2307` or "Cannot find module" on `@loomwork/...` or `@loomwork/ui-...` | A sibling is unbuilt, or built from a different commit than the pin. Check it out at its pin ([Which commits](#which-commits)), reinstall and rebuild it. After editing sibling source, rebuild that sibling: its tests and genUI's read `dist`, and the source maps point at pre-edit line numbers, so the failure looks mysterious. |
-| `pnpm install` cannot resolve `link:../loom-ui/...` | The siblings are not next to the checkout (`../loom`, `../loom-ui`). Note a git worktree must sit beside them too. |
+| `TS2307` or "Cannot find module" on `@loomwork/...` or `@loomwork/ui-...` | `node_modules` is stale or was installed while a local `link:` override was in place. Run `pnpm install --frozen-lockfile`, and clear `node_modules/.vite` if vitest still resolves the old copy. |
 | `Postgres unreachable at localhost:5432` while your cluster runs on 5433 (or the reverse) | Port mismatch between `.env` (`DATABASE_URL_*`) and the server you started. See [the port rule](#postgres). |
 | `db:setup` fails to connect, or silently sets up the wrong server | It defaults to :5432. Run `PGPORT=5433 pnpm db:setup` for the local cluster; read the `==> Target Postgres:` line. |
 | `db:setup` fails with a password error | Set `PGSUPERPASS` (and `PGSUPERUSER` if it is not `postgres`). |

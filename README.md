@@ -3,12 +3,11 @@
 Natural-language intent → LLM-composed dashboards over MCP tools → compiled deterministic blueprints
 (LLM-free reloads) → refine, share, fork.
 
-Built on the [loom](../loom) framework and the [loom-ui](../loom-ui) experience runtime (both
-unpublished; consumed via pnpm `link:` from sibling checkouts). A dashboard or an authored blueprint is
+Built on the loom framework and the loom-ui experience runtime, both installed from npm
+(`@loomwork/*` and `@loomwork/ui-*`). A dashboard or an authored blueprint is
 a sealed loom-ui **Experience**; genUI has no private view model of its own (the legacy layout and
 manifest model, `gx-*` elements, `@genui/ui-sdk`, `widgets-lit` and `renderer-terminal` were removed in
-6.3 and are held gone by the fitness tests in [TESTING.md](./TESTING.md#fitness-guards)). loom is
-pinned through loom-ui's own `LOOM_REF`; do not pin it separately.
+6.3 and are held gone by the fitness tests in [TESTING.md](./TESTING.md#fitness-guards)).
 
 ## What it does
 
@@ -33,7 +32,7 @@ pinned through loom-ui's own `LOOM_REF`; do not pin it separately.
 
 | Read this | For |
 |---|---|
-| [docs/getting-started.md](./docs/getting-started.md) | Prerequisites, sibling checkouts and pins, build order, Postgres, ports and databases, running and testing, troubleshooting |
+| [docs/getting-started.md](./docs/getting-started.md) | Prerequisites, dependencies, Postgres, ports and databases, running and testing, troubleshooting |
 | [docs/user-guide.md](./docs/user-guide.md) | Signing in, generating, refining, sharing and roles, publishing, embedding and SSO, filters, approvals, Slack, MCP Apps |
 | [docs/configuration.md](./docs/configuration.md) | Every environment variable: default, production need, secret, where it is read |
 | [docs/operations.md](./docs/operations.md) | Topology, secrets and rotation, proxy and TLS, `loom:doctor` / census / recover, backup and restore, the legacy boot guard |
@@ -61,8 +60,8 @@ pinned through loom-ui's own `LOOM_REF`; do not pin it separately.
 
 ## Quick start
 
-Needs `../loom` and `../loom-ui` checked out at their pins and built, Node 22, pnpm 10.10.0 and
-Postgres. Details and the pins are in [docs/getting-started.md](./docs/getting-started.md).
+Needs Node 22, pnpm 10.10.0 and Postgres. Details are in
+[docs/getting-started.md](./docs/getting-started.md).
 
 ```bash
 cp .env.example .env           # leave GEMINI_API_KEY empty for offline mode

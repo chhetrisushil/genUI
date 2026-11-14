@@ -5,13 +5,9 @@ on:
     branches: [main]
   pull_request:
 
-# genUI consumes loom and loom-ui via filesystem links, so CI checks out three
-# siblings: `<workspace>/genUI` + `<workspace>/loom-ui` + `<workspace>/loom`.
-# loom-ui is pinned by `LOOM_UI_REF`; loom is derived from loom-ui's own
-# `LOOM_REF` (loom-ui's CI records the loom commit it was built and tested
-# against, so a second independent loom pin here cannot drift from it). Both
-# loom and loom-ui are separate private repos, both read with the repo/org
-# secret `LOOM_REPO_TOKEN` (a PAT or fine-grained token scoped to both repos).
+# genUI consumes loom, loom-ui and their plugins as published npm packages
+# (`@loomwork/*`, `@loomwork/ui-*`, `@loomwork/plugin-*`), resolved through
+# pnpm-lock.yaml like any other dependency. No sibling checkout is needed.
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -35,10 +31,6 @@ jobs:
           --health-interval 5s --health-timeout 5s --health-retries 10
 
     env:
-      # The loom-ui commit genUI is built and tested against. Bump deliberately: check
-      # ../loom-ui out at the new commit, rebuild it (and ../loom at ITS LOOM_REF), run
-      # the full suite here, then change this line in the same PR.
-      LOOM_UI_REF: 32de38d248eb6cffa3da4e8282126d4ab984ca75
       # Hermetic: no live Gemini — deterministic OfflineLlmProvider.
       GENUI_LLM_OFFLINE: "1"
       # Test DBs on the service (port 5432 here — the local dev cluster uses 5433).
@@ -55,47 +47,6 @@ jobs:
         with:
           path: genUI
 
-      # loom-ui is the framework genUI's dashboard path runs on; it is pinned here.
-      # loom is NOT pinned here: loom-ui's own workflow records the loom commit it was
-      # built and tested against (`LOOM_REF` in loom-ui/.github/workflows/ci.yml), and
-      # that value is read out of the checkout below — one source of truth, so a second
-      # loom pin cannot drift from the one loom-ui actually ran against.
-      - name: Checkout loom-ui (sibling dependency, pinned)
-        uses: actions/checkout@v4
-        with:
-          repository: chhetrisushil/loom-ui
-          ref: ${{ env.LOOM_UI_REF }}
-          token: ${{ secrets.LOOM_REPO_TOKEN }}
-          path: loom-ui
-
-      - name: Derive the loom revision from loom-ui's pin
-        id: loom
-        run: |
-          file=loom-ui/.github/workflows/ci.yml
-          # POSIX [[:space:]], not \s: \s is a GNU extension and this script
-          # must behave the same under BSD and GNU grep/sed.
-          pattern='^[[:space:]]*LOOM_REF:[[:space:]]*[0-9a-f]{40}[[:space:]]*$'
-          count=$(grep -Ec "$pattern" "$file")
-          if [ "$count" -ne 1 ]; then
-            echo "::error::Expected exactly one full-sha LOOM_REF line in $file to derive the loom pin (loom-ui @ ${LOOM_UI_REF}) from, found $count" >&2
-            exit 1
-          fi
-          sha=$(grep -E "$pattern" "$file" | sed -E "s/.*LOOM_REF:[[:space:]]*([0-9a-f]{40}).*/\1/")
-          if ! printf '%s' "$sha" | grep -Eq '^[0-9a-f]{40}$'; then
-            echo "::error::Derived loom sha from $file (loom-ui @ ${LOOM_UI_REF}) is not exactly 40 lowercase hex characters: '$sha'" >&2
-            exit 1
-          fi
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
-          echo "loom @ $sha (derived from loom-ui @ ${LOOM_UI_REF})"
-
-      - name: Checkout loom (sibling dependency, at loom-ui's pin)
-        uses: actions/checkout@v4
-        with:
-          repository: chhetrisushil/loom
-          ref: ${{ steps.loom.outputs.sha }}
-          token: ${{ secrets.LOOM_REPO_TOKEN }}
-          path: loom
-
       - uses: pnpm/action-setup@v4
         with:
           version: 10.10.0
@@ -104,66 +55,7 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-          cache-dependency-path: |
-            genUI/pnpm-lock.yaml
-            loom/pnpm-lock.yaml
-            loom-ui/pnpm-lock.yaml
-
-      # ── Cache loom's compiled output ─────────────────────────────────────
-      # Building loom from source is 138s of a ~470s job, and it produces the
-      # same bytes every time unless loom itself moved. Keyed on loom's exact
-      # commit, so a hit is precisely what the build would have written.
-      #
-      # NO `restore-keys`. A near-miss would hand this job a `dist` built from a
-      # DIFFERENT loom commit while `pnpm install` wired up the current one —
-      # the resulting failure looks like a genUI bug and is nothing of the sort.
-      # An exact hit or a full rebuild; nothing in between.
-      - name: Restore the loom build
-        id: loom-dist
-        uses: actions/cache@v4
-        with:
-          # genUI links packages/*, plugins/* AND tools/{cli,compiler} — the
-          # last two are what `loom:doctor` runs, so omitting them would cache a
-          # tree that installs fine and then fails at the doctor step.
-          path: |
-            loom/packages/*/dist
-            loom/plugins/*/dist
-            loom/tools/*/dist
-          key: loom-dist-${{ runner.os }}-node22-${{ steps.loom.outputs.sha }}
-
-      # loom must be installed + built (genUI imports its compiled `dist`).
-      # `pnpm install` runs EITHER WAY: the cache carries build output, not
-      # node_modules, so the symlink farm is always built fresh against the
-      # lockfile rather than restored in a state pnpm did not create.
-      - name: Build loom
-        working-directory: loom
-        run: |
-          pnpm install --frozen-lockfile
-          if [ "${{ steps.loom-dist.outputs.cache-hit }}" = "true" ]; then
-            echo "loom @ ${{ steps.loom.outputs.sha }} restored from cache — skipping build"
-          else
-            pnpm -r build
-          fi
-
-      # loom-ui's compiled output, keyed on BOTH commits: loom-ui's dist embeds types from
-      # loom's .d.ts, so a loom move with an unchanged loom-ui is still a rebuild. No
-      # restore-keys, for the same reason as the loom cache above.
-      - name: Restore the loom-ui build
-        id: loom-ui-dist
-        uses: actions/cache@v4
-        with:
-          path: loom-ui/packages/*/dist
-          key: loom-ui-dist-${{ runner.os }}-node22-${{ env.LOOM_UI_REF }}-${{ steps.loom.outputs.sha }}
-
-      - name: Build loom-ui
-        working-directory: loom-ui
-        run: |
-          pnpm install --frozen-lockfile
-          if [ "${{ steps.loom-ui-dist.outputs.cache-hit }}" = "true" ]; then
-            echo "loom-ui @ ${LOOM_UI_REF} restored from cache — skipping build"
-          else
-            pnpm build
-          fi
+          cache-dependency-path: genUI/pnpm-lock.yaml
 
       - name: Install genUI
         working-directory: genUI

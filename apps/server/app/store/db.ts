@@ -45,11 +45,11 @@ export const domainDb = new Pool({ connectionString: DOMAIN_DB_URL, ...POOL_OPTS
  * and the durable timer store.
  *
  * It MUST come from loom's own `postgresPool`, not from `new Pool(...)` here. loom's
- * `toPool` dispatches on `config instanceof Pool` against the `pg` IT resolved, and
- * genUI resolves a second, identical copy from its own node_modules (`pg@8.22.0` in
- * both stores — the two `Pool` constructors are not the same function object, because
- * loom is consumed via `link:` to a sibling checkout). A pool built here therefore fails
- * that check. Loom now refuses such a pool with an explanatory error; before that fix it
+ * `toPool` dispatches on `config instanceof Pool` against the `pg` IT resolved. When
+ * loom was linked from a sibling checkout, genUI resolved a second, identical copy
+ * (`pg@8.22.0` in both stores, two different `Pool` constructors), and a pool built here
+ * failed that check. Installed from npm, pnpm currently dedupes both to one `pg`, but
+ * nothing guarantees it: a diverging `pg` range on either side brings the second copy back. Loom now refuses such a pool with an explanatory error; before that fix it
  * fell through to the PoolConfig branch and was spread into `new Pool(ourPoolObject)`,
  * surfacing far away as `ERR_INVALID_ARG_TYPE` inside pg's startup packet.
  *

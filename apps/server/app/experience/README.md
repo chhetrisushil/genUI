@@ -363,9 +363,10 @@ value contracts accept "no data yet" without a caller having to special-case it
 (an empty array reshapes to `[]`, which satisfies every array-valued contract
 field; `null` numeric/string cells reshape to `0`/`"null"`, both valid).
 
-## loom-ui pin
+## loom-ui version
 
-genUI links `@loomwork/ui-*` via `pnpm.overrides` → `link:../loom-ui/packages/*`,
+genUI now installs `@loomwork/ui-*` from npm (`^0.1.0`, exact versions in `pnpm-lock.yaml`).
+Before that it linked `link:../loom-ui/packages/*` through `pnpm.overrides`,
 pinned at `ea2c3a9` (Blueprint IR 2.2.0, ADR 0099 — container Layout `role`, the
 mechanism `WIZARD_ROLE` depends on). `apps/server/vitest.config.ts` excludes
 `.loom/**` from unit runs (B0) so `loom-compile` output never leaks into the

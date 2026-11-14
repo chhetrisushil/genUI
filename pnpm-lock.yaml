@@ -4,13 +4,6 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
-overrides:
-  '@loomwork/ui-core': link:../loom-ui/packages/core
-  '@loomwork/ui-hydration': link:../loom-ui/packages/hydration
-  '@loomwork/ui-planner': link:../loom-ui/packages/planner
-  '@loomwork/ui-renderer-lit': link:../loom-ui/packages/renderer-lit
-  '@loomwork/ui-renderer-terminal': link:../loom-ui/packages/renderer-terminal
-
 importers:
 
   .:
@@ -36,21 +29,21 @@ importers:
       '@genui/shared':
         specifier: workspace:*
         version: link:../../packages/shared
-      '@loomwork/ui-core':
-        specifier: link:../../../loom-ui/packages/core
-        version: link:../../../loom-ui/packages/core
-      '@loomwork/ui-hydration':
-        specifier: link:../../../loom-ui/packages/hydration
-        version: link:../../../loom-ui/packages/hydration
-      '@loomwork/ui-renderer-lit':
-        specifier: link:../../../loom-ui/packages/renderer-lit
-        version: link:../../../loom-ui/packages/renderer-lit
       '@loomwork/blueprint-runtime':
-        specifier: link:../../../loom/packages/blueprint-runtime
-        version: link:../../../loom/packages/blueprint-runtime
+        specifier: ^0.1.0
+        version: 0.1.0
       '@loomwork/projection-runtime':
-        specifier: link:../../../loom/packages/projection-runtime
-        version: link:../../../loom/packages/projection-runtime
+        specifier: ^0.1.0
+        version: 0.1.0
+      '@loomwork/ui-core':
+        specifier: ^0.1.0
+        version: 0.1.0
+      '@loomwork/ui-hydration':
+        specifier: ^0.1.0
+        version: 0.1.0
+      '@loomwork/ui-renderer-lit':
+        specifier: ^0.1.0
+        version: 0.1.0
       lit:
         specifier: ^3.2.1
         version: 3.3.3
@@ -76,81 +69,81 @@ importers:
       '@genui/shared':
         specifier: workspace:*
         version: link:../../packages/shared
-      '@loomwork/ui-core':
-        specifier: link:../../../loom-ui/packages/core
-        version: link:../../../loom-ui/packages/core
-      '@loomwork/ui-hydration':
-        specifier: link:../../../loom-ui/packages/hydration
-        version: link:../../../loom-ui/packages/hydration
-      '@loomwork/ui-planner':
-        specifier: link:../../../loom-ui/packages/planner
-        version: link:../../../loom-ui/packages/planner
       '@loomwork/agent':
-        specifier: link:../../../loom/packages/agent
-        version: link:../../../loom/packages/agent
+        specifier: ^0.1.0
+        version: 0.1.0
       '@loomwork/agent-surface':
-        specifier: link:../../../loom/packages/agent-surface
-        version: link:../../../loom/packages/agent-surface
+        specifier: ^0.1.0
+        version: 0.1.0(@loomwork/workflow-runtime@0.1.0)
       '@loomwork/app':
-        specifier: link:../../../loom/packages/app
-        version: link:../../../loom/packages/app
+        specifier: ^0.1.0
+        version: 0.1.0
       '@loomwork/blueprint-runtime':
-        specifier: link:../../../loom/packages/blueprint-runtime
-        version: link:../../../loom/packages/blueprint-runtime
+        specifier: ^0.1.0
+        version: 0.1.0
       '@loomwork/capability':
-        specifier: link:../../../loom/packages/capability
-        version: link:../../../loom/packages/capability
+        specifier: ^0.1.0
+        version: 0.1.0
       '@loomwork/classify':
-        specifier: link:../../../loom/packages/classify
-        version: link:../../../loom/packages/classify
+        specifier: ^0.1.0
+        version: 0.1.0
       '@loomwork/core':
-        specifier: link:../../../loom/packages/core
-        version: link:../../../loom/packages/core
+        specifier: ^0.1.0
+        version: 0.1.0
       '@loomwork/effect-runtime':
-        specifier: link:../../../loom/packages/effect-runtime
-        version: link:../../../loom/packages/effect-runtime
+        specifier: ^0.1.0
+        version: 0.1.0
       '@loomwork/event-runtime':
-        specifier: link:../../../loom/packages/event-runtime
-        version: link:../../../loom/packages/event-runtime
+        specifier: ^0.1.0
+        version: 0.1.0
       '@loomwork/llm':
-        specifier: link:../../../loom/packages/llm
-        version: link:../../../loom/packages/llm
+        specifier: ^0.1.0
+        version: 0.1.0
       '@loomwork/middleware':
-        specifier: link:../../../loom/packages/middleware
-        version: link:../../../loom/packages/middleware
+        specifier: ^0.1.0
+        version: 0.1.0
       '@loomwork/orchestration':
-        specifier: link:../../../loom/packages/orchestration
-        version: link:../../../loom/packages/orchestration
+        specifier: ^0.1.0
+        version: 0.1.0
       '@loomwork/planner':
-        specifier: link:../../../loom/packages/planner
-        version: link:../../../loom/packages/planner
+        specifier: ^0.1.0
+        version: 0.1.0
       '@loomwork/plugin-a2ui':
-        specifier: link:../../../loom/plugins/a2ui
-        version: link:../../../loom/plugins/a2ui
+        specifier: ^0.1.0
+        version: 0.1.0(@loomwork/workflow-runtime@0.1.0)
       '@loomwork/plugin-content':
-        specifier: link:../../../loom/plugins/content
-        version: link:../../../loom/plugins/content
+        specifier: ^0.1.0
+        version: 0.1.0
       '@loomwork/plugin-mcp':
-        specifier: link:../../../loom/plugins/mcp
-        version: link:../../../loom/plugins/mcp
+        specifier: ^0.1.0
+        version: 0.1.0
       '@loomwork/plugin-postgres':
-        specifier: link:../../../loom/plugins/postgres
-        version: link:../../../loom/plugins/postgres
+        specifier: ^0.1.0
+        version: 0.1.0
       '@loomwork/plugin-sandbox':
-        specifier: link:../../../loom/plugins/sandbox
-        version: link:../../../loom/plugins/sandbox
+        specifier: ^0.1.0
+        version: 0.1.0
       '@loomwork/projection-runtime':
-        specifier: link:../../../loom/packages/projection-runtime
-        version: link:../../../loom/packages/projection-runtime
+        specifier: ^0.1.0
+        version: 0.1.0
       '@loomwork/snapshot-runtime':
-        specifier: link:../../../loom/packages/snapshot-runtime
-        version: link:../../../loom/packages/snapshot-runtime
+        specifier: ^0.1.0
+        version: 0.1.0
+      '@loomwork/ui-core':
+        specifier: ^0.1.0
+        version: 0.1.0
+      '@loomwork/ui-hydration':
+        specifier: ^0.1.0
+        version: 0.1.0
+      '@loomwork/ui-planner':
+        specifier: ^0.1.0
+        version: 0.1.0
       '@loomwork/verify':
-        specifier: link:../../../loom/packages/verify
-        version: link:../../../loom/packages/verify
+        specifier: ^0.1.0
+        version: 0.1.0
       '@loomwork/workflow-runtime':
-        specifier: link:../../../loom/packages/workflow-runtime
-        version: link:../../../loom/packages/workflow-runtime
+        specifier: ^0.1.0
+        version: 0.1.0
       '@resvg/resvg-js':
         specifier: ^2.6.2
         version: 2.6.2
@@ -162,14 +155,14 @@ importers:
         version: 3.25.76
     devDependencies:
       '@loomwork/cli':
-        specifier: link:../../../loom/tools/cli
-        version: link:../../../loom/tools/cli
+        specifier: ^0.1.0
+        version: 0.1.0(vite@5.4.21(@types/node@22.20.1))
       '@loomwork/compiler':
-        specifier: link:../../../loom/tools/compiler
-        version: link:../../../loom/tools/compiler
+        specifier: ^0.1.0
+        version: 0.1.0(vite@5.4.21(@types/node@22.20.1))
       '@loomwork/conformance':
-        specifier: link:../../../loom/packages/conformance
-        version: link:../../../loom/packages/conformance
+        specifier: ^0.1.0
+        version: 0.1.0(vitest@2.1.9(@types/node@22.20.1)(happy-dom@20.11.12)(jsdom@30.0.1))
       '@types/jsdom':
         specifier: ^30.0.0
         version: 30.0.0
@@ -209,21 +202,21 @@ importers:
       '@genui/shared':
         specifier: workspace:*
         version: link:../../packages/shared
-      '@loomwork/ui-core':
-        specifier: link:../../../loom-ui/packages/core
-        version: link:../../../loom-ui/packages/core
-      '@loomwork/ui-hydration':
-        specifier: link:../../../loom-ui/packages/hydration
-        version: link:../../../loom-ui/packages/hydration
-      '@loomwork/ui-renderer-terminal':
-        specifier: link:../../../loom-ui/packages/renderer-terminal
-        version: link:../../../loom-ui/packages/renderer-terminal
       '@loomwork/blueprint-runtime':
-        specifier: link:../../../loom/packages/blueprint-runtime
-        version: link:../../../loom/packages/blueprint-runtime
+        specifier: ^0.1.0
+        version: 0.1.0
       '@loomwork/projection-runtime':
-        specifier: link:../../../loom/packages/projection-runtime
-        version: link:../../../loom/packages/projection-runtime
+        specifier: ^0.1.0
+        version: 0.1.0
+      '@loomwork/ui-core':
+        specifier: ^0.1.0
+        version: 0.1.0
+      '@loomwork/ui-hydration':
+        specifier: ^0.1.0
+        version: 0.1.0
+      '@loomwork/ui-renderer-terminal':
+        specifier: ^0.1.0
+        version: 0.1.0
       ink:
         specifier: ^7.1.1
         version: 7.1.1(@types/react@19.2.17)(react-devtools-core@6.1.5)(react@19.2.7)
@@ -273,21 +266,21 @@ importers:
       '@genui/shared':
         specifier: workspace:*
         version: link:../../packages/shared
-      '@loomwork/ui-core':
-        specifier: link:../../../loom-ui/packages/core
-        version: link:../../../loom-ui/packages/core
-      '@loomwork/ui-hydration':
-        specifier: link:../../../loom-ui/packages/hydration
-        version: link:../../../loom-ui/packages/hydration
-      '@loomwork/ui-renderer-lit':
-        specifier: link:../../../loom-ui/packages/renderer-lit
-        version: link:../../../loom-ui/packages/renderer-lit
       '@loomwork/blueprint-runtime':
-        specifier: link:../../../loom/packages/blueprint-runtime
-        version: link:../../../loom/packages/blueprint-runtime
+        specifier: ^0.1.0
+        version: 0.1.0
       '@loomwork/projection-runtime':
-        specifier: link:../../../loom/packages/projection-runtime
-        version: link:../../../loom/packages/projection-runtime
+        specifier: ^0.1.0
+        version: 0.1.0
+      '@loomwork/ui-core':
+        specifier: ^0.1.0
+        version: 0.1.0
+      '@loomwork/ui-hydration':
+        specifier: ^0.1.0
+        version: 0.1.0
+      '@loomwork/ui-renderer-lit':
+        specifier: ^0.1.0
+        version: 0.1.0
       lit:
         specifier: ^3.2.1
         version: 3.3.3
@@ -313,18 +306,18 @@ importers:
       '@genui/shared':
         specifier: workspace:*
         version: link:../shared
-      '@loomwork/ui-core':
-        specifier: link:../../../loom-ui/packages/core
-        version: link:../../../loom-ui/packages/core
-      '@loomwork/ui-hydration':
-        specifier: link:../../../loom-ui/packages/hydration
-        version: link:../../../loom-ui/packages/hydration
       '@loomwork/blueprint-runtime':
-        specifier: link:../../../loom/packages/blueprint-runtime
-        version: link:../../../loom/packages/blueprint-runtime
+        specifier: ^0.1.0
+        version: 0.1.0
       '@loomwork/projection-runtime':
-        specifier: link:../../../loom/packages/projection-runtime
-        version: link:../../../loom/packages/projection-runtime
+        specifier: ^0.1.0
+        version: 0.1.0
+      '@loomwork/ui-core':
+        specifier: ^0.1.0
+        version: 0.1.0
+      '@loomwork/ui-hydration':
+        specifier: ^0.1.0
+        version: 0.1.0
       lit:
         specifier: ^3.2.1
         version: 3.3.3
@@ -353,15 +346,15 @@ importers:
       '@genui/i18n':
         specifier: workspace:*
         version: link:../i18n
-      '@loomwork/ui-core':
-        specifier: link:../../../loom-ui/packages/core
-        version: link:../../../loom-ui/packages/core
-      '@loomwork/ui-hydration':
-        specifier: link:../../../loom-ui/packages/hydration
-        version: link:../../../loom-ui/packages/hydration
       '@loomwork/blueprint-runtime':
-        specifier: link:../../../loom/packages/blueprint-runtime
-        version: link:../../../loom/packages/blueprint-runtime
+        specifier: ^0.1.0
+        version: 0.1.0
+      '@loomwork/ui-core':
+        specifier: ^0.1.0
+        version: 0.1.0
+      '@loomwork/ui-hydration':
+        specifier: ^0.1.0
+        version: 0.1.0
       zod:
         specifier: ^3.23.8
         version: 3.25.76
@@ -820,6 +813,21 @@ packages:
     resolution: {integrity: sha512-+Sg6GCR/wy1oSmQDFq4LQDAhm3ETKnorxN+y5nbLULOR3P0c14f2Wurzj3/xqPXtasLFfHd5iRFQ7AJt4KH2cw==}
     engines: {node: '>=8'}
 
+  '@jitl/quickjs-ffi-types@0.31.0':
+    resolution: {integrity: sha512-1yrgvXlmXH2oNj3eFTrkwacGJbmM0crwipA3ohCrjv52gBeDaD7PsTvFYinlAnqU8iPME3LGP437yk05a2oejw==}
+
+  '@jitl/quickjs-wasmfile-debug-asyncify@0.31.0':
+    resolution: {integrity: sha512-YkdzQdr1uaftFhgEnTRjTTZHk2SFZdpWO7XhOmRVbi6CEVsH9g5oNF8Ta1q3OuSJHRwwT8YsuR1YzEiEIJEk6w==}
+
+  '@jitl/quickjs-wasmfile-debug-sync@0.31.0':
+    resolution: {integrity: sha512-8XvloaaWBONqcHXYs5tWOjdhQVxzULilIfB2hvZfS6S+fI4m2+lFiwQy7xeP8ExHmiZ7D8gZGChNkdLgjGfknw==}
+
+  '@jitl/quickjs-wasmfile-release-asyncify@0.31.0':
+    resolution: {integrity: sha512-uz0BbQYTxNsFkvkurd7vk2dOg57ElTBLCuvNtRl4rgrtbC++NIndD5qv2+AXb6yXDD3Uy1O2PCwmoaH0eXgEOg==}
+
+  '@jitl/quickjs-wasmfile-release-sync@0.31.0':
+    resolution: {integrity: sha512-hYduecOByj9AsAfsJhZh5nA6exokmuFC8cls39+lYmTCGY51bgjJJJwReEu7Ff7vBWaQCL6TeDdVlnp2WYz0jw==}
+
   '@jridgewell/gen-mapping@0.3.13':
     resolution: {integrity: sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA==}
 
@@ -838,6 +846,244 @@ packages:
 
   '@lit/reactive-element@2.1.2':
     resolution: {integrity: sha512-pbCDiVMnne1lYUIaYNN5wrwQXDtHaYtg7YEFPeW+hws6U47WeFvISGUWekPGKWOP1ygrs0ef0o1VJMk1exos5A==}
+
+  '@loomwork/agent-surface@0.1.0':
+    resolution: {integrity: sha512-MCc/EwTE3b0aAvDbrUQfCpkHTacl8PjVq44Ln86tOFYtLdJMcVsQoLRpOaNreJs8Oic2SU5cFoXocTurX+vaww==}
+    engines: {node: '>=20.0.0'}
+    peerDependencies:
+      '@loomwork/workflow-runtime': ^0.1.0
+    peerDependenciesMeta:
+      '@loomwork/workflow-runtime':
+        optional: true
+
+  '@loomwork/agent@0.1.0':
+    resolution: {integrity: sha512-tlbD3YVvx5WNMkiGgQ9ztMUNMxB6n2wZx2FLlCXi8dGKEYE5zLQgySKu3YPfmaINaWR8EIoa9h5vWAYcqpUoQQ==}
+    engines: {node: '>=20.0.0'}
+
+  '@loomwork/analytics@0.1.0':
+    resolution: {integrity: sha512-SA5xWNysF+HiILoBeoFZLhC76L4T7UnyhkYBMMvswUSXmCd4gj9CK15zvL+/LjjYq2jxY65V0pMNDySC/uTL9A==}
+    engines: {node: '>=20.0.0'}
+
+  '@loomwork/app@0.1.0':
+    resolution: {integrity: sha512-UUyxjj9p/+VbNncto+VGZ94+usicvOkdTKirEubIY6joxB1Rodm5uT0qjQCjE//7aNd8QSHfzL+D/WzHZzywOQ==}
+    engines: {node: '>=20.0.0'}
+
+  '@loomwork/appgen@0.1.0':
+    resolution: {integrity: sha512-bgYlrg4A6N8r/VGLpRsuaXvV4j+eaU+yQ0u3ExoAjEUaRYKvFjOdubPh3ZM00gfd7TKDxV6eo9Kh0Cru3wF2aA==}
+    engines: {node: '>=20.0.0'}
+
+  '@loomwork/blueprint-runtime@0.1.0':
+    resolution: {integrity: sha512-GsljYdbEh6Hvyv1HYA1MmdUDK7UA5q6bFl0/SdH8m2vmDphen3pAebdDiTu/DxJQipvtoGfh4MrKr1MWIGnKZw==}
+    engines: {node: '>=20.0.0'}
+
+  '@loomwork/capability@0.1.0':
+    resolution: {integrity: sha512-LO8sx9Avp/sxKUpaQ/GRVrMo0ThLBE5hpN9oeGR2nfMxrHLVOXWRWUsI1Q0gakfLyIEajeGR9uLWCByW5z6YoA==}
+    engines: {node: '>=20.0.0'}
+
+  '@loomwork/classify@0.1.0':
+    resolution: {integrity: sha512-JtpK9Xuxca43K7TQ8yl9Vw62c3w4qkxohNTCXNrrxjqX8DCdhusb/h5lxr84qkByOaOeUPvsx1OzTtDIMGhoGg==}
+    engines: {node: '>=20.0.0'}
+
+  '@loomwork/cli@0.1.0':
+    resolution: {integrity: sha512-E20hCLfYUnGVNGgVIQ+jEHWjMOHVVWRqZW6WJK8qMj/OLw7X7GfAimpk+mV3mbqcOhBgjNse3C8QuYGLXJNsCg==}
+    engines: {node: '>=20.0.0'}
+    hasBin: true
+
+  '@loomwork/compiler@0.1.0':
+    resolution: {integrity: sha512-nRDKySjEbHEtPVxEvMskE+2L5fdPe430yErzfJjVmeekPm38Dk8qiDiAk8dg1TF8gB0co0A4kEc/XhuCNKnMSg==}
+    engines: {node: '>=20.0.0'}
+    hasBin: true
+    peerDependencies:
+      vite: '>=5.0.0'
+    peerDependenciesMeta:
+      vite:
+        optional: true
+
+  '@loomwork/compliance@0.1.0':
+    resolution: {integrity: sha512-9qwlAsDFOFkySaiaY48TRX5/QU69un8DIEITsUbbh/3W1jW+Sf/ZpQ/uhIVXyfEwCU0Mp3rFTJZgbi2WFiS1mw==}
+    engines: {node: '>=20.0.0'}
+
+  '@loomwork/conformance@0.1.0':
+    resolution: {integrity: sha512-EWDoW/cXbFE54FdsynQbBDL8V+kQ4NjMIagdBySX5SFQRXQswe8NbjkTzfuIA3r2+RiUeuNuAOPGrHJOkOQ68g==}
+    engines: {node: '>=20.0.0'}
+    peerDependencies:
+      vitest: '>=2'
+
+  '@loomwork/core@0.1.0':
+    resolution: {integrity: sha512-LzdDFqipqkhmeFbbwOmcRHX1YszSNDCNUiQSFITKF1PYPG0ADigGQ17HgxoX0l02U3mbOZzPNIhv2l0OPBOe2A==}
+    engines: {node: '>=20.0.0'}
+
+  '@loomwork/deploy-sim@0.1.0':
+    resolution: {integrity: sha512-Dy3BzCV/qRYcnrYq8JWV8aA3cvUuyEWCtoC3LyJ35kJBInPjgWZPCMnM2oBW/I1HRre/2DuatVJc67KmEXEmhw==}
+    engines: {node: '>=20.0.0'}
+
+  '@loomwork/dispatcher@0.1.0':
+    resolution: {integrity: sha512-3ycEAtowo7SIhhZgOqxZXkI1xn/z7x24xFnVQisXNAmxeTEMO/07ItIPjyIkEkjJPERl9io/z+S4MTJz/09SEw==}
+    engines: {node: '>=20.0.0'}
+
+  '@loomwork/effect-runtime@0.1.0':
+    resolution: {integrity: sha512-HFT4jvCUJadqfDfqSiPCSya8NLrgL6HxmfKGbe7lknrJluuLcbINhBexSchyFeY8TLgKJ2DYlvjVzcYd07XHCQ==}
+    engines: {node: '>=20.0.0'}
+
+  '@loomwork/eval@0.1.0':
+    resolution: {integrity: sha512-MCU/qVH5PXwpz4+JCE83sHMSVdN1NKevgkaqHOSMNoCWaXHKGf1chRdpJ4Ne8AyShcPQgFOxC5J97AAA2WaDRg==}
+    engines: {node: '>=20.0.0'}
+
+  '@loomwork/event-runtime@0.1.0':
+    resolution: {integrity: sha512-Jogk9+/NeHNU9aSuKnLqbuqRvnpRBRZkwKbIq91ccWWEc6WMS5ZfYUNbPRHinnlt0GTJd4yI0YIJaCt4vQtc1w==}
+    engines: {node: '>=20.0.0'}
+
+  '@loomwork/knowledge@0.1.0':
+    resolution: {integrity: sha512-jjBgDOzApelSdZNYFhOOb6KKgZfNKa6beqmFUenE7kMrGyh817enOl/QKoQArHBNRwBUFHSVvLibHESXovOM9Q==}
+    engines: {node: '>=20.0.0'}
+
+  '@loomwork/learning@0.1.0':
+    resolution: {integrity: sha512-wZXdxlBvcQM0ePbwjHqy3UDhuebQSixmt8JXLGGs6R0od54XEyRcB7w2LIt09bqwS0bfU8W2ISJdt5z1wLTKfw==}
+    engines: {node: '>=20.0.0'}
+
+  '@loomwork/llm@0.1.0':
+    resolution: {integrity: sha512-845N24fjHhjMR06IH9VgK5X1qR2VbaUuwZmLQPh+LvLAVZPQdn92daENcdmVcvG+h8FCYh/VxD+qC/Rohp7MfQ==}
+    engines: {node: '>=20.0.0'}
+
+  '@loomwork/memory@0.1.0':
+    resolution: {integrity: sha512-StUvb5UClrs1rGcqjirp7PRaNeJVBZLUFMLPwv6u0/Kq8SQ98EZoJWaKqh/eh5Tsks//Xd95ZqzsLe/6ldmmUQ==}
+    engines: {node: '>=20.0.0'}
+
+  '@loomwork/middleware@0.1.0':
+    resolution: {integrity: sha512-HhiA+iP2qp2GsKJEHUE7QcgkJbAuk/4gvgVazyjnYFQ8znLdFYH6qVJoIF9fPtr+HOjy0iPTn9e/Ls5awPPrSw==}
+    engines: {node: '>=20.0.0'}
+
+  '@loomwork/orchestration@0.1.0':
+    resolution: {integrity: sha512-v9FKUXcrZYbseDgvlcBp8e3l3HRYmwOeENK11oFRZ0UKCBIx9rRau0eDSWpoZeU6DYqqJvPlCG5KD5NKgh754w==}
+    engines: {node: '>=20.0.0'}
+
+  '@loomwork/planner@0.1.0':
+    resolution: {integrity: sha512-XfS6uScbDCGoh4ZIxyZi3dTTzbSdUuoDheHZhF1N1GuKEaKV/iGNcNtaUx58sDCDZOoi68l9Kex5GCGwfax6gA==}
+    engines: {node: '>=20.0.0'}
+
+  '@loomwork/plugin-a2a@0.1.0':
+    resolution: {integrity: sha512-/OwpM+rc8m4rLKmFIxO578US0YshaYmU7QFp385GuvKNz02V/NODBr1Qj6M3iRO8JsyLtwNfgvTWBCCe/0mvBQ==}
+    engines: {node: '>=20.0.0'}
+
+  '@loomwork/plugin-a2ui@0.1.0':
+    resolution: {integrity: sha512-uOzALmb8LU7rtuFRojfQLD62q0NLnKlYMYOBgUdptPw2XWhcgz9otukEaY+Ikh98ri66RGqKx33SQQfKdAqxiw==}
+    engines: {node: '>=20.0.0'}
+
+  '@loomwork/plugin-content@0.1.0':
+    resolution: {integrity: sha512-2dDohSVXR3RnRlX1GebKKbvKE8BPbIuFA1+bUWmdxGTlKC6swR6Dd7qNzIWe6btXEgI6rXaWTSGeqUCVTkgPlA==}
+    engines: {node: '>=20.0.0'}
+
+  '@loomwork/plugin-crypto@0.1.0':
+    resolution: {integrity: sha512-Xt7d+6hlO9ZUkNLzK9+DPBlB53a6cCvngOayGPg5sfqeevZOBchv13ySLxDlH6nAU7UGmNIFTo8RZ+eN+mBrWA==}
+    engines: {node: '>=20.0.0'}
+
+  '@loomwork/plugin-durable-state@0.1.0':
+    resolution: {integrity: sha512-oztUSELqMeMz9+jAeIE/QGKl9nSu6PmQimU8e2Kbcw/APcuu3pDRPYCVHMLphzSDHrTwmP1iqA8mjfjtg9qPFA==}
+    engines: {node: '>=20.0.0'}
+
+  '@loomwork/plugin-kit@0.1.0':
+    resolution: {integrity: sha512-7+jlldji/ZL+ZSNCm86MwPUc7aQWLfrj0ijCmQ2ajVZjOKzwygJDdWRW/UnZu7wEdFGCGg9iKrc2RZRllyZoGg==}
+    engines: {node: '>=20.0.0'}
+
+  '@loomwork/plugin-mcp@0.1.0':
+    resolution: {integrity: sha512-DkL/e/9ReXU8+m6XLVLDB6aDZo9BS7vZ+TASalqtS6nx/pLSGSNOrQXsjsKhsZRuZiB6Ru8w0q07AMfRBPqvOA==}
+    engines: {node: '>=20.0.0'}
+
+  '@loomwork/plugin-postgres@0.1.0':
+    resolution: {integrity: sha512-OismXNNx9ybNoilbMgI/fKCNbl08NzpokKdLELSTU6Z9SS3R5mrBk6ufZ+Yy0yrsQCth+8VYe5l2jzPnEiWy8Q==}
+    engines: {node: '>=20.0.0'}
+
+  '@loomwork/plugin-read-model@0.1.0':
+    resolution: {integrity: sha512-GN+W5z8TMbAmwmtNhw+yhHy8qjFini6Qbfj18ZfMTgxXr1i2jCYlrmvctVWVcQ+YczVv4qWvNObSACy71eq/1w==}
+    engines: {node: '>=20.0.0'}
+
+  '@loomwork/plugin-renderer-terminal@0.1.0':
+    resolution: {integrity: sha512-CFTi66tAfmNe6Zj5tYWY/6cw94YpueSD4k38aXZNJgEUeAyaaN8r2Ky3TAiIFxNHW++6QrGFhB8cCAaDkuuXwQ==}
+    engines: {node: '>=20.0.0'}
+
+  '@loomwork/plugin-sandbox@0.1.0':
+    resolution: {integrity: sha512-oUsRkNgehozz4Tqa1K8c6enz1xFB/qjYJbwG8OwxrkllxG0D2Wf8Aj2KWe6OO9rkwN4u5rxghnmymgWfwmypDw==}
+    engines: {node: '>=20.0.0'}
+
+  '@loomwork/plugin-sqlite@0.1.0':
+    resolution: {integrity: sha512-jKwt/ZpQvQqZsbOARo29HNLOcp/4Iu9C7J/cbfun6FnPY1ya3TkbjIGt/PyURdmoaevHDQM6GjDcA9vPbPfumg==}
+    engines: {node: '>=20.0.0'}
+
+  '@loomwork/projection-runtime@0.1.0':
+    resolution: {integrity: sha512-c5g4FYKtN5VsqmaS3lS+mpWCoXnNfiSb+9p/LoV0qFCw88qFe4QtYy/l9gl2wCCn4v0NupG9aLTGXBrJFTlpOw==}
+    engines: {node: '>=20.0.0'}
+
+  '@loomwork/reasoning@0.1.0':
+    resolution: {integrity: sha512-TjGxkbW5PTL/WB2NuuvMgpbM9FJbUmSeLSPSaPNNlR84G8Tekw5nPMhF1Hs8No1MMiwSBIgO82ae7uw/u6+AhQ==}
+    engines: {node: '>=20.0.0'}
+
+  '@loomwork/replay-vm@0.1.0':
+    resolution: {integrity: sha512-ZbZag7cjcW1Kbb1IqSKvll5lRjR+Bm/q9ZFzkivIp9M+hDPjvTU6MNfqujwVQRwd+MmlNG7+FrqbSiltv3VOtw==}
+    engines: {node: '>=20.0.0'}
+
+  '@loomwork/sandbox@0.1.0':
+    resolution: {integrity: sha512-2ygXHJUotcqerSphuiZ+DDvT7Vj8kfhHSt1oUGfb7qtoTEsU70H77Dm0Z2VKLpwcKaWKMQe8R/3hzqr08ph+lA==}
+    engines: {node: '>=20.0.0'}
+
+  '@loomwork/scaffold@0.1.0':
+    resolution: {integrity: sha512-DrLQVGsNN3BaUWnkicyup20lPRttYpgjpaR+CkP0yz4AkOa4sD+Oi+Fp1GZomEefdQjhyPRhbEunQhPbsb3IVQ==}
+    engines: {node: '>=20.0.0'}
+
+  '@loomwork/scheduler@0.1.0':
+    resolution: {integrity: sha512-7Zd0Jlbe3pfYTmBpq6d9RpqF+57xQwkyQnqfeayyp6PszAoWCh87uEy/umYz7mBPyHNjvTfK6mOul/GaAvytlg==}
+    engines: {node: '>=20.0.0'}
+
+  '@loomwork/snapshot-runtime@0.1.0':
+    resolution: {integrity: sha512-SrwqsHvF6sMUwiPoG07e6Ecdhvoo+et3n1M9dQ25cnbUBh15fFk+qEGpAND+PF4r7pYVMSfMUho2jut4yO0bNQ==}
+    engines: {node: '>=20.0.0'}
+
+  '@loomwork/spec@0.1.0':
+    resolution: {integrity: sha512-uZDUZPIlYoo2jQ7krcntWralzHGPfNuCWG7dLdiQlGOw6SLGayuaSDOoD9kYby6Kh+GcA+5CCq/vPpL5j6LgFQ==}
+    engines: {node: '>=20.0.0'}
+
+  '@loomwork/telemetry@0.1.0':
+    resolution: {integrity: sha512-T7jgR89hQTw/LKR7nuGK7F1ddcVOLuM51Gra9B6sVoPczBhD1M1CXRlwV2fPzBLWRE4MCVWCXJ5ZBzfGbaYdMA==}
+    engines: {node: '>=20.0.0'}
+
+  '@loomwork/ui-core@0.1.0':
+    resolution: {integrity: sha512-N/EG9fetRiE5qr/B1VYwPKD4C2yyL+G74TwvHHOCWlTMmP7qZCqzsVasctnqJe8weUZ/eNciN0CZshLwJ34C5w==}
+    engines: {node: '>=20.0.0'}
+
+  '@loomwork/ui-hydration@0.1.0':
+    resolution: {integrity: sha512-SjJySuLboC3y3fUr10PkiRMFad10aBg6J/KsdGoXDrL14QTgpIhTUN/b2c1O7qZ8jcrGAWaMC6ihxGeWJCoDPQ==}
+    engines: {node: '>=20.0.0'}
+
+  '@loomwork/ui-planner@0.1.0':
+    resolution: {integrity: sha512-K4VfeF7sQgw16WWHYESCp7AGN71DTQjSgtigVlCoocIJ7b7C8+KUBmZDP5V/Df2/ovEcp9fYo7jWWYZihKmJyg==}
+    engines: {node: '>=20.0.0'}
+
+  '@loomwork/ui-renderer-lit@0.1.0':
+    resolution: {integrity: sha512-R/DHADMnV3MwP1inf7xxoOnm4WOkNggkLKn9HqiI4rgQ14y82O59rDQU3h8WsL1Y4oT5AJhI1ZxQJOqsW6MBkQ==}
+    engines: {node: '>=20.0.0'}
+
+  '@loomwork/ui-renderer-terminal@0.1.0':
+    resolution: {integrity: sha512-ZKhJNj5/2pqHbainpOjT5l9hCvUXZQUxRdqZpMz5YDuc1HTyH7SO/Itl4pVt0x42KIAPchvxMz36bdfcGR9+LQ==}
+    engines: {node: '>=20.0.0'}
+
+  '@loomwork/verify@0.1.0':
+    resolution: {integrity: sha512-/rIYZnlU+XiaG0rwmMrOu9YpuO6F5TPPbj0vvKmDi+4iIUdQoougc9IMJo1R1dcJsjpsjV2ePRLiPHgRAnA9VQ==}
+    engines: {node: '>=20.0.0'}
+
+  '@loomwork/wire-abi@0.1.0':
+    resolution: {integrity: sha512-YHvVlgSaWZrz9syc+XWoGvoIDCXSzMdnEOcaNyzyqtTAcRJ4DgcAvPSlwRfCu6fsuOlarDKhuIzBkCR+JzeMUA==}
+    engines: {node: '>=20.0.0'}
+
+  '@loomwork/worker-runtime-local@0.1.0':
+    resolution: {integrity: sha512-MjxKnxEBiauQDAoMSsJExDbLkHU7qOGGoL+0GbXCDvKY6rXlDT9IoeSqTTCSeeodwfOjumFrEr7NBkCdcTwm/w==}
+    engines: {node: '>=20.0.0'}
+
+  '@loomwork/worker-runtime@0.1.0':
+    resolution: {integrity: sha512-P7+05KjABI1u6yILQZbzCySyO3mLrGQZvSmqcD/zKfUEp+nXQkQ6G+f8HAodj0xj440U6ddkB+IcPcoynJg7OA==}
+    engines: {node: '>=20.0.0'}
+
+  '@loomwork/workflow-runtime@0.1.0':
+    resolution: {integrity: sha512-fuhVyyyubQSPqsywc/kQ0U3dIqJLtwJGknDMaakwJQYxjymT9UYmTFQuLNC7lC6RQmNv/2IeN+9LNvpPf2QNQA==}
+    engines: {node: '>=20.0.0'}
 
   '@pkgjs/parseargs@0.11.0':
     resolution: {integrity: sha512-+1VkjdD0QBLPodGrJUeqarH8VAIvQODIbwh9XpP5Syisf7YoQgsJKPNFoqqLQlu+VQ/tVSshMR6loPMn8U+dPg==}
@@ -1153,8 +1399,20 @@ packages:
     resolution: {integrity: sha512-BLrgEcRTwX2o6gGxGOCNyMvGSp35YofuYzw9h1IMTRmKqttAZZVU67bdb9Pr2vUHA8+j3i2tJfjO6C6+4myGTA==}
     engines: {node: 18 || 20 || >=22}
 
+  base64-js@1.5.1:
+    resolution: {integrity: sha512-AKpaYlHn8t4SVbOHCy+b5+KKgvR4vrsD8vbvrbiQJps7fKDTkjkDry6ji0rUJjC0kzbNePLwzxq8iypo41qeWA==}
+
+  better-sqlite3@11.10.0:
+    resolution: {integrity: sha512-EwhOpyXiOEL/lKzHz9AW1msWFNzGc/z+LzeB3/jnFJpxu+th2yqvzsSWas1v9jgs9+xiXJcD5A8CJxAG2TaghQ==}
+
   bidi-js@1.0.3:
     resolution: {integrity: sha512-RKshQI1R3YQ+n9YJz2QQ147P66ELpa1FQEg20Dk8oW9t2KgLbpDLLp9aGZ7y8WHSshDknG0bknqGw5/tyCs5tw==}
+
+  bindings@1.5.0:
+    resolution: {integrity: sha512-p2q/t/mhvuOj/UeLlV6566GD/guowlr0hHxClI0W9m7MWYkL1F0hLo+0Aexs9HSPCtR1SXQ0TD3MMKrXZajbiQ==}
+
+  bl@4.1.0:
+    resolution: {integrity: sha512-1W07cM9gS6DcLperZfFSj+bWLtaPGSOHWhPiGzXmvVJbRLdG82sH/Kn8EtW1VqWVA54AKf2h5k5BbnIbwF3h6w==}
 
   brace-expansion@2.1.2:
     resolution: {integrity: sha512-w5JZcKgdhDOgOwm8H+KgbosopHMuGcl6qbulwjtz3SM7I7P3yW1eAjzMPLrIE+NQ9vjgANKHWeMHnrT0OXW1oA==}
@@ -1166,6 +1424,9 @@ packages:
   buffer-image-size@0.6.4:
     resolution: {integrity: sha512-nEh+kZOPY1w+gcCMobZ6ETUp9WfibndnosbpwB1iJk/8Gt5ZF2bhS6+B6bPYz424KtwsR6Rflc3tCz1/ghX2dQ==}
     engines: {node: '>=4.0'}
+
+  buffer@5.7.1:
+    resolution: {integrity: sha512-EHcyIPBQ4BSGlvjB16k5KgAJ27CIsHY/2JBmCRReo48y9rQ3MaUzWX3KVlBa4U7MyX02HdVj0K7C3WaB3ju7FQ==}
 
   cac@6.7.14:
     resolution: {integrity: sha512-b6Ilus+c3RrdDk+JhLKUAQfzzgLEPy6wcXqS7f/xe1EETvsDP6GORG7SFuOs6cID5YkqchW/LXZbX5bc8j7ZcQ==}
@@ -1182,6 +1443,9 @@ packages:
   check-error@2.1.3:
     resolution: {integrity: sha512-PAJdDJusoxnwm1VwW07VWwUN1sl7smmC3OKggvndJFadxxDRyFJBX/ggnu/KE4kQAB7a3Dp8f/YXC1FlUprWmA==}
     engines: {node: '>= 16'}
+
+  chownr@1.1.4:
+    resolution: {integrity: sha512-jJ0bqzaylmJtVnNgzTeSOs8DPavpbYgEr/b0YL8/2GO3xJEhInFmhKMUnEJQjZumK7KXGFhUy89PrsJWlakBVg==}
 
   cli-boxes@4.0.1:
     resolution: {integrity: sha512-5IOn+jcCEHEraYolBPs/sT4BxYCe2nHg374OPiItB1O96KZFseS2gthU4twyYzeDcFew4DaUM/xwc5BQf08JJw==}
@@ -1241,9 +1505,21 @@ packages:
   decimal.js@10.6.0:
     resolution: {integrity: sha512-YpgQiITW3JXGntzdUmyUR1V812Hn8T1YVXhCu+wO3OpS4eU9l4YdD3qjyiKdV6mvV29zapkMeD390UVEf2lkUg==}
 
+  decompress-response@6.0.0:
+    resolution: {integrity: sha512-aW35yZM6Bb/4oJlZncMH2LCoZtJXTRxES17vE3hoRiowU2kWHaJKFkSBDnDR+cm9J+9QhXmREyIfv0pji9ejCQ==}
+    engines: {node: '>=10'}
+
   deep-eql@5.0.2:
     resolution: {integrity: sha512-h5k/5U50IJJFpzfL6nO9jaaumfjO/f2NjK/oYB2Djzm4p9L+3T9qWpZqZ2hAbLPuuYq9wrU08WQyBTL5GbPk5Q==}
     engines: {node: '>=6'}
+
+  deep-extend@0.6.0:
+    resolution: {integrity: sha512-LOHxIOaPYdHlJRtCQfDIVZtfw/ufM8+rVj649RIHzcm/vGwQRXFt6OPqIFWsm2XEMrNIEtWR64sY1LEKD2vAOA==}
+    engines: {node: '>=4.0.0'}
+
+  detect-libc@2.1.2:
+    resolution: {integrity: sha512-Btj2BOOO83o3WyH59e8MgXsxEQVcarkUOpEYrubB0urwnN10yQ364rsiByU11nZlqWYZm05i/of7io4mzihBtQ==}
+    engines: {node: '>=8'}
 
   eastasianwidth@0.2.0:
     resolution: {integrity: sha512-I88TYZWc9XiYHRQ4/3c5rjjfgkjhLyW2luGIheGERbNQ6OY7yTybanSpDXZa8y7VUP9YmDcYa+eyq4ca7iLqWA==}
@@ -1253,6 +1529,9 @@ packages:
 
   emoji-regex@9.2.2:
     resolution: {integrity: sha512-L18DaJsXSUk2+42pv8mLs5jJT2hqFkFE4j21wOmgbUqsZ2hL72NsUU785g9RXgo3s0ZNgVl42TiHp3ZtOv/Vyg==}
+
+  end-of-stream@1.4.5:
+    resolution: {integrity: sha512-ooEGc6HP26xXq/N+GCGOT0JKCLDGrq2bQUZrQ7gyrJiZANJ/8YDTxTpQBXGMn+WbIQXNVpyWymm7KYVICQnyOg==}
 
   entities@7.0.1:
     resolution: {integrity: sha512-TWrgLOFUQTH994YUyl1yT4uyavY5nNB5muff+RtWaqNVCAK408b5ZnnbNAUEWLTCpum9w6arT70i1XdQ4UeOPA==}
@@ -1289,6 +1568,10 @@ packages:
   estree-walker@3.0.3:
     resolution: {integrity: sha512-7RUKfXgSMMkzt6ZuXmqapOurLGPPfgj6l9uRZ7lRGolvk0y2yocc35LdcxKC5PQZdn2DMqioAQ2NoWcrTKmm6g==}
 
+  expand-template@2.0.3:
+    resolution: {integrity: sha512-XYfuKMvj4O35f/pOXLObndIRvyQ+/+6AhODh+OKWj9S9498pHHn/IMszH+gt0fBCRWMNfk1ZSp5x3AifmnI2vg==}
+    engines: {node: '>=6'}
+
   expect-type@1.4.0:
     resolution: {integrity: sha512-KfYbmpRm0VbLjEvVa9yGwCi9GI34xvi7A/HXYWQO65CSD2u3MczUJSuwXKFIxlGsgBQizV9q5J9NHj4VG0n+pA==}
     engines: {node: '>=12.0.0'}
@@ -1301,9 +1584,15 @@ packages:
     resolution: {integrity: sha512-d+l3qxjSesT4V7v2fh+QnmFnUWv9lSpjarhShNTgBOfA0ttejbQUAlHLitbjkoRiDulW0OPoQPYIGhIC8ohejg==}
     engines: {node: '>=18'}
 
+  file-uri-to-path@1.0.0:
+    resolution: {integrity: sha512-0Zt+s3L7Vf1biwWZ29aARiVYLx7iMGnEUl9x33fbB/j3jR81u/O2LbqK+Bm1CDSNDKVtJ/YjwY7TUd5SkeLQLw==}
+
   foreground-child@3.3.1:
     resolution: {integrity: sha512-gIXjKqtFuWEgzFRJA9WCQeSJLZDjgJUOMCMzxtvFq/37KojM1BFGufqsCy0r4qSQmYLsZYMeyRqzIWOMup03sw==}
     engines: {node: '>=14'}
+
+  fs-constants@1.0.0:
+    resolution: {integrity: sha512-y6OAwoSIf7FyjMIv94u+b5rdheZEjzR63GTyZJm5qh4Bi+2YgwLCcI/fPFZkL5PSixOt6ZNKm+w+Hfp/Bciwow==}
 
   fsevents@2.3.2:
     resolution: {integrity: sha512-xiqMQR4xAeHTuB9uWm+fFRcIOgKBMiOBP+eXiyT7jsgVCq1bkVygt00oASowB7EdtpOHaaPgKt812P9ab+DDKA==}
@@ -1318,6 +1607,9 @@ packages:
   get-east-asian-width@1.6.0:
     resolution: {integrity: sha512-QRbvDIbx6YklUe6RxeTeleMR0yv3cYH6PsPZHcnVn7xv7zO1BHN8r0XETu8n6Ye3Q+ahtSarc3WgtNWmehIBfA==}
     engines: {node: '>=18'}
+
+  github-from-package@0.0.0:
+    resolution: {integrity: sha512-SyHy3T1v2NUXn29OsWdxmK6RwHD+vkj3v8en8AOBZ1wBQ/hCAQ5bAQTD02kW4W9tUp/3Qh6J8r9EvntiyCmOOw==}
 
   glob@10.5.0:
     resolution: {integrity: sha512-DfXN8DfhJ7NH3Oe7cFmu3NCu1wKbkReJ8TorzSAFbSKrlNaQSKfIzqYqVY8zlbs2NLBbWpRiU52GX2PbaBVNkg==}
@@ -1339,9 +1631,18 @@ packages:
   html-escaper@2.0.2:
     resolution: {integrity: sha512-H2iMtd0I4Mt5eYiapRdIDjp+XzelXQ0tFE4JS7YFwFevXXMmOp9myNrUvCg0D6ws8iqkRPBfKHgbwig1SmlLfg==}
 
+  ieee754@1.2.1:
+    resolution: {integrity: sha512-dcyqhDvX1C46lXZcVqCpK+FtMRQVdIMN6/Df5js2zouUsqG7I6sFxitIC+7KYK29KdXOLHdu9zL4sFnoVQnqaA==}
+
   indent-string@5.0.0:
     resolution: {integrity: sha512-m6FAo/spmsW2Ab2fU35JTYwtOKa2yAwXSwgjSv1TJzh4Mh7mC3lzAOVLBprb72XsTrgkEIsl7YrFNAiDiRhIGg==}
     engines: {node: '>=12'}
+
+  inherits@2.0.4:
+    resolution: {integrity: sha512-k/vGaX4/Yla3WzyMCvTQOXYeIHvqOKtnqBduzTHpzpQZzAskKMhZ2K+EnBiSM9zGSoIFeMpXKxa4dYeZIQqewQ==}
+
+  ini@1.3.8:
+    resolution: {integrity: sha512-JV/yugV2uzW5iMRSiZAyDtQd+nxtUnjeLt0acNdw98kKLrvuRVyB80tsREOE7yvGVgalhZ6RNXCmEHkUKBKxew==}
 
   ink-select-input@6.2.0:
     resolution: {integrity: sha512-304fZXxkpYxJ9si5lxRCaX01GNlmPBgOZumXXRnPYbHW/iI31cgQynqk2tRypGLOF1cMIwPUzL2LSm6q4I5rQQ==}
@@ -1473,6 +1774,10 @@ packages:
     resolution: {integrity: sha512-OqbOk5oEQeAZ8WXWydlu9HJjz9WVdEIvamMCcXmuqUYjTknH/sqsWvhQ3vgwKFRR1HpjvNBKQ37nbJgYzGqGcg==}
     engines: {node: '>=6'}
 
+  mimic-response@3.1.0:
+    resolution: {integrity: sha512-z0yWI+4FDrrweS8Zmt4Ej5HdJmky15+L2e6Wgn3+iK5fWzb6T3fhNFq2+MeTRb064c6Wr4N/wv0DzQTjNzHNGQ==}
+    engines: {node: '>=10'}
+
   minimatch@10.2.5:
     resolution: {integrity: sha512-MULkVLfKGYDFYejP07QOurDLLQpcjk7Fw+7jXS2R2czRQzR56yHRveU5NDJEOviH+hETZKSkIk5c+T23GjFUMg==}
     engines: {node: 18 || 20 || >=22}
@@ -1481,9 +1786,15 @@ packages:
     resolution: {integrity: sha512-OBwBN9AL4dqmETlpS2zasx+vTeWclWzkblfZk7KTA5j3jeOONz/tRCnZomUyvNg83wL5Zv9Ss6HMJXAgL8R2Yg==}
     engines: {node: '>=16 || 14 >=14.17'}
 
+  minimist@1.2.8:
+    resolution: {integrity: sha512-2yyAR8qBkN3YuheJanUpWC5U3bb5osDywNB8RzDVlDwDHbocAJveqqj1u8+SVD7jkWT4yvsHCpWqqWqAxb0zCA==}
+
   minipass@7.1.3:
     resolution: {integrity: sha512-tEBHqDnIoM/1rXME1zgka9g6Q2lcoCkxHLuc7ODJ5BxbP5d4c2Z5cGgtXAku59200Cx7diuHTOYfSBD8n6mm8A==}
     engines: {node: '>=16 || 14 >=14.17'}
+
+  mkdirp-classic@0.5.3:
+    resolution: {integrity: sha512-gKLcREMhtuZRwRAfqP3RFW+TK4JqApVBtOIftVgjuABpAtpxhPGaDcfvbhNvD0B8iD1oUr/txX35NjcaY6Ns/A==}
 
   ms@2.1.3:
     resolution: {integrity: sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA==}
@@ -1492,6 +1803,16 @@ packages:
     resolution: {integrity: sha512-bzlKTyNJ7+LdGIIwy8ijFpIqEQIvafahV7eYykJ8Cvh42EdJeODoJ6gUJXpQJvej1BddH8OqTXZNE/KfbWAu8Q==}
     engines: {node: ^10 || ^12 || ^13.7 || ^14 || >=15.0.1}
     hasBin: true
+
+  napi-build-utils@2.0.0:
+    resolution: {integrity: sha512-GEbrYkbfF7MoNaoh2iGG84Mnf/WZfB0GdGEsM8wz7Expx/LlWf5U8t9nvJKXSp3qr5IsEbK04cBGhol/KwOsWA==}
+
+  node-abi@3.101.0:
+    resolution: {integrity: sha512-bkb/RkuWCE64eWu1PCh3Fu2pGc9mKRs+kOE+FU2bGHRYlQa86/D321DSATV54AsCQMKz3/xSt9sRgraZTpqdhQ==}
+    engines: {node: '>=10'}
+
+  once@1.4.0:
+    resolution: {integrity: sha512-lNaJgI+2Q5URQBkccEKHTQOPaXdUxnZZElQTZY0MFUAuaEqe1E+Nyvgdz/aIyNi6Z9MzO5dv1H8n58/GELp3+w==}
 
   onetime@5.1.2:
     resolution: {integrity: sha512-kbpaSSGJTWdAY5KPVeMOKXSrPtr8C8C7wodJbcsd51jRnmD+GZu8Y0VoU6Dm5Z4vWr0Ig/1NKuWRKf7j5aaYSg==}
@@ -1589,12 +1910,32 @@ packages:
     resolution: {integrity: sha512-9ZhXKM/rw350N1ovuWHbGxnGh/SNJ4cnxHiM0rxE4VN41wsg8P8zWn9hv/buK00RP4WvlOyr/RBDiptyxVbkZQ==}
     engines: {node: '>=0.10.0'}
 
+  prebuild-install@7.1.3:
+    resolution: {integrity: sha512-8Mf2cbV7x1cXPUILADGI3wuhfqWvtiLA1iclTDbFRZkgRQS0NqsPZphna9V+HyTEadheuPmjaJMsbzKQFOzLug==}
+    engines: {node: '>=10'}
+    deprecated: No longer maintained. Please contact the author of the relevant native addon; alternatives are available.
+    hasBin: true
+
+  pump@3.0.4:
+    resolution: {integrity: sha512-VS7sjc6KR7e1ukRFhQSY5LM2uBWAUPiOPa/A3mkKmiMwSmRFUITt0xuj+/lesgnCv+dPIEYlkzrcyXgquIHMcA==}
+
   punycode@2.3.1:
     resolution: {integrity: sha512-vYt7UD1U9Wg6138shLtLOvdAu+8DsC/ilFtEVHcH+wydcSpNE20AfSOduf6MkRFahL5FY7X1oU7nKVZFtfq8Fg==}
     engines: {node: '>=6'}
 
   pure-rand@8.4.2:
     resolution: {integrity: sha512-vvuOGgcuPJAirlHvuQw1TrOiw7ptaIXXmIbNuiNOY6lNGJJH49PQ1Kj4nd783nPdQhQdicgOjVI2yI/9BD6/Ng==}
+
+  quickjs-emscripten-core@0.31.0:
+    resolution: {integrity: sha512-oQz8p0SiKDBc1TC7ZBK2fr0GoSHZKA0jZIeXxsnCyCs4y32FStzCW4d1h6E1sE0uHDMbGITbk2zhNaytaoJwXQ==}
+
+  quickjs-emscripten@0.31.0:
+    resolution: {integrity: sha512-K7Yt78aRPLjPcqv3fIuLW1jW3pvwO21B9pmFOolsjM/57ZhdVXBr51GqJpalgBlkPu9foAvhEAuuQPnvIGvLvQ==}
+    engines: {node: '>=16.0.0'}
+
+  rc@1.2.8:
+    resolution: {integrity: sha512-y3bGgqKj3QBdxLbLkomlohkvsA8gdAiUQlSBJnBhfn+BPxg4bc62d8TcBW15wavDfgexCgccckhcZvywyQYPOw==}
+    hasBin: true
 
   react-devtools-core@6.1.5:
     resolution: {integrity: sha512-ePrwPfxAnB+7hgnEr8vpKxL9cmnp7F322t8oqcPshbIQQhDKgFDW4tjhF2wjVbdXF9O/nyuy3sQWd9JGpiLPvA==}
@@ -1609,6 +1950,10 @@ packages:
     resolution: {integrity: sha512-HNe9WslTbXmFK8o8cmwgAeJFSBvt1bPdHCVKtaaV+WlAN36mpT4hcRpwbf3fY56ar2oIXzsBpOAiIRHAdY0OlQ==}
     engines: {node: '>=0.10.0'}
 
+  readable-stream@3.6.2:
+    resolution: {integrity: sha512-9u/sniCrY3D5WdsERHzHE4G2YCXqoG5FTHUiCC4SIbr6XcLZBY05ya9EKjYek9O5xOAwjGq+1JdGBAS7Q9ScoA==}
+    engines: {node: '>= 6'}
+
   require-from-string@2.0.2:
     resolution: {integrity: sha512-Xf0nWe6RseziFMu+Ap9biiUbmplq6S9/p+7w7YXP/JBHhrUDDUhwa+vANyubuqfZWTveU//DYVGsDG7RKL/vEw==}
     engines: {node: '>=0.10.0'}
@@ -1621,6 +1966,9 @@ packages:
     resolution: {integrity: sha512-RFnrW4lhXA3s3eqHDZvN654g8OTjzRfqpIRJYczCGB6HzphckVAi/Qh4tbPUbRuDi7s1Llv8g/NspLkttY3gTA==}
     engines: {node: '>=18.0.0', npm: '>=8.0.0'}
     hasBin: true
+
+  safe-buffer@5.2.1:
+    resolution: {integrity: sha512-rp3So07KcdmmKbGvgaNxQSJr7bGVSVk5S9Eq1F+ppbRo70+YeaDxkw5Dd8NPN+GD6bjnYm2VuPuCXmpuYvmCXQ==}
 
   saxes@6.0.0:
     resolution: {integrity: sha512-xAg7SOnEhrm5zI3puOOKyy1OMcMlIJZYNJY7xLBwSze0UjhPLnWfj2GF2EpT0jmzaJKIWKHLsaSSajf35bcYnA==}
@@ -1656,6 +2004,12 @@ packages:
     resolution: {integrity: sha512-bzyZ1e88w9O1iNJbKnOlvYTrWPDl46O1bG0D3XInv+9tkPrxrN8jUUTiFlDkkmKWgn1M6CfIA13SuGqOa9Korw==}
     engines: {node: '>=14'}
 
+  simple-concat@1.0.1:
+    resolution: {integrity: sha512-cSFtAPtRhljv69IK0hTVZQ+OfE9nePi/rtJmw5UjHeVyVroEqJXP1sFztKUy1qU+xvz3u/sfYJLa947b7nAN2Q==}
+
+  simple-get@4.0.1:
+    resolution: {integrity: sha512-brv7p5WgH0jmQJr1ZDDfKDOSeWWg+OVypG99A/5vYGPqJ6pxiaHLy8nxtFjBA7oMa01ebA9gfh1uMCFqOuXxvA==}
+
   slice-ansi@9.0.0:
     resolution: {integrity: sha512-SO/3iYL5S3W57LLEniscOGPZgOqZUPCx6d3dB+52B80yJ0XstzsC/eV8gnA4tM3MHDrKz+OCFSLNjswdSC+/bA==}
     engines: {node: '>=22'}
@@ -1690,6 +2044,9 @@ packages:
     resolution: {integrity: sha512-GaPUh5gfdrYzqeVNZvUfT23vYYxXzKYidUcnMtJg/3rxRV63EFZy3k6xfKlmfeJD0176lnUV/Usr3XcwSvFzpg==}
     engines: {node: '>=20'}
 
+  string_decoder@1.3.0:
+    resolution: {integrity: sha512-hkRX8U1WjJFd8LsDJ2yQ/wWWxaopEsABU1XfkM8A+j0+85JAGppt16cr1Whg6KIbb4okU6Mql6BOj+uup/wKeA==}
+
   strip-ansi@6.0.1:
     resolution: {integrity: sha512-Y38VPSHcqkFrCpFnQ9vuSXmquuv5oXOKpGeT6aGrr3o3Gc9AlVa6JBfUSOCnbxGGZF+/0ooI7KrPuUSztUdU5A==}
     engines: {node: '>=8'}
@@ -1697,6 +2054,10 @@ packages:
   strip-ansi@7.2.0:
     resolution: {integrity: sha512-yDPMNjp4WyfYBkHnjIRLfca1i6KMyGCtsVgoKe/z1+6vukgaENdgGBZt+ZmKPc4gavvEZ5OgHfHdrazhgNyG7w==}
     engines: {node: '>=12'}
+
+  strip-json-comments@2.0.1:
+    resolution: {integrity: sha512-4gB8na07fecVVkOI6Rs4e7T6NOTki5EmL7TUduTs6bu3EdnSycntVJ4re8kgZA+wx9IueI2Y11bfbgwtzuE0KQ==}
+    engines: {node: '>=0.10.0'}
 
   supports-color@7.2.0:
     resolution: {integrity: sha512-qpCAvRl9stuOHveKsn7HncJRvv501qIacKzQlO/+Lwxc9+0q2wLyv4Dfvt80/DPn2pqOBsJdDiogXGR9+OvwRw==}
@@ -1708,6 +2069,13 @@ packages:
   tagged-tag@1.0.0:
     resolution: {integrity: sha512-yEFYrVhod+hdNyx7g5Bnkkb0G6si8HJurOoOEgC8B/O0uXLHlaey/65KRv6cuWBNhBgHKAROVpc7QyYqE5gFng==}
     engines: {node: '>=20'}
+
+  tar-fs@2.1.5:
+    resolution: {integrity: sha512-OboTd8mmMhZDNPV+UjQcK9yKAatXu2aJ+r1w4im1Otd4M4fl2hwvdoXUxIYHFTHWK/3y3FarBP70v3vwmGlOxw==}
+
+  tar-stream@2.2.0:
+    resolution: {integrity: sha512-ujeqbceABgwMZxEJnk2HDY2DlnUZ+9oEcb1KzTVfYHio0UE6dG71n60d8D2I4qNvleWrrXpmjpt7vZeF1LnMZQ==}
+    engines: {node: '>=6'}
 
   terminal-size@4.0.1:
     resolution: {integrity: sha512-avMLDQpUI9I5XFrklECw1ZEUPJhqzcwSWsyyI8blhRLT+8N1jLJWLWWYQpB2q2xthq8xDvjZPISVh53T/+CLYQ==}
@@ -1759,6 +2127,9 @@ packages:
     engines: {node: '>=18.0.0'}
     hasBin: true
 
+  tunnel-agent@0.6.0:
+    resolution: {integrity: sha512-McnNiV1l8RYeY8tBgEpuodCC1mLUdbSN+CYBL7kJsJNInOP8UjDDEwdk6Mw60vdLLrr5NHKZhMAOSrR2NZuQ+w==}
+
   type-fest@4.41.0:
     resolution: {integrity: sha512-TeTSQ6H5YHvpqVwBRcnLDCBnDOHWYu7IvGbHT6N8AOymcr9PJGjc1GTtiWZTYg0NCgYwvnYWEkVChQAr9bjfwA==}
     engines: {node: '>=16'}
@@ -1772,6 +2143,10 @@ packages:
     engines: {node: '>=14.17'}
     hasBin: true
 
+  ulid@2.4.0:
+    resolution: {integrity: sha512-fIRiVTJNcSRmXKPZtGzFQv9WRrZ3M9eoptl/teFJvjOzmpU+/K/JH6HZ8deBfb5vMEpicJcLn7JmvdknlMq7Zg==}
+    hasBin: true
+
   undici-types@6.21.0:
     resolution: {integrity: sha512-iwDZqg0QAGrg9Rav5H4n0M64c3mkR59cJ6wQp+7C4nI0gsmExaedaYLNO44eT4AtBBwjbTiGPMlt2Md0T9H9JQ==}
 
@@ -1781,6 +2156,9 @@ packages:
   undici@8.10.0:
     resolution: {integrity: sha512-HvltHd7avK13QIw/oLe4qoOLyoVSoafqJ2jYOrtMRBkbYT31eiBQ8O0ehRKZiEZCMEyLFQNIADpgCWC5fALvYQ==}
     engines: {node: '>=22.19.0'}
+
+  util-deprecate@1.0.2:
+    resolution: {integrity: sha512-EPD5q1uXyFxJpCrLnCc1nHnq3gOa6DZBocAIiI2TaSCA7VCJ1UJDMagCzIkXNsUYfD1daK//LTEQ8xiIbrHtcw==}
 
   vite-node@2.1.9:
     resolution: {integrity: sha512-AM9aQ/IPrW/6ENLQg3AGY4K1N2TGZdR5e4gu/MmmR2xR3Ll1+dib+nook92g4TV3PXVyeyxdWwtaCAiUL0hMxA==}
@@ -1892,6 +2270,9 @@ packages:
   wrap-ansi@8.1.0:
     resolution: {integrity: sha512-si7QWI6zUMq56bESFvagtmzMdGOtoxfR+Sez11Mobfc7tm+VkUckk9bW2UeffTGVUbOksxmSw0AA2gs8g71NCQ==}
     engines: {node: '>=12'}
+
+  wrappy@1.0.2:
+    resolution: {integrity: sha512-l4Sp/DRseor9wL6EvV2+TuQn63dMkPjZ/sp9XkghTEbV9KlPS1xUsZ3u7/IQO4wxtcFB4bgpQPRcR3QCvezPcQ==}
 
   ws@7.5.13:
     resolution: {integrity: sha512-rsKI6xDBFVf4r/x8XyChGK04QR/XHroxs/jUcoWvtEZM8TPU/X/uIY9B1CsSzYws9ZJb/6bbBu7dPhFW00CAoA==}
@@ -2204,6 +2585,24 @@ snapshots:
 
   '@istanbuljs/schema@0.1.6': {}
 
+  '@jitl/quickjs-ffi-types@0.31.0': {}
+
+  '@jitl/quickjs-wasmfile-debug-asyncify@0.31.0':
+    dependencies:
+      '@jitl/quickjs-ffi-types': 0.31.0
+
+  '@jitl/quickjs-wasmfile-debug-sync@0.31.0':
+    dependencies:
+      '@jitl/quickjs-ffi-types': 0.31.0
+
+  '@jitl/quickjs-wasmfile-release-asyncify@0.31.0':
+    dependencies:
+      '@jitl/quickjs-ffi-types': 0.31.0
+
+  '@jitl/quickjs-wasmfile-release-sync@0.31.0':
+    dependencies:
+      '@jitl/quickjs-ffi-types': 0.31.0
+
   '@jridgewell/gen-mapping@0.3.13':
     dependencies:
       '@jridgewell/sourcemap-codec': 1.5.5
@@ -2223,6 +2622,440 @@ snapshots:
   '@lit/reactive-element@2.1.2':
     dependencies:
       '@lit-labs/ssr-dom-shim': 1.6.0
+
+  '@loomwork/agent-surface@0.1.0(@loomwork/workflow-runtime@0.1.0)':
+    dependencies:
+      '@loomwork/classify': 0.1.0
+      '@loomwork/core': 0.1.0
+      '@loomwork/projection-runtime': 0.1.0
+    optionalDependencies:
+      '@loomwork/workflow-runtime': 0.1.0
+
+  '@loomwork/agent@0.1.0':
+    dependencies:
+      '@loomwork/classify': 0.1.0
+      '@loomwork/core': 0.1.0
+      '@loomwork/effect-runtime': 0.1.0
+      '@loomwork/llm': 0.1.0
+      '@loomwork/memory': 0.1.0
+      '@loomwork/reasoning': 0.1.0
+      '@loomwork/scheduler': 0.1.0
+      '@loomwork/workflow-runtime': 0.1.0
+      zod: 3.25.76
+
+  '@loomwork/analytics@0.1.0':
+    dependencies:
+      '@loomwork/core': 0.1.0
+      '@loomwork/replay-vm': 0.1.0
+      '@loomwork/verify': 0.1.0
+
+  '@loomwork/app@0.1.0':
+    dependencies:
+      '@loomwork/agent': 0.1.0
+      '@loomwork/agent-surface': 0.1.0(@loomwork/workflow-runtime@0.1.0)
+      '@loomwork/classify': 0.1.0
+      '@loomwork/compliance': 0.1.0
+      '@loomwork/core': 0.1.0
+      '@loomwork/dispatcher': 0.1.0
+      '@loomwork/effect-runtime': 0.1.0
+      '@loomwork/event-runtime': 0.1.0
+      '@loomwork/knowledge': 0.1.0
+      '@loomwork/memory': 0.1.0
+      '@loomwork/middleware': 0.1.0
+      '@loomwork/orchestration': 0.1.0
+      '@loomwork/plugin-a2a': 0.1.0
+      '@loomwork/plugin-crypto': 0.1.0
+      '@loomwork/projection-runtime': 0.1.0
+      '@loomwork/replay-vm': 0.1.0
+      '@loomwork/snapshot-runtime': 0.1.0
+      '@loomwork/telemetry': 0.1.0
+      '@loomwork/verify': 0.1.0
+      '@loomwork/worker-runtime-local': 0.1.0
+      '@loomwork/workflow-runtime': 0.1.0
+      zod: 3.25.76
+
+  '@loomwork/appgen@0.1.0':
+    dependencies:
+      '@loomwork/scaffold': 0.1.0
+      typescript: 5.9.3
+
+  '@loomwork/blueprint-runtime@0.1.0':
+    dependencies:
+      '@loomwork/classify': 0.1.0
+      '@loomwork/core': 0.1.0
+      '@loomwork/scheduler': 0.1.0
+
+  '@loomwork/capability@0.1.0':
+    dependencies:
+      '@loomwork/core': 0.1.0
+      '@loomwork/workflow-runtime': 0.1.0
+      zod: 3.25.76
+
+  '@loomwork/classify@0.1.0':
+    dependencies:
+      zod: 3.25.76
+
+  '@loomwork/cli@0.1.0(vite@5.4.21(@types/node@22.20.1))':
+    dependencies:
+      '@loomwork/analytics': 0.1.0
+      '@loomwork/app': 0.1.0
+      '@loomwork/appgen': 0.1.0
+      '@loomwork/classify': 0.1.0
+      '@loomwork/compliance': 0.1.0
+      '@loomwork/core': 0.1.0
+      '@loomwork/deploy-sim': 0.1.0
+      '@loomwork/effect-runtime': 0.1.0
+      '@loomwork/eval': 0.1.0
+      '@loomwork/event-runtime': 0.1.0
+      '@loomwork/knowledge': 0.1.0
+      '@loomwork/learning': 0.1.0
+      '@loomwork/llm': 0.1.0
+      '@loomwork/orchestration': 0.1.0
+      '@loomwork/plugin-content': 0.1.0
+      '@loomwork/plugin-kit': 0.1.0
+      '@loomwork/plugin-sqlite': 0.1.0
+      '@loomwork/replay-vm': 0.1.0
+      '@loomwork/scaffold': 0.1.0
+      '@loomwork/snapshot-runtime': 0.1.0
+      '@loomwork/spec': 0.1.0(vite@5.4.21(@types/node@22.20.1))
+      '@loomwork/verify': 0.1.0
+      '@loomwork/workflow-runtime': 0.1.0
+      zod: 3.25.76
+    transitivePeerDependencies:
+      - vite
+
+  '@loomwork/compiler@0.1.0(vite@5.4.21(@types/node@22.20.1))':
+    dependencies:
+      magic-string: 0.30.21
+      typescript: 5.9.3
+    optionalDependencies:
+      vite: 5.4.21(@types/node@22.20.1)
+
+  '@loomwork/compliance@0.1.0':
+    dependencies:
+      '@loomwork/core': 0.1.0
+      '@loomwork/event-runtime': 0.1.0
+      '@loomwork/replay-vm': 0.1.0
+      '@loomwork/snapshot-runtime': 0.1.0
+
+  '@loomwork/conformance@0.1.0(vitest@2.1.9(@types/node@22.20.1)(happy-dom@20.11.12)(jsdom@30.0.1))':
+    dependencies:
+      '@loomwork/core': 0.1.0
+      '@loomwork/dispatcher': 0.1.0
+      '@loomwork/effect-runtime': 0.1.0
+      '@loomwork/event-runtime': 0.1.0
+      '@loomwork/llm': 0.1.0
+      '@loomwork/projection-runtime': 0.1.0
+      '@loomwork/sandbox': 0.1.0
+      '@loomwork/snapshot-runtime': 0.1.0
+      '@loomwork/worker-runtime': 0.1.0
+      vitest: 2.1.9(@types/node@22.20.1)(happy-dom@20.11.12)(jsdom@30.0.1)
+
+  '@loomwork/core@0.1.0':
+    dependencies:
+      ulid: 2.4.0
+      zod: 3.25.76
+
+  '@loomwork/deploy-sim@0.1.0':
+    dependencies:
+      '@loomwork/core': 0.1.0
+      '@loomwork/eval': 0.1.0
+
+  '@loomwork/dispatcher@0.1.0':
+    dependencies:
+      '@loomwork/core': 0.1.0
+      '@loomwork/worker-runtime': 0.1.0
+
+  '@loomwork/effect-runtime@0.1.0':
+    dependencies:
+      '@loomwork/classify': 0.1.0
+      '@loomwork/core': 0.1.0
+      '@loomwork/event-runtime': 0.1.0
+      '@loomwork/replay-vm': 0.1.0
+      '@loomwork/scheduler': 0.1.0
+
+  '@loomwork/eval@0.1.0':
+    dependencies:
+      '@loomwork/classify': 0.1.0
+      '@loomwork/core': 0.1.0
+      '@loomwork/llm': 0.1.0
+      '@loomwork/replay-vm': 0.1.0
+
+  '@loomwork/event-runtime@0.1.0':
+    dependencies:
+      '@loomwork/core': 0.1.0
+
+  '@loomwork/knowledge@0.1.0':
+    dependencies:
+      '@loomwork/classify': 0.1.0
+      '@loomwork/core': 0.1.0
+      '@loomwork/llm': 0.1.0
+      '@loomwork/memory': 0.1.0
+      '@loomwork/verify': 0.1.0
+
+  '@loomwork/learning@0.1.0':
+    dependencies:
+      '@loomwork/analytics': 0.1.0
+      '@loomwork/classify': 0.1.0
+      '@loomwork/core': 0.1.0
+      '@loomwork/verify': 0.1.0
+
+  '@loomwork/llm@0.1.0':
+    dependencies:
+      '@loomwork/classify': 0.1.0
+      '@loomwork/core': 0.1.0
+      '@loomwork/effect-runtime': 0.1.0
+
+  '@loomwork/memory@0.1.0':
+    dependencies:
+      '@loomwork/classify': 0.1.0
+      '@loomwork/core': 0.1.0
+
+  '@loomwork/middleware@0.1.0':
+    dependencies:
+      '@loomwork/classify': 0.1.0
+      '@loomwork/core': 0.1.0
+      '@loomwork/effect-runtime': 0.1.0
+
+  '@loomwork/orchestration@0.1.0':
+    dependencies:
+      '@loomwork/core': 0.1.0
+      '@loomwork/effect-runtime': 0.1.0
+      '@loomwork/event-runtime': 0.1.0
+      '@loomwork/verify': 0.1.0
+      '@loomwork/workflow-runtime': 0.1.0
+
+  '@loomwork/planner@0.1.0':
+    dependencies:
+      '@loomwork/agent': 0.1.0
+      '@loomwork/capability': 0.1.0
+      '@loomwork/classify': 0.1.0
+      '@loomwork/core': 0.1.0
+      '@loomwork/effect-runtime': 0.1.0
+      '@loomwork/llm': 0.1.0
+      '@loomwork/reasoning': 0.1.0
+      '@loomwork/scheduler': 0.1.0
+      '@loomwork/workflow-runtime': 0.1.0
+      zod: 3.25.76
+
+  '@loomwork/plugin-a2a@0.1.0':
+    dependencies:
+      '@loomwork/classify': 0.1.0
+      '@loomwork/core': 0.1.0
+      '@loomwork/effect-runtime': 0.1.0
+      '@loomwork/workflow-runtime': 0.1.0
+      zod: 3.25.76
+
+  '@loomwork/plugin-a2ui@0.1.0(@loomwork/workflow-runtime@0.1.0)':
+    dependencies:
+      '@loomwork/agent-surface': 0.1.0(@loomwork/workflow-runtime@0.1.0)
+      '@loomwork/blueprint-runtime': 0.1.0
+      '@loomwork/classify': 0.1.0
+      '@loomwork/core': 0.1.0
+      '@loomwork/effect-runtime': 0.1.0
+    transitivePeerDependencies:
+      - '@loomwork/workflow-runtime'
+
+  '@loomwork/plugin-content@0.1.0':
+    dependencies:
+      '@loomwork/classify': 0.1.0
+      '@loomwork/core': 0.1.0
+      '@loomwork/event-runtime': 0.1.0
+      '@loomwork/snapshot-runtime': 0.1.0
+
+  '@loomwork/plugin-crypto@0.1.0':
+    dependencies:
+      '@loomwork/classify': 0.1.0
+      '@loomwork/core': 0.1.0
+      '@loomwork/event-runtime': 0.1.0
+      '@loomwork/plugin-content': 0.1.0
+      '@loomwork/snapshot-runtime': 0.1.0
+
+  '@loomwork/plugin-durable-state@0.1.0':
+    dependencies:
+      '@loomwork/core': 0.1.0
+      '@loomwork/effect-runtime': 0.1.0
+      zod: 3.25.76
+
+  '@loomwork/plugin-kit@0.1.0':
+    dependencies:
+      '@loomwork/event-runtime': 0.1.0
+      '@loomwork/snapshot-runtime': 0.1.0
+
+  '@loomwork/plugin-mcp@0.1.0':
+    dependencies:
+      '@loomwork/classify': 0.1.0
+      '@loomwork/core': 0.1.0
+      '@loomwork/effect-runtime': 0.1.0
+      zod: 3.25.76
+
+  '@loomwork/plugin-postgres@0.1.0':
+    dependencies:
+      '@loomwork/core': 0.1.0
+      '@loomwork/event-runtime': 0.1.0
+      '@loomwork/memory': 0.1.0
+      '@loomwork/plugin-durable-state': 0.1.0
+      '@loomwork/plugin-kit': 0.1.0
+      '@loomwork/plugin-read-model': 0.1.0
+      '@loomwork/snapshot-runtime': 0.1.0
+      pg: 8.22.0
+    transitivePeerDependencies:
+      - pg-native
+
+  '@loomwork/plugin-read-model@0.1.0':
+    dependencies:
+      '@loomwork/classify': 0.1.0
+      '@loomwork/core': 0.1.0
+      '@loomwork/event-runtime': 0.1.0
+
+  '@loomwork/plugin-renderer-terminal@0.1.0':
+    dependencies:
+      '@loomwork/blueprint-runtime': 0.1.0
+      '@loomwork/projection-runtime': 0.1.0
+
+  '@loomwork/plugin-sandbox@0.1.0':
+    dependencies:
+      '@loomwork/core': 0.1.0
+      '@loomwork/effect-runtime': 0.1.0
+      '@loomwork/sandbox': 0.1.0
+      quickjs-emscripten: 0.31.0
+      zod: 3.25.76
+
+  '@loomwork/plugin-sqlite@0.1.0':
+    dependencies:
+      '@loomwork/core': 0.1.0
+      '@loomwork/event-runtime': 0.1.0
+      '@loomwork/memory': 0.1.0
+      '@loomwork/plugin-content': 0.1.0
+      '@loomwork/plugin-durable-state': 0.1.0
+      '@loomwork/plugin-kit': 0.1.0
+      '@loomwork/plugin-read-model': 0.1.0
+      '@loomwork/snapshot-runtime': 0.1.0
+      better-sqlite3: 11.10.0
+
+  '@loomwork/projection-runtime@0.1.0':
+    dependencies:
+      '@loomwork/core': 0.1.0
+      '@loomwork/event-runtime': 0.1.0
+
+  '@loomwork/reasoning@0.1.0':
+    dependencies:
+      '@loomwork/classify': 0.1.0
+      '@loomwork/llm': 0.1.0
+
+  '@loomwork/replay-vm@0.1.0':
+    dependencies:
+      '@loomwork/core': 0.1.0
+      '@loomwork/event-runtime': 0.1.0
+
+  '@loomwork/sandbox@0.1.0':
+    dependencies:
+      '@loomwork/core': 0.1.0
+      '@loomwork/effect-runtime': 0.1.0
+      zod: 3.25.76
+
+  '@loomwork/scaffold@0.1.0': {}
+
+  '@loomwork/scheduler@0.1.0': {}
+
+  '@loomwork/snapshot-runtime@0.1.0':
+    dependencies:
+      '@loomwork/core': 0.1.0
+      '@loomwork/event-runtime': 0.1.0
+
+  '@loomwork/spec@0.1.0(vite@5.4.21(@types/node@22.20.1))':
+    dependencies:
+      '@loomwork/compiler': 0.1.0(vite@5.4.21(@types/node@22.20.1))
+      '@loomwork/dispatcher': 0.1.0
+      '@loomwork/event-runtime': 0.1.0
+      '@loomwork/memory': 0.1.0
+      '@loomwork/plugin-content': 0.1.0
+      '@loomwork/replay-vm': 0.1.0
+      '@loomwork/sandbox': 0.1.0
+      '@loomwork/snapshot-runtime': 0.1.0
+      '@loomwork/wire-abi': 0.1.0
+      '@loomwork/workflow-runtime': 0.1.0
+    transitivePeerDependencies:
+      - vite
+
+  '@loomwork/telemetry@0.1.0':
+    dependencies:
+      '@loomwork/classify': 0.1.0
+      '@loomwork/core': 0.1.0
+
+  '@loomwork/ui-core@0.1.0':
+    dependencies:
+      '@loomwork/blueprint-runtime': 0.1.0
+      '@loomwork/classify': 0.1.0
+      '@loomwork/core': 0.1.0
+      '@loomwork/plugin-content': 0.1.0
+      zod: 3.25.76
+
+  '@loomwork/ui-hydration@0.1.0':
+    dependencies:
+      '@loomwork/agent': 0.1.0
+      '@loomwork/classify': 0.1.0
+      '@loomwork/core': 0.1.0
+      '@loomwork/effect-runtime': 0.1.0
+      '@loomwork/plugin-mcp': 0.1.0
+      '@loomwork/plugin-sandbox': 0.1.0
+      '@loomwork/projection-runtime': 0.1.0
+      '@loomwork/ui-core': 0.1.0
+
+  '@loomwork/ui-planner@0.1.0':
+    dependencies:
+      '@loomwork/blueprint-runtime': 0.1.0
+      '@loomwork/classify': 0.1.0
+      '@loomwork/core': 0.1.0
+      '@loomwork/learning': 0.1.0
+      '@loomwork/plugin-content': 0.1.0
+      '@loomwork/ui-core': 0.1.0
+      '@loomwork/ui-hydration': 0.1.0
+      zod: 3.25.76
+
+  '@loomwork/ui-renderer-lit@0.1.0':
+    dependencies:
+      '@loomwork/blueprint-runtime': 0.1.0
+      '@loomwork/projection-runtime': 0.1.0
+      '@loomwork/ui-core': 0.1.0
+      lit: 3.3.3
+
+  '@loomwork/ui-renderer-terminal@0.1.0':
+    dependencies:
+      '@loomwork/blueprint-runtime': 0.1.0
+      '@loomwork/plugin-renderer-terminal': 0.1.0
+      '@loomwork/projection-runtime': 0.1.0
+      '@loomwork/ui-core': 0.1.0
+      '@loomwork/ui-hydration': 0.1.0
+
+  '@loomwork/verify@0.1.0': {}
+
+  '@loomwork/wire-abi@0.1.0':
+    dependencies:
+      '@loomwork/core': 0.1.0
+      '@loomwork/replay-vm': 0.1.0
+      '@loomwork/workflow-runtime': 0.1.0
+
+  '@loomwork/worker-runtime-local@0.1.0':
+    dependencies:
+      '@loomwork/core': 0.1.0
+      '@loomwork/worker-runtime': 0.1.0
+      '@loomwork/workflow-runtime': 0.1.0
+
+  '@loomwork/worker-runtime@0.1.0':
+    dependencies:
+      '@loomwork/core': 0.1.0
+
+  '@loomwork/workflow-runtime@0.1.0':
+    dependencies:
+      '@loomwork/classify': 0.1.0
+      '@loomwork/core': 0.1.0
+      '@loomwork/effect-runtime': 0.1.0
+      '@loomwork/event-runtime': 0.1.0
+      '@loomwork/replay-vm': 0.1.0
+      '@loomwork/scheduler': 0.1.0
+      '@loomwork/snapshot-runtime': 0.1.0
+      ulid: 2.4.0
 
   '@pkgjs/parseargs@0.11.0':
     optional: true
@@ -2472,9 +3305,26 @@ snapshots:
 
   balanced-match@4.0.4: {}
 
+  base64-js@1.5.1: {}
+
+  better-sqlite3@11.10.0:
+    dependencies:
+      bindings: 1.5.0
+      prebuild-install: 7.1.3
+
   bidi-js@1.0.3:
     dependencies:
       require-from-string: 2.0.2
+
+  bindings@1.5.0:
+    dependencies:
+      file-uri-to-path: 1.0.0
+
+  bl@4.1.0:
+    dependencies:
+      buffer: 5.7.1
+      inherits: 2.0.4
+      readable-stream: 3.6.2
 
   brace-expansion@2.1.2:
     dependencies:
@@ -2487,6 +3337,11 @@ snapshots:
   buffer-image-size@0.6.4:
     dependencies:
       '@types/node': 22.20.1
+
+  buffer@5.7.1:
+    dependencies:
+      base64-js: 1.5.1
+      ieee754: 1.2.1
 
   cac@6.7.14: {}
 
@@ -2501,6 +3356,8 @@ snapshots:
   chalk@5.6.2: {}
 
   check-error@2.1.3: {}
+
+  chownr@1.1.4: {}
 
   cli-boxes@4.0.1: {}
 
@@ -2553,13 +3410,25 @@ snapshots:
 
   decimal.js@10.6.0: {}
 
+  decompress-response@6.0.0:
+    dependencies:
+      mimic-response: 3.1.0
+
   deep-eql@5.0.2: {}
+
+  deep-extend@0.6.0: {}
+
+  detect-libc@2.1.2: {}
 
   eastasianwidth@0.2.0: {}
 
   emoji-regex@8.0.0: {}
 
   emoji-regex@9.2.2: {}
+
+  end-of-stream@1.4.5:
+    dependencies:
+      once: 1.4.0
 
   entities@7.0.1: {}
 
@@ -2632,6 +3501,8 @@ snapshots:
     dependencies:
       '@types/estree': 1.0.9
 
+  expand-template@2.0.3: {}
+
   expect-type@1.4.0: {}
 
   fast-check@4.9.0:
@@ -2642,10 +3513,14 @@ snapshots:
     dependencies:
       is-unicode-supported: 2.1.0
 
+  file-uri-to-path@1.0.0: {}
+
   foreground-child@3.3.1:
     dependencies:
       cross-spawn: 7.0.6
       signal-exit: 4.1.0
+
+  fs-constants@1.0.0: {}
 
   fsevents@2.3.2:
     optional: true
@@ -2654,6 +3529,8 @@ snapshots:
     optional: true
 
   get-east-asian-width@1.6.0: {}
+
+  github-from-package@0.0.0: {}
 
   glob@10.5.0:
     dependencies:
@@ -2687,7 +3564,13 @@ snapshots:
 
   html-escaper@2.0.2: {}
 
+  ieee754@1.2.1: {}
+
   indent-string@5.0.0: {}
+
+  inherits@2.0.4: {}
+
+  ini@1.3.8: {}
 
   ink-select-input@6.2.0(ink@7.1.1(@types/react@19.2.17)(react-devtools-core@6.1.5)(react@19.2.7))(react@19.2.7):
     dependencies:
@@ -2855,6 +3738,8 @@ snapshots:
 
   mimic-fn@2.1.0: {}
 
+  mimic-response@3.1.0: {}
+
   minimatch@10.2.5:
     dependencies:
       brace-expansion: 5.0.8
@@ -2863,11 +3748,25 @@ snapshots:
     dependencies:
       brace-expansion: 2.1.2
 
+  minimist@1.2.8: {}
+
   minipass@7.1.3: {}
+
+  mkdirp-classic@0.5.3: {}
 
   ms@2.1.3: {}
 
   nanoid@3.3.16: {}
+
+  napi-build-utils@2.0.0: {}
+
+  node-abi@3.101.0:
+    dependencies:
+      semver: 7.8.5
+
+  once@1.4.0:
+    dependencies:
+      wrappy: 1.0.2
 
   onetime@5.1.2:
     dependencies:
@@ -2953,9 +3852,48 @@ snapshots:
     dependencies:
       xtend: 4.0.2
 
+  prebuild-install@7.1.3:
+    dependencies:
+      detect-libc: 2.1.2
+      expand-template: 2.0.3
+      github-from-package: 0.0.0
+      minimist: 1.2.8
+      mkdirp-classic: 0.5.3
+      napi-build-utils: 2.0.0
+      node-abi: 3.101.0
+      pump: 3.0.4
+      rc: 1.2.8
+      simple-get: 4.0.1
+      tar-fs: 2.1.5
+      tunnel-agent: 0.6.0
+
+  pump@3.0.4:
+    dependencies:
+      end-of-stream: 1.4.5
+      once: 1.4.0
+
   punycode@2.3.1: {}
 
   pure-rand@8.4.2: {}
+
+  quickjs-emscripten-core@0.31.0:
+    dependencies:
+      '@jitl/quickjs-ffi-types': 0.31.0
+
+  quickjs-emscripten@0.31.0:
+    dependencies:
+      '@jitl/quickjs-wasmfile-debug-asyncify': 0.31.0
+      '@jitl/quickjs-wasmfile-debug-sync': 0.31.0
+      '@jitl/quickjs-wasmfile-release-asyncify': 0.31.0
+      '@jitl/quickjs-wasmfile-release-sync': 0.31.0
+      quickjs-emscripten-core: 0.31.0
+
+  rc@1.2.8:
+    dependencies:
+      deep-extend: 0.6.0
+      ini: 1.3.8
+      minimist: 1.2.8
+      strip-json-comments: 2.0.1
 
   react-devtools-core@6.1.5:
     dependencies:
@@ -2971,6 +3909,12 @@ snapshots:
       scheduler: 0.27.0
 
   react@19.2.7: {}
+
+  readable-stream@3.6.2:
+    dependencies:
+      inherits: 2.0.4
+      string_decoder: 1.3.0
+      util-deprecate: 1.0.2
 
   require-from-string@2.0.2: {}
 
@@ -3010,6 +3954,8 @@ snapshots:
       '@rollup/rollup-win32-x64-msvc': 4.62.2
       fsevents: 2.3.3
 
+  safe-buffer@5.2.1: {}
+
   saxes@6.0.0:
     dependencies:
       xmlchars: 2.2.0
@@ -3031,6 +3977,14 @@ snapshots:
   signal-exit@3.0.7: {}
 
   signal-exit@4.1.0: {}
+
+  simple-concat@1.0.1: {}
+
+  simple-get@4.0.1:
+    dependencies:
+      decompress-response: 6.0.0
+      once: 1.4.0
+      simple-concat: 1.0.1
 
   slice-ansi@9.0.0:
     dependencies:
@@ -3066,6 +4020,10 @@ snapshots:
       get-east-asian-width: 1.6.0
       strip-ansi: 7.2.0
 
+  string_decoder@1.3.0:
+    dependencies:
+      safe-buffer: 5.2.1
+
   strip-ansi@6.0.1:
     dependencies:
       ansi-regex: 5.0.1
@@ -3074,6 +4032,8 @@ snapshots:
     dependencies:
       ansi-regex: 6.2.2
 
+  strip-json-comments@2.0.1: {}
+
   supports-color@7.2.0:
     dependencies:
       has-flag: 4.0.0
@@ -3081,6 +4041,21 @@ snapshots:
   symbol-tree@3.2.4: {}
 
   tagged-tag@1.0.0: {}
+
+  tar-fs@2.1.5:
+    dependencies:
+      chownr: 1.1.4
+      mkdirp-classic: 0.5.3
+      pump: 3.0.4
+      tar-stream: 2.2.0
+
+  tar-stream@2.2.0:
+    dependencies:
+      bl: 4.1.0
+      end-of-stream: 1.4.5
+      fs-constants: 1.0.0
+      inherits: 2.0.4
+      readable-stream: 3.6.2
 
   terminal-size@4.0.1: {}
 
@@ -3122,6 +4097,10 @@ snapshots:
     optionalDependencies:
       fsevents: 2.3.3
 
+  tunnel-agent@0.6.0:
+    dependencies:
+      safe-buffer: 5.2.1
+
   type-fest@4.41.0: {}
 
   type-fest@5.8.0:
@@ -3130,11 +4109,15 @@ snapshots:
 
   typescript@5.9.3: {}
 
+  ulid@2.4.0: {}
+
   undici-types@6.21.0: {}
 
   undici-types@8.10.0: {}
 
   undici@8.10.0: {}
+
+  util-deprecate@1.0.2: {}
 
   vite-node@2.1.9(@types/node@22.20.1):
     dependencies:
@@ -3256,6 +4239,8 @@ snapshots:
       ansi-styles: 6.2.3
       string-width: 5.1.2
       strip-ansi: 7.2.0
+
+  wrappy@1.0.2: {}
 
   ws@7.5.13: {}
 
