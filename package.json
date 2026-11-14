@@ -39,5 +39,10 @@
     "@biomejs/biome": "1.9.4",
     "@playwright/test": "^1.61.1"
   },
-  "packageManager": "pnpm@10.10.0"
+  "packageManager": "pnpm@10.10.0",
+  "pnpm": {
+    "overrides": {
+      "@loomwork/plugin-renderer-terminal": "next"
+    }
+  }
 }

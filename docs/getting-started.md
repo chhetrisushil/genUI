@@ -27,15 +27,20 @@ framework) and loom-ui (the experience / rendering runtime). Both are published 
 | loom-ui | `@loomwork/ui-<name>`, for example `@loomwork/ui-core`, `@loomwork/ui-renderer-lit` |
 | loom plugins | `@loomwork/plugin-<name>` |
 
-Every package.json declares them as `^0.1.0`, and `pnpm-lock.yaml` records the exact versions,
-so a plain install is all you need. No sibling checkout is needed.
+loom is not released yet, so every package.json depends on the **`next` dist-tag**, never on
+`latest` or a semver range, and `pnpm-lock.yaml` records the exact versions, so a plain install
+is all you need. No sibling checkout is needed. A transitive `@loomwork` dependency declared with a
+range would resolve through npm's `latest` tag to an older build; the root `pnpm.overrides`
+pins each such package to `next` (today `@loomwork/plugin-renderer-terminal`, reached through
+`@loomwork/ui-renderer-terminal`). After an install, `grep` the lockfile for a second
+`@loomwork` version: there must be exactly one.
 
 ```bash
 pnpm install --frozen-lockfile && pnpm build:libs
 ```
 
-To move to a newer loom or loom-ui, bump the range (or run `pnpm update '@loomwork/*'`), run the
-full suite, and commit the lockfile change in the same PR.
+To move to a newer loom or loom-ui release on `next`, run `pnpm update -r '@loomwork/*'`, run
+the full suite, and commit the lockfile change in the same PR.
 
 `pnpm build:libs` builds the `packages/*` libraries (`@genui/shared`, `@genui/client`,
 `@genui/i18n`). Each is consumed from its `dist/` (its `types` and `exports` point there), so a

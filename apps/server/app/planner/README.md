@@ -383,7 +383,7 @@ metering middleware in the stack for either path to be gated by.
 
 ## loom-ui version
 
-genUI now installs `@loomwork/ui-*` from npm (`^0.1.0`, exact versions in `pnpm-lock.yaml`).
+genUI now installs `@loomwork/ui-*` from npm (the `next` dist-tag; exact versions in `pnpm-lock.yaml`).
 Before that it linked `link:../loom-ui/packages/*` through `pnpm.overrides`,
 pinned in CI by `LOOM_UI_REF` (`.github/workflows/ci.yml`; `10c3de7` at Part H, which contains
 G4 — a drifted provider's sample is keyed on the step that drifted — and G10/G11). It was
