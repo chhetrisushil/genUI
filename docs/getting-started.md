@@ -29,11 +29,9 @@ framework) and loom-ui (the experience / rendering runtime). Both are published 
 
 loom is not released yet, so every package.json depends on the **`next` dist-tag**, never on
 `latest` or a semver range, and `pnpm-lock.yaml` records the exact versions, so a plain install
-is all you need. No sibling checkout is needed. A transitive `@loomwork` dependency declared with a
-range would resolve through npm's `latest` tag to an older build; the root `pnpm.overrides`
-pins each such package to `next` (today `@loomwork/plugin-renderer-terminal`, reached through
-`@loomwork/ui-renderer-terminal`). After an install, `grep` the lockfile for a second
-`@loomwork` version: there must be exactly one.
+is all you need. No sibling checkout is needed. The packages depend on each other through semver
+ranges, which pnpm resolves through npm's `latest` tag, so `latest` must not lag behind `next`. After
+an install, check that the lockfile holds exactly one version of each `@loomwork` package.
 
 ```bash
 pnpm install --frozen-lockfile && pnpm build:libs
