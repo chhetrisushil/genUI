@@ -1,17 +1,17 @@
+import { tainted } from "@loomwork/classify";
+import { type LlmRequest, type LlmResponse, textOf } from "@loomwork/llm";
+import { InMemoryContentStore } from "@loomwork/plugin-content";
 // apps/server/app/planner/revise.test.ts
-import { type Experience, replay, validateExperience } from "@loom-ui/core";
-import type { DriftRecord } from "@loom-ui/hydration";
-import { terminalSteps } from "@loom-ui/hydration";
+import { type Experience, replay, validateExperience } from "@loomwork/ui-core";
+import type { DriftRecord } from "@loomwork/ui-hydration";
+import { terminalSteps } from "@loomwork/ui-hydration";
 import {
   driftCapabilities,
   driftContext,
   driftRequest,
   observedSamples,
   reviseForDrift,
-} from "@loom-ui/planner";
-import { tainted } from "@loom/classify";
-import { type LlmRequest, type LlmResponse, textOf } from "@loom/llm";
-import { InMemoryContentStore } from "@loom/plugin-content";
+} from "@loomwork/ui-planner";
 import { describe, expect, it } from "vitest";
 import { DOMAIN_TOOL_RAW, offlineTools } from "../../test/fixtures";
 import { registerUserWidget, unregisterUserWidget } from "../compose/catalogue";

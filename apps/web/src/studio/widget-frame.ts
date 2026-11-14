@@ -12,8 +12,8 @@ import type {
   ToolCatalogEntry,
 } from "@genui/shared";
 import { filterFields, filterParams, hydrationErrorFor } from "@genui/shared";
-import type { Operation } from "@loom-ui/core";
-import type { BindingStatus, Widget, WidgetAction } from "@loom/blueprint-runtime";
+import type { BindingStatus, Widget, WidgetAction } from "@loomwork/blueprint-runtime";
+import type { Operation } from "@loomwork/ui-core";
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { repeat } from "lit/directives/repeat.js";

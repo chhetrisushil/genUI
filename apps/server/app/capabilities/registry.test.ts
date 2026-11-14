@@ -1,4 +1,4 @@
-import { PlannerRuntime } from "@loom/planner";
+import { PlannerRuntime } from "@loomwork/planner";
 import { describe, expect, it } from "vitest";
 import { capabilityFlowId, catalog, producesOf } from "./registry";
 

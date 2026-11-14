@@ -1,6 +1,6 @@
-import { walk } from "@loom-ui/core";
-import { EXPERIENCE_COMPOSED, putExperience } from "@loom-ui/core/log";
-import { InMemoryContentStore } from "@loom/plugin-content";
+import { InMemoryContentStore } from "@loomwork/plugin-content";
+import { walk } from "@loomwork/ui-core";
+import { EXPERIENCE_COMPOSED, putExperience } from "@loomwork/ui-core/log";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { offlineTools } from "../../../test/fixtures";
 import { buildHarness, runFlow } from "../../../test/loomHarness";

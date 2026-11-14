@@ -1,6 +1,6 @@
-import type { EffectRuntime } from "@loom/effect-runtime";
-import type { LlmProvider } from "@loom/llm";
-import { registerSandboxEval } from "@loom/plugin-sandbox";
+import type { EffectRuntime } from "@loomwork/effect-runtime";
+import type { LlmProvider } from "@loomwork/llm";
+import { registerSandboxEval } from "@loomwork/plugin-sandbox";
 import { registerLlmEffects } from "../app/llm/effects";
 import { OfflineLlmProvider } from "../app/llm/offline";
 import { SANDBOX_LIMITS, type ToolInfo, scripts } from "../app/wiring";

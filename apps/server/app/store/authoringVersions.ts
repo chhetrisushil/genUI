@@ -1,7 +1,7 @@
-import type { Finding } from "@loom-ui/core";
-import { type Experience, Experience as ExperienceSchema } from "@loom-ui/core";
-import { getExperience, putExperience } from "@loom-ui/core/log";
-import type { ContentRef } from "@loom/plugin-content";
+import type { ContentRef } from "@loomwork/plugin-content";
+import type { Finding } from "@loomwork/ui-core";
+import { type Experience, Experience as ExperienceSchema } from "@loomwork/ui-core";
+import { getExperience, putExperience } from "@loomwork/ui-core/log";
 import { UserFacingError } from "../errors";
 import type { Queryable } from "./content";
 import { appDb } from "./db";

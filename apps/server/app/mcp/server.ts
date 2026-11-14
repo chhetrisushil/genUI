@@ -5,7 +5,7 @@ import {
   type McpServedTool,
   type McpServer,
   createMcpServer,
-} from "@loom/plugin-mcp";
+} from "@loomwork/plugin-mcp";
 import { UserFacingError } from "../errors";
 import { generateDashboard, publishDashboard } from "../services/dashboards";
 import { newId } from "../store/db";

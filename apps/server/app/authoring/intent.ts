@@ -1,5 +1,5 @@
 // apps/server/app/authoring/intent.ts
-import type { Intent } from "@loom-ui/core";
+import type { Intent } from "@loomwork/ui-core";
 
 /** The objective an authoring blueprint gets when its lineage has no title (`Intent.objective` is `min(1)`). */
 export const UNTITLED_OBJECTIVE = "Untitled blueprint";

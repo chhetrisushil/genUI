@@ -12,7 +12,7 @@ import {
   isContainer,
   orderKeyAfterAll,
   walk,
-} from "@loom-ui/core";
+} from "@loomwork/ui-core";
 import { TYPE_VERSION } from "../experience/catalog";
 import { orderSaltFor } from "./orderKeys";
 

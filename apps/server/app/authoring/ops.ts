@@ -1,5 +1,5 @@
 // apps/server/app/authoring/ops.ts
-import { type ExperienceNode, type Operation, walk } from "@loom-ui/core";
+import { type ExperienceNode, type Operation, walk } from "@loomwork/ui-core";
 
 // ── The author-op allowlist (6.2 / A4b, user ruling U10) ─────────────────────
 // loom-ui's operation union is far wider than what an AUTHOR may send to

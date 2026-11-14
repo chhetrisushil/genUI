@@ -1,5 +1,5 @@
 import { type MessageLike, isLocalizedValue, messageOf } from "@genui/i18n";
-import { LocalizedText } from "@loom-ui/core";
+import { LocalizedText } from "@loomwork/ui-core";
 
 /** genUI's message → loom-ui's label. A bare string becomes `key = text` (the catalogue's own keying). */
 export function toLocalizedText(m: MessageLike): LocalizedText {

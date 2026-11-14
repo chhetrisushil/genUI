@@ -1,6 +1,6 @@
-import type { AutonomyEnvelopeOptions } from "@loom/app";
-import type { EffectContext, EffectMiddleware } from "@loom/effect-runtime";
-import { QuotaExceededError, llmUsageTokens, rateLimitMiddleware } from "@loom/middleware";
+import type { AutonomyEnvelopeOptions } from "@loomwork/app";
+import type { EffectContext, EffectMiddleware } from "@loomwork/effect-runtime";
+import { QuotaExceededError, llmUsageTokens, rateLimitMiddleware } from "@loomwork/middleware";
 import { AGENT_MODEL_TOOL_ID } from "./agents/ids";
 import {
   LLM_COMPOSE,

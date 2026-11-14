@@ -4,7 +4,7 @@ import type {
   Operation,
   ProviderSpec,
   SemanticNode,
-} from "@loom-ui/core";
+} from "@loomwork/ui-core";
 import { reduceAuthoringOp } from "../flows/apply-authoring-operation/flow";
 import { createAuthoringService } from "./authoringBlueprints";
 import type { AuthoringStore } from "./authoringStore";

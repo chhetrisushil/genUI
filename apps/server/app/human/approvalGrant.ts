@@ -4,7 +4,7 @@ import type {
   ResumeEvent,
   ResumeVerdict,
   ResumeVerificationContext,
-} from "@loom/workflow-runtime";
+} from "@loomwork/workflow-runtime";
 import { GATE_SIGNAL } from "./effects";
 
 // ── K12.2 — an approval resume is authenticated, not merely authorized ───────

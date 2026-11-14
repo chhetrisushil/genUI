@@ -103,7 +103,7 @@ describe("one copy of every loom / loom-ui package per bundle", () => {
       // Not vacuous: the graph really contains both packages whose duplication matters.
       expect(
         ids.some((i) => /loom-ui[\\/]packages[\\/]core[\\/]dist[\\/]esm[\\/]/.test(i)),
-        "@loom-ui/core is not in the graph"
+        "@loomwork/ui-core is not in the graph"
       ).toBe(true);
       // The loom side too, where the target reaches it (a missing dist/esm must not exempt it silently).
       for (const pkg of LOOM_PRESENT[name] ?? [])
@@ -111,7 +111,7 @@ describe("one copy of every loom / loom-ui package per bundle", () => {
           ids.some((i) =>
             new RegExp(`loom[\\\\/]packages[\\\\/]${pkg}[\\\\/]dist[\\\\/]esm[\\\\/]`).test(i)
           ),
-          `@loom/${pkg} is not in the graph as ESM`
+          `@loomwork/${pkg} is not in the graph as ESM`
         ).toBe(true);
       expect(findDualPackageCopies(ids)).toEqual([]);
     }, 120_000);

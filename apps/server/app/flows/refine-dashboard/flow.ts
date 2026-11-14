@@ -1,10 +1,10 @@
 import type { CanonicalDataShape, TokenUsage } from "@genui/shared";
-import type { Experience } from "@loom-ui/core";
-import type { PlanReport } from "@loom-ui/planner";
-import { flow$ } from "@loom/core";
-import { MCP_INVOKE_TOOL_ID } from "@loom/plugin-mcp";
-import { SANDBOX_TOOL_ID } from "@loom/plugin-sandbox";
-import type { FlowRunner, RegisteredFlow } from "@loom/workflow-runtime";
+import { flow$ } from "@loomwork/core";
+import { MCP_INVOKE_TOOL_ID } from "@loomwork/plugin-mcp";
+import { SANDBOX_TOOL_ID } from "@loomwork/plugin-sandbox";
+import type { Experience } from "@loomwork/ui-core";
+import type { PlanReport } from "@loomwork/ui-planner";
+import type { FlowRunner, RegisteredFlow } from "@loomwork/workflow-runtime";
 import { z } from "zod";
 import { catalogFor } from "../../experience/catalog";
 import { type DashboardFields, blockingFindings } from "../../experience/convert";

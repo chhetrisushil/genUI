@@ -1,8 +1,8 @@
 import * as path from "node:path";
-import { genesis, replay, validateExperience } from "@loom-ui/core";
-import type { TransientInvoker } from "@loom-ui/hydration";
-import type { TransientInvokeOptions } from "@loom/effect-runtime";
-import type { LlmRequest, LlmResponse } from "@loom/llm";
+import type { TransientInvokeOptions } from "@loomwork/effect-runtime";
+import type { LlmRequest, LlmResponse } from "@loomwork/llm";
+import { genesis, replay, validateExperience } from "@loomwork/ui-core";
+import type { TransientInvoker } from "@loomwork/ui-hydration";
 import { describe, expect, it } from "vitest";
 import { offlineTools } from "../../test/fixtures";
 import { registerUserWidget, unregisterUserWidget } from "../compose/catalogue";

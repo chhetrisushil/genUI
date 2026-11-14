@@ -1,4 +1,4 @@
-import type { Operation } from "@loom-ui/core";
+import type { Operation } from "@loomwork/ui-core";
 import type { Cell } from "./cells.js";
 
 const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));

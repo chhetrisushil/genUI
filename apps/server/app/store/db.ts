@@ -1,5 +1,5 @@
 import * as path from "node:path";
-import { postgresPool } from "@loom/plugin-postgres";
+import { postgresPool } from "@loomwork/plugin-postgres";
 import { Pool } from "pg";
 
 // Load the repo-root .env (Node ≥21 ships process.loadEnvFile; values already

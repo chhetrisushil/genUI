@@ -1,8 +1,8 @@
-import { FRAMEWORK_KINDS, GRID_COLUMNS } from "@loom-ui/core";
-import { EXPERIENCE_COMPOSED, mintVersionHash, seal } from "@loom-ui/core/log";
-import { DEFAULT_MAX_CONCURRENT_CALLS, HYDRATION_PROJECTION_ID } from "@loom-ui/hydration";
-import { checkPlannerConformance } from "@loom-ui/planner";
-import { BLUEPRINT_IR_VERSION } from "@loom/blueprint-runtime";
+import { BLUEPRINT_IR_VERSION } from "@loomwork/blueprint-runtime";
+import { FRAMEWORK_KINDS, GRID_COLUMNS } from "@loomwork/ui-core";
+import { EXPERIENCE_COMPOSED, mintVersionHash, seal } from "@loomwork/ui-core/log";
+import { DEFAULT_MAX_CONCURRENT_CALLS, HYDRATION_PROJECTION_ID } from "@loomwork/ui-hydration";
+import { checkPlannerConformance } from "@loomwork/ui-planner";
 import { describe, expect, it } from "vitest";
 
 // The workspace resolves loom-ui through pnpm.overrides (link:../loom-ui/packages/*), and

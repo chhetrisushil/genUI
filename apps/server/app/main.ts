@@ -1,5 +1,5 @@
 import * as net from "node:net";
-import { migratePostgresStores } from "@loom/plugin-postgres";
+import { migratePostgresStores } from "@loomwork/plugin-postgres";
 import { Pool } from "pg";
 import { startDomainMcpServer } from "./domain/mcpServer";
 import { applyRevocation, initAuth } from "./http/auth";

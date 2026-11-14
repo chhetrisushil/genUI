@@ -1,5 +1,5 @@
-import { type ContainerNode, type Experience, type Operation, genesis } from "@loom-ui/core";
-import { seal } from "@loom-ui/core/log";
+import { type ContainerNode, type Experience, type Operation, genesis } from "@loomwork/ui-core";
+import { seal } from "@loomwork/ui-core/log";
 import { describe, expect, it } from "vitest";
 import { isValidOrderKey, saltClientOrder, saltedKeyAt } from "./orderKeys";
 

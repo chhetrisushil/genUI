@@ -1,10 +1,10 @@
-import type { TransientInvoker } from "@loom-ui/hydration";
-import type { TransientInvokeOptions } from "@loom/effect-runtime";
-import { fanout$ } from "@loom/orchestration";
-import { MCP_INVOKE_TOOL_ID, mcpInvoke$ } from "@loom/plugin-mcp";
-import { SANDBOX_TOOL_ID, sandboxEval$ } from "@loom/plugin-sandbox";
-import { declareReach } from "@loom/verify";
-import type { ExecutionContext } from "@loom/workflow-runtime";
+import type { TransientInvokeOptions } from "@loomwork/effect-runtime";
+import { fanout$ } from "@loomwork/orchestration";
+import { MCP_INVOKE_TOOL_ID, mcpInvoke$ } from "@loomwork/plugin-mcp";
+import { SANDBOX_TOOL_ID, sandboxEval$ } from "@loomwork/plugin-sandbox";
+import type { TransientInvoker } from "@loomwork/ui-hydration";
+import { declareReach } from "@loomwork/verify";
+import type { ExecutionContext } from "@loomwork/workflow-runtime";
 
 // ── How a plan's sample calls run ───────────────────────────────────────────
 // validatePlan samples every planned tool once and proves every script in the sandbox. In a

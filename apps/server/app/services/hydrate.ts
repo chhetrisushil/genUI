@@ -1,8 +1,8 @@
 import type { LocaleContext } from "@genui/i18n";
 import type { CanonicalDataShape } from "@genui/shared";
-import { type Experience, type MCPToolNode, type ProviderSpec, walk } from "@loom-ui/core";
-import type { LoomApp } from "@loom/app";
-import { contentAddress } from "@loom/plugin-content";
+import type { LoomApp } from "@loomwork/app";
+import { contentAddress } from "@loomwork/plugin-content";
+import { type Experience, type MCPToolNode, type ProviderSpec, walk } from "@loomwork/ui-core";
 import { builtinKey } from "../authoring/provider";
 import { effectRuntime } from "../config";
 import { UserFacingError } from "../errors";

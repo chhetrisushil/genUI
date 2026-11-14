@@ -1,9 +1,9 @@
 import type { CheckResult, RegistrySnapshot, Verdict } from "@genui/shared";
 import { verdictOf } from "@genui/shared";
 import { runExperienceChecks } from "@genui/shared/governance";
-import type { Experience } from "@loom-ui/core";
-import { flow$ } from "@loom/core";
-import type { FlowRunner, RegisteredFlow } from "@loom/workflow-runtime";
+import { flow$ } from "@loomwork/core";
+import type { Experience } from "@loomwork/ui-core";
+import type { FlowRunner, RegisteredFlow } from "@loomwork/workflow-runtime";
 import { z } from "zod";
 import { authoringCatalogFor } from "../../authoring/catalog";
 import { DEPLOYED_RENDERER_KINDS } from "../../experience/deployedKinds";

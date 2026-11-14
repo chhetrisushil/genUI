@@ -1,9 +1,9 @@
-import { type Experience, genesis } from "@loom-ui/core";
-import { seal } from "@loom-ui/core/log";
-import { EffectRuntime } from "@loom/effect-runtime";
-import { InMemoryAsyncEventStore } from "@loom/event-runtime";
-import { InMemoryAsyncSnapshotStore } from "@loom/snapshot-runtime";
-import { WorkflowRuntime } from "@loom/workflow-runtime";
+import { EffectRuntime } from "@loomwork/effect-runtime";
+import { InMemoryAsyncEventStore } from "@loomwork/event-runtime";
+import { InMemoryAsyncSnapshotStore } from "@loomwork/snapshot-runtime";
+import { type Experience, genesis } from "@loomwork/ui-core";
+import { seal } from "@loomwork/ui-core/log";
+import { WorkflowRuntime } from "@loomwork/workflow-runtime";
 import { describe, expect, it } from "vitest";
 import { FLOW_GRANTS } from "../../capabilities/grants";
 import {

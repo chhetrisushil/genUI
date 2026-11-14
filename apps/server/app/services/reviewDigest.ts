@@ -1,4 +1,4 @@
-import { viewDigest } from "@loom/workflow-runtime";
+import { viewDigest } from "@loomwork/workflow-runtime";
 import { UserFacingError } from "../errors";
 import { getAuthoringVersion } from "../store/authoringVersions";
 import { getLineage } from "../store/blueprintLineage";

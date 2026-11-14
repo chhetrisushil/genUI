@@ -1,4 +1,4 @@
-import type { Experience, Operation } from "@loom-ui/core";
+import type { Experience, Operation } from "@loomwork/ui-core";
 import { UserFacingError } from "../errors";
 import {
   type AuthoringVersionSummary,

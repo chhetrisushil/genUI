@@ -1,5 +1,5 @@
 import type { CanonicalDataShape } from "@genui/shared";
-import type { Blueprint, Widget } from "@loom/blueprint-runtime";
+import type { Blueprint, Widget } from "@loomwork/blueprint-runtime";
 import {
   type A2UIClientMessage,
   type A2UIServerMessage,
@@ -9,7 +9,7 @@ import {
   bind,
   column,
   isAction,
-} from "@loom/plugin-a2ui";
+} from "@loomwork/plugin-a2ui";
 import { a2uiCatalogFor } from "../compose/catalogue";
 import {
   flattenWidgets,
@@ -26,7 +26,7 @@ import {
 // A dashboard is the Blueprint a viewer is served (`experienceWire`: already compiled for
 // the viewer's locale and clearance, a restricted node already a bare placeholder) + canonical
 // data, not a streaming loom execution surface, so this builds the A2UI messages directly from
-// that snapshot (reusing @loom/plugin-a2ui's wire types, version, and the owner's A2UI catalog)
+// that snapshot (reusing @loomwork/plugin-a2ui's wire types, version, and the owner's A2UI catalog)
 // rather than folding SURFACE_PATCH events.
 //
 // The component tree is an adjacency list under a "root" Column; each data

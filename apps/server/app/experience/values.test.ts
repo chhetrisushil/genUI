@@ -1,5 +1,5 @@
 // apps/server/app/experience/values.test.ts
-import { checkKindValue } from "@loom-ui/core";
+import { checkKindValue } from "@loomwork/ui-core";
 import { describe, expect, it } from "vitest";
 import { kindForShape } from "./catalog";
 import { NAMED_RESHAPER_KEYS, builtinReshape, namedReshapers } from "./reshapers";

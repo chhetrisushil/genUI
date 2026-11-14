@@ -1,6 +1,6 @@
 // apps/server/app/authoring/preview.ts
 import { type CanonicalDataShape, sampleDataFor } from "@genui/shared";
-import { type Experience, type ExperienceNode, rebuild, walk } from "@loom-ui/core";
+import { type Experience, type ExperienceNode, rebuild, walk } from "@loomwork/ui-core";
 import { widgetEntryFor } from "../compose/catalogue";
 
 // ── The authoring preview's sample data (slice 6.2 / A5) ─────────────────────

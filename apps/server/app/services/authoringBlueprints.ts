@@ -1,3 +1,4 @@
+import type { LoomApp } from "@loomwork/app";
 import {
   type ContainerNode,
   type Experience,
@@ -6,10 +7,9 @@ import {
   genesis,
   mergeExperiences,
   walk,
-} from "@loom-ui/core";
-import type { Operation } from "@loom-ui/core";
-import { mintVersionHash, seal } from "@loom-ui/core/log";
-import type { LoomApp } from "@loom/app";
+} from "@loomwork/ui-core";
+import type { Operation } from "@loomwork/ui-core";
+import { mintVersionHash, seal } from "@loomwork/ui-core/log";
 import { synthesizeIntent } from "../authoring/intent";
 import { UserFacingError } from "../errors";
 import {

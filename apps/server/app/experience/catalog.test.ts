@@ -1,5 +1,5 @@
-import { compile, genesis, loomCatalogFor, validateExperience } from "@loom-ui/core";
-import { HYDRATION_PROJECTION_ID, HYDRATION_PROJECTION_VERSION } from "@loom-ui/hydration";
+import { compile, genesis, loomCatalogFor, validateExperience } from "@loomwork/ui-core";
+import { HYDRATION_PROJECTION_ID, HYDRATION_PROJECTION_VERSION } from "@loomwork/ui-hydration";
 import { describe, expect, it } from "vitest";
 import { registerUserWidget, unregisterUserWidget } from "../compose/catalogue";
 import {

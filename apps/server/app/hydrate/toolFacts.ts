@@ -1,5 +1,5 @@
-import type { ContentRefTable } from "@loom-ui/core";
-import { contentRefArgsFrom } from "@loom-ui/planner";
+import type { ContentRefTable } from "@loomwork/ui-core";
+import { contentRefArgsFrom } from "@loomwork/ui-planner";
 import { type ContextRequirements, contextRequirementsOf } from "../mcp/context";
 import { capabilitiesFromTools } from "../planner/context";
 

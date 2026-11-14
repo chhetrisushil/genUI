@@ -805,7 +805,7 @@ export function createApiRouter(
         // An action drives the live dashboard: a snapshot recipient (a frozen, read-only view) has none.
         const resolved = await access.resolveShareAccess(userId, dashboardId, shareToken);
         access.requireView(resolved, "refuse-frozen", "dashboard not found");
-        const body = (await parseBody(req)) as import("@loom/plugin-a2ui").A2UIClientMessage;
+        const body = (await parseBody(req)) as import("@loomwork/plugin-a2ui").A2UIClientMessage;
         const action = a2ui.ingestDashboardAction(a2ui.dashboardSurfaceId(dashboardId), body);
         if (action === null)
           return json(res, 400, { error: msg("not an action for this surface") });

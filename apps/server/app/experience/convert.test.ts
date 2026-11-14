@@ -8,8 +8,8 @@ import {
   replay,
   validateExperience,
   walk,
-} from "@loom-ui/core";
-import { HYDRATION_PROJECTION_ID, HYDRATION_PROJECTION_VERSION } from "@loom-ui/hydration";
+} from "@loomwork/ui-core";
+import { HYDRATION_PROJECTION_ID, HYDRATION_PROJECTION_VERSION } from "@loomwork/ui-hydration";
 import { describe, expect, it } from "vitest";
 import { catalogFor } from "./catalog";
 import {

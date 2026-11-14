@@ -3,7 +3,7 @@ import {
   type SemanticCatalog,
   type SemanticEntry,
   defineSemanticCatalog,
-} from "@loom-ui/core";
+} from "@loomwork/ui-core";
 import { type CatalogueEntry, widgetsFor } from "../compose/catalogue";
 
 // ── genUI's widget registry as a loom-ui semantic catalogue ──────────────────

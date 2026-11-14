@@ -1,5 +1,5 @@
-import { type Experience, walk } from "@loom-ui/core";
-import { seal } from "@loom-ui/core/log";
+import { type Experience, walk } from "@loomwork/ui-core";
+import { seal } from "@loomwork/ui-core/log";
 import { describe, expect, it } from "vitest";
 import { reduceAuthoringOp } from "../flows/apply-authoring-operation/flow";
 import { headOf, insert, quickJsSpec, testService, widget } from "./authoringFixtures.test-support";

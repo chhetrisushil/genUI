@@ -1,7 +1,7 @@
-import { isTainted, taintOf, unwrapTainted } from "@loom/classify";
-import { EffectRuntime } from "@loom/effect-runtime";
-import type { EffectContext } from "@loom/effect-runtime";
-import type { LlmProvider, LlmRequest, LlmResponse } from "@loom/llm";
+import { isTainted, taintOf, unwrapTainted } from "@loomwork/classify";
+import { EffectRuntime } from "@loomwork/effect-runtime";
+import type { EffectContext } from "@loomwork/effect-runtime";
+import type { LlmProvider, LlmRequest, LlmResponse } from "@loomwork/llm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AGENT_EFFECT_IDS, AGENT_MODEL_TOOL_ID, registerAgentLoopEffects } from "./loop";
 import { AGENT_TOOL_SPECS } from "./tools";

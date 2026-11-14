@@ -1,8 +1,8 @@
-import { SuspendError, TypedFailure, flow$ } from "@loom/core";
-import { CHILD_FAILED, awaitChild } from "@loom/orchestration";
-import { MCP_INVOKE_TOOL_ID } from "@loom/plugin-mcp";
-import { mcpInvoke$ } from "@loom/plugin-mcp";
-import type { ExecutionContext, FlowRunner, RegisteredFlow } from "@loom/workflow-runtime";
+import { SuspendError, TypedFailure, flow$ } from "@loomwork/core";
+import { CHILD_FAILED, awaitChild } from "@loomwork/orchestration";
+import { MCP_INVOKE_TOOL_ID } from "@loomwork/plugin-mcp";
+import { mcpInvoke$ } from "@loomwork/plugin-mcp";
+import type { ExecutionContext, FlowRunner, RegisteredFlow } from "@loomwork/workflow-runtime";
 import { z } from "zod";
 import { AGENT_EFFECT_IDS } from "../../agents/ids";
 import { runAgentLoop } from "../../agents/loop";

@@ -4,8 +4,8 @@ import type {
   GenerateResponse,
   HydrationResponse,
 } from "@genui/shared";
-import type { Experience } from "@loom-ui/core";
-import { decodeValue, putExperience } from "@loom-ui/core/log";
+import type { Experience } from "@loomwork/ui-core";
+import { decodeValue, putExperience } from "@loomwork/ui-core/log";
 import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { DashboardFields } from "../app/experience/convert";

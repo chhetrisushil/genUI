@@ -1,12 +1,12 @@
-import { flow$ } from "@loom/core";
-import { EffectRuntime } from "@loom/effect-runtime";
-import { postgresPool, postgresStorage } from "@loom/plugin-postgres";
+import { flow$ } from "@loomwork/core";
+import { EffectRuntime } from "@loomwork/effect-runtime";
+import { postgresPool, postgresStorage } from "@loomwork/plugin-postgres";
 import {
   type FlowRunner,
   LogLifecycle,
   type RegisteredFlow,
   WorkflowRuntime,
-} from "@loom/workflow-runtime";
+} from "@loomwork/workflow-runtime";
 import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { z } from "zod";

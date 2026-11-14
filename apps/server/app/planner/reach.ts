@@ -1,13 +1,13 @@
-import { declarePlannerReach } from "@loom-ui/planner";
-import { MCP_INVOKE_TOOL_ID } from "@loom/plugin-mcp";
-import { SANDBOX_TOOL_ID } from "@loom/plugin-sandbox";
+import { MCP_INVOKE_TOOL_ID } from "@loomwork/plugin-mcp";
+import { SANDBOX_TOOL_ID } from "@loomwork/plugin-sandbox";
+import { declarePlannerReach } from "@loomwork/ui-planner";
 import { LLM_GENERATE, LLM_REFINE, LLM_REPAIR } from "../llm/effects";
 
 // ── The planner's declared reach (loom L32 / loom-ui G23) ────────────────────
 // A flow that calls the planner factory's `composeDashboard(input, ctx)` hands its ctx to a planner whose
 // decider calls tools through the decide scope (`transientModel` → one llm.* effect;
 // `transientExecutor` → mcp.invoke / sandbox.eval). None of it is in the flow's own source, so
-// without a declaration `@loom/verify` can only say "unresolved".
+// without a declaration `@loomwork/verify` can only say "unresolved".
 //
 // ONE DECLARATION PER CALL SHAPE, NOT ONE UNION ON THE FACTORY. The factory `planner(flowId)` is
 // shared, but its three entry points spend three DIFFERENT model effects, and K2 grants one model

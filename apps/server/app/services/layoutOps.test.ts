@@ -1,6 +1,6 @@
 import type { FilterSpec } from "@genui/shared";
 // apps/server/app/services/layoutOps.test.ts
-import { type Experience, type Finding, type Operation, findNode } from "@loom-ui/core";
+import { type Experience, type Finding, type Operation, findNode } from "@loomwork/ui-core";
 import { describe, expect, it } from "vitest";
 import { blockingFindings, irToExperience } from "../experience/convert";
 import { legacyFixtures } from "../experience/fixtures.test-support";

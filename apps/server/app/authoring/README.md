@@ -221,8 +221,8 @@ browser carries NO compile: the server compiles, the client draws.
   registry and the deployed renderer registry). Two-person rule: approvers are chosen from everyone but the
   asker, Submit waits for one other person, and the vote buttons go only to a listed approver who is not the
   asker. An approver votes from outside the page (`POST /approvals/:id/vote`), so the panel has a refresh.
-- **Browser-safe imports only.** `@loom-ui/core` is `import type` only (its main entry reaches `node:crypto`);
-  the runtime pieces come from `@loom-ui/hydration/client` and `@loom-ui/renderer-lit`, and `@genui/shared`'s
+- **Browser-safe imports only.** `@loomwork/ui-core` is `import type` only (its main entry reaches `node:crypto`);
+  the runtime pieces come from `@loomwork/ui-hydration/client` and `@loomwork/ui-renderer-lit`, and `@genui/shared`'s
   ROOT barrel (never `@genui/shared/governance`). `pnpm --filter @genui/authoring build` fails on a
   Node builtin in the bundle (`vite.config.ts` `onwarn` + `scripts/assert-build.mjs`, which also greps for
   provider content, as `bundle-privacy` does for the web bundle).

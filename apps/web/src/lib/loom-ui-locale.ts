@@ -1,5 +1,5 @@
 import { formattingLocale, onLocaleChange } from "@genui/i18n/browser";
-import { setLocale as setLoomUiLocale } from "@loom-ui/renderer-lit";
+import { setLocale as setLoomUiLocale } from "@loomwork/ui-renderer-lit";
 
 /**
  * loom-ui's widgets format numbers and dates for THEIR locale; it follows genUI's FORMATTING

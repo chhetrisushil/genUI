@@ -22,6 +22,9 @@ import {
   pruneFilterCatalogue,
   validateForm,
 } from "@genui/shared";
+import type { LoomApp } from "@loomwork/app";
+import { unwrapTainted } from "@loomwork/classify";
+import { contentAddress } from "@loomwork/plugin-content";
 import {
   type Experience,
   type Finding,
@@ -31,11 +34,8 @@ import {
   rebuild,
   validateExperience,
   walk,
-} from "@loom-ui/core";
-import { type DriftRecord, executeProvider, remapOperation } from "@loom-ui/hydration";
-import type { LoomApp } from "@loom/app";
-import { unwrapTainted } from "@loom/classify";
-import { contentAddress } from "@loom/plugin-content";
+} from "@loomwork/ui-core";
+import { type DriftRecord, executeProvider, remapOperation } from "@loomwork/ui-hydration";
 import { BoundedMap } from "../boundedMap";
 import { appendChatMessage } from "../chat/surface";
 import { shapeFor } from "../compose/catalogue";

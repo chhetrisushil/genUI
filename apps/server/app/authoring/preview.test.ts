@@ -1,5 +1,5 @@
-import { type ContainerNode, type Experience, genesis, walk } from "@loom-ui/core";
-import { seal } from "@loom-ui/core/log";
+import { type ContainerNode, type Experience, genesis, walk } from "@loomwork/ui-core";
+import { seal } from "@loomwork/ui-core/log";
 import { describe, expect, it } from "vitest";
 import { authoringPreviewWire } from "../services/experience";
 import { previewHandleOf, withPreviewBindings } from "./preview";

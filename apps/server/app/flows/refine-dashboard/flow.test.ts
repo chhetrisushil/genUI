@@ -1,4 +1,4 @@
-import type { Experience } from "@loom-ui/core";
+import type { Experience } from "@loomwork/ui-core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { offlineTools } from "../../../test/fixtures";
 import { buildHarness, runFlow } from "../../../test/loomHarness";

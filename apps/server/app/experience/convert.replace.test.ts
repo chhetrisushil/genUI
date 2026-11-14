@@ -5,7 +5,7 @@ import {
   replay,
   validateExperience,
   walk,
-} from "@loom-ui/core";
+} from "@loomwork/ui-core";
 import { describe, expect, it } from "vitest";
 import { catalogFor } from "./catalog";
 import { blockingFindings, diffIr, experienceToIr, fieldsOf, irToExperience } from "./convert";

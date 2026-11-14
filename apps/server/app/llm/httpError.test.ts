@@ -1,7 +1,7 @@
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import { TypedFailure } from "@loom/core";
-import { LlmHttpError } from "@loom/llm";
+import { TypedFailure } from "@loomwork/core";
+import { LlmHttpError } from "@loomwork/llm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { middleware } from "../middleware";
 import { GeminiJsonProvider, googleCodesOf, isClientHttpError } from "./provider";

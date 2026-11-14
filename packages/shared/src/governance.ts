@@ -6,7 +6,7 @@ import {
   providerGraphFindings,
   resolveSurface,
   walk,
-} from "@loom-ui/core";
+} from "@loomwork/ui-core";
 import { checkExperienceLocalization } from "./governance-localization.js";
 import type { CheckResult, RegistrySnapshot } from "./presubmit.js";
 

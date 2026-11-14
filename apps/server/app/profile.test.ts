@@ -1,5 +1,5 @@
-import type { WriteProfile } from "@loom/event-runtime";
-import type { EffectProfile } from "@loom/middleware";
+import type { WriteProfile } from "@loomwork/event-runtime";
+import type { EffectProfile } from "@loomwork/middleware";
 import { describe, expect, it } from "vitest";
 import { verdictFor } from "./profile";
 

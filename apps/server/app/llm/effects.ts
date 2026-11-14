@@ -1,11 +1,11 @@
 import { type IngestIR, IngestIRSchema, type RefinePlan, RefinePlanSchema } from "@genui/shared";
-import { type TaintedValue, tainted } from "@loom/classify";
-import { step$ } from "@loom/core";
-import type { StepDefinition } from "@loom/core";
-import type { EffectRuntime } from "@loom/effect-runtime";
-import { createLlmEffect } from "@loom/llm";
-import type { LlmProvider } from "@loom/llm";
-import { streamTokenBudget } from "@loom/middleware";
+import { type TaintedValue, tainted } from "@loomwork/classify";
+import { step$ } from "@loomwork/core";
+import type { StepDefinition } from "@loomwork/core";
+import type { EffectRuntime } from "@loomwork/effect-runtime";
+import { createLlmEffect } from "@loomwork/llm";
+import type { LlmProvider } from "@loomwork/llm";
+import { streamTokenBudget } from "@loomwork/middleware";
 import { z } from "zod";
 import {
   type ComposePlan,

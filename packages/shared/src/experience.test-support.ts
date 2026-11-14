@@ -5,7 +5,7 @@ import type {
   MCPToolNode,
   ProviderSpec,
   SemanticNode,
-} from "@loom-ui/core";
+} from "@loomwork/ui-core";
 
 // Fixture builders for the Experience-typed pure functions (6.2 / A4a). Literal objects: these
 // functions never seal or validate, so a fixture needs only the shape.

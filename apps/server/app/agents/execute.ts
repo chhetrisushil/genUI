@@ -1,4 +1,4 @@
-import type { AgentDefinition } from "@loom/core";
+import type { AgentDefinition } from "@loomwork/core";
 import { DataAnalystAgent } from "./analyst";
 
 // ── Agent helpers shared by the ReAct loop ──────────────────────────────────

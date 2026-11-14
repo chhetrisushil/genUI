@@ -1,4 +1,4 @@
-import type { ContainerNode, Operation } from "@loom-ui/core";
+import type { ContainerNode, Operation } from "@loomwork/ui-core";
 import { describe, expect, it } from "vitest";
 import { insert, widget } from "../services/authoringFixtures.test-support";
 import { AUTHOR_OPS, authorOpRefusal } from "./ops";

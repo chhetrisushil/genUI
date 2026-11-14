@@ -2,9 +2,9 @@ import {
   type ExecutionEnumerable,
   isReservedStream,
   iterateExecutionIds,
-} from "@loom/event-runtime";
-import type { Lease, LeaseStore } from "@loom/event-runtime";
-import { type WorkflowRuntime, isHeuristicOwner } from "@loom/workflow-runtime";
+} from "@loomwork/event-runtime";
+import type { Lease, LeaseStore } from "@loomwork/event-runtime";
+import { type WorkflowRuntime, isHeuristicOwner } from "@loomwork/workflow-runtime";
 
 // ── Retiring the runs nothing is coming back for ─────────────────────────────
 //

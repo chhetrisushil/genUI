@@ -4,7 +4,7 @@ import {
   type CatalogComponentSchema,
   defaultCatalog,
   defineCatalog,
-} from "@loom/plugin-a2ui";
+} from "@loomwork/plugin-a2ui";
 import type { PlanViewKind } from "../planner/plan";
 
 // ── The widget registry ──────────────────────────────────────────────────────

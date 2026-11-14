@@ -1,6 +1,6 @@
 import { type IngestIR, heuristicTextToIR } from "@genui/shared";
-import { genesis, validateExperience, walk } from "@loom-ui/core";
-import { seal } from "@loom-ui/core/log";
+import { genesis, validateExperience, walk } from "@loomwork/ui-core";
+import { seal } from "@loomwork/ui-core/log";
 import { describe, expect, it } from "vitest";
 import { authoringCatalogFor } from "./catalog";
 import { irToRoot } from "./ingest";

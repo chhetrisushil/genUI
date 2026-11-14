@@ -5,7 +5,7 @@ import {
   type ProviderSpec,
   type SemanticNode,
   walk,
-} from "@loom-ui/core";
+} from "@loomwork/ui-core";
 import type { PlanStep } from "../planner/plan";
 import { unrewriteTemplates } from "./convert";
 

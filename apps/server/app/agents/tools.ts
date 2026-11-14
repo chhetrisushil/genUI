@@ -1,5 +1,5 @@
-import { tool$ } from "@loom/core";
-import type { ToolDefinition } from "@loom/core";
+import { tool$ } from "@loomwork/core";
+import type { ToolDefinition } from "@loomwork/core";
 import { z } from "zod";
 import { makeDomainTools } from "../domain/tools";
 

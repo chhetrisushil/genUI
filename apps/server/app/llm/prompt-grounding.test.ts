@@ -1,4 +1,4 @@
-import { type LlmProvider, type LlmRequest, type LlmResponse, textOf } from "@loom/llm";
+import { type LlmProvider, type LlmRequest, type LlmResponse, textOf } from "@loomwork/llm";
 import { afterEach, describe, expect, it } from "vitest";
 import { DOMAIN_TOOL_RAW, offlineTools } from "../../test/fixtures";
 import { buildHarness, fakeMcpInvoke, runFlow } from "../../test/loomHarness";

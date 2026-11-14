@@ -1,6 +1,6 @@
 import type { CanonicalDataShape } from "@genui/shared";
-import type { HandleInventory } from "@loom-ui/hydration";
-import type { Blueprint } from "@loom/blueprint-runtime";
+import type { Blueprint } from "@loomwork/blueprint-runtime";
+import type { HandleInventory } from "@loomwork/ui-hydration";
 import { UserFacingError } from "../errors";
 import { flattenWidgets, handleOf } from "../experience/blueprintWidgets";
 import { createOrGetLink, getLinkByToken } from "../store/authoringPublic";

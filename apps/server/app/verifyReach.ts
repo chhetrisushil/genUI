@@ -1,4 +1,4 @@
-import { awaitChild, fanout$ } from "@loom/orchestration";
+import { awaitChild, fanout$ } from "@loomwork/orchestration";
 import { runAgentLoop } from "./agents/loop";
 import { durableExecutor } from "./compose/executor";
 import { foldAndRecord } from "./planner/composed";

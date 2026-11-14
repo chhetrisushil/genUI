@@ -7,6 +7,7 @@ import {
   pruneFilterCatalogue,
   withoutDependentFilters,
 } from "@genui/shared";
+import type { ContentRef } from "@loomwork/plugin-content";
 import {
   type CompileResult,
   type Experience,
@@ -20,17 +21,16 @@ import {
   isContainer,
   rebuild,
   walk,
-} from "@loom-ui/core";
-import { seal } from "@loom-ui/core/log";
+} from "@loomwork/ui-core";
+import { seal } from "@loomwork/ui-core/log";
 import {
   HYDRATION_PROJECTION_ID,
   HYDRATION_PROJECTION_VERSION,
   type HandleInventory,
   type RevisionFn,
   handleInventory,
-} from "@loom-ui/hydration";
-import { EXPERIENCE_OP_ACTION, interpretAction, orphanedProviders } from "@loom-ui/planner";
-import type { ContentRef } from "@loom/plugin-content";
+} from "@loomwork/ui-hydration";
+import { EXPERIENCE_OP_ACTION, interpretAction, orphanedProviders } from "@loomwork/ui-planner";
 import { authoringCatalogFor } from "../authoring/catalog";
 import { withPreviewBindings } from "../authoring/preview";
 import { widgetEntryFor } from "../compose/catalogue";

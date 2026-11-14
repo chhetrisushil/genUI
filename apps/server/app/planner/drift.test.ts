@@ -1,6 +1,6 @@
-import { replay } from "@loom-ui/core";
-import { executeProvider } from "@loom-ui/hydration";
-import { reviseForDrift } from "@loom-ui/planner";
+import { replay } from "@loomwork/ui-core";
+import { executeProvider } from "@loomwork/ui-hydration";
+import { reviseForDrift } from "@loomwork/ui-planner";
 import { describe, expect, it } from "vitest";
 import { offlineTools } from "../../test/fixtures";
 import { catalogFor } from "../experience/catalog";

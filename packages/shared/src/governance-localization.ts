@@ -6,7 +6,7 @@ import {
   messageParameters,
   parseMessage,
 } from "@genui/i18n";
-import { type Experience, walk } from "@loom-ui/core";
+import { type Experience, walk } from "@loomwork/ui-core";
 import type { CheckResult, CheckStatus } from "./presubmit.js";
 import { isExperienceText } from "./translatable.js";
 

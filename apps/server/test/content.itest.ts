@@ -1,4 +1,4 @@
-import { contentAddress } from "@loom/plugin-content";
+import { contentAddress } from "@loomwork/plugin-content";
 import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PgContentStore } from "../app/store/content";

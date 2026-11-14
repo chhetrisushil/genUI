@@ -1,10 +1,10 @@
 import type { CanonicalDataShape } from "@genui/shared";
-import { TypedFailure, flow$ } from "@loom/core";
-import { MCP_INVOKE_TOOL_ID } from "@loom/plugin-mcp";
-import { mcpInvoke$ } from "@loom/plugin-mcp";
-import { SANDBOX_TOOL_ID } from "@loom/plugin-sandbox";
-import { sandboxEval$ } from "@loom/plugin-sandbox";
-import type { FlowRunner, RegisteredFlow } from "@loom/workflow-runtime";
+import { TypedFailure, flow$ } from "@loomwork/core";
+import { MCP_INVOKE_TOOL_ID } from "@loomwork/plugin-mcp";
+import { mcpInvoke$ } from "@loomwork/plugin-mcp";
+import { SANDBOX_TOOL_ID } from "@loomwork/plugin-sandbox";
+import { sandboxEval$ } from "@loomwork/plugin-sandbox";
+import type { FlowRunner, RegisteredFlow } from "@loomwork/workflow-runtime";
 import { z } from "zod";
 import { widgetEntryFor } from "../../compose/catalogue";
 import {

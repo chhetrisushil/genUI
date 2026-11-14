@@ -1,12 +1,12 @@
 // apps/server/app/hydrate/split.test.ts
 import { hydrationErrorText } from "@genui/shared";
-import type { Experience, Finding } from "@loom-ui/core";
-import { HydrationController, HydrationStore } from "@loom-ui/hydration";
-import { TypedFailure } from "@loom/core";
-import { EffectRuntime, ToolEffect } from "@loom/effect-runtime";
-import { MCP_INVOKE_TOOL_ID } from "@loom/plugin-mcp";
-import { registerSandboxEval } from "@loom/plugin-sandbox";
-import { InMemoryProjectionRuntime } from "@loom/projection-runtime";
+import { TypedFailure } from "@loomwork/core";
+import { EffectRuntime, ToolEffect } from "@loomwork/effect-runtime";
+import { MCP_INVOKE_TOOL_ID } from "@loomwork/plugin-mcp";
+import { registerSandboxEval } from "@loomwork/plugin-sandbox";
+import { InMemoryProjectionRuntime } from "@loomwork/projection-runtime";
+import type { Experience, Finding } from "@loomwork/ui-core";
+import { HydrationController, HydrationStore } from "@loomwork/ui-hydration";
 import { describe, expect, it, vi } from "vitest";
 import { DOMAIN_TOOL_RAW } from "../../test/fixtures";
 import { catalogFor } from "../experience/catalog";

@@ -9,7 +9,7 @@ import type {
   ServerEvent,
 } from "@genui/shared";
 import { REPAIR_CHAT } from "@genui/shared";
-import type { Operation } from "@loom-ui/core";
+import type { Operation } from "@loomwork/ui-core";
 import { type GenUIClient, WriteTimeoutError } from "./GenUIClient.js";
 import { createSignal } from "./signals.js";
 

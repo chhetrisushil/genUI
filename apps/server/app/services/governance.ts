@@ -6,8 +6,8 @@ import {
   checkMigratedVocabularyFloor,
 } from "@genui/shared";
 import { checkExperiencePinFreshness, checkRendererCoverage } from "@genui/shared/governance";
-import type { LoomApp } from "@loom/app";
-import type { WorkflowRuntime } from "@loom/workflow-runtime";
+import type { LoomApp } from "@loomwork/app";
+import type { WorkflowRuntime } from "@loomwork/workflow-runtime";
 import { authoringCatalogFor } from "../authoring/catalog";
 import { UserFacingError } from "../errors";
 import { DEPLOYED_RENDERER_KINDS } from "../experience/deployedKinds";

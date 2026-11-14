@@ -1,5 +1,5 @@
 import { sourceHash } from "@genui/i18n";
-import type { ExperienceNode } from "@loom-ui/core";
+import type { ExperienceNode } from "@loomwork/ui-core";
 import { describe, expect, it } from "vitest";
 import { bare, cont, sem } from "./experience.test-support.js";
 import { specFromExperience, specFromMany } from "./localization-spec.js";

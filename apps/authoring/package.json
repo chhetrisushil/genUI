@@ -14,11 +14,11 @@
     "@genui/client": "workspace:*",
     "@genui/i18n": "workspace:*",
     "@genui/shared": "workspace:*",
-    "@loom-ui/core": "*",
-    "@loom-ui/hydration": "*",
-    "@loom-ui/renderer-lit": "*",
-    "@loom/blueprint-runtime": "link:../../../loom/packages/blueprint-runtime",
-    "@loom/projection-runtime": "link:../../../loom/packages/projection-runtime",
+    "@loomwork/ui-core": "*",
+    "@loomwork/ui-hydration": "*",
+    "@loomwork/ui-renderer-lit": "*",
+    "@loomwork/blueprint-runtime": "link:../../../loom/packages/blueprint-runtime",
+    "@loomwork/projection-runtime": "link:../../../loom/packages/projection-runtime",
     "lit": "^3.2.1"
   },
   "devDependencies": {

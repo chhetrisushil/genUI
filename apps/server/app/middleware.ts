@@ -1,5 +1,5 @@
-import { TypedFailure } from "@loom/core";
-import { retryMiddleware } from "@loom/middleware";
+import { TypedFailure } from "@loomwork/core";
+import { retryMiddleware } from "@loomwork/middleware";
 import { llmRateLimit, resolveEnvelope, transientBudget } from "./envelope";
 import { isClientHttpError, isQuotaError } from "./llm/provider";
 import { PROFILE_ENABLED, effectProfiler } from "./profile";

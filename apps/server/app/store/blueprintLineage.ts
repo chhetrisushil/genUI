@@ -1,4 +1,4 @@
-import type { Operation } from "@loom-ui/core";
+import type { Operation } from "@loomwork/ui-core";
 import type { Queryable } from "./content";
 import { appDb, newId } from "./db";
 

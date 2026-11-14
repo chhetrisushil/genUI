@@ -1,4 +1,4 @@
-import { apply } from "@loom-ui/core";
+import { apply } from "@loomwork/ui-core";
 import { describe, expect, it } from "vitest";
 import { providerFor } from "./convert";
 import { compiledFor, legacyFixtures } from "./fixtures.test-support";

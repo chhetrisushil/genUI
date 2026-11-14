@@ -1,5 +1,5 @@
 import type { ExperienceWire, NotificationInfo } from "@genui/shared";
-import { blueprint$, flex } from "@loom/blueprint-runtime";
+import { blueprint$, flex } from "@loomwork/blueprint-runtime";
 import { describe, expect, it, vi } from "vitest";
 import { DashboardStore } from "./DashboardStore.js";
 import { GenUIClient, WriteTimeoutError } from "./GenUIClient.js";

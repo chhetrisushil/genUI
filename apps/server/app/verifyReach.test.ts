@@ -1,16 +1,16 @@
 import fs from "node:fs";
 import path from "node:path";
-import { genesis } from "@loom-ui/core";
-import { executeProvider } from "@loom-ui/hydration";
-import { reviseForDrift } from "@loom-ui/planner";
-import { type PluginState, transformFile } from "@loom/compiler";
-import { EffectRuntime } from "@loom/effect-runtime";
-import type { LlmProvider, LlmResponse } from "@loom/llm";
-import { awaitChild, fanout$ } from "@loom/orchestration";
-import { MCP_INVOKE_TOOL_ID, mcpInvoke$ } from "@loom/plugin-mcp";
-import { SANDBOX_TOOL_ID, sandboxEval$ } from "@loom/plugin-sandbox";
-import { assertReachMatches, readReachDeclaration, recordReach } from "@loom/verify";
-import type { ExecutionContext } from "@loom/workflow-runtime";
+import { type PluginState, transformFile } from "@loomwork/compiler";
+import { EffectRuntime } from "@loomwork/effect-runtime";
+import type { LlmProvider, LlmResponse } from "@loomwork/llm";
+import { awaitChild, fanout$ } from "@loomwork/orchestration";
+import { MCP_INVOKE_TOOL_ID, mcpInvoke$ } from "@loomwork/plugin-mcp";
+import { SANDBOX_TOOL_ID, sandboxEval$ } from "@loomwork/plugin-sandbox";
+import { genesis } from "@loomwork/ui-core";
+import { executeProvider } from "@loomwork/ui-hydration";
+import { reviseForDrift } from "@loomwork/ui-planner";
+import { assertReachMatches, readReachDeclaration, recordReach } from "@loomwork/verify";
+import type { ExecutionContext } from "@loomwork/workflow-runtime";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { offlineTools } from "../test/fixtures";
@@ -31,7 +31,7 @@ import { VERIFY_REACH } from "./verifyReach";
 import { scripts } from "./wiring";
 
 // ── The reach declarations are CLAIMS; these run the real code against them ──
-// `checks.verify.reach` (verifyReach.ts) tells @loom/verify what each ctx hand-off reaches so
+// `checks.verify.reach` (verifyReach.ts) tells @loomwork/verify what each ctx hand-off reaches so
 // capability-compat can check it against FLOW_GRANTS. A declaration nothing checks is the
 // vacuous-pass shape: it would keep verify green while the code reached a tool it never named.
 // Each test records what the real code ran (`recordReach`) and fails on an UNDER-declaration;
@@ -319,7 +319,7 @@ describe("every ctx hand-off in a flow has a declaration", () => {
   // The expected set is DERIVED from the real loom compiler (the same `transformFile` pass
   // `loom-compile` runs to build loom-manifest.json), not from a hand-written list of names: a new
   // helper `newHelper(ctx)` or a new planner method would otherwise keep this green while
-  // `loom verify` only warns. The matching is the one @loom/verify applies: the callee's text,
+  // `loom verify` only warns. The matching is the one @loomwork/verify applies: the callee's text,
   // else its leftmost identifier.
   it("every escape the compiler finds resolves to a readable verify.reach declaration", () => {
     const state: PluginState = {

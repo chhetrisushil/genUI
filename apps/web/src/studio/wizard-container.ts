@@ -1,10 +1,10 @@
 import { t } from "@genui/i18n/browser";
+import { RendererRegistry } from "@loomwork/blueprint-runtime";
 import type {
   DomContainerProps,
   DomContainerRegistry,
   DomContainerRenderer,
-} from "@loom-ui/renderer-lit/dom";
-import { RendererRegistry } from "@loom/blueprint-runtime";
+} from "@loomwork/ui-renderer-lit/dom";
 
 // ── genUI's `wizard` view on loom-ui's container seam (gap G2) ───────────────
 // The chrome the old canvas grid's renderWizard drew — a progress row, "Step n of m", Back/Next —

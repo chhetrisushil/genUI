@@ -1,10 +1,10 @@
 import { currentLocale } from "@genui/i18n/browser";
 import type { CanonicalDataShape, CheckResult, Verdict } from "@genui/shared";
+import type { Blueprint } from "@loomwork/blueprint-runtime";
 // TYPES ONLY from the loom-ui main entry: its runtime reaches `node:crypto`, which a browser
 // bundle must never carry (the authoring build asserts it). The browser-safe runtime pieces come
-// from `@loom-ui/core/browser`, `@loom-ui/hydration/client` and `@loom-ui/renderer-lit`.
-import type { Experience, ExperienceNode, Operation } from "@loom-ui/core";
-import type { Blueprint } from "@loom/blueprint-runtime";
+// from `@loomwork/ui-core/browser`, `@loomwork/ui-hydration/client` and `@loomwork/ui-renderer-lit`.
+import type { Experience, ExperienceNode, Operation } from "@loomwork/ui-core";
 
 // ── DTOs mirroring the server's authoring routes (apps/server/app/http/authoringRoutes.ts) ──
 // Slice 6.2 / A5: the stored artifact is a loom-ui `Experience`; the client never sees a provider

@@ -49,8 +49,8 @@ pinned through loom-ui's own `LOOM_REF`; do not pin it separately.
   offline provider for no-key and hermetic runs.
 - **Databases**: Postgres 17 locally. `genui_loom` (durable log and app tables) and `genui_domain`
   (seeded sales and inventory demo data).
-- **Frontend**: Lit + Vite. The loom-ui renderers (`@loom-ui/renderer-lit`,
-  `@loom-ui/renderer-terminal`) draw the compiled Blueprint, and `@genui/client` (HTTP client, signals,
+- **Frontend**: Lit + Vite. The loom-ui renderers (`@loomwork/ui-renderer-lit`,
+  `@loomwork/ui-renderer-terminal`) draw the compiled Blueprint, and `@genui/client` (HTTP client, signals,
   the loom-ui hydration facade) feeds them with priority-batched hydration. Per-widget hydration state
   is a slice of one loom projection, so one widget's data resolving re-renders only that widget, shared
   identically by the web canvas and the terminal surface.
@@ -85,7 +85,7 @@ More in [docs/operations.md](./docs/operations.md).
 | Package | Purpose |
 |---|---|
 | `apps/server` | The loom app: flows, MCP domain server, HTTP + SSE API |
-| `apps/web` | Lit + Vite frontend (imports one loom pkg, `@loom/projection-runtime`, transitively via the client's reactive signals; vite interops its CJS) |
+| `apps/web` | Lit + Vite frontend (imports one loom pkg, `@loomwork/projection-runtime`, transitively via the client's reactive signals; vite interops its CJS) |
 | `apps/authoring` | The authoring app: version-controlled blueprints, governance, served at `/authoring/` |
 | `apps/tui` | The terminal studio (`genui-tui`) |
 | `packages/shared` | Public UI schema contract (opaque-handle boundary) |

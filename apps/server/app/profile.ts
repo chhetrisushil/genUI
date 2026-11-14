@@ -1,7 +1,7 @@
-import type { WriteProfile } from "@loom/event-runtime";
-import type { ProfilingEventStore } from "@loom/event-runtime";
-import { effectTimingMiddleware } from "@loom/middleware";
-import type { EffectProfile } from "@loom/middleware";
+import type { WriteProfile } from "@loomwork/event-runtime";
+import type { ProfilingEventStore } from "@loomwork/event-runtime";
+import { effectTimingMiddleware } from "@loomwork/middleware";
+import type { EffectProfile } from "@loomwork/middleware";
 import { env } from "./store/db";
 
 // ── Where does the time actually go? ─────────────────────────────────────────

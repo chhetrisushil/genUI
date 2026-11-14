@@ -1,4 +1,4 @@
-import type { Widget } from "@loom/blueprint-runtime";
+import type { Widget } from "@loomwork/blueprint-runtime";
 import { describe, expect, it } from "vitest";
 import type { Cell } from "./cells.js";
 import { cyclePriorityEdit, moveEdit, removeEdit, resizeEdit } from "./edit-ops.js";

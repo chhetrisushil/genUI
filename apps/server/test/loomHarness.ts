@@ -1,8 +1,8 @@
-import { EffectRuntime, ToolEffect } from "@loom/effect-runtime";
-import { InMemoryAsyncEventStore } from "@loom/event-runtime";
-import { type ChildSupervisor, superviseChildren } from "@loom/orchestration";
-import { InMemoryAsyncSnapshotStore } from "@loom/snapshot-runtime";
-import { type RegisteredFlow, WorkflowRuntime } from "@loom/workflow-runtime";
+import { EffectRuntime, ToolEffect } from "@loomwork/effect-runtime";
+import { InMemoryAsyncEventStore } from "@loomwork/event-runtime";
+import { type ChildSupervisor, superviseChildren } from "@loomwork/orchestration";
+import { InMemoryAsyncSnapshotStore } from "@loomwork/snapshot-runtime";
+import { type RegisteredFlow, WorkflowRuntime } from "@loomwork/workflow-runtime";
 
 // ── Shared in-memory loom harness (flow integration tests) ───────────────────
 // Extracts the pattern from flows/run-workflow/*.test.ts: a real WorkflowRuntime

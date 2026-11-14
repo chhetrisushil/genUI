@@ -6,8 +6,8 @@ import {
   type IngestIR,
   inferComponent,
 } from "@genui/shared";
-import type { ContainerNode, ExperienceNode, SemanticNode } from "@loom-ui/core";
-import { orderKeyBetween } from "@loom-ui/core";
+import type { ContainerNode, ExperienceNode, SemanticNode } from "@loomwork/ui-core";
+import { orderKeyBetween } from "@loomwork/ui-core";
 import { TYPE_VERSION } from "../experience/catalog";
 import { orderSaltFor } from "./orderKeys";
 

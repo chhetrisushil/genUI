@@ -1,6 +1,6 @@
 import { handleOfWidget } from "@genui/client";
-import type { HandleInventory } from "@loom-ui/hydration/client";
-import type { Blueprint, GridCell, Layout, Widget } from "@loom/blueprint-runtime";
+import type { Blueprint, GridCell, Layout, Widget } from "@loomwork/blueprint-runtime";
+import type { HandleInventory } from "@loomwork/ui-hydration/client";
 
 // ── The served Blueprint, as the TUI's band/column grid reads it ─────────────
 //

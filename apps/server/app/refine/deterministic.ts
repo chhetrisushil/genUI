@@ -1,4 +1,4 @@
-import { type Experience, type Operation, walk } from "@loom-ui/core";
+import { type Experience, type Operation, walk } from "@loomwork/ui-core";
 import { toLocalizedText } from "../experience/text";
 
 // ── Deterministic (no-LLM) refine ────────────────────────────────────────────

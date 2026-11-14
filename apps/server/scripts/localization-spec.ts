@@ -5,7 +5,7 @@ import { DEFAULT_NAMESPACE } from "@genui/i18n/node";
 import type { CanonicalDataShape, TranslatableText } from "@genui/shared";
 import { collectExperienceText } from "@genui/shared";
 import { specFromMany } from "@genui/shared";
-import { migratePostgresStores } from "@loom/plugin-postgres";
+import { migratePostgresStores } from "@loomwork/plugin-postgres";
 import { Pool } from "pg";
 import { openToolSession } from "./boot-tools";
 

@@ -1,5 +1,5 @@
-import { genesis } from "@loom-ui/core";
-import { seal } from "@loom-ui/core/log";
+import { genesis } from "@loomwork/ui-core";
+import { seal } from "@loomwork/ui-core/log";
 import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PgContentStore } from "../app/store/content";

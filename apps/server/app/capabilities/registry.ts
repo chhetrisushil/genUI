@@ -1,7 +1,7 @@
-import { CapabilityCatalog, capability$ } from "@loom/capability";
-import type { CapabilityDefinition } from "@loom/capability";
-import { PlannerRuntime } from "@loom/planner";
-import type { RegisteredFlow } from "@loom/workflow-runtime";
+import { CapabilityCatalog, capability$ } from "@loomwork/capability";
+import type { CapabilityDefinition } from "@loomwork/capability";
+import { PlannerRuntime } from "@loomwork/planner";
+import type { RegisteredFlow } from "@loomwork/workflow-runtime";
 import { z } from "zod";
 import { GenerateDashboardFlow } from "../flows/generate-dashboard/flow";
 import { RefineDashboardFlow } from "../flows/refine-dashboard/flow";

@@ -1,5 +1,5 @@
-import { assembleStream } from "@loom/llm";
-import type { LlmProvider, LlmRequest, LlmResponse, LlmStreamChunk } from "@loom/llm";
+import { assembleStream } from "@loomwork/llm";
+import type { LlmProvider, LlmRequest, LlmResponse, LlmStreamChunk } from "@loomwork/llm";
 import { describe, expect, it } from "vitest";
 import { FallbackProvider, OfflineLlmProvider } from "./offline";
 import { LlmQuotaError } from "./provider";

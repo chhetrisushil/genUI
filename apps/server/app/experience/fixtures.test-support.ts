@@ -2,10 +2,10 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { messageOf } from "@genui/i18n";
-import { type Experience, compile } from "@loom-ui/core";
-import { HYDRATION_PROJECTION_ID, HYDRATION_PROJECTION_VERSION } from "@loom-ui/hydration";
-import type { Blueprint } from "@loom/blueprint-runtime";
-import { jsonSchemaHash } from "@loom/core";
+import type { Blueprint } from "@loomwork/blueprint-runtime";
+import { jsonSchemaHash } from "@loomwork/core";
+import { type Experience, compile } from "@loomwork/ui-core";
+import { HYDRATION_PROJECTION_ID, HYDRATION_PROJECTION_VERSION } from "@loomwork/ui-hydration";
 import { offlineTools } from "../../test/fixtures";
 import { registerUserWidget } from "../compose/catalogue";
 import { type GeneratePlan, GeneratePlanSchema } from "../compose/validate";

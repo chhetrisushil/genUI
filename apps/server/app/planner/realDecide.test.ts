@@ -1,16 +1,16 @@
-import type { TransientInvoker } from "@loom-ui/hydration";
-import type { DecideScope } from "@loom-ui/planner";
 import {
   type EffectContext,
   EffectRuntime,
   ToolEffect,
   signDelegation,
-} from "@loom/effect-runtime";
-import { InMemoryAsyncEventStore } from "@loom/event-runtime";
-import { MCP_INVOKE_TOOL_ID } from "@loom/plugin-mcp";
-import { SANDBOX_TOOL_ID } from "@loom/plugin-sandbox";
-import { InMemoryAsyncSnapshotStore } from "@loom/snapshot-runtime";
-import { type RegisteredFlow, WorkflowRuntime } from "@loom/workflow-runtime";
+} from "@loomwork/effect-runtime";
+import { InMemoryAsyncEventStore } from "@loomwork/event-runtime";
+import { MCP_INVOKE_TOOL_ID } from "@loomwork/plugin-mcp";
+import { SANDBOX_TOOL_ID } from "@loomwork/plugin-sandbox";
+import { InMemoryAsyncSnapshotStore } from "@loomwork/snapshot-runtime";
+import type { TransientInvoker } from "@loomwork/ui-hydration";
+import type { DecideScope } from "@loomwork/ui-planner";
+import { type RegisteredFlow, WorkflowRuntime } from "@loomwork/workflow-runtime";
 import { afterEach, describe, expect, it } from "vitest";
 import { pollToTerminal } from "../../test/loomHarness";
 import { DELEGATION_SECRET, capabilityAuthorizer } from "../capabilities/authz";

@@ -1,5 +1,5 @@
-import { isControlPlaneError } from "@loom-ui/planner";
-import { SuspendError, TypedFailure } from "@loom/core";
+import { SuspendError, TypedFailure } from "@loomwork/core";
+import { isControlPlaneError } from "@loomwork/ui-planner";
 
 // Errors that are safe to surface to the client verbatim (with their HTTP
 // status). Everything else is logged server-side and returned as a generic 500.

@@ -1,5 +1,5 @@
 import { msg } from "@genui/i18n";
-import type { EventEnvelope } from "@loom/core";
+import type { EventEnvelope } from "@loomwork/core";
 import { BoundedMap } from "../boundedMap";
 import { pushEvent } from "./sse";
 

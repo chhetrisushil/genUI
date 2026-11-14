@@ -1,6 +1,6 @@
 import { WriteTimeoutError } from "@genui/client";
 import type { DashboardDetail } from "@genui/shared";
-import { type Blueprint, blueprint$, cell, grid } from "@loom/blueprint-runtime";
+import { type Blueprint, blueprint$, cell, grid } from "@loomwork/blueprint-runtime";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { client, toast } from "../state.js";
 import type { StudioPage } from "./studio-page.js";

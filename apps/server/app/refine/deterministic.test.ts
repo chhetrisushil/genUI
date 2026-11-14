@@ -1,4 +1,4 @@
-import { type Experience, apply } from "@loom-ui/core";
+import { type Experience, apply } from "@loomwork/ui-core";
 import { describe, expect, it } from "vitest";
 import { blockingFindings, irToExperience } from "../experience/convert";
 import { legacyFixtures } from "../experience/fixtures.test-support";
